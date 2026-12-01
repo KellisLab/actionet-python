@@ -43,6 +43,9 @@ htmlcov/
 data/
 *.log
 tests/**/*.json
+!tests/core_cleanup/goldens/**/manifest.json
+tests/core_cleanup/goldens_local/
+tests/benchmark_results/core_cleanup/*/
 
 # CMake
 CMakeCache.txt

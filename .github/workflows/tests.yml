@@ -1,0 +1,147 @@
+name: Tests
+
+# Python suite under each backed-I/O engine, plus the libactionet C++ tests.
+#
+# The `native` leg pins ACTIONET_BACKED_IO_ENGINE=native, so a backed path that
+# would silently fall back to the Python engine in `auto` mode fails instead.
+# Known native capability gaps are strict xfails through the `native_gap`
+# marker (tests/conftest.py). The `default` leg leaves the variable unset:
+# backed_io_engine() rejects an empty value.
+
+on:
+  push:
+    branches: [dev, main, dev-core-cleanup, "core-cleanup/**"]
+  pull_request:
+    branches: [dev, main, dev-core-cleanup, "core-cleanup/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # Login shell so the micromamba environment is activated in every step.
+    shell: bash -el {0}
+
+jobs:
+  python:
+    name: Python ${{ matrix.python-version }} / engine ${{ matrix.engine }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
+        engine: [default, native, python]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # h5py comes from conda-forge so the process loads the same libhdf5
+      # that actionet._core links against.
+      - name: Set up conda-forge toolchain
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: actionet-tests
+          create-args: >-
+            python=${{ matrix.python-version }}
+            compilers
+            cmake
+            ninja
+            hdf5
+            h5py
+            openblas
+            libblas=*=*openblas
+            liblapack=*=*openblas
+          condarc: |
+            channels:
+              - conda-forge
+            channel_priority: strict
+          cache-environment: true
+
+      - name: Select backed I/O engine
+        if: matrix.engine != 'default'
+        run: echo "ACTIONET_BACKED_IO_ENGINE=${{ matrix.engine }}" >> "$GITHUB_ENV"
+
+      - name: Build and install actionet
+        id: install
+        run: |
+          export CMAKE_PREFIX_PATH="$CONDA_PREFIX"
+          export CMAKE_ARGS="${CMAKE_ARGS:-} -DBLA_VENDOR=OpenBLAS -DLIBACTIONET_OPENMP_RUNTIME=GNU"
+          python -m pip install --upgrade pip
+          python -m pip install -v -e ".[dev]"
+          # Test dependencies outside the dev extra: the plotting tests
+          # importorskip matplotlib and lets-plot; the core_cleanup harness
+          # uses psutil and PyYAML.
+          python -m pip install matplotlib lets-plot psutil pyyaml
+
+      - name: Verify resolved HDF5, BLAS and OpenMP linkage
+        run: |
+          extension=$(python -c 'from actionet import _core; print(_core.__file__)')
+          ldd "$extension"
+          ldd "$extension" | grep -q "libhdf5.* => $CONDA_PREFIX/lib/"
+          resolved_blas=$(ldd "$extension" | awk '/libopenblas|libblas/ {print $3; exit}')
+          readlink -f "$resolved_blas" | grep -q openblas
+          ldd "$extension" | grep -q libgomp
+          python -c 'import h5py; print(h5py.version.info)'
+          echo "ACTIONET_BACKED_IO_ENGINE=${ACTIONET_BACKED_IO_ENGINE:-<unset>}"
+
+      - name: Run test suite
+        run: python -m pytest tests -q -m "not benchmark" --ignore=tests/core_cleanup -rfEsxX
+
+      - name: Run core_cleanup golden harness
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python -m pytest tests/core_cleanup -q -rfEsxX
+
+  libactionet-cpp:
+    name: libactionet C++ tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up conda-forge toolchain
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: libactionet-tests
+          create-args: >-
+            compilers
+            cmake
+            ninja
+            hdf5
+            openblas
+            libblas=*=*openblas
+            liblapack=*=*openblas
+          condarc: |
+            channels:
+              - conda-forge
+            channel_priority: strict
+          cache-environment: true
+
+      - name: Configure libactionet with tests
+        run: >-
+          cmake -S src/libactionet -B build/libactionet -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
+          -DBLA_VENDOR=OpenBLAS
+          -DLIBACTIONET_OPENMP_RUNTIME=GNU
+          -DLIBACTIONET_BUILD_TESTS=ON
+
+      - name: Build test targets
+        run: cmake --build build/libactionet --target test_h5ad_matrix_io test_xicor_enrichment --parallel
+
+      - name: Run test_h5ad_matrix_io
+        run: ctest --test-dir build/libactionet -R '^h5ad_matrix_io$' --output-on-failure --no-tests=error
+
+      # Not registered with add_test in src/libactionet/tests/CMakeLists.txt.
+      - name: Run test_xicor_enrichment
+        run: ./build/libactionet/tests/test_xicor_enrichment

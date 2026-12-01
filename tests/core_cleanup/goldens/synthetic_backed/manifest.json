@@ -1,0 +1,194 @@
+{
+  "format_version": 1,
+  "dataset": "synthetic_backed",
+  "dataset_info": {
+    "n_obs": 1200,
+    "n_vars": 1000,
+    "nnz": 213683,
+    "counts_sha256": "2b7324fba77c093b396a044c5e85d365ae338735fa9cbb199543f66d4bda19c2",
+    "generator": {
+      "n_cells": 1200,
+      "n_genes": 1000,
+      "n_types": 8,
+      "n_batches": 3,
+      "n_regions": 2,
+      "markers_per_type": 25,
+      "n_programs": 28,
+      "program_genes": 40,
+      "program_strength": 1.2,
+      "program_decay": 0.94,
+      "log_base_mean": -2.4,
+      "batch_gene_frac": 0.25,
+      "batch_lfc_sd": 0.5,
+      "region_genes": 20,
+      "seed": 0
+    }
+  },
+  "created_utc": "2026-11-30T23:55:16Z",
+  "feed_from": null,
+  "git": {
+    "actionet-python": {
+      "sha": "0024f6dfc4e98bc25bddb2547f1e022180bb967f",
+      "dirty": true,
+      "branch": "core-cleanup/p0-baselines"
+    },
+    "libactionet": {
+      "sha": "bcd3bfd23f9b9be770df7d659877e0411c95fdf2",
+      "dirty": false,
+      "branch": "dev-core-cleanup"
+    }
+  },
+  "versions": {
+    "python": "3.14.5",
+    "actionet": "0.5.0",
+    "numpy": "2.5.4",
+    "scipy": "1.18.1",
+    "anndata": "0.13.4",
+    "h5py": "3.16.0",
+    "pandas": "3.1.0",
+    "psutil": "7.2.2",
+    "threadpoolctl": null
+  },
+  "numpy_config": {
+    "Compilers": {
+      "c": {
+        "name": "clang",
+        "linker": "ld64",
+        "version": "15.0.0",
+        "commands": "cc"
+      },
+      "cython": {
+        "name": "cython",
+        "linker": "cython",
+        "version": "3.3.0",
+        "commands": "cython"
+      },
+      "c++": {
+        "name": "clang",
+        "linker": "ld64",
+        "version": "15.0.0",
+        "commands": "c++"
+      }
+    },
+    "Machine Information": {
+      "host": {
+        "cpu": "aarch64",
+        "family": "aarch64",
+        "endian": "little",
+        "system": "darwin"
+      },
+      "build": {
+        "cpu": "aarch64",
+        "family": "aarch64",
+        "endian": "little",
+        "system": "darwin"
+      }
+    },
+    "Build Dependencies": {
+      "blas": {
+        "name": "accelerate",
+        "found": true,
+        "version": "unknown",
+        "detection method": "system",
+        "include directory": "unknown",
+        "lib directory": "unknown",
+        "openblas configuration": "unknown",
+        "pc file directory": "unknown"
+      },
+      "lapack": {
+        "name": "accelerate",
+        "found": true,
+        "version": "unknown",
+        "detection method": "system",
+        "include directory": "unknown",
+        "lib directory": "unknown",
+        "openblas configuration": "unknown",
+        "pc file directory": "unknown"
+      }
+    },
+    "Python Information": {
+      "path": "/private/var/folders/s6/5hzmn6lx4dz5nxs7k_0slzph0000gn/T/build-env-buaiw__1/bin/python",
+      "version": "3.14"
+    },
+    "SIMD Extensions": {
+      "baseline": [
+        "NEON",
+        "NEON_FP16",
+        "NEON_VFPV4",
+        "ASIMD"
+      ],
+      "found": [
+        "ASIMDHP",
+        "ASIMDDP"
+      ],
+      "not found": [
+        "ASIMDFHM"
+      ]
+    }
+  },
+  "threadpoolctl": null,
+  "core_linked_libraries": [
+    "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
+    "/usr/lib/libSystem.B.dylib",
+    "/opt/homebrew/opt/hdf5/lib/libhdf5.320.dylib",
+    "/opt/homebrew/opt/libomp/lib/libomp.dylib",
+    "/usr/lib/libc++.1.dylib"
+  ],
+  "openmp_runtime": [
+    "/opt/homebrew/opt/libomp/lib/libomp.dylib"
+  ],
+  "core_build_info": null,
+  "threads": 1,
+  "cpu_count": 14,
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "machine": "arm64",
+  "system": "Darwin",
+  "env": {
+    "OMP_NUM_THREADS": null,
+    "OPENBLAS_NUM_THREADS": null,
+    "MKL_NUM_THREADS": null,
+    "VECLIB_MAXIMUM_THREADS": null,
+    "ACTIONET_BACKED_IO_ENGINE": null,
+    "ACTIONET_HARNESS_THREADS": null
+  },
+  "fingerprint": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "numpy": "2.5.4",
+    "scipy": "1.18.1",
+    "numpy_blas": "accelerate unknown",
+    "core_runtime_libs": [
+      "Accelerate",
+      "libomp.dylib"
+    ],
+    "core_build_info": null,
+    "backed_io_engine": "auto",
+    "threads": 1
+  },
+  "fingerprint_id": "7a9dce3040a9e46d",
+  "steps": {
+    "reduce_kernel_backed": {
+      "file": "reduce_kernel_backed.npz",
+      "seconds": 0.274,
+      "n_items": 15,
+      "bytes": 688991,
+      "warnings": [],
+      "fingerprint_id": "7a9dce3040a9e46d",
+      "actionet_python_sha": "0024f6dfc4e98bc25bddb2547f1e022180bb967f",
+      "libactionet_sha": "bcd3bfd23f9b9be770df7d659877e0411c95fdf2",
+      "threads": 1
+    },
+    "subset_backed": {
+      "file": "subset_backed.npz",
+      "seconds": 0.27,
+      "n_items": 88,
+      "bytes": 31191,
+      "warnings": [],
+      "fingerprint_id": "7a9dce3040a9e46d",
+      "actionet_python_sha": "0024f6dfc4e98bc25bddb2547f1e022180bb967f",
+      "libactionet_sha": "bcd3bfd23f9b9be770df7d659877e0411c95fdf2",
+      "threads": 1
+    }
+  }
+}

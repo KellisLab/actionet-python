@@ -1,0 +1,150 @@
+"""Self-checks of the golden harness: storage round trip, tier classification, policy."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+import scipy.sparse as sp
+
+import harness
+from harness import Item, StepResult
+
+
+def _result(items, step="centrality"):
+    return StepResult(step, items, params={"p": 1})
+
+
+def test_storage_round_trip_is_lossless_and_deterministic(tmp_path):
+    rng = np.random.default_rng(0)
+    G = sp.random(300, 300, density=0.03, random_state=np.random.RandomState(1), format="csr")
+    G = (G + G.T).tocsr()
+    dense_sparse = np.where(rng.random((200, 40)) < 0.1, rng.normal(size=(200, 40)), 0.0)
+    items = {
+        "graph_sym": Item("graph_csr", G),
+        "graph_asym": Item("graph_csr", sp.random(50, 60, density=0.1, random_state=np.random.RandomState(2), format="csr")),
+        "dense_sparse": Item("float", dense_sparse),
+        "dense_f": Item("embedding", np.asfortranarray(rng.normal(size=(100, 5)))),
+        "labels": Item("labels", np.arange(10, dtype=np.int32)),
+        "names": Item("index", np.array(["a", "bb", "ccc"])),
+        "sha": Item("checksum", "abc"),
+        "flag": Item("flag", True),
+    }
+    for sub in ("a", "b"):
+        harness.save_step(tmp_path / sub, "toy", _result(items))
+    harness.assert_dirs_equal(tmp_path / "a", tmp_path / "b")
+    loaded = harness.load_step(tmp_path / "a", "centrality").items
+    assert set(loaded) == set(items)
+    for name, item in items.items():
+        got = loaded[name]
+        assert got.kind == item.kind
+        if sp.issparse(item.value):
+            assert harness._sparse_equal_exact(got.value.tocsr(), item.value.tocsr())
+        else:
+            a, b = np.asarray(got.value), np.asarray(item.value)
+            assert a.dtype == b.dtype and a.shape == b.shape and a.tobytes() == b.tobytes()
+    assert harness.compare("centrality", loaded, items, "T0").tier == "T0"
+
+
+def test_tier_classification_ladder():
+    rng = np.random.default_rng(0)
+    g = rng.normal(size=(500, 6))
+    gold = {"x": Item("float", g)}
+    cases = {
+        "T0": g.copy(),
+        "T1": g * (1 + 1e-12),
+        "T2": g + 1e-8 * np.abs(g).max(axis=0),
+        "T3": g + 1e-3,
+    }
+    for expected, val in cases.items():
+        assert harness.classify("centrality", {"x": Item("float", val)}, gold) == expected, expected
+
+
+def test_embedding_sign_and_subspace_rotation():
+    rng = np.random.default_rng(1)
+    U = np.linalg.qr(rng.normal(size=(200, 5)))[0]
+    flipped = U * np.array([1, -1, 1, -1, 1])
+    assert harness.classify("x", {"e": Item("embedding", flipped)}, {"e": Item("embedding", U)}) == "T2"
+    R = np.linalg.qr(rng.normal(size=(5, 5)))[0]
+    assert harness.classify("x", {"u": Item("subspace", U @ R)}, {"u": Item("subspace", U)}) == "T2"
+    other = np.linalg.qr(rng.normal(size=(200, 5)))[0]
+    assert harness.classify("x", {"u": Item("subspace", other)}, {"u": Item("subspace", U)}) == "T3"
+
+
+def test_graph_tiers():
+    G = sp.random(400, 400, density=0.02, random_state=np.random.RandomState(3), format="csr")
+    gold = {"g": Item("graph_csr", G)}
+    assert harness.classify("x", {"g": Item("graph_csr", G.copy())}, gold) == "T0"
+    H = G.copy()
+    H.data = H.data * (1 + 1e-12)
+    assert harness.classify("x", {"g": Item("graph_csr", H)}, gold) == "T1"
+    D = G.tolil()
+    r, c = G.nonzero()
+    D[r[0], c[0]] = 0
+    D = D.tocsr()
+    D.eliminate_zeros()
+    res = harness.compare("x", {"g": Item("graph_csr", D)}, gold, "T3")
+    assert res.tier == "T2" and res.items[0].details["weight_corr"] == pytest.approx(1.0)
+    N = G.copy()
+    N.data = N.data + np.random.default_rng(0).normal(scale=1e-2, size=N.nnz)
+    assert harness.classify("x", {"g": Item("graph_csr", N)}, gold) == "T3"
+
+
+def test_exact_kinds_and_digest():
+    gold = {"l": Item("labels", np.array([1, 2, 3])), "d": Item("digest", "aaa")}
+    assert harness.classify("x", {"l": Item("labels", np.array([1, 2, 3], dtype=np.int32)),
+                                  "d": Item("digest", "aaa")}, gold) == "T1"
+    res = harness.compare("x", {"l": Item("labels", np.array([1, 2, 4])), "d": Item("digest", "bbb")}, gold,
+                          {"l": "T0", "d": "T3"})
+    by = {r.name: r for r in res.items}
+    assert not by["l"].ok and by["l"].strict_tier == "T3"
+    assert by["d"].ok and by["d"].strict_tier == "T1"
+
+
+def test_layout_gates_on_shape_and_finiteness_only():
+    rng = np.random.default_rng(2)
+    g = rng.normal(size=(100, 2))
+    gold = {"lay": Item("layout", g)}
+    assert harness.compare("layout", {"lay": Item("layout", rng.normal(size=(100, 2)))}, gold, "T0").ok
+    bad = g.copy()
+    bad[0, 0] = np.nan
+    assert not harness.compare("layout", {"lay": Item("layout", bad)}, gold, "T0").ok
+    assert not harness.compare("layout", {"lay": Item("layout", g[:, :1])}, gold, "T2").ok
+
+
+def test_policy_resolution(monkeypatch):
+    tol = harness.load_tolerances()
+    manifest = {"fingerprint": {"system": "elsewhere"}, "fingerprint_id": "nope", "steps": {}}
+    monkeypatch.delenv("ACTIONET_GOLDEN_TIER", raising=False)
+    plan = harness.resolve_expectation("batch_correction", manifest, 1, tol)
+    assert plan.mode == "portable"
+    assert str(harness.expectation_for("vanilla/correction_rank", plan.policy)) == "T0"
+    assert str(harness.expectation_for("vanilla/S_r", plan.policy)) == "soft:T2"
+    assert str(harness.expectation_for("input/counts_sha256", plan.policy)) == "T0"
+    current = harness.environment_fingerprint(1)
+    same = {"fingerprint": current, "fingerprint_id": harness.fingerprint_id(current), "steps": {}}
+    assert harness.resolve_expectation("batch_correction", same, 1, tol).mode == "exact"
+    assert harness.resolve_expectation("batch_correction", same, 2, tol).mode == "portable"
+    monkeypatch.setenv("ACTIONET_GOLDEN_TIER", "t2")
+    assert harness.resolve_expectation("batch_correction", same, 1, tol).mode == "forced:T2"
+
+
+def test_frame_hash_ignores_string_dtype_flavor():
+    import pandas as pd
+
+    base = pd.DataFrame({"s": ["a", "bb", None], "n": [1.0, 2.0, 3.0],
+                         "c": pd.Categorical(["x", "y", "x"]), "b": [True, False, True]},
+                        index=pd.Index(["c0", "c1", "c2"], dtype=object))
+    other = base.copy()
+    other["s"] = other["s"].astype("string")
+    other.index = other.index.astype("string")
+    assert harness.sha256_frame(base) == harness.sha256_frame(other)
+    changed = base.copy()
+    changed.loc["c1", "n"] = 2.5
+    assert harness.sha256_frame(base) != harness.sha256_frame(changed)
+
+
+def test_parse_expectation():
+    assert harness.parse_expectation("report") == harness.Expectation("T2", soft=True)
+    assert harness.parse_expectation("soft:T3") == harness.Expectation("T3", soft=False)
+    with pytest.raises(ValueError):
+        harness.parse_expectation("T9")

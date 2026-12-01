@@ -1,0 +1,69 @@
+# Golden comparison tolerances and cross-platform expectations (plans/core_cleanup P0.1).
+#
+# Merged over harness.DEFAULT_TOLERANCES; later files win:
+#   tests/core_cleanup/tolerances.yaml          (this file)
+#   <golden root>/tolerances.yaml
+#   <golden root>/<dataset>/tolerances.yaml
+#
+# Tiers: T0 exact (bitwise, same dtype); T1 labels/edge sets exact and floats at
+# the ACTION tolerance; T2 the per-kind rules below; T3 report only.
+#
+# `steps.<step>.portable` maps item-name globs to the expectation used when the
+# environment fingerprint differs from the golden manifest (another platform,
+# BLAS, OpenMP runtime, numpy/scipy version or thread count). Values:
+#   T0|T1|T2|T3   hard: the test fails if the item is outside the tier
+#   soft:T0|soft:T1|soft:T2  the test xfails (non-strict) instead of failing
+#   report        same as soft:T2
+# The most specific matching glob wins. In the exact mode (fingerprint matches)
+# every item must be T0. ACTIONET_GOLDEN_TIER=T0..T3 forces one tier for all.
+#
+# Per-step overrides of the numeric tolerances are possible with
+#   steps.<step>.T1: {rtol, atol}
+#   steps.<step>.T2.<kind>: {...}
+#   steps.<step>.items.<glob>.<tier>: {...}
+
+T1:
+  rtol: 1.0e-8
+  atol: 1.0e-10
+
+T2:
+  float: {rtol: 1.0e-6}        # |new - gold| <= rtol * (|gold| + max|gold| of the column)
+  diffusion: {rtol: 1.0e-6}
+  colors: {atol: 1.0e-6}
+  svd_sigma: {rtol: 1.0e-6}    # max relative difference of singular values
+  subspace: {max_sin: 1.0e-6}  # sin of the largest principal angle between column spaces
+  embedding: {rtol: 1.0e-6, max_outlier_frac: 0.0}  # per-column sign-aligned, scaled as `float`
+  graph_csr: {min_jaccard: 0.999, min_weight_corr: 0.99999}  # weight corr over shared edges
+  layout: {max_procrustes: 1.0e-6}  # layout items only gate on shape + finiteness unless T3
+
+steps:
+  reduce_kernel:
+    # Halko's RNG (std::default_random_engine) is platform-dependent until P4;
+    # IRLB converges to tol 1e-5 and near-degenerate tail singular values rotate.
+    portable: {"*": "soft:T2", "input/counts_sha256": "T0", "input/normalized_digest": "T3"}
+  reduce_kernel_backed:
+    portable: {"*": "report", "input/counts_sha256": "T0", "*/normalized_digest": "T3"}
+  run_action:
+    # Golden-fed from reduce_kernel; the ACTION contract targets T1 for discrete
+    # decisions and C/H. Not yet verified cross-platform, hence soft.
+    portable: {"*": "soft:T1", "input/counts_sha256": "T0"}
+  build_network:
+    # HNSW is nondeterministic for n_threads > 1 and uses SIMD distance kernels.
+    portable: {"*": "report", "input/counts_sha256": "T0"}
+  centrality:
+    portable: {"*": "T2"}
+  diffusion:
+    portable: {"*": "T2"}
+  layout:
+    portable: {"*": "T2"}
+  colors:
+    # compute_node_colors takes an unoriented SVD; a sign flip changes every color.
+    portable: {"*": "report"}
+  batch_correction:
+    portable: {"*": "soft:T2", "input/counts_sha256": "T0", "*/correction_rank": "T0", "grouped/groups": "T0"}
+  imputation:
+    portable: {"*": "soft:T2", "input/counts_sha256": "T0", "genes": "T0", "diffusion/*": "T2"}
+  subset_backed:
+    # Content checksums are exact everywhere. ACTIONET_BACKED_IO_ENGINE=python
+    # writes the subset of a CSC input as CSR (same matrix), hence soft layout.
+    portable: {"*": "T0", "csc/*/X_layout": "soft:T0"}

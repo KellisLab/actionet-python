@@ -28,6 +28,10 @@ requires_rebuilt_ext = pytest.mark.skipif(
     not _has_run_svd_backed_operator,
     reason="C++ extension needs rebuild to expose run_svd_backed_operator",
 )
+native_gap_backed_layer = pytest.mark.native_gap(
+    "backed layer normalization (AnnData backed mode loads layers into memory, "
+    "so /layers/<key> is not file-backed; P9.3 lazy non-X open)"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -158,6 +162,7 @@ def test_backed_e2e_x(tmp_path):
 
 
 @requires_rebuilt_ext
+@native_gap_backed_layer
 def test_backed_e2e_layer(tmp_path):
     """Full pipeline on backed layer='logcounts' (CSR)."""
     adata = open_backed(tmp_path, make_test_adata(sparse_fmt="csr"))
@@ -174,6 +179,7 @@ def test_backed_e2e_layer(tmp_path):
 # ---------------------------------------------------------------------------
 
 @requires_rebuilt_ext
+@native_gap_backed_layer
 def test_backed_persistence_after_reopen(tmp_path):
     """Keys written during backed workflow survive close+reopen."""
     path = tmp_path / "persist_backed.h5ad"
@@ -315,7 +321,7 @@ def test_backed_chunked_write_preserves_layers(tmp_path):
     [
         ("csr", None, 17),
         ("csc", None, 23),
-        ("csc", "logcounts", 23),
+        pytest.param("csc", "logcounts", 23, marks=native_gap_backed_layer),
     ],
 )
 def test_backed_preprocessing_csr_and_csc(tmp_path, fmt, target_layer, seed):
@@ -438,6 +444,7 @@ def test_normalize_layer_added_backed_x_keeps_source(tmp_path):
     np.testing.assert_allclose(_as_dense(norm_after), _as_dense(expected.X), rtol=1e-5, atol=1e-6)
 
 
+@native_gap_backed_layer
 def test_normalize_layer_added_backed_layer_keeps_source_layer(tmp_path):
     """Backed layer->layer normalization preserves source layer values."""
     adata_mem = make_test_adata(n_cells=64, n_genes=48, sparse_fmt="csr", seed=20)
@@ -591,7 +598,7 @@ def test_normalize_layer_added_backed_hardlink_and_dtype(tmp_path):
     ("source_layer", "seed"),
     [
         (None, 26),
-        ("logcounts", 27),
+        pytest.param("logcounts", 27, marks=native_gap_backed_layer),
     ],
 )
 def test_normalize_layer_added_backed_csc_preserves_destination_orientation(tmp_path, source_layer, seed):
@@ -805,6 +812,7 @@ def test_filter_preserves_gzip_storage(tmp_path):
 # ---------------------------------------------------------------------------
 
 @requires_rebuilt_ext
+@native_gap_backed_layer
 def test_backed_parity_markers_and_imputation(tmp_path):
     """Marker ranking overlap and imputation correlation between modes."""
     adata_mem = make_test_adata(sparse_fmt="csr", seed=31)
