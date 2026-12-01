@@ -50,7 +50,7 @@ are `StepResult`/`GoldenStep` objects or `{name: Item}` mappings.
 |---|---|---|
 | `synthetic_small` | Seeded generator `harness.make_synthetic_adata` (`SYNTHETIC_PARAMS`): 1200 cells x 1000 genes, Poisson counts, ~18% nonzero, 8 cell types with marker blocks, 28 decaying gene programs, 3 batches with log-fold effects and depth shifts, 2 regions (`obs`: `batch`, `cell_type`, `region`) | in-memory steps |
 | `synthetic_backed` | The same counts written as CSR and CSC `.h5ad`, opened backed `r+`; the subset inputs also carry `layers["counts"]`, `obsm["X_fixed"]` and `obsp["fixed_graph"]` | `reduce_kernel_backed`, `subset_backed` |
-| `scale_25k` ... `scale_200k` | `scale_subset_<n>.h5ad` under `ACTIONET_BENCHMARK_DATA_DIR`, else `data/actionet_benchmark` (batch `UID`, groups `CellClass`, strata `Genotype`+`Condition`) | all steps (local only) |
+| `scale_25k` ... `scale_200k` | `scale_subset_<n>.h5ad` under `ACTIONET_BENCHMARK_DATA_DIR`, else `/data/actionet_benchmark` if present, else `data/actionet_benchmark` (batch `UID`, groups `CellClass`, strata `Genotype`+`Condition`) | all steps (local only) |
 
 The size was chosen to keep the committed goldens under 5 MB with lossless storage
 (about 4.4 MB) and the test run well under 2 minutes; a 3000 x 2000 dataset would
@@ -62,7 +62,8 @@ need 10-12 MB.
 `reduce_kernel` (normalize, then IRLB `auto` and `halko`), `reduce_kernel_backed`,
 `run_action`, `build_network` (k\*nn default and knn k=30), `centrality`
 (local_coreness), `diffusion` (pagerank, approx), `layout` (run_actionet 2D/3D
-recipe), `colors`, `batch_correction` (vanilla and grouped), `imputation`
+recipe), `colors`, `batch_correction` (vanilla, grouped, and grouped with the
+default `max_batch_frac`), `imputation`
 (diffusion/pca/archetypes on 20 fixed genes), `subset_backed` (5%/50% obs, 50%
 var), plus the perf-only `run_actionet` and `run_actionet_backed`. The library
 calls live in the `harness.op_*` functions, used by both the goldens and the perf
@@ -164,8 +165,13 @@ each only if the round trip is bitwise.
 
 ## Known library behaviors (not fixed here)
 
-- `correct_batch_effect(..., groups=...)` with the default `max_batch_frac=0.3`
-  raises for 3 batches (`must exceed 1/n_batches`), so the synthetic spec passes 0.5.
+- The synthetic spec passes `max_batch_frac=0.5` to grouped correction. The
+  library default (0.3) is floored at `1.5 / n_batches`, which is the same 0.5
+  for 3 batches; `grouped_default/same_as_grouped` checks the two are bitwise
+  identical. Batch `B2` holds 48% of the synthetic cells, so two cell types
+  exceed a 0.5 top-batch share by chance: they are merged and 22% of cells
+  count as batch-dominated (the recorded warning), although cell type is
+  independent of batch.
 - The last of the 30 kernel singular values is far below the others (about 29 vs 88
   for the 29th on `synthetic_small`, IRLB and Halko alike).
 - S_r is rounded to a grid (`epsilon = 0.01/sqrt(n)`), so tiny upstream differences

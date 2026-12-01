@@ -41,19 +41,29 @@ import scipy.sparse
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO_ROOT / "data"
-_BENCHMARK_DATA_DIR_ENV = os.environ.get("ACTIONET_BENCHMARK_DATA_DIR", "").strip()
-BENCHMARK_DATA_DIR = Path(_BENCHMARK_DATA_DIR_ENV) if _BENCHMARK_DATA_DIR_ENV else Path("/data/actionet_benchmark")
-try:
-    BENCHMARK_DATA_DIR.mkdir(parents=True, exist_ok=True)
-except OSError:
-    # Fall back to a workspace-local location when /data is unavailable
-    # (e.g., local development sandboxes without root-level write access).
-    BENCHMARK_DATA_DIR = REPO_ROOT / "data" / "actionet_benchmark"
-    BENCHMARK_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-# Results go inside the workspace (per spec: tests/benchmark_results/<run_id>/)
+# Results go inside the workspace (per spec: tests/benchmark_results/<run_id>/).
+# Callers create the run directory when they write to it.
 BENCHMARK_RESULTS_DIR = REPO_ROOT / "tests" / "benchmark_results"
-BENCHMARK_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def benchmark_data_dir() -> Path:
+    """Scale-subset directory: ``ACTIONET_BENCHMARK_DATA_DIR``, else
+    ``/data/actionet_benchmark`` if present, else ``data/actionet_benchmark``.
+
+    Resolved on each call and never created here; writers create it when needed.
+    """
+    env = os.environ.get("ACTIONET_BENCHMARK_DATA_DIR", "").strip()
+    if env:
+        return Path(env)
+    shared = Path("/data/actionet_benchmark")
+    return shared if shared.is_dir() else DATA_DIR / "actionet_benchmark"
+
+
+def __getattr__(name: str) -> Any:
+    if name == "BENCHMARK_DATA_DIR":
+        return benchmark_data_dir()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 PYTHON_EXE = str(REPO_ROOT / ".venv" / "bin" / "python")
 if not Path(PYTHON_EXE).exists():
@@ -132,12 +142,12 @@ DATASET_MANIFEST: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Subset handles (populated lazily)
+# Subset handles (populated lazily). ``data_dir=None`` means benchmark_data_dir().
 for _t in TIERS:
     _lbl = TIER_LABELS[_t]
     DATASET_MANIFEST[f"scale_subset_{_lbl}"] = {
         "file": f"scale_subset_{_lbl}.h5ad",
-        "data_dir": BENCHMARK_DATA_DIR,
+        "data_dir": None,
         "batch_key": "UID",
         "label_key": "CellType",
         "features_key": "Gene",
@@ -148,7 +158,8 @@ for _t in TIERS:
 
 def dataset_path(handle: str) -> Path:
     cfg = DATASET_MANIFEST[handle]
-    return Path(cfg["data_dir"]) / cfg["file"]
+    data_dir = cfg["data_dir"] if cfg["data_dir"] is not None else benchmark_data_dir()
+    return Path(data_dir) / cfg["file"]
 
 
 # ---------------------------------------------------------------------------
@@ -196,7 +207,7 @@ def _make_subset(handle: str, overwrite: bool = False) -> Optional[Path]:
     infeasible (all samples below min_cells threshold).
     """
     cfg = DATASET_MANIFEST[handle]
-    out_path = Path(cfg["data_dir"]) / cfg["file"]
+    out_path = dataset_path(handle)
 
     if out_path.exists() and not overwrite:
         return out_path

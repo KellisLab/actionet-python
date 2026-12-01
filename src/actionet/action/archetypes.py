@@ -59,9 +59,11 @@ def decompose_action(
     S_r
         Reduced kernel matrix (cells x components).
     k_min
-        Minimum number of archetypes.
+        Minimum number of archetypes. Must be at least 2.
     k_max
-        Maximum number of archetypes.
+        Maximum number of archetypes. Must be at least ``k_min``, or ``-1``
+        for the number of cells. Values above the number of cells are
+        clamped to the number of cells.
     max_iter
         Maximum iterations.
     tolerance
@@ -72,6 +74,7 @@ def decompose_action(
     Returns
     -------
     dict with keys:
+        - k_min, k_max: The k range actually computed, after clamping
         - C: List of C matrices for k=k_min to k_max
         - H: List of H matrices for k=k_min to k_max
         - C_stacked: All C matrices column-stacked (n_cells x T)
@@ -84,6 +87,10 @@ def decompose_action(
     exposes the transposed ``n_cells x archetypes`` orientation in
     ``adata.obsm``.
     """
+    if k_min < 2 or (k_max != -1 and k_max < k_min):
+        raise ValueError(
+            f"Expected 2 <= k_min <= k_max (or k_max=-1), got k_min={k_min}, k_max={k_max}."
+        )
     return _core.decomp_action(S_r, k_min, k_max, max_iter, tolerance, n_threads)
 
 
@@ -359,6 +366,10 @@ def compute_archetype_centrality(
     """
     Compute centrality of vertices within archetype-induced subgraphs.
 
+    Equivalent to :func:`~actionet.network.compute_network_centrality` with
+    ``algorithm="local_coreness"`` and ``labels=assignments``. Cells with a
+    missing assignment get centrality 0 (with a ``UserWarning``).
+
     Parameters
     ----------
     adata
@@ -372,12 +383,17 @@ def compute_archetype_centrality(
 
     Returns
     -------
-    Updates adata with:
+    The input ``adata``, updated in place (and persisted when backed) with:
         - adata.obs[key_added]: Centrality values
     """
-    from ..tools.anndata import resolve_network
-    G = resolve_network(adata, network_key)
-    conn = _core.compute_archetype_centrality(G, assignments.astype(np.int32))
+    from ..network.centrality import compute_network_centrality
 
-    adata.obs[key_added] = conn
+    compute_network_centrality(
+        adata,
+        algorithm="local_coreness",
+        labels=assignments,
+        network_key=network_key,
+        key_added=key_added,
+        inplace=True,
+    )
     return adata

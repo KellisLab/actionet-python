@@ -188,6 +188,35 @@ def test_aa_decompose_and_run_action_are_thread_deterministic(tmp_path: Path) ->
         multi.close()
 
 
+def _decomp_levels(
+    reduction: np.ndarray, k_min: int, k_max: int, thread_no: int
+) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+    result = _core.decomp_action(reduction, k_min, k_max, 30, 1e-16, thread_no)
+    levels = range(result["k_min"], result["k_max"] + 1)
+    return {k: (C, H) for k, C, H in zip(levels, result["C"], result["H"])}
+
+
+def test_decomp_action_levels_do_not_depend_on_requested_range() -> None:
+    rng = np.random.default_rng(1729)
+    reduction = np.ascontiguousarray(rng.normal(size=(120, 10)))
+
+    full = _decomp_levels(reduction, 2, 8, thread_no=1)
+    for k_min, k_max in [(5, 8), (8, 8), (3, 6)]:
+        partial = _decomp_levels(reduction, k_min, k_max, thread_no=1)
+        assert sorted(partial) == list(range(k_min, k_max + 1))
+        for k, (C, H) in partial.items():
+            np.testing.assert_array_equal(C, full[k][0])
+            np.testing.assert_array_equal(H, full[k][1])
+
+    # BLAS may split work differently inside a multi-threaded region, so only
+    # the single-thread comparisons above are bitwise.
+    threaded = _decomp_levels(reduction, 2, 8, thread_no=4)
+    assert sorted(threaded) == sorted(full)
+    for k, (C, H) in threaded.items():
+        np.testing.assert_allclose(C, full[k][0], rtol=RTOL, atol=ATOL)
+        np.testing.assert_allclose(H, full[k][1], rtol=RTOL, atol=ATOL)
+
+
 @pytest.mark.openblas_smoke
 def test_action_synthetic_catastrophic_regression_smoke() -> None:
     if os.environ.get("ACTIONET_RUN_OPENBLAS_SMOKE") != "1":

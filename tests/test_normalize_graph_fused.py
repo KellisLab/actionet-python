@@ -11,6 +11,9 @@ These tests verify:
    pre-normalization column sums (up to the abs-vs-signed convention
    documented in the header — all tests here use non-negative weights,
    the only supported input for PageRank-style diffusion).
+3. On graphs with isolated nodes, norm_method 0 and 1 put 1.0 on the
+   diagonal of every empty column/row and otherwise match an element-wise
+   reference exactly.
 """
 
 import numpy as np
@@ -42,6 +45,43 @@ def _make_graph_with_sinks(n: int, seed: int = 7) -> sparse.csc_matrix:
         G[:, j] = 0
     G.setdiag(0)
     return G.tocsc()
+
+
+def _make_graph_with_isolated_nodes(n: int, seed: int = 11,
+                                    symmetric: bool = True) -> sparse.csc_matrix:
+    """Graph where every 7th node has no edges. When directed, every 13th
+    node also has an empty column and every 17th an empty row."""
+    G = _make_nonneg_graph(n, density=0.1, seed=seed,
+                           symmetric=symmetric).toarray()
+    G[::7, :] = 0
+    G[:, ::7] = 0
+    if not symmetric:
+        G[:, 5::13] = 0
+        G[3::17, :] = 0
+    G = sparse.csc_matrix(G)
+    G.sort_indices()
+    return G
+
+
+def _reference_unit_normalize(G: sparse.csc_matrix, norm_method: int) -> np.ndarray:
+    """Element-wise normalizeGraph for norm_method 0 (columns) / 1 (rows).
+
+    Absolute sums are accumulated in CSC storage order, like the C++ loop,
+    so the reference is exact. Empty columns/rows get 1.0 on the diagonal.
+    """
+    n_rows, n_cols = G.shape
+    sums = np.zeros(n_cols if norm_method == 0 else n_rows)
+    for col in range(n_cols):
+        for idx in range(G.indptr[col], G.indptr[col + 1]):
+            key = col if norm_method == 0 else G.indices[idx]
+            sums[key] += abs(G.data[idx])
+    empty = np.flatnonzero(sums == 0)
+    sums[empty] = 1.0
+
+    dense = G.toarray()
+    out = dense / (sums[None, :] if norm_method == 0 else sums[:, None])
+    out[empty, empty] = 1.0
+    return out
 
 
 @pytest.mark.parametrize("norm_method", [0, 1, 2])
@@ -87,6 +127,44 @@ def test_col_sums_identify_sinks(norm_method):
     actual_sink_mask = cs == 0
     np.testing.assert_array_equal(actual_sink_mask, expected_sink_mask)
     assert actual_sink_mask.any(), "Test fixture is missing sink columns"
+
+
+@pytest.mark.parametrize("symmetric", [True, False])
+@pytest.mark.parametrize("norm_method", [0, 1])
+def test_empty_nodes_get_unit_diagonal(norm_method, symmetric):
+    n = 120
+    G = _make_graph_with_isolated_nodes(n, seed=300 + norm_method,
+                                        symmetric=symmetric)
+    expected = _reference_unit_normalize(G, norm_method)
+    sums = np.asarray(abs(G).sum(axis=norm_method)).ravel()
+    n_empty = int((sums == 0).sum())
+    assert n_empty >= n // 7
+
+    G_single = _core.normalize_graph(G, norm_method=norm_method)
+    G_fused, _cs = _core.normalize_graph_with_col_sums(
+        G, norm_method=norm_method)
+
+    for out in (G_single, G_fused):
+        assert out.nnz == G.nnz + n_empty
+        np.testing.assert_array_equal(out.toarray(), expected)
+
+
+def test_diffusion_with_isolated_nodes_is_deterministic():
+    rng = np.random.default_rng(4711)
+    n, k = 90, 3
+    G = _make_graph_with_isolated_nodes(n, seed=5)
+    X0 = np.ascontiguousarray(rng.random((n, k)), dtype=np.float64)
+
+    for norm_method in (0, 1):
+        runs = [
+            _core.compute_network_diffusion(
+                G, X0, alpha=0.85, max_it=5,
+                thread_no=1, approx=False, norm_method=norm_method, tol=1e-8,
+            )
+            for _ in range(2)
+        ]
+        np.testing.assert_array_equal(runs[0], runs[1])
+        assert np.isfinite(runs[0]).all()
 
 
 def test_diffusion_output_unchanged_after_fusion():

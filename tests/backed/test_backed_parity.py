@@ -142,7 +142,11 @@ def test_annotate_cells_backed_handles_retryable_open_conflict(tmp_path, monkeyp
     adata_backed = open_backed(tmp_path, adata)
     markers = _make_markers(36)
 
-    sentinel = object()
+    class _FakeOperator:
+        def close(self):
+            pass
+
+    sentinel = _FakeOperator()
     create_calls = {"count": 0}
 
     def flaky_create(**kwargs):

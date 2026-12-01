@@ -1,6 +1,7 @@
 """Network centrality measures (coreness, PageRank, and label-aware variants)."""
 
-from typing import Literal, Optional, Union
+import warnings
+from typing import Literal, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -9,6 +10,33 @@ from anndata import AnnData
 
 from .. import _core
 from ..io.persist import persist_updates
+
+
+def _encode_labels(raw_labels, n_cells: int) -> Tuple[np.ndarray, np.ndarray, int]:
+    """Encode labels as dense group codes ``0..n_groups-1``.
+
+    Cells with a missing label get the sentinel code ``n_groups``. Returns
+    ``(assignments, missing_mask, n_groups)``.
+    """
+    if len(raw_labels) != n_cells:
+        raise ValueError(
+            f"`labels` has {len(raw_labels)} entries but the network has {n_cells} nodes."
+        )
+    codes = np.asarray(pd.Categorical(raw_labels).codes)
+    missing = codes < 0
+    used_codes, dense_codes = np.unique(codes[~missing], return_inverse=True)
+    n_groups = int(used_codes.size)
+    assignments = np.full(n_cells, n_groups, dtype=np.int32)
+    assignments[~missing] = dense_codes
+    n_missing = int(missing.sum())
+    if n_missing:
+        warnings.warn(
+            f"{n_missing} of {n_cells} cells have a missing label; they get centrality 0 "
+            "and are excluded from every label group.",
+            UserWarning,
+            stacklevel=3,
+        )
+    return assignments, missing, n_groups
 
 
 def compute_network_centrality(
@@ -28,6 +56,13 @@ def compute_network_centrality(
 
     Supports global measures (coreness, PageRank) and label-aware local
     variants (local coreness, local PageRank).
+
+    For the local variants, ``labels`` (an ``obs`` key, or an array with one
+    entry per node) defines the groups. ``local_coreness`` is the coreness of
+    each node within the subgraph induced by its group, scaled by the group's
+    standard deviation. Cells with a missing label (NaN/None) get centrality 0,
+    belong to no group, and are excluded from every induced subgraph; a
+    ``UserWarning`` reports how many there are.
     """
     valid_algorithms = {"coreness", "pagerank", "local_coreness", "local_pagerank"}
     if algorithm not in valid_algorithms:
@@ -52,6 +87,8 @@ def compute_network_centrality(
             )
 
     assignments: Optional[np.ndarray] = None
+    missing: Optional[np.ndarray] = None
+    n_groups = 0
     if labels is not None:
         if isinstance(labels, str):
             if not is_anndata:
@@ -63,7 +100,8 @@ def compute_network_centrality(
             raw_labels = X.obs[labels].values
         else:
             raw_labels = np.asarray(labels)
-        assignments = pd.Categorical(raw_labels).codes.astype(np.int32)
+        if algorithm in ("local_coreness", "local_pagerank"):
+            assignments, missing, n_groups = _encode_labels(raw_labels, n_cells)
 
     if algorithm in ("pagerank", "local_pagerank"):
         alpha = float(np.clip(alpha, 0.0, 0.99))
@@ -84,29 +122,32 @@ def compute_network_centrality(
         centrality = np.asarray(
             _core.compute_archetype_centrality(G, assignments)
         )
+        centrality[missing] = 0.0
 
     elif algorithm == "local_pagerank":
-        unique_codes = np.unique(assignments)
-        n_groups = len(unique_codes)
-        design = np.zeros((n_cells, n_groups), dtype=np.float64)
-        for col_idx, code in enumerate(unique_codes):
-            mask = assignments == code
-            design[mask, col_idx] = 1.0
-        col_sums = design.sum(axis=0)
-        col_sums[col_sums == 0] = 1.0
-        design /= col_sums
+        if n_groups == 0:
+            centrality = np.zeros(n_cells, dtype=np.float64)
+        else:
+            design = np.zeros((n_cells, n_groups), dtype=np.float64)
+            for code in range(n_groups):
+                mask = assignments == code
+                design[mask, code] = 1.0
+            col_sums = design.sum(axis=0)
+            col_sums[col_sums == 0] = 1.0
+            design /= col_sums
 
-        design = np.ascontiguousarray(design)
-        scores = np.asarray(
-            _core.compute_network_diffusion(
-                G=G, X0=design, alpha=alpha, max_it=max_iter,
-                thread_no=n_threads, approx=True, norm_method=0, tol=tol,
+            design = np.ascontiguousarray(design)
+            scores = np.asarray(
+                _core.compute_network_diffusion(
+                    G=G, X0=design, alpha=alpha, max_it=max_iter,
+                    thread_no=n_threads, approx=True, norm_method=0, tol=tol,
+                )
             )
-        )
-        col_max = scores.max(axis=0)
-        col_max[col_max == 0] = 1.0
-        scores /= col_max
-        centrality = scores.max(axis=1)
+            col_max = scores.max(axis=0)
+            col_max[col_max == 0] = 1.0
+            scores /= col_max
+            centrality = scores.max(axis=1)
+            centrality[missing] = 0.0
 
     centrality = centrality.ravel()
 

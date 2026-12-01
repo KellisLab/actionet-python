@@ -90,6 +90,20 @@ def _strata_codes(adata: AnnData, keys: list[str]) -> tuple[np.ndarray, int]:
 _CONFOUNDED_CELL_FRAC = 0.2
 _CONFOUNDED_ENTROPY_RATIO = 0.7
 
+# 1.5 / n_batches equals the 0.3 default at 5 batches: with the default, the
+# floor only changes the threshold for 2-4 batches.
+_DEFAULT_MAX_BATCH_FRAC = 0.3
+_BALANCED_SHARE_FACTOR = 1.5
+_MAX_BATCH_FRAC_FLOOR_CAP = 0.95
+
+
+def _effective_max_batch_frac(max_batch_frac: Optional[float], n_batches: int) -> float:
+    """Dominance threshold: ``max_batch_frac`` (0.3 if None), floored at 1.5x
+    the balanced share ``1 / n_batches`` so that a group mixing few batches
+    evenly never counts as dominated."""
+    requested = _DEFAULT_MAX_BATCH_FRAC if max_batch_frac is None else max_batch_frac
+    return max(requested, min(_MAX_BATCH_FRAC_FLOOR_CAP, _BALANCED_SHARE_FACTOR / n_batches))
+
 
 def _batch_confounding(counts: np.ndarray, max_batch_frac: float) -> dict[str, float]:
     """Summarize a (groups x batches) cell-count table.
@@ -223,12 +237,7 @@ def _batch_design(
         max_batch_frac = float(max_batch_frac)
         if not 0.0 < max_batch_frac <= 1.0:
             raise ValueError("'max_batch_frac' must be in (0, 1], or None to disable merging.")
-        if max_batch_frac <= 1.0 / n_batches:
-            raise ValueError(
-                f"'max_batch_frac' ({max_batch_frac:g}) must exceed 1/n_batches "
-                f"({1.0 / n_batches:.3g} for {n_batches} batches): every group would count as "
-                "dominated by one batch. Raise it, or pass None to disable merging."
-            )
+    effective_max_batch_frac = _effective_max_batch_frac(max_batch_frac, n_batches)
 
     # --- Resolve cluster labels ---
     if groups is None:
@@ -255,7 +264,8 @@ def _batch_design(
     if n_clusters > 1:
         counts = np.bincount(c_codes * n_batches + b_codes, minlength=n_clusters * n_batches)
         counts = counts.reshape(n_clusters, n_batches)
-        confounding = _batch_confounding(counts, 0.3 if max_batch_frac is None else max_batch_frac)
+        confounding = _batch_confounding(counts, effective_max_batch_frac)
+        confounding["effective_max_batch_frac"] = effective_max_batch_frac
         if (
             confounding["dominated_cell_frac"] > _CONFOUNDED_CELL_FRAC
             or confounding["batch_entropy_ratio"] < _CONFOUNDED_ENTROPY_RATIO
@@ -280,12 +290,14 @@ def _batch_design(
     merged: dict[str, str] = {}
     if max_batch_frac is not None and n_clusters > 1:
         top_frac = counts.max(axis=1) / counts.sum(axis=1)
-        kept = np.flatnonzero(top_frac <= max_batch_frac)
-        dominated = np.flatnonzero(top_frac > max_batch_frac)
+        kept = np.flatnonzero(top_frac <= effective_max_batch_frac)
+        dominated = np.flatnonzero(top_frac > effective_max_batch_frac)
         if kept.size == 0:
             raise ValueError(
-                "Every group is dominated by one batch; lower the clustering resolution "
-                "or raise 'max_batch_frac'."
+                "Every group is dominated by one batch: in each group one batch has more than "
+                f"{effective_max_batch_frac:.3g} of the cells (the effective max_batch_frac for "
+                f"{n_batches} batches; requested {max_batch_frac:g}). Lower the clustering "
+                "resolution or raise 'max_batch_frac'."
             )
         if dominated.size > 0:
             X = np.asarray(adata.obsm[reduction_key], dtype=float)
@@ -397,6 +409,7 @@ def build_batch_design(
         the same stratum. With several columns, each observed combination of
         their levels is one stratum. A variable that is constant within each
         batch has its effect removed by the correction unless it is a stratum.
+        Strata alone (``groups=None``) never merge groups or warn.
     depth : str, ndarray, or None
         Optional per-cell depth covariate (e.g. log total counts), added as
         one extra column centred within groups. Experimental. It has little
@@ -406,8 +419,12 @@ def build_batch_design(
         Groups in which a single batch exceeds this fraction of cells are
         merged into the group with the nearest centroid in
         ``obsm[reduction_key]``. Otherwise their batch effect would be kept as
-        if it were biology. Must exceed ``1 / n_batches``. ``None`` disables
-        merging.
+        if it were biology. Must be in ``(0, 1]``. The threshold used is
+        ``max(max_batch_frac, min(0.95, 1.5 / n_batches))``, so that groups
+        mixing 2-4 batches evenly are not counted as dominated (0.75 for 2
+        batches, 0.5 for 3, 0.375 for 4); it is recorded as
+        ``effective_max_batch_frac``. ``None`` disables merging; the
+        batch-confounding warning then uses 0.3 with the same floor.
     reduction_key : str
         Key prefix of the ``reduce_kernel`` output that will be corrected.
     decorrelate_from_reduction : bool
@@ -512,7 +529,9 @@ def correct_batch_effect(
         Requires *batch_key*.
     max_batch_frac : float or None
         Groups dominated by one batch beyond this fraction are merged into the
-        nearest group. Only used for within-group correction.
+        nearest group. The threshold is never below ``1.5 / n_batches``,
+        which matters for 2-4 batches (see :func:`build_batch_design`). Only
+        used for within-group correction.
     group_kwargs : dict or None
         Keyword arguments for :func:`estimate_batch_groups` when
         ``groups="auto"``.

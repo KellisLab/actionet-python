@@ -218,12 +218,71 @@ def test_dominated_cluster_merges_into_nearest_centroid():
     np.testing.assert_array_equal(adata.obs["raw"].astype(str).to_numpy(), cluster)
     assert not np.allclose(D, unmerged)
 
-    with pytest.raises(ValueError, match="must exceed 1/n_batches"):
-        an.build_batch_design(adata, "batch", groups="cluster", max_batch_frac=0.25)
+    # 0.25 is the balanced share of 4 batches; it is floored at 1.5 / 4 like the default.
+    floored = an.build_batch_design(adata, "batch", groups="cluster", max_batch_frac=0.25)
+    np.testing.assert_array_equal(floored, D)
 
     adata.obs["batch"] = np.repeat(["b0", "b1", "b2"], n_per)
-    with pytest.raises(ValueError, match="Every group is dominated"):
-        an.build_batch_design(adata, "batch", groups="cluster", max_batch_frac=0.5)
+    with pytest.raises(ValueError, match=r"Every group is dominated.* more than 0\.5 .*requested 0\.4\)"):
+        an.build_batch_design(adata, "batch", groups="cluster", max_batch_frac=0.4)
+    with pytest.raises(ValueError, match=r"more than 0\.6 of the cells .*requested 0\.6\)"):
+        an.build_batch_design(adata, "batch", groups="cluster", max_batch_frac=0.6)
+    with pytest.raises(ValueError, match=r"in \(0, 1\]"):
+        an.build_batch_design(adata, "batch", groups="cluster", max_batch_frac=0.0)
+
+
+def _two_batch_adata(rng, top_shares):
+    """Three well-separated clusters (C near B) with the given share of batch b0 each."""
+    n_per = 60
+    centres = np.array([[0.0, 0.0], [10.0, 0.0], [10.5, 0.5]])
+    cluster = np.repeat(["A", "B", "C"], n_per)
+    batch = np.concatenate([
+        np.where(np.arange(n_per) < round(share * n_per), "b0", "b1") for share in top_shares
+    ])
+    adata = ad.AnnData(
+        X=sp.csr_matrix(rng.poisson(1.0, size=(3 * n_per, 20)).astype(float)),
+        obs=pd.DataFrame({"cluster": cluster, "batch": batch}, index=[f"c{i}" for i in range(3 * n_per)]),
+    )
+    adata.obsm["action"] = np.vstack([c + rng.normal(scale=0.2, size=(n_per, 2)) for c in centres])
+    return adata, cluster
+
+
+@pytest.mark.filterwarnings("ignore:The cell groups")
+def test_two_batches_merge_only_clusters_beyond_floor():
+    # b0 shares: A balanced, B 70% (below the 0.75 floor for 2 batches), C a single batch.
+    adata, cluster = _two_batch_adata(np.random.default_rng(5), [0.5, 0.7, 1.0])
+    with pytest.warns(UserWarning, match="33% of cells are in groups dominated"):
+        an.build_batch_design(adata, "batch", groups="cluster", key_added="merged")
+    merged = adata.obs["merged"].astype(str).to_numpy()
+    assert set(merged[cluster == "C"]) == {"B"}
+    np.testing.assert_array_equal(merged[cluster != "C"], cluster[cluster != "C"])
+
+    adata.obs["batch"] = np.where(cluster == "A", "b0", "b1")
+    with pytest.raises(ValueError, match=r"more than 0\.75 of the cells \(the effective max_batch_frac for 2"):
+        an.build_batch_design(adata, "batch", groups="cluster")
+
+
+@pytest.mark.parametrize("n_batches", [2, 3])
+def test_few_batches_use_default_max_batch_frac(adata, n_batches):
+    adata.obs["few"] = pd.Categorical(
+        (adata.obs["donor"].cat.codes.to_numpy() % n_batches).astype(str)
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        an.correct_batch_effect(adata, batch_key="few", strata_key="region")
+        assert "batch_confounding" not in adata.uns["action_corrected_params"]["grouped_design"]
+
+        an.correct_batch_effect(adata, batch_key="few", decorrelate_from_reduction=True)
+
+        an.correct_batch_effect(adata, batch_key="few", groups="cluster", strata_key="region")
+    assert not [w for w in caught if "follow batches" in str(w.message)]
+    grouped = adata.uns["action_corrected_params"]["grouped_design"]
+    assert grouped["max_batch_frac"] == 0.3
+    assert grouped["merged_groups"] == {}
+    confounding = grouped["batch_confounding"]
+    assert confounding["effective_max_batch_frac"] == 1.5 / n_batches
+    assert confounding["dominated_cell_frac"] == 0.0
+    assert confounding["batch_entropy_ratio"] > 0.95
 
 
 def test_design_validation_errors(adata):

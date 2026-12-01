@@ -6,15 +6,19 @@ affected by the orientation-unification memory regressions:
 
 Part A tests assert structural equivalence and contiguity.
 Part B prints peak RSS deltas per stage (informational, always passes).
+Part C bounds the backed sparse operator's automatic NNZ chunk target.
 """
 
 import gc
+import math
 import os
 import sys
 import threading
 import time
 
+import anndata as ad
 import numpy as np
+import pandas as pd
 import pytest
 import scipy.sparse as sp
 
@@ -250,6 +254,108 @@ class TestNetworkDiffusionParity:
         assert fp.shape[0] == _N_CELLS
         assert fp.shape[1] > 0
         assert np.all(np.isfinite(fp)), "Diffusion output contains non-finite values"
+
+
+# ===================================================================
+# Part C: Backed sparse auto chunk target
+# ===================================================================
+
+_BYTES_PER_NNZ = 16  # one cached double value plus its uint64 index
+_AUTO_TARGET_BYTE_CAP = 256 * 1024 * 1024
+_AUTO_TARGET_FRACTION = 0.5
+_DEFAULT_BACKED_CHUNK = 8192
+
+
+def _write_fixed_row_nnz(path, fmt, *, n_obs, n_var, nnz_per_row, seed=7):
+    """Write an h5ad whose rows each hold exactly ``nnz_per_row`` entries.
+
+    Returns ``(path, nnz)``.
+    """
+    rng = np.random.default_rng(seed)
+    rows = np.repeat(np.arange(n_obs), nnz_per_row)
+    cols = (rows + np.tile(np.arange(nnz_per_row), n_obs)) % n_var
+    vals = rng.integers(1, 10, size=rows.size).astype(np.float64)
+    X = sp.coo_matrix((vals, (rows, cols)), shape=(n_obs, n_var)).asformat(fmt)
+    obs = pd.DataFrame(index=[f"c{i}" for i in range(n_obs)])
+    var = pd.DataFrame(index=[f"g{i}" for i in range(n_var)])
+    ad.AnnData(X=X, obs=obs, var=var).write_h5ad(path)
+    return str(path), int(X.nnz)
+
+
+def _resolved_target_chunk_nnz(path, **kwargs):
+    op = an._core.create_backed_operator(
+        file_path=path, group_path="/X", n_threads=1, **kwargs,
+    )
+    try:
+        return int(op.target_chunk_nnz)
+    finally:
+        an._core.close_backed_operator(op)
+
+
+def _row_equivalent_target(chunk_size, nnz, n_obs):
+    return max(1, math.ceil(_AUTO_TARGET_FRACTION * (chunk_size * (nnz / n_obs))))
+
+
+@requires_ext
+class TestBackedSparseAutoChunkTarget:
+    """The auto NNZ target is sized in observation rows and capped at 256 MiB."""
+
+    def test_csr_target_unchanged_below_cap(self, tmp_path):
+        n_obs, chunk_size = 300, 64
+        path, nnz = _write_fixed_row_nnz(
+            tmp_path / "csr.h5ad", "csr", n_obs=n_obs, n_var=30, nnz_per_row=6,
+        )
+        expected = _row_equivalent_target(chunk_size, nnz, n_obs)
+        assert expected * _BYTES_PER_NNZ < _AUTO_TARGET_BYTE_CAP
+
+        assert _resolved_target_chunk_nnz(path, chunk_size=chunk_size) == expected
+
+    def test_csc_target_matches_csr_target(self, tmp_path):
+        n_obs, n_var, chunk_size = 300, 30, 64
+        shape_kw = dict(n_obs=n_obs, n_var=n_var, nnz_per_row=6)
+        csr_path, nnz = _write_fixed_row_nnz(tmp_path / "csr.h5ad", "csr", **shape_kw)
+        csc_path, _ = _write_fixed_row_nnz(tmp_path / "csc.h5ad", "csc", **shape_kw)
+
+        csc_target = _resolved_target_chunk_nnz(csc_path, chunk_size=chunk_size)
+        assert csc_target == _resolved_target_chunk_nnz(csr_path, chunk_size=chunk_size)
+        assert csc_target == _row_equivalent_target(chunk_size, nnz, n_obs)
+
+    def test_csc_target_within_budget_for_tall_matrix(self, tmp_path):
+        """Per-gene NNZ grows with cell count; the CSC target must not."""
+        n_obs, n_var = 20_000, 20
+        path, nnz = _write_fixed_row_nnz(
+            tmp_path / "csc_tall.h5ad", "csc", n_obs=n_obs, n_var=n_var, nnz_per_row=10,
+        )
+        per_column_target = _row_equivalent_target(_DEFAULT_BACKED_CHUNK, nnz, n_var)
+        assert per_column_target * _BYTES_PER_NNZ > _AUTO_TARGET_BYTE_CAP
+
+        target = _resolved_target_chunk_nnz(path, chunk_size=_DEFAULT_BACKED_CHUNK)
+        assert target * _BYTES_PER_NNZ <= _AUTO_TARGET_BYTE_CAP
+        assert target == _row_equivalent_target(_DEFAULT_BACKED_CHUNK, nnz, n_obs)
+
+    @pytest.mark.parametrize("fmt", ["csr", "csc"])
+    def test_auto_target_capped_at_byte_budget(self, tmp_path, fmt):
+        n_obs, chunk_size = 300, 2**31 - 1
+        path, nnz = _write_fixed_row_nnz(
+            tmp_path / f"{fmt}.h5ad", fmt, n_obs=n_obs, n_var=30, nnz_per_row=6,
+        )
+        uncapped = _row_equivalent_target(chunk_size, nnz, n_obs)
+        assert uncapped * _BYTES_PER_NNZ > _AUTO_TARGET_BYTE_CAP
+
+        target = _resolved_target_chunk_nnz(path, chunk_size=chunk_size)
+        assert target == _AUTO_TARGET_BYTE_CAP // _BYTES_PER_NNZ
+
+    @pytest.mark.parametrize("fmt", ["csr", "csc"])
+    def test_explicit_byte_target_is_not_capped(self, tmp_path, fmt):
+        path, _ = _write_fixed_row_nnz(
+            tmp_path / f"{fmt}.h5ad", fmt, n_obs=300, n_var=30, nnz_per_row=6,
+        )
+        explicit_bytes = 4 * _AUTO_TARGET_BYTE_CAP
+
+        target = _resolved_target_chunk_nnz(
+            path, chunk_size=64, io_target_chunk_bytes=explicit_bytes,
+        )
+        assert target == explicit_bytes // _BYTES_PER_NNZ
 
 
 # ===================================================================

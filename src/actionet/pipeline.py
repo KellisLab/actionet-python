@@ -17,6 +17,14 @@ from .network import (
 )
 from .tools import scale
 from .visualization import compute_node_colors
+from .io.checkpoint import checkpoint_backed
+from .io.persist import (
+    AUTO_PERSIST_UNS_KEY,
+    get_auto_persist,
+    is_backed_adata,
+    is_writable_backed,
+    set_auto_persist,
+)
 
 
 def run_actionet(
@@ -124,6 +132,7 @@ def run_actionet(
         Random seed for reproducibility.
     inplace : bool, optional (default: True)
         If True, modifies adata in place. If False, returns modified copy.
+        ``False`` is not supported for backed AnnData (see Notes).
 
     Returns
     -------
@@ -156,10 +165,19 @@ def run_actionet(
 
     Notes
     -----
-    **Backed AnnData caveat:** When ``inplace=False``, ``adata.copy()`` is
-    called, which fully materializes the data matrix into memory. If the input
-    is a backed (HDF5-streamed) AnnData, this can trigger an unexpectedly
-    large allocation.
+    **Backed AnnData:** A writable backed object (``backed="r+"``) is written
+    to its file once, after the last step, instead of after every step.
+    Auto-persist (:func:`set_auto_persist`) is turned off for the run and
+    restored afterwards, also when a step raises.
+
+    - If auto-persist was already off, nothing is written; the results stay
+      pending until :func:`checkpoint_backed` or the next structural operation.
+    - If a step raises, the results of the completed steps are kept in memory
+      but not written to the file. Call :func:`checkpoint_backed` to save them.
+
+    ``inplace=False`` raises for backed AnnData, because anndata cannot copy a
+    backed object without a target filename. Use ``inplace=True``, or load the
+    data with ``adata.to_memory()`` first.
 
     Examples
     --------
@@ -176,126 +194,148 @@ def run_actionet(
     build_network : Build cell-cell network
     """
     if not inplace:
+        if is_backed_adata(adata):
+            raise ValueError(
+                "run_actionet(inplace=False) does not support backed AnnData: anndata cannot "
+                "copy a backed object without a target filename. Use inplace=True, or load the "
+                "data into memory first with adata.to_memory()."
+            )
         adata = adata.copy()
 
-    # Step 1: ACTION archetypal analysis
-    print("Running ACTION decomposition...")
-    run_action(
-        adata,
-        k_min=k_min,
-        k_max=k_max,
-        reduction_key=reduction_key,
-        prenormalize=True,
-        max_iter=max_iter,
-        specificity_threshold=specificity_threshold,
-        min_observations=min_observations,
-        n_threads=n_threads,
-        return_c_matrices=False,
-        inplace=True,
-    )
+    # Every step persists its results; for writable backed objects that is a
+    # full-file rewrite each time, so writes are deferred to one checkpoint.
+    defer_persist = is_backed_adata(adata) and is_writable_backed(adata)
+    if defer_persist:
+        auto_persist = get_auto_persist(adata)
+        had_auto_persist_flag = AUTO_PERSIST_UNS_KEY in adata.uns
+        set_auto_persist(adata, False)
 
-    # Step 2: Build ACTIONet
-    print("Building network...")
-    build_network(
-        adata,
-        obsm_key="H_stacked",
-        algorithm=network_algorithm,
-        distance_metric=network_metric,
-        density=network_density,
-        M=network_M,
-        ef_construction=network_ef_construction,
-        ef=network_ef,
-        k=network_k,
-        mutual_edges_only=mutual_edges_only,
-        key_added=network_key,
-        n_threads=n_threads,
-        inplace=True,
-    )
+    try:
+        # Step 1: ACTION archetypal analysis
+        print("Running ACTION decomposition...")
+        run_action(
+            adata,
+            k_min=k_min,
+            k_max=k_max,
+            reduction_key=reduction_key,
+            prenormalize=True,
+            max_iter=max_iter,
+            specificity_threshold=specificity_threshold,
+            min_observations=min_observations,
+            n_threads=n_threads,
+            return_c_matrices=False,
+            inplace=True,
+        )
 
+        # Step 2: Build ACTIONet
+        print("Building network...")
+        build_network(
+            adata,
+            obsm_key="H_stacked",
+            algorithm=network_algorithm,
+            distance_metric=network_metric,
+            density=network_density,
+            M=network_M,
+            ef_construction=network_ef_construction,
+            ef=network_ef,
+            k=network_k,
+            mutual_edges_only=mutual_edges_only,
+            key_added=network_key,
+            n_threads=n_threads,
+            inplace=True,
+        )
 
-    # Step 3: Compute network centrality (parity with R `runACTIONet`).
-    # R uses `algorithm = "local_coreness"` keyed on `assigned_archetype`; we
-    # mirror that here. Centrality is written to `adata.obs["node_centrality"]`
-    # and is consumed downstream by `compute_node_colors` and external
-    # tooling.
-    print("Computing network centrality...")
-    compute_network_centrality(
-        adata,
-        algorithm="local_coreness",
-        labels="assigned_archetype",
-        network_key=network_key,
-        key_added="node_centrality",
-        n_threads=n_threads,
-        inplace=True,
-    )
+        # Step 3: Compute network centrality (parity with R `runACTIONet`).
+        # R uses `algorithm = "local_coreness"` keyed on `assigned_archetype`; we
+        # mirror that here. Centrality is written to `adata.obs["node_centrality"]`
+        # and is consumed downstream by `compute_node_colors` and external
+        # tooling.
+        print("Computing network centrality...")
+        compute_network_centrality(
+            adata,
+            algorithm="local_coreness",
+            labels="assigned_archetype",
+            network_key=network_key,
+            key_added="node_centrality",
+            n_threads=n_threads,
+            inplace=True,
+        )
 
-    # Step 4: Smooth archetype footprints via network diffusion
-    print("Computing archetype footprints via diffusion...")
-    compute_network_diffusion(
-        adata,
-        scores="H_merged",
-        network_key=network_key,
-        norm_method="pagerank",
-        key_added="archetype_footprint",
-        n_threads=n_threads,
-        inplace=True,
-    )
+        # Step 4: Smooth archetype footprints via network diffusion
+        print("Computing archetype footprints via diffusion...")
+        compute_network_diffusion(
+            adata,
+            scores="H_merged",
+            network_key=network_key,
+            norm_method="pagerank",
+            key_added="archetype_footprint",
+            n_threads=n_threads,
+            inplace=True,
+        )
 
-    # Step 5: Compute 2D layout
-    print(f"Computing 2D {layout_method.upper()} layout...")
-    initial_coordinates = adata.obsm[layout_init_key or "archetype_footprint"].copy()
+        # Step 5: Compute 2D layout
+        print(f"Computing 2D {layout_method.upper()} layout...")
+        initial_coordinates = adata.obsm[layout_init_key or "archetype_footprint"].copy()
 
-    layout_2d_key = f"{layout_method}_2d_{network_key}"
-    layout_network(
-        adata,
-        network_key=network_key,
-        initial_coords=scale(initial_coordinates),
-        method=layout_method,
-        n_components=2,
-        min_dist=layout_min_dist,
-        spread=layout_spread,
-        n_epochs=layout_epochs,
-        key_added=layout_2d_key,
-        seed=seed,
-        n_threads=n_threads if layout_parallel else 1,
-        inplace=True,
-    )
-
-    # Step 6: Compute 3D layout (optional)
-    if layout_3d:
-        print(f"Computing 3D {layout_method.upper()} layout...")
-
-        # Warm-start: xy from converged 2D; z from the init matrix's 3rd column
-        initial_coordinates_3d = np.column_stack([
-            adata.obsm[layout_2d_key],
-            initial_coordinates[:, 2] if initial_coordinates.shape[1] > 2 else np.zeros(adata.n_obs)
-        ])
-
-        layout_3d_key = f"{layout_method}_3d_{network_key}"
+        layout_2d_key = f"{layout_method}_2d_{network_key}"
         layout_network(
             adata,
             network_key=network_key,
-            initial_coords=scale(initial_coordinates_3d),
+            initial_coords=scale(initial_coordinates),
             method=layout_method,
-            n_components=3,
+            n_components=2,
             min_dist=layout_min_dist,
             spread=layout_spread,
-            n_epochs=layout_epochs // 2,
-            key_added=layout_3d_key,
+            n_epochs=layout_epochs,
+            key_added=layout_2d_key,
             seed=seed,
             n_threads=n_threads if layout_parallel else 1,
             inplace=True,
         )
 
-        # Compute node colors from 3D coordinates
-        print("Computing node colors...")
-        compute_node_colors(
-            adata,
-            embedding_key=layout_3d_key,
-            key_added=f"colors_{network_key}",
-            n_threads=n_threads,
-            return_raw=False,
-        )
+        # Step 6: Compute 3D layout (optional)
+        if layout_3d:
+            print(f"Computing 3D {layout_method.upper()} layout...")
+
+            # Warm-start: xy from converged 2D; z from the init matrix's 3rd column
+            initial_coordinates_3d = np.column_stack([
+                adata.obsm[layout_2d_key],
+                initial_coordinates[:, 2] if initial_coordinates.shape[1] > 2 else np.zeros(adata.n_obs)
+            ])
+
+            layout_3d_key = f"{layout_method}_3d_{network_key}"
+            layout_network(
+                adata,
+                network_key=network_key,
+                initial_coords=scale(initial_coordinates_3d),
+                method=layout_method,
+                n_components=3,
+                min_dist=layout_min_dist,
+                spread=layout_spread,
+                n_epochs=layout_epochs // 2,
+                key_added=layout_3d_key,
+                seed=seed,
+                n_threads=n_threads if layout_parallel else 1,
+                inplace=True,
+            )
+
+            # Compute node colors from 3D coordinates
+            print("Computing node colors...")
+            compute_node_colors(
+                adata,
+                embedding_key=layout_3d_key,
+                key_added=f"colors_{network_key}",
+                n_threads=n_threads,
+                return_raw=False,
+            )
+    finally:
+        if defer_persist:
+            set_auto_persist(adata, auto_persist)
+            if not had_auto_persist_flag:
+                adata.uns.pop(AUTO_PERSIST_UNS_KEY, None)
+
+    if defer_persist and auto_persist:
+        checkpoint_backed(adata)
 
     if not inplace:
         return adata

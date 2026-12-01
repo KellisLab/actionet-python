@@ -377,12 +377,34 @@ This document records **deliberate architectural and operational decisions** for
 - Batch-confounded groups trigger a `UserWarning`. The diagnostic is computed
   on the clusters before merging and before strata, because batches may be
   nested in strata. It warns above either threshold:
-  - more than 20% of cells in groups where one batch exceeds
-    `max_batch_frac` (0.3 when merging is disabled);
+  - more than 20% of cells in groups where one batch exceeds the effective
+    `max_batch_frac` (below);
   - size-weighted within-group batch entropy below 0.7 of the overall batch
     entropy.
 
   Both values are stored as `grouped_design["batch_confounding"]`.
+- The dominance threshold, for both the merge and the warning, is
+  `max(max_batch_frac, min(0.95, 1.5 / n_batches))`, with 0.3 standing in
+  for `max_batch_frac=None`. It is recorded as
+  `grouped_design["batch_confounding"]["effective_max_batch_frac"]`.
+  `max_batch_frac` must be in `(0, 1]`; the old requirement that it exceed
+  `1 / n_batches` is gone.
+  - Intentional output change, approved 2026-11-30. Before it, the default
+    0.3 raised for 2 or 3 batches and counted every group as dominated
+    with 4. With 5 or more batches the default is unchanged
+    (`1.5 / 5 = 0.3`), as is any explicit value of at least
+    `min(0.95, 1.5 / n_batches)`.
+  - The factor 1.5 is provisional. The three-regime evaluation has 25 to
+    129 batches, where the floor is inactive. On 2-4-batch subsets of the
+    MSN and Scn4b samples, label groupings mix batches (median within-group
+    entropy ratio 0.94 to 0.99), yet unequal batch sizes still get them
+    flagged: the warning fires for 4/30/48% of MSN `UID` subsets and
+    44/66/81% of Scn4b subsets with 2/3/4 batches, and every group counts as
+    dominated (so merging raises) in up to 27% of those subsets. A threshold
+    relative to each batch's overall share (1.5 x share, within
+    `[0.3, 0.95]`) keeps the median share of cells in dominated groups at
+    3% or less in every setting; it has not been checked on batch-driven
+    clusters.
 - Output changes (breaking): `batch_key`, `design`, and basal corrections no
   longer reflect the gene-mean direction back into the embedding, so their
   `sigma` and embeddings differ from earlier releases. The prototype design

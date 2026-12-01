@@ -8,6 +8,8 @@ Focused regressions for the paths the io/backed_h5ad refactor touches:
   (dense path via the same public binding) — same matrix.
 - Matvec/rmatvec/matmat/rmatmat semantics — exercised indirectly by
   ``run_svd_backed_operator`` versus in-memory ``run_svd``.
+- Independence of those products from the NNZ chunk target, which sets the
+  sparse block partition (CSR + CSC).
 
 The `apply_log1p` path uses the Paul Mineiro `fastlog()` approximation,
 so transforms involving log1p are compared with a looser (`rtol=5e-3`)
@@ -15,6 +17,8 @@ tolerance per the operator header documentation.
 """
 
 from __future__ import annotations
+
+import math
 
 import numpy as np
 import pytest
@@ -334,3 +338,65 @@ def test_backed_svd_sigma_parity_with_transform(tmp_path, fmt):
     s_ref_top = np.sort(s_ref)[::-1][:k]
     # fastlog approximation: loosen sigma tolerance
     np.testing.assert_allclose(s_backed[:k], s_ref_top, rtol=1e-2, atol=1e-4)
+
+
+# ---------------------------------------------------------------------------
+# Chunk-target parity — the auto target, the former per-major-axis-entry
+# target, and a one-NNZ target partition the major axis differently. Both
+# backed products and kernel reduction must agree across partitions.
+# ---------------------------------------------------------------------------
+
+_BYTES_PER_NNZ = 16
+
+
+def _per_major_entry_target_bytes(X, chunk_size, fmt):
+    """Explicit byte target reproducing the former auto target for ``fmt``."""
+    axis_len = X.shape[0] if fmt == "csr" else X.shape[1]
+    target_nnz = max(1, math.ceil(0.5 * (chunk_size * (X.nnz / axis_len))))
+    return target_nnz * _BYTES_PER_NNZ
+
+
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_backed_products_independent_of_chunk_target(tmp_path, fmt):
+    shape = (256, 32)
+    chunk_size = 16
+    k = 8
+    X_orig = _make_matrix(shape, 0.20, fmt, seed=23)
+    path = _write_h5ad(tmp_path / "target.h5ad", X_orig, fmt=fmt)
+    row_scale = 1.0 + np.arange(shape[0]) / shape[0]
+    former_bytes = _per_major_entry_target_bytes(X_orig, chunk_size, fmt)
+
+    targets = {"auto": 0, "former_auto": former_bytes, "one_nnz": _BYTES_PER_NNZ}
+    resolved = {}
+    results = {}
+    for name, target_bytes in targets.items():
+        op = _core.create_backed_operator(
+            file_path=path, group_path="/X", chunk_size=chunk_size,
+            row_scale_factors=row_scale, apply_log1p=True,
+            io_target_chunk_bytes=target_bytes, n_threads=1,
+        )
+        resolved[name] = op.target_chunk_nnz
+        svd = _core.run_svd_backed_operator(
+            op, k=k, max_it=0, seed=1, algorithm=1, verbose=False,  # 1 = Halko
+        )
+        kernel = _core.reduce_kernel_backed_operator(
+            op, k=k, svd_alg=1, max_it=0, seed=1, verbose=False,
+        )
+        results[name] = {
+            **{f"svd_{key}": np.asarray(val) for key, val in svd.items()},
+            **{f"kernel_{key}": np.asarray(val) for key, val in kernel.items()},
+        }
+        _core.close_backed_operator(op)
+
+    if fmt == "csc":
+        assert resolved["auto"] < resolved["former_auto"]
+    else:
+        assert resolved["auto"] == resolved["former_auto"]
+    assert resolved["one_nnz"] == 1
+
+    for name in ("former_auto", "one_nnz"):
+        for key, ref in results["auto"].items():
+            np.testing.assert_allclose(
+                results[name][key], ref, **_EXACT_TOL,
+                err_msg=f"{fmt}: {key} differs between auto and {name} chunk targets",
+            )

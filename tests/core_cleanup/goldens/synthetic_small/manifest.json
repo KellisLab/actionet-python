@@ -247,14 +247,14 @@
     },
     "batch_correction": {
       "file": "batch_correction.npz",
-      "seconds": 0.007,
-      "n_items": 15,
-      "bytes": 1125959,
+      "seconds": 0.757,
+      "n_items": 19,
+      "bytes": 1126980,
       "warnings": [
         "UserWarning: The cell groups follow batches: 22% of cells are in groups dominated by one batch, and the within-group batch entropy is 1.00 of the overall batch entropy. Within-group correction then removes little of the batch effect. Pass coarse cell-class labels as 'groups', or correct with 'batch_key' alone."
       ],
       "fingerprint_id": "7a9dce3040a9e46d",
-      "actionet_python_sha": "0024f6dfc4e98bc25bddb2547f1e022180bb967f",
+      "actionet_python_sha": "b27dc23dfb889dd2b7f9817c0471748ae00b0d0b",
       "libactionet_sha": "bcd3bfd23f9b9be770df7d659877e0411c95fdf2",
       "threads": 1
     },

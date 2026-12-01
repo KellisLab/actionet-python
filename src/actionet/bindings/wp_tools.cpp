@@ -80,18 +80,17 @@ namespace {
             throw std::runtime_error("weights/means/sigma guide dimensions must match");
         }
 
-        py::buffer_info status_buf = status_arr.request();
-        if (status_buf.ndim != 1) {
+        if (status_arr.ndim() != 1) {
             throw std::runtime_error("status must be a 1D array");
         }
-        if (static_cast<arma::uword>(status_buf.shape[0]) != fits.weights.n_rows) {
+        const auto status_view = status_arr.unchecked<1>();
+        if (static_cast<arma::uword>(status_view.shape(0)) != fits.weights.n_rows) {
             throw std::runtime_error("status length must match number of guides");
         }
 
         fits.status.set_size(fits.weights.n_rows);
-        auto* status_ptr = static_cast<int*>(status_buf.ptr);
         for (arma::uword i = 0; i < fits.status.n_elem; ++i) {
-            fits.status(i) = status_ptr[i];
+            fits.status(i) = status_view(static_cast<py::ssize_t>(i));
         }
 
         fits.log_likelihood = arma::vec(fits.weights.n_rows, arma::fill::zeros);

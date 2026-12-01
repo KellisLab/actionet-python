@@ -36,13 +36,16 @@ namespace {
 
         py::array_t<double, py::array::forcecast> arr =
             row_scale_factors.cast<py::array_t<double, py::array::forcecast>>();
-        py::buffer_info buf = arr.request();
-        if (buf.ndim != 1) {
+        if (arr.ndim() != 1) {
             throw std::runtime_error("row_scale_factors must be a 1D array");
         }
 
-        const auto* ptr = static_cast<const double*>(buf.ptr);
-        return std::vector<double>(ptr, ptr + static_cast<size_t>(buf.shape[0]));
+        const auto view = arr.unchecked<1>();
+        std::vector<double> out(static_cast<size_t>(view.shape(0)));
+        for (py::ssize_t i = 0; i < view.shape(0); ++i) {
+            out[static_cast<size_t>(i)] = view(i);
+        }
+        return out;
     }
 
     const char* matrix_encoding_name(actionet::h5ad::MatrixEncoding encoding) {
@@ -287,7 +290,8 @@ void init_io(py::module_ &m) {
         })
         .def_property_readonly("is_csr", &actionet::BackedSparseMatrixOperator::isCSR)
         .def_property_readonly("file_path", &actionet::BackedSparseMatrixOperator::filePath)
-        .def_property_readonly("group_path", &actionet::BackedSparseMatrixOperator::groupPath);
+        .def_property_readonly("group_path", &actionet::BackedSparseMatrixOperator::groupPath)
+        .def_property_readonly("target_chunk_nnz", &actionet::BackedSparseMatrixOperator::targetChunkNnz);
 
     py::class_<actionet::BackedDenseMatrixOperator, actionet::MatrixOperator,
                std::shared_ptr<actionet::BackedDenseMatrixOperator>>(m, "BackedDenseMatrixOperator")

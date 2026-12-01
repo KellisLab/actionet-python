@@ -55,17 +55,19 @@ py::dict decomp_action(py::array_t<double> S_r, int k_min = 2, int k_max = 30,
     py::list C_list;
     py::list H_list;
 
-    // Extract per-k slices from the pre-stacked buffers.
+    // Extract per-k slices from the pre-stacked buffers over the clamped range
+    // the core actually ran, not the requested one.
     // C_stacked is n_cells x T (columns); H_stacked is T x n_cells (rows).
-    // Column offset for level k = sum_{j=k_min}^{k-1} j  = (k - k_min) * (k_min + k - 1) / 2
-    for (int k = k_min; k <= k_max; k++) {
-        size_t off = (size_t)(k - k_min) * (k_min + k - 1) / 2;
+    for (int k = trace.k_min; k <= trace.k_max; k++) {
+        const size_t off = trace.col_offset[static_cast<size_t>(k)];
         arma::mat cur_C = trace.C_stacked.cols(off, off + k - 1);
         arma::mat cur_H = trace.H_stacked.rows(off, off + k - 1);
         C_list.append(arma_mat_to_numpy(cur_C));
         H_list.append(arma_mat_to_numpy(cur_H));
     }
 
+    res["k_min"] = trace.k_min;
+    res["k_max"] = trace.k_max;
     res["C"] = C_list;
     res["H"] = H_list;
     res["C_stacked"] = arma_mat_to_numpy(trace.C_stacked);

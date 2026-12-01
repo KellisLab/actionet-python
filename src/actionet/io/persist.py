@@ -32,6 +32,8 @@ from anndata import AnnData
 from . import anndata_io
 from .backed_adapter import BackedAnnDataAdapter, init_from_reopened
 
+AUTO_PERSIST_UNS_KEY = "_actionet_auto_persist"
+
 
 # ---------------------------------------------------------------------------
 # Dirty-key tracking: records which annotation keys have been written since
@@ -167,7 +169,7 @@ def set_auto_persist(adata: AnnData, enabled: bool = True) -> None:
     enabled : bool, optional (default: True)
         ``True`` for immediate writes, ``False`` for deferred mode.
     """
-    adata.uns["_actionet_auto_persist"] = bool(enabled)
+    adata.uns[AUTO_PERSIST_UNS_KEY] = bool(enabled)
 
 
 def get_auto_persist(adata: AnnData) -> bool:
@@ -176,7 +178,7 @@ def get_auto_persist(adata: AnnData) -> bool:
     Returns ``True`` (immediate writes) unless the flag has been
     explicitly set to ``False`` via :func:`set_auto_persist`.
     """
-    return bool(adata.uns.get("_actionet_auto_persist", True))
+    return bool(adata.uns.get(AUTO_PERSIST_UNS_KEY, True))
 
 
 def is_writable_backed(adata: AnnData) -> bool:

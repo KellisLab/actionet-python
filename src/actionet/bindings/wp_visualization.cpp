@@ -19,16 +19,14 @@ std::vector<float> optional_float_vector(py::object values, const char* name) {
 
     py::array_t<double, py::array::forcecast> arr =
         values.cast<py::array_t<double, py::array::forcecast>>();
-    py::buffer_info buf = arr.request();
-    if (buf.ndim != 1) {
+    if (arr.ndim() != 1) {
         throw std::runtime_error(std::string("'") + name + "' must be a 1D array");
     }
 
-    const auto* ptr = static_cast<const double*>(buf.ptr);
-    const size_t size = static_cast<size_t>(buf.shape[0]);
-    std::vector<float> out(size);
-    for (size_t i = 0; i < size; ++i) {
-        out[i] = static_cast<float>(ptr[i]);
+    const auto view = arr.unchecked<1>();
+    std::vector<float> out(static_cast<size_t>(view.shape(0)));
+    for (py::ssize_t i = 0; i < view.shape(0); ++i) {
+        out[static_cast<size_t>(i)] = static_cast<float>(view(i));
     }
     return out;
 }

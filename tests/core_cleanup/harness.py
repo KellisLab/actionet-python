@@ -136,7 +136,10 @@ def scratch_dir() -> Path:
 
 def benchmark_data_dir() -> Path:
     env = os.environ.get("ACTIONET_BENCHMARK_DATA_DIR", "").strip()
-    return Path(env) if env else REPO_ROOT / "data" / "actionet_benchmark"
+    if env:
+        return Path(env)
+    shared = Path("/data/actionet_benchmark")
+    return shared if shared.is_dir() else REPO_ROOT / "data" / "actionet_benchmark"
 
 
 def harness_threads(default: Optional[int] = None) -> int:
@@ -196,7 +199,8 @@ DATASETS: Dict[str, DatasetSpec] = {
         batch_key="batch",
         group_key="cell_type",
         strata_key="region",
-        # The library default (0.3) is rejected with 3 batches (must exceed 1/n_batches).
+        # Equals the default's effective value for 3 batches (1.5 / n_batches); the
+        # grouped_default variant checks that.
         max_batch_frac=0.5,
         backed_formats=("csr", "csc"),
         committed=True,
@@ -1720,7 +1724,8 @@ def op_colors(a, threads: int) -> None:
 
 
 def op_batch_correction(a, spec: "DatasetSpec", variant: str) -> str:
-    """``vanilla`` or ``grouped``; returns the corrected reduction key."""
+    """``vanilla``, ``grouped`` or ``grouped_default`` (the library's default
+    ``max_batch_frac``); returns the corrected reduction key."""
     import actionet as an
 
     if variant == "vanilla":
@@ -1731,6 +1736,10 @@ def op_batch_correction(a, spec: "DatasetSpec", variant: str) -> str:
                                 strata_key=spec.strata, max_batch_frac=spec.max_batch_frac,
                                 corrected_suffix="grouped")
         return f"{REDUCTION_KEY}_grouped"
+    if variant == "grouped_default":
+        an.correct_batch_effect(a, batch_key=spec.batch_key, reduction_key=REDUCTION_KEY, groups=spec.group_key,
+                                strata_key=spec.strata, corrected_suffix="grouped_default")
+        return f"{REDUCTION_KEY}_grouped_default"
     raise ValueError(variant)
 
 
@@ -1918,10 +1927,28 @@ def _step_batch_correction(r: Runner) -> StepResult:
     items["grouped/correction_rank"] = Item("labels", np.asarray([int(params["correction_rank"])]))
     items["grouped/n_groups"] = Item("labels", np.asarray([int(params["grouped_design"]["n_groups"])]))
     items["grouped/groups"] = Item("labels", np.asarray(b.obs[f"{key}_groups"].astype(str).to_numpy(), dtype=str))
+    del b
+    # The default variant is stored as its equality with ``grouped`` (bitwise, every
+    # output) plus its discrete outputs, which keeps the golden small.
+    c = r.state("reduced", need_x=True)
+    key = op_batch_correction(c, spec, "grouped_default")
+    default = _reduction_items("grouped_default", c, key, with_alg=False)
+    params = c.uns[f"{key}_params"]
+    same = all(
+        _float_bits_equal(default[f"grouped_default/{name}"].value, items[f"grouped/{name}"].value)
+        for name in ("S_r", "B", "U", "A", "sigma")
+    ) and np.array_equal(c.obs[f"{key}_groups"].astype(str).to_numpy(), items["grouped/groups"].value)
+    items["grouped_default/same_as_grouped"] = Item("flag", np.asarray([bool(same)]))
+    items["grouped_default/effective_max_batch_frac"] = Item(
+        "float", np.asarray([float(params["grouped_design"]["batch_confounding"]["effective_max_batch_frac"])]))
+    items["grouped_default/correction_rank"] = Item("labels", np.asarray([int(params["correction_rank"])]))
+    items["grouped_default/n_groups"] = Item("labels", np.asarray([int(params["grouped_design"]["n_groups"])]))
     return StepResult("batch_correction", items, params={
         "vanilla": {"batch_key": spec.batch_key},
         "grouped": {"batch_key": spec.batch_key, "groups": spec.group_key, "strata_key": spec.strata,
                     "max_batch_frac": spec.max_batch_frac},
+        "grouped_default": {"batch_key": spec.batch_key, "groups": spec.group_key, "strata_key": spec.strata,
+                            "max_batch_frac": "library default"},
     })
 
 

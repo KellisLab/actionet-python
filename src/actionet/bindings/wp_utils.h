@@ -79,16 +79,15 @@ template <typename T>
 arma::uvec int_array_to_uvec(const py::array_t<T>& arr, const char* name = "index array") {
     static_assert(std::is_integral<T>::value, "int_array_to_uvec requires an integer element type");
 
-    py::buffer_info buf = arr.request();
-    if (buf.ndim != 1) {
+    if (arr.ndim() != 1) {
         throw std::runtime_error(
             std::string("Expected a 1D array for ") + name);
     }
-    const auto n = static_cast<arma::uword>(buf.size);
+    const auto view = arr.template unchecked<1>();
+    const auto n = static_cast<arma::uword>(view.shape(0));
     arma::uvec out(n);
-    const auto* ptr = static_cast<const T*>(buf.ptr);
     for (arma::uword i = 0; i < n; ++i) {
-        const T val = ptr[i];
+        const T val = view(static_cast<py::ssize_t>(i));
         if (val < 0) {
             throw std::runtime_error(
                 std::string(name) + " values must be non-negative; got " +
@@ -144,7 +143,8 @@ py::dict kernel_result_to_dict(const actionet::KernelReductionResult& res);
 
 /// @brief Parse a flexible singular-value argument (1D, Nx1, or 1xN) into arma::vec.
 inline arma::vec parse_sigma(py::object d) {
-    py::array_t<double, py::array::forcecast> d_arr = d.cast<py::array_t<double, py::array::forcecast>>();
+    using sigma_array = py::array_t<double, py::array::c_style | py::array::forcecast>;
+    sigma_array d_arr = d.cast<sigma_array>();
     py::buffer_info d_buf = d_arr.request();
     auto* ptr = static_cast<double*>(d_buf.ptr);
     if (d_buf.ndim == 1) {

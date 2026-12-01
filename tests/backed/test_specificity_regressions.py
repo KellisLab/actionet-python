@@ -5,6 +5,8 @@ import pytest
 import scipy.sparse as sp
 
 import actionet as an
+import actionet._core as _core
+from actionet.annotation.specificity import _encode_labels_for_specificity
 
 from .conftest import make_test_adata, open_backed
 
@@ -125,3 +127,53 @@ def test_backed_sparse_parallel_matches_single_thread_with_negative_values(tmp_p
         np.testing.assert_allclose(raw_4[key], raw_1[key], rtol=1e-10, atol=1e-12)
 
     adata.file.close()
+
+
+def _backed_sparse_specificity(path, *, labels_int, H, n_threads, **op_kwargs):
+    op = _core.create_backed_operator(
+        file_path=str(path), group_path="/X", n_threads=n_threads, **op_kwargs,
+    )
+    try:
+        return (
+            _core.compute_feature_specificity_backed_operator(op, labels_int, n_threads),
+            _core.archetype_feature_specificity_backed_operator(op, H, n_threads),
+        )
+    finally:
+        _core.close_backed_operator(op)
+
+
+@pytest.mark.parametrize("n_threads", [1, 4])
+@pytest.mark.parametrize("negative_values", [False, True], ids=["nonneg", "negative"])
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_backed_sparse_specificity_independent_of_chunk_target(
+    tmp_path, fmt, negative_values, n_threads
+):
+    """A small NNZ target splits the scan into many chunks with bitwise-equal results."""
+    adata_mem = make_test_adata(n_cells=160, n_genes=96, sparse_fmt=fmt, seed=107)
+    if negative_values:
+        X = adata_mem.X.copy()
+        X.data = X.data - 2.0  # negative minimum enables the support pass
+        adata_mem.X = X
+    path = tmp_path / "specificity_chunks.h5ad"
+    adata_mem.write_h5ad(path)
+
+    labels_int = _encode_labels_for_specificity(
+        adata_mem.obs["CellLabel"].to_numpy(), adata_mem.n_obs,
+    )
+    H = np.random.default_rng(7).random((adata_mem.n_obs, 4))
+
+    reference = _backed_sparse_specificity(
+        path, labels_int=labels_int, H=H, n_threads=n_threads, chunk_size=8192,
+    )
+    total_nnz = adata_mem.X.nnz
+    for target_nnz in (1, max(1, total_nnz // 10)):
+        chunked = _backed_sparse_specificity(
+            path, labels_int=labels_int, H=H, n_threads=n_threads, chunk_size=8192,
+            io_target_chunk_bytes=16 * target_nnz,
+        )
+        for raw_ref, raw in zip(reference, chunked):
+            for key in raw_ref:
+                np.testing.assert_array_equal(
+                    raw[key], raw_ref[key],
+                    err_msg=f"{fmt}: {key} changed with a {target_nnz}-NNZ chunk target",
+                )

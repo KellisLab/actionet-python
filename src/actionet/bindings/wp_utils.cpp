@@ -169,9 +169,9 @@ arma::sp_mat scipy_to_arma_sparse(py::object scipy_sparse) {
     // Ensure CSC format — AnnData typically stores X as CSC, so this is usually a no-op.
     py::object csc = scipy_sparse.attr("tocsc")();
 
-    auto data = csc.attr("data").cast<py::array_t<double, py::array::forcecast>>();
-    auto indices = csc.attr("indices").cast<py::array_t<py::ssize_t, py::array::forcecast>>();
-    auto indptr = csc.attr("indptr").cast<py::array_t<py::ssize_t, py::array::forcecast>>();
+    auto data = csc.attr("data").cast<py::array_t<double, py::array::c_style | py::array::forcecast>>();
+    auto indices = csc.attr("indices").cast<py::array_t<py::ssize_t, py::array::c_style | py::array::forcecast>>();
+    auto indptr = csc.attr("indptr").cast<py::array_t<py::ssize_t, py::array::c_style | py::array::forcecast>>();
     auto shape = csc.attr("shape").cast<std::pair<py::ssize_t, py::ssize_t>>();
 
     auto data_ptr = data.data();
@@ -281,6 +281,9 @@ py::array_t<double> arma_mat_to_numpy_c(const arma::mat& mat) {
 
 // Convert Armadillo sparse matrix to SciPy sparse matrix (CSC — matches Armadillo's internal layout)
 py::object arma_sparse_to_scipy(const arma::sp_mat& sp_mat) {
+    // Element-wise writes live in Armadillo's cache until sync(); the CSC
+    // path reads col_ptrs/row_indices/values directly.
+    sp_mat.sync();
     try {
         if (fits_sparse_index_type<std::int32_t>(sp_mat)) {
             return arma_sparse_to_scipy_csc_impl<std::int32_t>(sp_mat);
