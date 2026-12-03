@@ -1,0 +1,396 @@
+# P2 - Build and ABI hygiene
+
+**Repos:** both. The CMake modules and config header are in the submodule; the top-level CMake,
+bindings, packaging and docs are in the parent.
+**Depends on:** P0.3 CI matrix, so build variants are exercised.
+**Unblocks:** P3. P3's kernels rely on OpenMP and Armadillo configuration being consistent across all
+translation units (TUs).
+**Suggested topic branch:** `core-cleanup/p2-build-abi`, in both repos.
+
+## Goal
+
+Make the compiled extension *consistent*: one OpenMP setting and one Armadillo configuration in every
+TU, one BLAS threading layer, one libhdf5. Make it *portable*: no hard-coded build-host values, no
+non-portable default flags. Make it *diagnosable*: `build_info()`. Remove dead or misleading build
+switches. None of this should change numerical output, except where noted as T2.
+
+## File ownership
+
+| Slice | Files |
+|---|---|
+| A (CMake/ABI) | `src/libactionet/cmake/ConfigureOpenMP.cmake`, `src/libactionet/CMakeLists.txt`, `CMakeLists.txt` (top level), `src/libactionet/include/libactionet_config.hpp`, `src/actionet/bindings/wp_utils.h` (include block only) |
+| B (runtime layers + build_info) | `src/libactionet/cmake/ConfigureBLAS.cmake` (emit compile definitions), new `src/actionet/bindings/wp_build_info.cpp`, `src/actionet/bindings/_core.cpp` (module init), `src/actionet/__init__.py` (export), new `src/actionet/_build_info.py` |
+| C (HDF5) | `src/libactionet/CMakeLists.txt` (HDF5 block only, coordinate with A), new `src/actionet/io/_hdf5_runtime.py`, `src/libactionet/src/io/backed_h5ad/_h5_utils.hpp` (fapl helper only), `README.md` install section |
+| D (threading helper) | `src/libactionet/include/utils_internal/utils_parallel.hpp` and its call sites (`rg -l get_max_threads src/libactionet`) |
+| E (packaging) | `install_optimized.sh`, `pyproject.toml`, `README.md` (lines about `ACTIONET_ENABLE_OPTIMIZED` and GPU scaffolding), `environment-gpu.yml` |
+
+A and C both edit `src/libactionet/CMakeLists.txt`. Land A first, or split the file regions explicitly.
+
+---
+
+## P2.1 OpenMP flags must reach the binding TUs (T0 expected; T2 allowed)
+
+**Evidence (Verified):**
+- Every OpenMP compile, link and include setting in `src/libactionet/cmake/ConfigureOpenMP.cmake` is
+  `PRIVATE`: lines 50, 60, 84-87, 136-141, 215-217, 247-251, 266-268, 286-289.
+- `_core` links `actionet` with `PRIVATE` (`CMakeLists.txt:112`), so `wp_*.cpp` compile *without*
+  `-fopenmp`.
+- Armadillo's header-only templates check `_OPENMP` (through `ARMA_USE_OPENMP` /
+  `arma_config::openmp`), so the same inline template is compiled two different ways in different TUs.
+  That is an ODR violation; the linker or LTO keeps one copy arbitrarily.
+- Bindings that call `omp_*` directly, or use `#pragma omp` in headers they include, are silently
+  serial.
+
+**Change:**
+- Change every OpenMP `target_compile_options`, `target_link_options`, `target_link_libraries` and
+  `target_include_directories` call in `ConfigureOpenMP.cmake` to `PUBLIC`.
+- Keep the R branch (lines 37-70) as is. R compiles its own wrappers with `SHLIB_OPENMP_CXXFLAGS`.
+- Add a compile-time guard in `wp_utils.h`:
+  ```cpp
+  #if !defined(_OPENMP)
+  #error "actionet bindings must be compiled with OpenMP (see ConfigureOpenMP.cmake)"
+  #endif
+  ```
+
+**Verification:**
+- `compile_commands.json` (`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`) shows the OpenMP flag on every
+  `wp_*.cpp`.
+- The full test suite passes; P0 goldens are T0. If any golden moves, it can only be from Armadillo
+  OpenMP paths now enabled in the bindings. Accept T2 and record which step moved.
+
+## P2.2 Armadillo configuration must be identical in every TU (T0)
+
+**Evidence (Verified):**
+- `src/actionet/bindings/wp_utils.h:12` includes `"armadillo"` directly, *before* any libactionet
+  header.
+- The library's Armadillo configuration lives in `src/libactionet/include/libactionet_config.hpp:10-36`:
+  `ARMA_DONT_USE_WRAPPER`, `ARMA_BLAS_UNDERSCORE`, `ARMA_USE_LAPACK`, `ARMA_USE_BLAS`, `#undef`
+  followed by `#define ARMA_64BIT_WORD`. Armadillo itself is included at line 77.
+- As a result, the binding TUs compile Armadillo with its default configuration and the library TUs
+  with libactionet's. Only `ARMA_OPENMP_THREADS` is a CMake definition (`CMakeLists.txt:170`).
+
+**Change:**
+1. In the non-R case, add the Armadillo macros as `PUBLIC` compile definitions on `actionet`:
+   `ARMA_DONT_USE_WRAPPER ARMA_BLAS_UNDERSCORE ARMA_USE_LAPACK ARMA_USE_BLAS ARMA_64BIT_WORD`. Every TU
+   then agrees no matter what order it includes headers in.
+2. `libactionet_config.hpp`: make each define `#ifndef`-guarded, including `ARMA_64BIT_WORD`, which is
+   currently an unconditional undef/define. Keep the R branch unchanged.
+3. `wp_utils.h`: include `"libactionet_config.hpp"` instead of `"armadillo"`.
+4. Add a guard TU, `wp_utils.cpp` or a new `wp_abi_checks.cpp`, with:
+   - `static_assert(sizeof(arma::uword) == 8)`;
+   - `#ifndef ARMA_DONT_USE_WRAPPER #error ... #endif`.
+
+**Verification:** builds on macOS (Accelerate) and Linux (OpenBLAS, MKL). Goldens are T0.
+
+## P2.3 `ARMA_OPENMP_THREADS` uses the build machine's core count (T0 expected; T2 allowed)
+
+**Evidence (Verified):**
+- `src/libactionet/CMakeLists.txt:43-47` computes `NPROC` = build-host logical cores minus 2.
+- `:170` bakes `ARMA_OPENMP_THREADS=${NPROC}` into every TU.
+- Armadillo caps its internal OpenMP at `min(omp_get_max_threads(), ARMA_OPENMP_THREADS)`. A wheel built
+  on an 8-core login node is therefore capped at 6 threads on a 128-core compute node. A conda-forge or
+  CI build bakes in the CI runner's core count.
+- (Observed in P0.3) In a restricted environment where CMake can't read the CPU count (the agent
+  sandbox here), the build silently compiled `ARMA_OPENMP_THREADS=1`. A normal build on the same machine
+  gives 12. This failure is silent and worse than a stale count.
+
+**Change:**
+- Use `ARMA_OPENMP_THREADS=256`, a fixed constant so the runtime `omp_get_max_threads()` governs.
+- Delete the `NPROC` computation if nothing else uses it (`rg -n NPROC src/libactionet CMakeLists.txt`).
+- Report the value in `build_info()` (P2.9).
+
+## P2.4 Symbol visibility (T0)
+
+**Evidence:**
+- (Verified) `_core` sets `CXX_VISIBILITY_PRESET hidden` (`CMakeLists.txt:96-99`), but the static
+  library `actionet` does not. Its objects keep default visibility, and their symbols are re-exported
+  from `_core*.so`.
+- (Reported) About 225 exported symbols, including Armadillo, hnswlib and HDF5 wrapper symbols. These
+  can interpose with other extensions in the same process.
+
+**Change:**
+- `set_target_properties(actionet PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON POSITION_INDEPENDENT_CODE ON)`.
+- On Linux: `target_link_options(_core PRIVATE -Wl,--exclude-libs,ALL)`.
+- On GCC, add `-fno-gnu-unique` when `check_cxx_compiler_flag` accepts it. Function-local statics in
+  inline functions otherwise become `STB_GNU_UNIQUE`, which binds them across modules and prevents
+  unloading.
+
+**Verification:**
+- Linux: `nm -D --defined-only build/*/_core*.so | wc -l` is about 1 (`PyInit__core`).
+- macOS: `nm -gU` shows the same.
+- Record the before and after counts in `RESULTS.md`.
+
+## P2.5 Link-time optimization (LTO) configured in one place (T0 expected; T2 allowed)
+
+**Evidence (Verified):**
+- `CMakeLists.txt:98` sets `INTERPROCEDURAL_OPTIMIZATION TRUE` on `_core` unconditionally, but never on
+  `actionet`.
+- `install_optimized.sh:90,120` passes `-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON`, which affects both
+  targets.
+- Default builds therefore mix LTO and non-LTO objects. Reported: `-flto` is mixed across build paths.
+
+**Change:**
+- Top level: `include(CheckIPOSupported)` and `option(ACTIONET_ENABLE_LTO "..." ON)`. When supported
+  and `CMAKE_BUILD_TYPE` is Release, set the property on *both* targets. Remove the per-target line.
+- The install script stops passing the global flag.
+- GCC needs `gcc-ar` for LTO static libraries; CMake's IPO support handles this, so check that the
+  build log uses it.
+
+## P2.6 Library include directories become `PUBLIC` usage requirements (T0)
+
+**Evidence (Verified):** the top-level `CMakeLists.txt:103-107` re-adds `include`, `include/extern` and
+`include/extern/armadillo` by hand for `_core`.
+
+**Change:**
+- Declare them `PUBLIC` on `actionet` (`target_include_directories(actionet PUBLIC ...)`). Check the
+  current scope in the library CMake first.
+- Delete the manual block in the top-level file.
+
+## P2.7 MKL threading and interface layer at runtime (T0)
+
+**Evidence (Verified):**
+- `ConfigureOpenMP.cmake:221` does `set(ENV{MKL_THREADING_LAYER} "GNU")`. That only changes the
+  *configure* process's environment and has no effect at runtime.
+- With `mkl_rt` plus the GNU OpenMP runtime, MKL defaults to Intel threading at runtime. It loads
+  `libiomp5` next to `libgomp`, giving two OpenMP runtimes, oversubscription and possible crashes.
+- No MKL calls exist in the bindings (`rg mkl_ src/actionet` finds nothing).
+
+**Change:**
+- `ConfigureBLAS.cmake` / `ConfigureOpenMP.cmake` add compile definitions:
+  - `ACTIONET_BLAS_MKL_RT=1` when linking `mkl_rt`;
+  - `ACTIONET_OPENMP_RUNTIME_GNU|INTEL|LLVM`.
+  Remove the `set(ENV...)` line.
+- In `_core.cpp` module init, guarded by `ACTIONET_BLAS_MKL_RT`, and only if the user hasn't set the
+  environment variable:
+  - call `mkl_set_threading_layer(MKL_THREADING_GNU)` (or INTEL to match the runtime);
+  - call `mkl_set_interface_layer(MKL_INTERFACE_LP64)`.
+  This must run before the first MKL call.
+- Document the limit: if numpy-MKL already initialized MKL earlier in the process, the call has no
+  effect. Detect that with `mkl_set_threading_layer`'s return value and report it in `build_info()`.
+- Configure check: fail when the BLAS vendor is ILP64 (`BLA_VENDOR` matching `ilp64` / `_64ilp`, or
+  OpenBLAS `INTERFACE64`). Armadillo is built without `ARMA_BLAS_LONG_LONG`, so it passes 32-bit
+  integers.
+- Configure-time warning when the final link line contains more than one of
+  `gomp` / `iomp5` / `omp`. The runtime check is in P2.9.
+
+## P2.8 HDF5: version floor, a single library, file-locking policy
+
+**Evidence:**
+- (Verified) `src/libactionet/CMakeLists.txt:17` has `find_package(HDF5 REQUIRED COMPONENTS C)` with
+  no version floor.
+- (Verified) The comment at `:22-24` already warns about version-mismatch aborts.
+- (Reported) Two libhdf5 copies are loaded in one process: Homebrew/system for `_core`, and the copy
+  bundled in the h5py wheel. They keep separate global state, separate locks and separate open-file
+  tables. The "no concurrent HDF5 calls" safety boundary
+  (`plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md` section 6) cannot be enforced across two
+  libraries, and same-file opens conflict through OS file locks. That is why `operator.py:14-24` needs
+  lock retries.
+- (Verified) No code sets or reads `HDF5_USE_FILE_LOCKING` (`rg` in `src/actionet` finds nothing).
+- (Verified 2026-12-03) With a single shared libhdf5, native opens currently fail.
+  - **Where:** GitHub CI uses conda-forge `h5py` and `hdf5`, which share one library. The Tests
+    workflow failed on both pushed branches: P1 run 47044053122 and P0 run 47044068435.
+  - **P1 counts:** 27 failures in the default and Python legs; 83 in the native leg, plus 2 native
+    golden tests.
+  - **Error:** every failure comes from `failed to open h5ad file` on a file that anndata already
+    holds open, or from the Python fallback this forces (the D13 tests). The C++ job passes.
+  - **Cause:** HDF5 refuses a second open of an already-open file when the file-locking flags
+    differ. The native opens pass `H5Pset_file_locking(fapl, 0, 1)`; h5py opens with locking on.
+  - **Reproduction:** h5py alone: `File(p, "r")`, then `File(p, "r", locking=False)` gives "file
+    locking flag values don't match". `HDF5_USE_FILE_LOCKING=FALSE` makes the flags agree and both
+    opens succeed.
+  - **Consequence:** the policy in item 4 must match h5py's locking flag before the single-library
+    setups in item 3 can be recommended. Until then CI stays red, unless it sets
+    `HDF5_USE_FILE_LOCKING=FALSE` as a stopgap.
+
+**Change:**
+1. **Floor:** `find_package(HDF5 1.10.7 REQUIRED COMPONENTS C)`, and reject 1.12.0 explicitly. This is
+   the first release with `H5Pset_file_locking` (1.10.7 / 1.12.1). It also covers `H5Dread_chunk` /
+   `H5Dwrite_chunk` (1.10.3+), which P9 needs.
+2. **Runtime detection:**
+   - add `_core.loaded_hdf5_libraries()`, which enumerates loaded images containing `libhdf5` via
+     `dl_iterate_phdr` on Linux or `_dyld_image_count`/`_dyld_get_image_name` on macOS;
+   - add `_core.hdf5_version()` (`H5get_libversion`);
+   - `src/actionet/io/_hdf5_runtime.py` compares these with `h5py.version.hdf5_version` and warns once
+     (on first backed operation, not at import) when there is more than one library or the versions
+     differ;
+   - add both to `build_info()`.
+3. **Docs** (`README.md` install section): recommended single-libhdf5 setups:
+   - conda-forge `h5py` plus a build in the same environment, which shares the one `libhdf5.so`;
+   - or building h5py from source against the same HDF5.
+4. **File-locking policy.** Recommendation, to be recorded in `DECISIONS.md`:
+   - never change `HDF5_USE_FILE_LOCKING` at import;
+   - native read-only opens use `H5Pset_file_locking(fapl, true, /*ignore_when_disabled=*/true)` in a
+     shared `_h5_utils.hpp` fapl helper, so filesystems without flock (some NFS/Lustre mounts) do not
+     fail;
+   - writers keep strict locking.
+
+   If the maintainers prefer another policy, record that instead. This is a decision point; do not
+   implement until it's confirmed.
+
+## P2.9 `_core.build_info()` and `actionet.build_info()` (T0)
+
+**Change:** add `wp_build_info.cpp`, which returns a dict with:
+- package version, and the libactionet git SHA (via `configure_file`);
+- compiler ID and version, build type, C++ flags;
+- BLAS vendor and libraries, LAPACK;
+- OpenMP runtime family, `_OPENMP` date, `omp_get_max_threads()`;
+- Armadillo version, `ARMA_64BIT_WORD`, `ARMA_OPENMP_THREADS`, `ARMA_NO_DEBUG`;
+- HDF5 compile-time and runtime versions, loaded HDF5 libraries, loaded OpenMP runtimes (same
+  image-enumeration helper);
+- MKL threading layer (when applicable), LTO, `-march`;
+- `cuda: False` (the GPU phases will fill this in).
+
+`actionet.build_info(print_=True)` pretty-prints it. Add it to the issue template, if there is one, and
+to `docs/troubleshooting.md`, if present.
+
+**Test (new):** `tests/test_build_info.py` checks the required keys exist and that
+`omp_max_threads >= 1`.
+
+## P2.10 Thread-count helper: stop caching, use the namespace (T0 for outputs)
+
+**Evidence (Verified):**
+- `src/libactionet/include/utils_internal/utils_parallel.hpp:25-61`: the global-namespace
+  `get_max_threads()` caches `OMP_NUM_THREADS` and affinity in a function-local static on first call.
+- Runtime limits (`omp_set_num_threads`, `threadpoolctl.threadpool_limits`) are ignored after the first
+  call.
+
+**Change:**
+- `actionet::get_max_threads()` returns `omp_get_max_threads()`. Both libgomp and libomp already honor
+  `OMP_NUM_THREADS` and the affinity mask, and the call is cheap.
+- Keep a deprecated global inline alias that forwards to it for one release, in case `actionet-r` uses
+  it; check with `rg get_max_threads ../actionet-r`, if available.
+- P3's `ExecutionPolicy` builds on this.
+
+**Test:** `with threadpoolctl.threadpool_limits(2): assert _core.get_max_threads() == 2`. Add a tiny
+binding if none exists.
+
+## P2.11 `install_optimized.sh` flags (T2 across builds)
+
+**Evidence (Verified):**
+- `install_optimized.sh:80-90` (macOS) and `:118-120` (Linux) default to
+  `-march=native -mtune=native -O3 -ffp-contract=fast` (Linux also adds
+  `-funroll-loops -fomit-frame-pointer -fno-strict-aliasing`).
+- A binary built on one node can crash with SIGILL on older nodes that share the filesystem.
+- With `-ffp-contract=fast`, results also differ between builds. GCC already defaults to `fast` under
+  `-std=gnu++17`, so the practical effect is on Clang/macOS.
+
+**Change:**
+- Default flags: `-O3`.
+- `--native` opts in to `-march=native -mtune=native`.
+- `--fp-contract-fast` opts in to the contraction flag.
+- Keep `-fno-strict-aliasing` only if removing it causes a test failure; note the reason in the script.
+- Print the final flags.
+- Document in README that `--native` builds are machine-specific.
+
+## P2.12 Dead or misleading switches and packaging pins (T0)
+
+**Evidence:**
+- (Verified) `LIBACTIONET_ENABLE_NVIDIA_GPU`: `install_optimized.sh:13-20,31,53-58`, and
+  `environment-gpu.yml` (header usage line), but no CMake file reads it. `README.md:191` says the flag
+  has "no runtime effect".
+- (Verified) `README.md:478` advertises `pip install . -C cmake.define.ACTIONET_ENABLE_OPTIMIZED=ON`,
+  but nothing consumes `ACTIONET_ENABLE_OPTIMIZED`.
+- (Verified) `pyproject.toml:2-6` sets `pybind11>=2.13.0` with no upper bound and lists `numpy>=2.0.0`
+  as a build requirement. The bindings use only `pybind11/numpy.h`, which needs no numpy headers.
+- (Reported) The build relies on pybind11 3.x behavior.
+- (Reported) `environment-gpu.yml` uses `compilers` / `cxx-compiler` unpinned, which resolves to
+  GCC 13/14. CUDA 12.2's `nvcc` supports GCC 12 at most.
+- (Observed in P0.3) The `dev` extra lacks test dependencies: `psutil`, `pyyaml`, `matplotlib` and
+  `lets-plot`. Without the last two, the plotting tests skip silently. PyYAML only arrives
+  transitively (anndata, then zarr, then donfig). For now `.github/workflows/tests.yml` installs them
+  explicitly.
+- (Observed in P0.3) `test_xicor_enrichment` is built but not registered with `add_test`, so `ctest`
+  doesn't run it. CI runs the executable directly.
+
+**Change:**
+- Remove the GPU flag from `install_optimized.sh` and the README sentence. The CUDA phase re-adds a real
+  option.
+- Keep `environment-gpu.yml`, but pin `gxx_linux-64=12` / `gcc_linux-64=12` (or `cuda-version` plus a
+  compatible compiler), and remove the usage line that mentions the dead flag.
+- Replace `README.md:478` with the working `CMAKE_ARGS` / `install_optimized.sh` instructions.
+- `pyproject.toml`:
+  - pin pybind11 to the major version actually required. Build against 2.13 and 3.x to decide; if
+    3.x-only, use `pybind11>=3.0,<4`;
+  - remove `numpy` from `[build-system].requires`;
+  - add `psutil`, `pyyaml`, `matplotlib` and `lets-plot` to the `dev` extra, then drop the explicit
+    installs from `.github/workflows/tests.yml`.
+- `src/libactionet/tests/CMakeLists.txt`: register `test_xicor_enrichment` with `add_test`, and
+  switch the CI step to `ctest`.
+
+## P2.13 `LIBACTIONET_ENABLE_HDF5=OFF` (T0)
+
+**Evidence:**
+- (Verified) The option exists (`src/libactionet/CMakeLists.txt:14`) "so downstream builds may disable
+  it", meaning R.
+- (Verified) `wp_io.cpp` guards with `LIBACTIONET_NO_HDF5`, but `wp_utils.h:16-17` includes the backed
+  operator headers unconditionally.
+- (Reported) Building with the option off fails.
+
+**Change:**
+- Make the *library* build with OFF; R needs this.
+- The Python top-level CMake fails early with a clear message if OFF is requested, since backed
+  features are part of the Python API.
+- Add a CI job that configures and builds `src/libactionet` alone with OFF (P0.3 workflow).
+
+## P2.14 Point stderr macro at stderr (T0 for data)
+
+**Evidence (Verified):** `src/libactionet/include/libactionet_config.hpp:73-74`: both `stdout_printf`
+and `stderr_printf` map to `printf`.
+
+**Change:** `#define stderr_printf(...) fprintf(stderr, __VA_ARGS__)`. This was listed under P6 logging
+in the condensed plan, but it lives in the config header that P2 owns. P6 only needs to use it.
+
+## P2.15 (Deferred, do not land in P2) `ARMA_NO_DEBUG` for Release
+
+Today, Armadillo bounds checks are the only thing turning some out-of-bounds reads into exceptions. In
+OpenMP regions, those exceptions terminate the process. Do not define `ARMA_NO_DEBUG` until:
+- P3 `parallel_for_safe` lands;
+- P5 and P6 apply it;
+- an audit of `.at()`/`()` hot loops is done.
+
+Track this in `RESULTS.md` as a follow-up with the expected gain, measured on the P0 perf harness.
+
+---
+
+## Validation
+
+```bash
+# Build matrix (CI and local)
+#   macOS arm64: Accelerate + conda libomp
+#   Linux x86_64: GCC + OpenBLAS; GCC + MKL (mkl_rt); Clang + OpenBLAS (optional)
+pip install -e ".[dev]" -v -Ccmake.define.CMAKE_EXPORT_COMPILE_COMMANDS=ON
+python -c "import actionet; actionet.build_info(print_=True)"
+nm -D --defined-only build/*/_core*.so | wc -l          # Linux
+nm -gU build/*/_core*.so | wc -l                         # macOS
+otool -L build/*/_core*.so || ldd build/*/_core*.so      # one libomp/libgomp, one libhdf5
+pytest tests -q -m "not benchmark"
+pytest tests/core_cleanup -q
+(cd src/libactionet && cmake -B build-nohdf5 -DLIBACTIONET_ENABLE_HDF5=OFF && cmake --build build-nohdf5 -j)
+```
+
+## Acceptance
+
+- Every build-matrix entry builds and passes. Goldens hold at T0, or T2 with each moved step recorded.
+- One OpenMP runtime and one libhdf5 in the recommended environments, as reported by `build_info()`.
+- The exported-symbol count drops to about 1.
+- `threadpoolctl` limits are honored.
+- `RESULTS.md` records the build-info output for each matrix entry.
+
+## Docs and `DECISIONS.md`
+
+- `DECISIONS.md` "Build / platform" (or a new section):
+  - OpenMP and Armadillo configuration propagate to consumers;
+  - fixed `ARMA_OPENMP_THREADS`;
+  - HDF5 floor and file-locking policy;
+  - MKL layer selection at init;
+  - `-march=native` is opt-in.
+- `README.md`: install section (single libhdf5, the optimized build), GPU sentence, line 478.
+- `context/PROJECT_CONTEXT.md`: mention `build_info()` for bug reports.
+
+## Risks
+
+- Making OpenMP `PUBLIC` changes R builds only if R uses the CMake path. Check `ConfigureR.cmake` and
+  that R CI still passes.
+- `-Wl,--exclude-libs,ALL` hides symbols that a Python-side ctypes user might rely on. None are known.
+- MKL layer calls are no-ops if another package initialized MKL first. Detect it and report it; don't
+  fail.

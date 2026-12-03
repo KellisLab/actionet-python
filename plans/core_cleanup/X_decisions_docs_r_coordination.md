@@ -1,0 +1,181 @@
+# X - Cross-cutting: decisions, docs and R coordination
+
+**Repos:** both. `context/` and `docs/` are in the parent; `src/libactionet/context/`,
+`src/libactionet/docs/` and `src/libactionet/TODO.md` are in the submodule.
+**Depends on:** each phase. This file is a ledger and checklist, worked alongside the phases, not a
+phase of its own.
+**Suggested topic branch:** none. Each phase's PR carries its own doc and decision edits. Only the
+standalone hygiene items in X.4 get their own small PR (`core-cleanup/x-docs-hygiene`).
+
+## Goal
+
+Keep the program's decision record, user docs and R-front-end obligations consistent while the phases
+land independently:
+
+- every output change gets the right record;
+- every pending decision is visible before anyone implements it;
+- every R-facing shim is logged.
+
+---
+
+## X.1 Decision ledger
+
+### X.1.1 Approved T3 items (README list, approved 2026-11-30)
+
+Each item needs a `DECISIONS.md` entry, regenerated references and a changelog note **in the same PR**
+as the change.
+
+| # | Item | Phase | `DECISIONS.md` section | Evidence required in the entry |
+|---|---|---|---|---|
+| 1 | Portable Halko sketch RNG (`mt19937_64` + `aarand`, host-generated; seeds 0 and 1 now differ) | P4.1 | "Public SVD surface" | Cross-platform golden equality; first-values test |
+| 2 | Fused backed Halko and kernel terms (14 to 6 passes) | P8.10 (driver P4.5) | "Backed operator path: Halko as default" (replaces the "`2*(iters+1)` passes" wording) | Sigma and subspace parity across tiers; downstream ACTION decisions; wall time |
+| 3 | Tolerance-level kernel changes (parallel sparse products, diffusion SpMM, JSD precompute, block QR) | P3.4, P4.3, P6.3, P6.5, P7.1, P8.9 | No separate entry; each phase's Results records the T2 deltas | Max abs/rel deltas against goldens |
+| 4 | Exact zero-preserving `log1p` in lazy transforms | P8.1 | New: "Lazy transform numerics" | Lazy equals persisted; dense zeros exact; cost |
+| 5 | Lazy non-X backed elements | P9.3 | New: "Lazy non-X backed open" | Spike findings; opt-in surface |
+| 6 | float32 `obsp` graph weights | P6.7 | New: "Graph weight storage dtype" | Downstream T0 from the same graph; size savings |
+| 7 | `max_batch_frac` semantics | P1.12 | "Batch correction" (the confounding-threshold bullet) | 2/3-batch cases; the three-regime check, or "provisional" |
+| 8 | Smoothing and PCA imputation of corrected reductions undo only the kernel columns | P7.4 | New: "Corrected-reduction smoothing semantics" | Batch-mixing retention test |
+| 9 | Sign orientation after `perturbedSVD` | P4.4 | "Public SVD surface" | Sign stability across BLAS and thread counts; ACTION T1 |
+
+### X.1.2 `DECISIONS.md` updates that are not output changes
+
+| Item | Phase | Section |
+|---|---|---|
+| OpenMP and Armadillo configuration propagate to consumers; fixed `ARMA_OPENMP_THREADS`; `-march=native` is opt-in; MKL layer at init | P2 | New "Build / platform" (or extend "OpenMP as hard requirement") |
+| HDF5 version floor | P2.8 | "Build / platform" |
+| Execution policy, exception capture, cancellation contract, boundary/view/GIL rules | P3 | New: "Execution policy and parallel safety" |
+| IRLB diagnostics and non-convergence warning; unified Halko driver (`fused_power` exists, off by default) | P4.2, P4.5 | "Public SVD surface" |
+| Refreshed in-memory SVD benchmark numbers | P4.6 | "Sparse in-memory: IRLB" (evidence list) |
+| ACTION workspace reuse landed (T0) | P5.5, P5.6 | "BLAS policy for ACTION", Deferred list |
+| ACTION rank-exhaustion clamp; NaN-safe backbone | P5.1, P5.3 | "ACTION numerical decision stability" |
+| Optional deterministic network build | P6.10 | New: "Network determinism note" |
+| Single orthogonalization core, `CorrectionSpec`, history columns, layer check | P7.1, P7.2 | "Batch correction" |
+| Metadata-only validation; replace-not-merge persist; visible fallback; identity copies; fsync pacing | P9 | "Native H5AD backed-I/O boundary" |
+
+### X.1.3 Output-changing bug fixes (changelog note only; no decision entry)
+
+Outputs change only where the old behavior crashed, hung or was wrong.
+
+| Fix | Phase | Old behavior |
+|---|---|---|
+| Centrality with missing labels | P1.4 | `local_coreness`: hang (uninterruptible). `local_pagerank`: missing cells formed their own group; now 0 |
+| `decomp_action` out-of-range k | P1.5 | Wrong slices or exception |
+| Strided input readers | P1.6 | Wrong values or segfault |
+| Python `_core.normalize_graph` / `normalize_graph_with_col_sums` on graphs with empty rows or columns (only consumer: `annotate_cells` graph enrichment) | P1.9 | The unit diagonal fill was missing and the converter read past the CSC arrays (they were stale until `sync()`). R was unaffected |
+| `k_max` above the reduction rank | P5.1 | Process abort |
+| Constant H row in pruning | P5.3 | Pruning silently disabled |
+| Non-converged IRLB assembly | P4.2 | Invalid partial SVD |
+| Small-scale Halko rank collapse | P4.3 | Zeroed sketch |
+| `annotate_cells(method="actionet")` with `lazy_transform` on backed input | P8.2 | Ran on raw counts |
+| Persist deletions (replace-not-merge) | P9.5 | Deleted keys and columns survived on disk |
+| Basal `basal_genes` as a string | P7.2 | Split into characters |
+
+### X.1.4 Pending decisions (not approved; do not implement the output-changing variant until approved)
+
+| ID | Question | Phase | Recommendation | Fallback if not approved |
+|---|---|---|---|---|
+| D1 | Missing batch-label policy | P7.2 | `missing="raise"` for both vanilla and grouped (T3 for vanilla runs with NaN labels) | Keep vanilla's ignore, add a warning |
+| D2 | HDF5 file-locking policy | P2.8 | Never touch the environment at import; native read-only opens use `H5Pset_file_locking(true, ignore_when_disabled=true)` | Document only |
+| D3 | HDF5 serialization against h5py on a shared libhdf5 | P8.4 | Hold `h5py._objects.phil` around native HDF5 sections | Keep the GIL during HDF5 calls |
+| D4 | Vendor the LZF filter natively | P9.4 | Only if P0.4 shows LZF inputs are common | Document the single-libhdf5 setup |
+| D5 | Sparse in-memory SVD default after the P3 kernels | P4.6 | Propose only if Halko beats IRLB by 10% or more | Keep IRLB; refresh the evidence |
+| D6 | Halko oversampling default (2 vs 5-10) | P4.5 | Separate proposal with accuracy and time data | Keep 2 |
+| D7 | ACTION inner threads for the tail | P5.B3 | Changes "BLAS policy for ACTION"; needs explicit approval | Not implemented |
+| D8 | ACTION T2 algorithm changes (no stored residual, chunked `cor`) | P5.B2, P5.B5 | Evidence first | Not implemented |
+| D9 | 3D layout z-jitter when the init has fewer than 3 columns | P6.1 | Seeded 1e-4 jitter (changes output only in that case) | Leave as is; document the flat z |
+| D10 | `max_batch_frac` diagnostic constant (1.5 / n_batches) | P1.12 | Confirm against the three-regime evaluation | Ship as provisional. **Shipped provisional in P1 (2026-11-30).** The evaluation (25-129 batches) can't test it. On 2-4-batch MSN/Scn4b subsets, well-mixed label groups (entropy ratio 0.94-0.99) still warn in 4-81% of subsets and every group counts as dominated in up to 27%, because batch sizes are unequal. Candidate replacement: threshold relative to each batch's overall share (`1.5 x share`, clipped to `[0.3, 0.95]`), which kept the median dominated share at 3% or less; not yet checked on batch-driven clusters. **Decided 2026-12-01 (user): keep 1.5 as provisional; evaluate the share-relative threshold in P7 (P7.8)** |
+| D11 | Approximate vs exact diffusion output scale | P7.5 | Document the difference | Align (T3) |
+| D12 | Delete `new_batch_corr.qmd` | P7.7 | Delete, or move to `docs/drafts/` | Keep |
+| D13 | Python-engine divergences (CSC rewritten as CSR; dense subset rejects unordered/duplicate selectors): fix the rollback engine, or scope those boundaries to native only? (added after P0) | P9.9 | **Decided 2026-11-30 (user): fix the dense selector bug; scope orientation preservation to the native engine and make the 2 orientation tests engine-aware** | n/a |
+| D14 | Truncation loss in the low-rank updates: the kernel reduction's last component is degenerate, and batch correction loses about `n_batches - 1` more tail components (9/30 more than 5% off with 26 samples). Inherited from the original ACTIONet (added after P0; investigated 2026-11-30, see P4.9) | P4.9, P7.1 | Exact implicit perturbed operator for `reduce_kernel`; stored headroom components plus an optional `exact=True` re-SVD for correction. T3 for every reduction; R keeps the current behavior through legacy shims until it opts in. **Deferred 2026-11-30 (user): decide when P4/P7 start** | Document that the last `1 + (n_batches - 1)` columns are unreliable; recommend a larger `k` |
+| D15 | CI h5py source: conda (one shared HDF5 1.14) or pip (bundled second copy, like local dev) (added after P0) | P0.3 / P2.8 | Conda for the main matrix; add one pip-h5py leg after P2.8/P8.4 land | Conda only |
+| D16 | Forced `native` engine still uses the Python writer for non-X content that anndata loads into memory (`layers`, `obsp`, `varp`) (added after P0) | P9.3 / P9.4 | Keep until P9.3; count and log it under P9.4's fallback visibility | Raise in native mode (breaks current native-leg passes) |
+
+Record each answer here (date, decision, by whom) and then in `DECISIONS.md` if it lands.
+
+---
+
+## X.2 R front-end coordination (`src/libactionet/TODO.md`)
+
+Rule (README): `libactionet` APIs that `actionet-r` uses keep their signatures as shims. New typed or
+struct APIs sit alongside them. Log every shim and every R-visible behavior change under
+`## Primary`, or `## Secondary` for nice-to-haves, in `src/libactionet/TODO.md`, in the same submodule
+commit.
+
+| Phase | R-facing item | Kind |
+|---|---|---|
+| P1.5 | `ResACTION` gains `k_min`, `k_max`, `col_offset` (the R wrapper can use them) | Opportunity |
+| P1.12 | `max_batch_frac` semantics (if R exposes the grouped design) | Behavior |
+| P2.10 | `get_max_threads()` moved into `namespace actionet`; the global alias is deprecated | Shim |
+| P2.14 | `stderr_printf` now writes to stderr (R uses `REprintf` through its own branch, so unaffected) | Note |
+| P3.1 | `int thread_no` entry points become shims over `ExecutionPolicy` | Shim |
+| P3.7 | Const-correct signatures (non-const arguments still bind) | Compatible |
+| P4.1 | Portable RNG changes Halko results in R too | Behavior (T3) |
+| P4.2 | `SVDResult` diagnostics (struct only; field shims unchanged) | Opportunity |
+| P4.4 | Perturbed-SVD sign orientation affects R reductions | Behavior (T3) |
+| P4.5 | `reduceKernelFromSVD(svd, A, B)` removed, unless R uses it (check first) | Shim or removal |
+| P4.7 | Field-returning `reduceKernel<T>`, `runSVD<T>` kept as R shims | Shim |
+| P4.9 | `k + 2` components before the centering update (if D14 is approved): R reductions change | Behavior (T3) |
+| P5.3 | `mergeArchetypes` takes `ExecutionPolicy` (int shim kept) | Shim |
+| P5.4 | `runACTION(cells x k)` kept as an R shim over `runACTION_internal` | Shim |
+| P6.1 | `UwotArgs` reference members become accessors (R code using `.alpha`/`.gamma` must switch) | **Breaking for R glue** |
+| P6.4 | Centrality takes a thread count | Opportunity |
+| P6.7 | float32 graph weights (if R reads obsp from h5ad) | Behavior (storage) |
+| P7.1 | Seven orthogonalization entry points become shims over `orthogonalize(...)` | Shim |
+| P7.4 | Smoothing semantics on corrected reductions | Behavior (T3) |
+| P8.1 | Exact `log1p` in backed lazy transforms (if R uses backed operators) | Behavior (T3) |
+
+Also carry forward the existing open R items (Feng/PRIMME binding removal, per `DECISIONS.md` "Public
+SVD surface"), so the R patch can be done in one pass.
+
+---
+
+## X.3 Docs checklist per phase
+
+Each phase PR updates, where applicable:
+
+- `context/DECISIONS.md` (X.1) and `src/libactionet/context/DECISIONS.md` (it mirrors the C++-side
+  entries; keep the two consistent);
+- `context/PROJECT_CONTEXT.md`: architecture (P3 seams), diagnostics (`build_info()` from P2.9);
+- `docs/api/*.md` for any changed public behavior or new parameters (SVD and kernel metadata P4.8,
+  ACTION params P5.8, run_actionet logging P6.9, batch correction P7, backed I/O options P8/P9);
+- `src/libactionet/docs/`: `batch_orthogonalization_algorithm.md` (P7.7),
+  `backed_io_chunking_api.md` (P1.7, P8.14);
+- `src/libactionet/plans/GPU_BACKEND_PLAN.md`: the seam pointers (P3, P4.5, P5.9, P8.14);
+- `plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md`: mark 4.1/4.2/4.3/4.4/4.10 as addressed (P8,
+  P9), plus the Python-engine retirement note (P9.10);
+- `README.md`: install (P2.8, P2.11, P2.12);
+- `plans/core_cleanup/RESULTS.md` (P0.5): every phase appends its tiers, deltas and perf numbers;
+- the phase file's own **Results** section: decisions taken, deviations, follow-ups.
+
+---
+
+## X.4 Standalone docs hygiene (small PR, can land any time)
+
+**Dangling references (Verified).** `DECISIONS.md` in both repos links to plan files that no longer
+exist in the working tree:
+
+| Reference | Referenced from | Removed in |
+|---|---|---|
+| `plans/openblas_threading_and_odr_findings.md` | `context/DECISIONS.md:109, 213`; `src/libactionet/context/DECISIONS.md:144` | commit `d34d9d6` ("Cleanup") |
+| `plans/openblas_threading_fix_handoff.md` | `context/DECISIONS.md:258`; `src/libactionet/context/DECISIONS.md:179` | commit `d34d9d6` |
+| `plans/SVD_STRATEGY_REDESIGN_v2.md` | `context/DECISIONS.md:110` | commit `71a4860` ("Update GPU docs") |
+
+**Change:** pick one of these, then apply it consistently:
+- **(recommended)** rewrite each reference as "`<path>` (removed in `<sha>`; see git history)";
+- or restore the files under `plans/_archive/` and repoint the references.
+
+`context/_old/*` also references them. It is an archive, so leave it unchanged.
+
+**Other hygiene:** `README.md:478` `ACTIONET_ENABLE_OPTIMIZED` (handled in P2.12); the GPU-flag
+sentence at `README.md:191` (P2.12).
+
+---
+
+## X.5 Agent rules reminder (from `context/AGENT_PLAYBOOK.md` / `AGENTS.md`)
+
+- Read `context/AGENT_PLAYBOOK.md`, `PROJECT_CONTEXT.md` and `DECISIONS.md` before starting any
+  phase. (`DATA_CONTRACTS.md` doesn't exist at present.)
+- Do not re-litigate recorded decisions. A deviation requires explicit human approval: use X.1.4.
+- Commit the submodule change and the matching parent pointer bump together on the phase's topic
+  branches (README "Branches").

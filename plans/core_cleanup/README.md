@@ -1,0 +1,158 @@
+# Core cleanup and optimization program
+
+Date: 2026-11-30
+Status: planned. No implementation has started.
+
+This directory holds the phased plan for a cleanup, bug-fix, speed/memory, and GPU-seam pass over the
+`run_actionet()` core path and the routines around it:
+- kernel reduction and SVD;
+- ACTION;
+- network construction and downstream steps;
+- batch correction and imputation;
+- backed compute operators;
+- backed subset, read, and persist;
+- the Python/C++ boundary and build.
+
+The vendored UMAP/uwot port is out of scope. Only its glue code (`uwot_actionet.cpp`, `layout_network.cpp`) is touched.
+
+Each phase file is self-contained so it can be delegated on its own. Each one lists scope, file ownership,
+evidence, work items, tests, validation commands, acceptance criteria, and the `DECISIONS.md` and doc
+updates it owes.
+
+## Branches
+
+| Repo | Branch | Base | Base commit |
+|---|---|---|---|
+| `actionet-python` (parent) | `dev-core-cleanup` | `dev` | `0024f6d` |
+| `libactionet` (submodule `src/libactionet`) | `dev-core-cleanup` | `dev` | `bcd3bfd` |
+
+Both branches are local and not yet pushed. Rules:
+
+- C++ changes are committed in the submodule on `dev-core-cleanup`. The parent then commits the updated
+  submodule pointer in the same logical change, so Python never builds against a mismatched core.
+- Phase work happens on short-lived topic branches cut from `dev-core-cleanup` in both repos. Name them
+  the same in both repos, for example `core-cleanup/p1-hotfixes`, and merge them back into
+  `dev-core-cleanup`. Merging `dev-core-cleanup` into `dev` is a separate, human-approved step.
+- Line numbers in these files were taken at the base commits above. Re-check them before editing,
+  because earlier phases shift lines.
+
+## Phase index
+
+| Phase | File | Primary repo | Summary |
+|---|---|---|---|
+| P0 | [P0_baselines_and_ci.md](P0_baselines_and_ci.md) | parent | Golden/perf harness, native-engine CI job, atlas subset profile |
+| P1 | [P1_critical_hotfixes.md](P1_critical_hotfixes.md) | both | Small fixes for crashes, hangs, silent corruption, and out-of-memory, with tests |
+| P2 | [P2_build_abi_hygiene.md](P2_build_abi_hygiene.md) | both (mostly CMake) | OpenMP/Armadillo ODR fix, thread cap, visibility, MKL, HDF5, packaging |
+| P3 | [P3_shared_cpp_seams.md](P3_shared_cpp_seams.md) | both | `ExecutionPolicy`, safe OpenMP loops, zero-copy views, parallel sparse kernels, marshalling |
+| P4 | [P4_kernel_reduction_svd.md](P4_kernel_reduction_svd.md) | both | Portable RNG, IRLB robustness, block QR, unified Halko driver, zero-copy sparse SVD |
+| P5 | [P5_action.md](P5_action.md) | both | ACTION robustness, zero-copy I/O, AA/active-set hygiene, GPU kernel seam |
+| P6 | [P6_network_downstream.md](P6_network_downstream.md) | both | Graph view, diffusion SpMM, coreness, JSD, edge assembly, float32 graph, pipeline glue |
+| P7 | [P7_batch_correction_imputation.md](P7_batch_correction_imputation.md) | both | Single orthogonalization core, label products, semantics fixes, imputation caching |
+| P8 | [P8_backed_compute_operators.md](P8_backed_compute_operators.md) | both | Exact log1p, decode rewrite, row-parallel kernels, fused Halko, prefetch, selective reads |
+| P9 | [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md) | parent (+ native I/O) | Fix slow subsetting: validation, lazy non-X, persist, filter reads, raw-chunk copies |
+| X | [X_decisions_docs_r_coordination.md](X_decisions_docs_r_coordination.md) | both | `DECISIONS.md` entries, doc updates, R front-end follow-ups |
+
+```mermaid
+flowchart TD
+    P0["P0 Baselines and CI"] --> P1["P1 Critical hotfixes"]
+    P0 --> P2["P2 Build and ABI hygiene"]
+    P1 --> P3["P3 Shared C++ seams"]
+    P2 --> P3
+    P3 --> P4["P4 Kernel reduction and SVD"]
+    P3 --> P5["P5 ACTION"]
+    P3 --> P6["P6 Network and downstream"]
+    P3 --> P7["P7 Batch correction and imputation"]
+    P3 --> P8["P8 Backed compute operators"]
+    P4 --> P8
+    P6 --> P7
+    P1 --> P9["P9 Backed subset, read, persist"]
+    P0 --> P9
+```
+
+Notes on dependencies:
+
+- P1 and P2 can run in parallel once the P0 harness exists. P1 items are independent of each other.
+- P4, P5, P6, P7 and P8 each depend on P3. Each also has a "pre-P3" slice that can land earlier (marked in each file).
+- P7 reuses the prepared-graph cache from P6 for imputation. P8's fused Halko uses the unified Halko driver from P4.
+- P9 is mostly Python I/O. It depends only on P0 (profiling evidence) and P1 (deferred-persist fix).
+
+## Parity tiers
+
+Every work item declares one tier. Tests must enforce it.
+
+| Tier | Meaning | Typical check |
+|---|---|---|
+| T0 | Bitwise-identical outputs | `np.array_equal` / exact compare against the P0 goldens |
+| T1 | Identical discrete decisions (SPA picks, archetype assignment, graph edge set); C/H numerically equal | ACTION contract: `rtol=1e-8, atol=1e-10` |
+| T2 | Tolerance-level change (summation order, parallel reduction, QR variant) | Per-item tolerance stated in the phase file; singular value correlation >= 0.999999 for SVD |
+| T3 | Intentional output change | Needs a `DECISIONS.md` entry, regenerated references, and a changelog note. All T3 items in this program were approved on 2026-11-30 |
+
+T3 items approved for this program, each landing in its own phase:
+
+1. Portable Halko sketch RNG (P4).
+2. Fused backed Halko and kernel terms, 14 to 6 passes (P8, driver in P4).
+3. Tolerance-level kernel changes: parallel sparse products, diffusion SpMM, JSD entropy precompute, block QR (P3, P4, P6, P7, P8).
+4. Exact zero-preserving `log1p` replacing `fastlog` in lazy transforms (P8).
+5. Lazy non-X elements for backed AnnData (P9).
+6. float32 `obsp` graph weights (P6).
+7. `max_batch_frac` validation and diagnostic semantics (P1).
+8. Smoothing and PCA imputation on corrected reductions undo only the centering columns (P7).
+9. Sign orientation after `perturbedSVD` (P4).
+
+## Evidence labels
+
+Each finding is tagged with how firm its evidence is:
+
+- **Verified**: the planning agent read the cited code and confirmed the claim.
+- **Reported**: comes from a subagent audit with file:line evidence, but was not re-read by the planning
+  agent. The implementer must confirm it before changing code. If it is wrong, record that in the phase
+  file rather than forcing a change.
+
+## Non-negotiable constraints (from `context/`)
+
+- Read `context/AGENT_PLAYBOOK.md`, `context/PROJECT_CONTEXT.md` and `context/DECISIONS.md` before
+  starting any phase. Do not re-litigate recorded decisions except through the approved T3 items above.
+- OpenMP is a hard requirement. Builds must work in de-containerized conda/venv environments with
+  GCC or Clang.
+- Public SVD algorithms are `irlb` and `halko` only. GPU is an execution backend, not an algorithm.
+- Backed I/O safety boundaries (`plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md` section 6):
+  - atomic publication;
+  - source read-only policy;
+  - fingerprint verification;
+  - exact transfer dtypes;
+  - ordered selector semantics, including duplicates and reordering;
+  - filter preflight before mutation;
+  - sparse orientation preservation;
+  - no `hid_t` across the Python boundary;
+  - no concurrent HDF5 calls under OpenMP.
+- R parity: `libactionet` APIs consumed by `actionet-r` keep their current signatures as shims. New
+  typed or struct APIs sit alongside them. Each shim kept for R is logged in `src/libactionet/TODO.md`.
+- ACTION reproducibility contract: identical discrete decisions under a controlled input, and C/H
+  compared at `rtol=1e-8, atol=1e-10` (DECISIONS "ACTION numerical decision stability").
+
+## Common build and test commands
+
+```bash
+# From the parent repo root, with the project venv active (.venv, Python 3.14)
+pip install -e ".[dev]" -v            # rebuilds the extension (scikit-build-core, Release)
+pytest tests/ -q                      # full Python suite
+pytest tests/backed -q                # backed I/O suite
+ACTIONET_BACKED_IO_ENGINE=native pytest tests/backed -q   # native-engine strict run (P0 adds this to CI)
+
+# libactionet C++ tests (from src/libactionet)
+cmake -B build -DLIBACTIONET_BUILD_TESTS=ON && cmake --build build -j
+./build/tests/test_xicor_enrichment && ./build/tests/test_h5ad_matrix_io
+```
+
+Benchmarks live in `tests/benchmark_*.py` and are opt-in (`-m benchmark`). P0 adds a per-step
+golden/perf harness that every later phase uses to state its parity tier and performance delta.
+
+## Definition of done for every phase
+
+1. Every work item is either implemented with its tier-appropriate test, or explicitly deferred in the
+   phase file with a reason.
+2. The full Python suite passes, plus the C++ tests if the submodule changed.
+3. The P0 harness is re-run, and the parity tier and the perf/RSS delta are recorded in the phase file's
+   "Results" section.
+4. The `DECISIONS.md`, docs and `TODO.md` updates listed in the phase file are made (see also `X_*`).
+5. The submodule pointer is updated in the parent, and both repos are committed on matching topic branches.
