@@ -187,4 +187,24 @@ After the push (2026-12-03):
   - `diffusion`: 0.46 and 0.38;
   - `run_actionet_backed` total: 0.77 and 0.85;
   - other steps: between 0.9 and 1.1.
-- **Linux/MKL check:** instructions in `linux_mkl/P1_LINUX_CHECK.md`; results pending.
+- **Linux check (2026-12-03):** instructions in `linux_mkl/P1_LINUX_CHECK.md`; results in
+  `linux_mkl/P1_LINUX_RESULTS.md`. P0 and P1 were each built in two configurations on a 24-core Xeon
+  (GCC 13): OpenBLAS with libgomp, and MKL with libiomp5 and the optimized flags.
+  - P1 suite 773 passed in both, and the native leg 767 passed plus 6 xfails. Goldens 17 passed, 3
+    soft xfails.
+  - P1 against P0: T0 on all 11 steps, including the full `scale_25k` chain.
+  - `scale_200k` P1/P0 wall at 4 threads and at 48:
+    - `run_action` 0.65-0.69 and 0.98-0.99;
+    - `diffusion` 0.65-0.66 and 0.53, with 0.43x the memory;
+    - backed `run_actionet` total 0.79-0.81 and 0.73-0.75, with 4.3-4.5 GB less memory.
+  - No regressions. A repeated-trial A/B in both orders shows that the small `reduce_kernel` deltas
+    are drift.
+  - Configs: MKL and OpenBLAS are within 4% with the same flags. `-march=native` alone gives the
+    optimized build's gains (`build_network` 1.6x faster from the hnswlib SIMD kernels, `run_action` 12% faster).
+    The other `install_optimized.sh` flags make Halko 21% slower, IRLB 13% and batch correction
+    9-15% (P2.11).
+  - Four pre-existing build issues go to P2:
+    - MKL headers missing, so the build uses the generic `cblas.h`;
+    - the MKL `_core` RUNPATH needs the oneAPI environment;
+    - LTO `-Wodr` warnings, which confirm P2.1;
+    - libgomp detection on Ubuntu.
