@@ -10,6 +10,7 @@ import numpy as np
 
 from .. import _core
 
+from ._hdf5_runtime import check_hdf5_runtime
 from .backed_adapter import BackedMatrixLocation
 
 
@@ -68,6 +69,7 @@ def plan_native_subset(
     if engine == "python" or source is None:
         return None
 
+    check_hdf5_runtime()
     try:
         info = _core.h5ad_inspect_matrix(source.filename, source.h5_path)
     except Exception as exc:
@@ -109,6 +111,7 @@ def execute_native_subset(
     Any exception here is a transaction failure. It must never trigger a
     silent Python retry because native writing may already have started.
     """
+    check_hdf5_runtime()
     return dict(
         _core.h5ad_subset_matrix(
             plan.source.filename,
@@ -136,6 +139,7 @@ def native_copy_matrix(
     preserve_layout: bool,
     collect_span_stats: bool = False,
 ) -> dict[str, object]:
+    check_hdf5_runtime()
     return dict(
         _core.h5ad_copy_matrix(
             source_file,
@@ -167,6 +171,7 @@ def native_transform_matrix(
     dtype = np.dtype(output_dtype)
     if dtype not in {np.dtype(np.float32), np.dtype(np.float64)}:
         raise ValueError("Native H5AD transforms support float32 or float64 output")
+    check_hdf5_runtime()
     return dict(
         _core.h5ad_transform_matrix(
             source_file,

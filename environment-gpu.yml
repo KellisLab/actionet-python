@@ -45,7 +45,7 @@ dependencies:
   - libcblas=*=*mkl*
 
   # ---------- HDF5 (C library) ----------
-  - hdf5>=1.12
+  - hdf5>=1.12.1
 
   # ---------- OpenMP (GNU libgomp — single runtime to avoid mixing) ----------
   - libgomp

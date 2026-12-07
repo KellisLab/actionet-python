@@ -23,6 +23,7 @@ from .compression import (
     sparse_group_format,
     write_sparse_csr_group_attrs,
 )
+from ._hdf5_runtime import HDF5RuntimeWarning
 from .matrix_source import MatrixChunk, MatrixSource
 from .operator import open_backed_operator_for
 from .lazy_transform import LazyTransform, create_lazy_transform
@@ -40,6 +41,7 @@ from .subset import materialize_backed, subset_backed_inplace
 
 __all__ = [
     "CompressionPolicy",
+    "HDF5RuntimeWarning",
     "LazyTransform",
     "MatrixChunk",
     "MatrixSource",

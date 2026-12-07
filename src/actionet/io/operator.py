@@ -10,6 +10,8 @@ from typing import Any, Generator, Optional
 import numpy as np
 from anndata import AnnData
 
+from ._hdf5_runtime import check_hdf5_runtime
+
 
 _LOCK_OPEN_ERROR_FRAGMENTS = (
     "createbackedoperator",
@@ -107,6 +109,7 @@ def _create_backed_operator(
 ):
     from .. import _core
 
+    check_hdf5_runtime()
     kwargs = {
         "file_path": file_path,
         "group_path": group_path,

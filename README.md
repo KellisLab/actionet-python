@@ -65,6 +65,21 @@ pip install -e .
 pip install .
 ```
 
+### HDF5: use a single libhdf5
+
+The extension links the HDF5 C library found at build time (HDF5 >= 1.10.7, not 1.12.0), while h5py wheels bundle their own copy. Two copies in one process keep separate global state and locks: the native backed-I/O code can't keep its HDF5 calls from running concurrently with h5py's, same-file opens interact only through OS file locks, and filter plugins visible to one copy may be missing in the other. ACTIONet emits an `HDF5RuntimeWarning` on the first backed operation when it detects this. Recommended setups:
+
+- **conda-forge (recommended):** install `h5py` and `hdf5` from conda-forge and build ACTIONet in the same environment, so both use the environment's `libhdf5`:
+  ```bash
+  conda install -c conda-forge h5py hdf5
+  CMAKE_PREFIX_PATH="$CONDA_PREFIX" pip install .
+  ```
+- **pip:** build h5py from source against the HDF5 the extension links: `HDF5_DIR=<prefix> pip install --no-binary=h5py h5py` (e.g. `<prefix>` = `$(brew --prefix hdf5)` on macOS).
+
+Check with `python -c "import actionet; actionet.build_info(print_=True)"`: the HDF5 section should list one loaded library, with a runtime version equal to `h5py_hdf5_version` in the Python section.
+
+Native read-only opens use HDF5's default file locking, like h5py, so they can share a file AnnData already holds open; if that open fails they retry once with locking disabled. ACTIONet honors `HDF5_USE_FILE_LOCKING` and never sets it.
+
 ### Building with Intel MKL (Recommended for Best Performance)
 
 Intel MKL provides highly optimized BLAS/LAPACK implementations and can significantly improve performance, especially for large matrix operations. ACTIONet will automatically detect and use MKL if available.

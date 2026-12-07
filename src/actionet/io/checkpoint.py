@@ -18,6 +18,7 @@ from .chunking import (
     DEFAULT_BACKED_WRITE_CHUNK_SIZE,
     validate_chunk_size,
 )
+from ._hdf5_runtime import check_hdf5_runtime
 from .backed_adapter import BackedAnnDataAdapter
 from .native_h5ad import (
     NativeCapabilityError,
@@ -219,6 +220,7 @@ def rewrite_h5ad_payload(
     if engine != "python":
         from .. import _core
 
+        check_hdf5_runtime()
         for path in sorted(allowed_native):
             try:
                 info = dict(_core.h5ad_inspect_matrix(source_path, path))

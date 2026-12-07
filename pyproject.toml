@@ -81,6 +81,11 @@ markers = [
     "benchmark: opt-in performance benchmark",
     "openblas_smoke: loose runtime smoke test for catastrophic OpenBLAS regressions",
 ]
+# Local builds often load two libhdf5 copies (the extension's and h5py's wheel copy);
+# tests/test_hdf5_runtime.py covers the warning itself.
+filterwarnings = [
+    "ignore::actionet.io.HDF5RuntimeWarning",
+]
 
 [tool.black]
 line-length = 100

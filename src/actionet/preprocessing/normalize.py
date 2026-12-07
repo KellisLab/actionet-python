@@ -18,6 +18,7 @@ from ..io.persist import (
     is_writable_backed,
     _refresh_backed_handle,
 )
+from ..io._hdf5_runtime import check_hdf5_runtime
 from ..io.backed_adapter import BackedAnnDataAdapter
 from ..io.checkpoint import rewrite_h5ad_payload
 from ..io.native_h5ad import (
@@ -394,6 +395,7 @@ def _normalize_backed_native_transaction(
 
     from .. import _core
 
+    check_hdf5_runtime()
     try:
         info = dict(
             _core.h5ad_inspect_matrix(location.filename, location.h5_path)
