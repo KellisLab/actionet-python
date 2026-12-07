@@ -40,6 +40,17 @@ A and C both edit `src/libactionet/CMakeLists.txt`. Land A first, or split the f
   That is an ODR violation; the linker or LTO keeps one copy arbitrarily.
 - Bindings that call `omp_*` directly, or use `#pragma omp` in headers they include, are silently
   serial.
+- (Verified on Linux, 2026-12-03; `linux_mkl/P1_LINUX_RESULTS.md`, "Build findings" items 3 and 4)
+  - `compile_commands.json` shows the 9 `actionet/bindings/*.cpp` TUs compiled without `-fopenmp`, and
+    the 37 library TUs with it.
+  - Every build with LTO on both targets emits the same 15 `-Wodr` warnings, with MKL and with OpenBLAS.
+    They cover Armadillo's `SpMat` and `state_type`, plus the library functions that take `sp_mat`.
+  - `state_type` is `int` under `ARMA_USE_OPENMP` and `std::atomic<int>` otherwise. The layouts agree,
+    so the violation is benign in practice, but it is still undefined behavior.
+- (Verified on Linux) `ConfigureOpenMP.cmake:206` (`find_library(... NAMES gomp ...)`) misses Ubuntu's
+  layout. The multiarch directory has only `libgomp.so.1`; the unversioned `libgomp.so` is under
+  `/usr/lib/gcc/x86_64-linux-gnu/13/`. The `FindOpenMP` fallback picks the right library, so only the
+  warning is wrong.
 
 **Change:**
 - Change every OpenMP `target_compile_options`, `target_link_options`, `target_link_libraries` and
@@ -51,10 +62,14 @@ A and C both edit `src/libactionet/CMakeLists.txt`. Land A first, or split the f
   #error "actionet bindings must be compiled with OpenMP (see ConfigureOpenMP.cmake)"
   #endif
   ```
+- GNU runtime lookup: add the directory from `${CMAKE_CXX_COMPILER} -print-file-name=libgomp.so` to the
+  `find_library` hints, so GCC's private library directory is searched.
 
 **Verification:**
 - `compile_commands.json` (`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`) shows the OpenMP flag on every
   `wp_*.cpp`.
+- An LTO build of both targets (P2.5) emits no `-Wodr` warnings.
+- On Ubuntu with GCC, configure finds `libgomp` without the fallback warning.
 - The full test suite passes; P0 goldens are T0. If any golden moves, it can only be from Armadillo
   OpenMP paths now enabled in the bindings. Accept T2 and record which step moved.
 
@@ -128,10 +143,23 @@ A and C both edit `src/libactionet/CMakeLists.txt`. Land A first, or split the f
 - `install_optimized.sh:90,120` passes `-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON`, which affects both
   targets.
 - Default builds therefore mix LTO and non-LTO objects. Reported: `-flto` is mixed across build paths.
+- (Measured on Linux, 2026-12-03; `linux_mkl/P1_LINUX_RESULTS.md`, "Build configurations compared")
+  - The `install_optimized.sh` flag set includes LTO on the library. Compared with plain `-O3`, it makes
+    Halko 21% slower, IRLB 13% slower, and batch correction and some imputation variants 9-17% slower.
+  - This was measured on `scale_25k` with 4 threads, in single trials, and reproduced with MKL and with
+    OpenBLAS.
+  - The run doesn't separate library LTO from `-funroll-loops`, `-fno-strict-aliasing`,
+    `-fomit-frame-pointer` and `-ffp-contract=fast`.
 
 **Change:**
 - Top level: `include(CheckIPOSupported)` and `option(ACTIONET_ENABLE_LTO "..." ON)`. When supported
   and `CMAKE_BUILD_TYPE` is Release, set the property on *both* targets. Remove the per-target line.
+- **Perf gate before library LTO becomes the default.**
+  - Compare LTO on both targets with today's `_core`-only LTO on the P0 perf harness.
+  - Use `reduce_kernel`, `run_action`, `batch_correction` and `imputation` on `scale_25k`, with 3
+    trials, on Linux and macOS.
+  - If library LTO is slower anywhere, the default applies LTO to `_core` only, and library LTO stays
+    behind the option. Record the numbers in `RESULTS.md`.
 - The install script stops passing the global flag.
 - GCC needs `gcc-ar` for LTO static libraries; CMake's IPO support handles this, so check that the
   build log uses it.
@@ -154,6 +182,14 @@ A and C both edit `src/libactionet/CMakeLists.txt`. Land A first, or split the f
 - With `mkl_rt` plus the GNU OpenMP runtime, MKL defaults to Intel threading at runtime. It loads
   `libiomp5` next to `libgomp`, giving two OpenMP runtimes, oversubscription and possible crashes.
 - No MKL calls exist in the bindings (`rg mkl_ src/actionet` finds nothing).
+- (Verified on Linux, 2026-12-03; `linux_mkl/P1_LINUX_RESULTS.md`, "Build findings" items 1 and 4)
+  - A oneAPI 2026.1 install can ship the MKL libraries without headers. `ConfigureBLAS.cmake:72-75`
+    then warns and leaves `LIBACTIONET_BLAS_MKL` undefined, and the build compiles against the system
+    `cblas.h`, which is OpenBLAS's.
+  - That is safe because the CBLAS ABI is standard, but it silently disables any MKL-only code path.
+  - The warning "Intel OpenMP runtime selected with non-Intel compiler" was also seen. With GCC 13 and
+    `libiomp5`, the full suite passed: GCC's `GOMP_*` calls resolve through `libiomp5`'s compatibility
+    layer.
 
 **Change:**
 - `ConfigureBLAS.cmake` / `ConfigureOpenMP.cmake` add compile definitions:
@@ -165,8 +201,13 @@ A and C both edit `src/libactionet/CMakeLists.txt`. Land A first, or split the f
   - call `mkl_set_threading_layer(MKL_THREADING_GNU)` (or INTEL to match the runtime);
   - call `mkl_set_interface_layer(MKL_INTERFACE_LP64)`.
   This must run before the first MKL call.
+- Gate the layer calls on linking `mkl_rt`, not on `mkl.h`, so headerless installs still get them.
+  Declare the two C entry points locally (`MKL_Set_Threading_Layer`, `MKL_Set_Interface_Layer`, with
+  MKL's documented constants), or resolve them with `dlsym`.
 - Document the limit: if numpy-MKL already initialized MKL earlier in the process, the call has no
   effect. Detect that with `mkl_set_threading_layer`'s return value and report it in `build_info()`.
+- Turn the "non-Intel compiler" warning into a status message: GCC with `libiomp5` is supported through
+  the GOMP compatibility layer.
 - Configure check: fail when the BLAS vendor is ILP64 (`BLA_VENDOR` matching `ilp64` / `_64ilp`, or
   OpenBLAS `INTERFACE64`). Armadillo is built without `ARMA_BLAS_LONG_LONG`, so it passes 32-bit
   integers.
@@ -199,8 +240,10 @@ A and C both edit `src/libactionet/CMakeLists.txt`. Land A first, or split the f
     locking flag values don't match". `HDF5_USE_FILE_LOCKING=FALSE` makes the flags agree and both
     opens succeed.
   - **Consequence:** the policy in item 4 must match h5py's locking flag before the single-library
-    setups in item 3 can be recommended. Until then CI stays red, unless it sets
-    `HDF5_USE_FILE_LOCKING=FALSE` as a stopgap.
+    setups in item 3 can be recommended.
+  - **Stopgap (2026-12-05):** the `python` job in `.github/workflows/tests.yml` sets
+    `HDF5_USE_FILE_LOCKING=FALSE`. Remove it when item 4 lands, and check that CI stays green without
+    it.
 
 **Change:**
 1. **Floor:** `find_package(HDF5 1.10.7 REQUIRED COMPONENTS C)`, and reject 1.12.0 explicitly. This is
@@ -232,7 +275,11 @@ A and C both edit `src/libactionet/CMakeLists.txt`. Land A first, or split the f
 **Change:** add `wp_build_info.cpp`, which returns a dict with:
 - package version, and the libactionet git SHA (via `configure_file`);
 - compiler ID and version, build type, C++ flags;
-- BLAS vendor and libraries, LAPACK;
+- BLAS vendor and libraries, LAPACK, the `cblas.h` the build compiled against, and whether
+  `LIBACTIONET_BLAS_MKL` is defined. An MKL link compiled against generic headers must be visible
+  (P2.7 evidence);
+- SIMD level of the hnswlib distance kernels: the compile-time `__AVX__` / `__AVX512F__` choice, or
+  the level selected at runtime if P2.11 adds dispatch;
 - OpenMP runtime family, `_OPENMP` date, `omp_get_max_threads()`;
 - Armadillo version, `ARMA_64BIT_WORD`, `ARMA_OPENMP_THREADS`, `ARMA_NO_DEBUG`;
 - HDF5 compile-time and runtime versions, loaded HDF5 libraries, loaded OpenMP runtimes (same
@@ -273,14 +320,37 @@ binding if none exists.
 - A binary built on one node can crash with SIGILL on older nodes that share the filesystem.
 - With `-ffp-contract=fast`, results also differ between builds. GCC already defaults to `fast` under
   `-std=gnu++17`, so the practical effect is on Clang/macOS.
+- (Measured on Linux, 2026-12-03; `linux_mkl/P1_LINUX_RESULTS.md`, "Build configurations compared")
+  - **`-march=native` alone gives every gain.** `build_network` is about 1.6x faster, because hnswlib
+    (`hnswlib.h:12-17`) picks its AVX / AVX-512 distance kernels at compile time. `run_action` is 12%
+    faster.
+  - **The other optimized flags only cost time.** They slow Halko by 21%, IRLB by 13% and batch
+    correction by 9-15% (see P2.5 for the LTO share).
+  - MKL and OpenBLAS were within 4% with the same flags. That was measured on `scale_25k` at 4 threads,
+    in single trials, on five steps. It shows MKL is not needed for these steps; it does not show that
+    MKL never helps at high thread counts.
+  - The run's 200k "MKL against vanilla" rows change compiler flags and BLAS at the same time, so they
+    don't isolate MKL.
+- (Measured on Linux) **Parity across flags.** With identical golden-fed inputs, `build_network` is T2
+  between the `-march=native` and generic builds. Every other step is T1, except `layout`, which is T3
+  everywhere off-platform. hnswlib doesn't call BLAS, so the difference comes from the SIMD distance
+  kernels, not from MKL.
 
 **Change:**
 - Default flags: `-O3`.
-- `--native` opts in to `-march=native -mtune=native`.
+- `--native` opts in to `-march=native -mtune=native`, and only those two flags.
 - `--fp-contract-fast` opts in to the contraction flag.
-- Keep `-fno-strict-aliasing` only if removing it causes a test failure; note the reason in the script.
+- Drop `-funroll-loops`, `-fomit-frame-pointer` and `-fno-strict-aliasing`, unless a per-flag bisection
+  on the P0 harness shows a gain. Keep `-fno-strict-aliasing` if removing it causes a test failure,
+  and note the reason in the script.
 - Print the final flags.
 - Document in README that `--native` builds are machine-specific.
+- **Candidate (here or P3): runtime SIMD dispatch for the hnswlib distance kernels.**
+  - Use function multiversioning, or `target` attributes with a CPU check. That recovers the 1.6x
+    `build_network` gain in portable builds.
+  - Parity caveat: the kNN graph then depends on the CPU at runtime, not only on the build flags.
+  - Keep `build_network` at `report` in `tolerances.yaml`.
+  - Record the selected level in `build_info()` (P2.9) and in the golden manifest fingerprint.
 
 ## P2.12 Dead or misleading switches and packaging pins (T0)
 
@@ -301,8 +371,17 @@ binding if none exists.
   explicitly.
 - (Observed in P0.3) `test_xicor_enrichment` is built but not registered with `add_test`, so `ctest`
   doesn't run it. CI runs the executable directly.
+- (Verified on Linux, 2026-12-03) The MKL `_core` has `RUNPATH=$ORIGIN` only (`CMakeLists.txt:45-46`).
+  Without the oneAPI environment (`setvars.sh`), `import actionet` fails with
+  `ImportError: libiomp5.so`.
 
 **Change:**
+- Runtime library paths for non-system BLAS or OpenMP:
+  - either append the resolved BLAS and OpenMP library directories to `INSTALL_RPATH` when they are
+    outside the implicit system directories (`CMAKE_INSTALL_RPATH_USE_LINK_PATH`) for local builds;
+  - or document in README that MKL builds need the oneAPI environment at runtime.
+  - Distributed wheels must not embed absolute paths, so the RPATH approach applies only to builds
+    from source.
 - Remove the GPU flag from `install_optimized.sh` and the README sentence. The CUDA phase re-adds a real
   option.
 - Keep `environment-gpu.yml`, but pin `gxx_linux-64=12` / `gcc_linux-64=12` (or `cuda-version` plus a
@@ -367,6 +446,16 @@ pytest tests -q -m "not benchmark"
 pytest tests/core_cleanup -q
 (cd src/libactionet && cmake -B build-nohdf5 -DLIBACTIONET_ENABLE_HDF5=OFF && cmake --build build-nohdf5 -j)
 ```
+
+**Tolerance promotions, once CI is green** (with the P2.8 stopgap or item 4):
+- The P1 Linux check found that, against the macOS goldens, golden-fed `run_action` is T1 on all four
+  Linux builds. `batch_correction` and `imputation` are T1 where the policy is `soft:T2`.
+- If the CI xfail list on conda-forge OpenBLAS agrees, promote:
+  - `run_action` from `soft:T1` to `T1`;
+  - those `batch_correction` and `imputation` items to hard tiers.
+- These promotions apply to the golden-fed comparisons only. Unfed, the `batch_correction` A and B
+  factors are T3 between builds, because they are not unique when the last components are
+  near-degenerate (D14).
 
 ## Acceptance
 

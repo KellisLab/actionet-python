@@ -32,6 +32,12 @@ jobs:
     name: Python ${{ matrix.python-version }} / engine ${{ matrix.engine }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # Stopgap until P2.8 (plans/core_cleanup/P2_build_abi_hygiene.md). Native
+      # opens disable HDF5 file locking, while h5py opens with it on. Sharing
+      # one libhdf5, HDF5 rejects the second open of a file anndata already
+      # holds ("file locking flag values don't match").
+      HDF5_USE_FILE_LOCKING: "FALSE"
     strategy:
       fail-fast: false
       matrix:

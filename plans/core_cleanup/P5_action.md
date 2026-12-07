@@ -278,6 +278,14 @@ README's approved T3 list. Record each as a pending decision in `X_decisions_doc
 | P5.B4 | Gram-based merge regression | Less merge time | T1 | |
 | P5.B5 | Chunked `cor` without `trans(H_stacked)` | About 3.7 GB transient at 1M x 465 | T2 | Centered Gram in row blocks |
 
+**P5.B3 evidence (Linux, 2026-12-03; `linux_mkl/P1_LINUX_RESULTS.md`):**
+- `decompACTION` parallelizes only across k levels (`action_decomp.cpp:46`). It caps the thread count
+  at the number of levels (`:23`, `get_num_threads(k_tot, thread_no)`).
+- With k = 2..30 (29 levels) and 48 threads, 19 threads are idle for the whole run, not just the tail.
+- On `scale_200k`, P1's `run_action` time ratio against P0 is 0.69 at 4 threads but 0.99 at 48.
+- So P5.B3 should also cover `thread_no > k_tot` from the start, for example by giving each level
+  `thread_no / k_tot` inner threads. Measure it at 48 threads on `scale_200k`.
+
 ---
 
 ## Validation

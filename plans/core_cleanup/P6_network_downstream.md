@@ -18,7 +18,8 @@ local coreness, sort-free edge assembly, cached JSD entropies. Tidy the pipeline
 neighbor-backend seam.
 
 **Out of scope:** vendored uwot internals, except the glue in `uwot_actionet.cpp` and
-`layout_network.cpp`. The only change to vendored hnswlib is a 2-line race fix (P6.1).
+`layout_network.cpp`. The only changes to vendored hnswlib are a 2-line race fix (P6.1) and the
+optional portable level generator (P6.10).
 
 ## Constraints
 
@@ -35,7 +36,7 @@ neighbor-backend seam.
 | A (build) | `src/libactionet/src/network/build_network.cpp`, `src/libactionet/src/network/_hnsw_imp.hpp`, `src/libactionet/src/network/_hnsw_jensen_shannon.hpp`, `src/libactionet/include/extern/hnswlib/hnswalg.h` (2-line patch), new `src/libactionet/include/network/neighbor_backend.hpp`, `src/actionet/network/build.py`, `src/actionet/bindings/wp_network.cpp` (`build_network` entry only) |
 | B (diffusion) | `src/libactionet/src/network/network_diffusion.cpp`, `src/libactionet/include/network/network_diffusion.hpp`, `src/libactionet/src/utils_internal/utils_matrix.cpp`, `src/libactionet/src/tools/matrix_transform.cpp` (view-based normalization only), `src/actionet/network/diffusion.py`, `src/actionet/bindings/wp_network.cpp` (diffusion entries only) |
 | C (centrality) | `src/libactionet/src/network/network_measures.cpp`, `src/libactionet/include/network/network_measures.hpp`, `src/actionet/network/centrality.py`, `src/actionet/bindings/wp_network.cpp` (centrality entries only) |
-| D (layout glue) | `src/libactionet/src/visualization/uwot_actionet.cpp`, `src/libactionet/include/visualization/UwotArgs.hpp`, `src/libactionet/src/visualization/layout_network.cpp`, `src/actionet/bindings/wp_visualization.cpp`, `src/actionet/visualization/layout.py` |
+| D (layout glue) | `src/libactionet/src/visualization/uwot_actionet.cpp`, `src/libactionet/include/visualization/UwotArgs.hpp`, `src/libactionet/src/visualization/layout_network.cpp`, `src/libactionet/src/visualization/color_map.cpp`, `src/actionet/bindings/wp_visualization.cpp`, `src/actionet/visualization/layout.py` |
 | E (pipeline + storage dtype) | `src/actionet/pipeline.py`, `src/actionet/tools/anndata.py` (`resolve_network`), `src/actionet/bindings/wp_utils.cpp` (`csr_graph_to_scipy` default only), docs |
 
 Slices A, B and C each edit only their own function regions in `wp_network.cpp`.
@@ -295,6 +296,16 @@ and extrapolate; confirm on the atlas if available.
 
 **Docs:** a `DECISIONS.md` "network determinism note".
 
+**Scope of the determinism (Verified):**
+- `deterministic=True` gives identical graphs only for the same standard library and the same SIMD
+  level.
+- hnswlib's `level_generator_` is `std::default_random_engine` (`hnswalg.h:62`), which differs between
+  libstdc++ and libc++. The distance kernels depend on the SIMD level (P2.11 evidence: T2 between
+  `-march=native` and generic builds on identical inputs).
+- Swapping the generator for `std::mt19937_64` would remove the standard-library dependence. That is a
+  second vendored patch: record it in `VENDORED_PATCHES.md` with P6.1's.
+- Identical graphs across SIMD levels would need fixed-order distance kernels. That is out of scope.
+
 **Test:** two runs with `deterministic=True` at different `n_threads` produce identical CSR.
 
 ## P6.11 Neighbor-backend seam (T0)
@@ -308,6 +319,28 @@ and extrapolate; confirm on the atlas if available.
 - This is a seam for later accelerated ANN; that is not in GPU v1 scope.
 
 **Test:** `build_network` goldens unchanged (T1 edge-overlap metric, as today).
+
+## P6.12 Oriented SVD in `compute_node_colors` (T3, colors only)
+
+**Evidence:**
+- (Verified) `src/libactionet/src/visualization/color_map.cpp:19` calls
+  `arma::svd_econ(U, s, V, coordinates, "left", "std")` and uses `U.cols(0, 2)` with no sign
+  convention. The SVD's signs are arbitrary.
+- (Measured on Linux, 2026-12-03; `linux_mkl/P1_LINUX_RESULTS.md`) Golden-fed `colors_fixed` is T3
+  against macOS, from a sign flip. It is T1 between the Linux builds. `tolerances.yaml` keeps `colors`
+  at `report` for this reason.
+
+**Change:**
+- Compute both factors (`"both"`; V is only `n_cols x n_cols`) and apply `orient_SVD`
+  (`utils_decomp.cpp:154`), the sign rule the Halko and IRLB paths already use.
+- It's T3: colors change on every platform whose current sign differs from the rule. It is **pending
+  decision D17** (`X_decisions_docs_r_coordination.md`), so implement it only after approval.
+-   `computeNodeColors` is shared with `actionet-r`, so record the change in `DECISIONS.md` and in
+  `src/libactionet/TODO.md` (R follow-ups).
+
+**Tests:**
+- C++: the orientation gives the same factors for `(U, s, V)` and `(-U, s, -V)`.
+- Regenerate the `colors` goldens, then promote `colors` in `tolerances.yaml` from `report` to `T2`.
 
 ---
 
@@ -331,12 +364,13 @@ python tests/core_cleanup/perf_baseline.py --steps build_network,centrality,diff
 - No 32-bit overflow path. `UwotArgs` copies are safe.
 - Zero graph conversions per consumer with the symmetric flag.
 - Diffusion and centrality speedups recorded. Layout and build peak RSS recorded against targets.
-- Goldens: T0, except diffusion (T2), the 3D z-init case (T3), and the float32 `obsp` dtype (T3,
-  storage only).
+- Goldens: T0, except diffusion (T2), the 3D z-init case (T3), the float32 `obsp` dtype (T3,
+  storage only), and the color sign (T3, P6.12, if D17 is approved).
 
 ## Docs and `DECISIONS.md`
 
-- New entries: float32 graph weights; network determinism note (P6.10).
+- New entries: float32 graph weights; network determinism note (P6.10); color orientation (P6.12,
+  if D17 is approved).
 - `docs/`: `run_actionet` steps (including centrality), required keys, the backed caveat, logging and
   `verbose`.
 - `src/libactionet/TODO.md`: R follow-ups (`UwotArgs` accessors, the float32 graph, centrality

@@ -56,6 +56,18 @@ explicit approval.
   1 therefore produce identical sketches.**
 - IRLB already uses the portable pair `std::mt19937_64` plus vendored `aarand::standard_normal`
   (`svd_irbla.cpp:51-57, 192`; `include/extern/aarand/aarand.hpp`).
+- (Measured on Linux, 2026-12-03; `linux_mkl/P1_LINUX_RESULTS.md`)
+  - Golden-fed Halko on `synthetic_small` is T3 between Linux (libstdc++) and macOS (libc++). The
+    trailing singular values differ by up to 3.3%.
+  - **That gap is not only the RNG.** Against IRLB on the same input, Halko underestimates singular
+    values 17-28 by 1.1-5.5% on *both* platforms, while the leading 10 agree to 1e-4. For example,
+    sigma 27 is 89.22 with IRLB, 84.39 with macOS Halko and 84.63 with Linux Halko.
+  - The two random starts land at different points inside Halko's own tail error on this
+    flat-tailed spectrum. This matches the side note under P4.9.
+- **Expected effect:**
+  - After this change, golden-fed Halko should agree across platforms at T1-T2. Check this on the
+    Linux and macOS captures, then tighten `reduce_kernel` in `tolerances.yaml`.
+  - The tail error against IRLB does not change. Accuracy is the oversampling evaluation in P4.5.
 
 **Change:**
 - `randNorm` uses `std::mt19937_64 engine(static_cast<uint64_t>(seed))` with
@@ -206,6 +218,8 @@ arma::mat download(const Block& Y);            // CPU: move
   backed defaults.
 - Oversampling stays at 2 in P4. Evaluate `oversample ∈ {2, 5, 10}` in the benchmark and record
   accuracy and time. Changing the default is a separate T3 proposal.
+  - Measure accuracy as the per-index relative sigma error against a converged IRLB reference, on
+    `synthetic_small` and `scale_25k`. Today it reaches 5.5% in the synthetic tail (P4.1 evidence).
 - Inputs with `m < 2 || n < 2` throw `std::invalid_argument`.
 - `runSVD` and `runSVD_Operator` (`svd_main.cpp:38-90`) dispatch Halko through the driver for every
   input type.
