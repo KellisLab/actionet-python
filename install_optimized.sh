@@ -1,130 +1,130 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Optimized (non-portable) build helper.
-# - Linux x86_64: native tuning enabled by default.
-# - macOS: portable by default; opt into native tuning with --native-macos
-#   or ACTIONET_MACOS_NATIVE=1.
-# OpenMP runtime is always required. Set ACTIONET_OPENMP_RUNTIME to
-# GNU, INTEL, or LLVM to force a specific runtime; AUTO (default) lets
-# CMake detect the compiler's preferred runtime.
-#
-# GPU support (Linux x86_64 + NVIDIA only):
-#   Pass --gpu or set LIBACTIONET_ENABLE_NVIDIA_GPU=ON to opt in.
-#   Optionally set CUDAToolkit_ROOT to a CUDA >= 12.2 install directory.
-#   Optionally set CMAKE_CUDA_ARCHITECTURES to override the default (80;86;89;90).
+# Build and install actionet from source with optional CPU-specific tuning.
 #
 # Usage:
-#   ./install_optimized.sh [--native-macos] [--gpu] [--verbose] [pip args...]
-#   ACTIONET_MACOS_NATIVE=1 ./install_optimized.sh [pip args...]
-#   LIBACTIONET_ENABLE_NVIDIA_GPU=ON CUDAToolkit_ROOT=/usr/local/cuda ./install_optimized.sh [pip args...]
-# Pass --verbose (or -v) to forward the verbose flag to pip.
+#   ./install_optimized.sh [--native] [--fp-contract-fast] [--library-lto] [pip args...]
+#
+# Without options this is a portable -O3 build. All other arguments (e.g.
+# --verbose/-v, -e) are forwarded to `python -m pip install .`.
+#
+# Options:
+#   --native            Tune for this machine's CPU: -march=native -mtune=native
+#                       on x86_64, -mcpu=native on arm64/aarch64. Same as
+#                       ACTIONET_NATIVE=1. The binary is machine-specific: one
+#                       built on a newer node can crash with SIGILL (illegal
+#                       instruction) on older nodes that share the filesystem.
+#   --fp-contract-fast  Add -ffp-contract=fast. Results then differ between builds.
+#   --library-lto       Also apply link-time optimization (LTO) to the static
+#                       libactionet library (-DACTIONET_ENABLE_LIBRARY_LTO=ON).
+#                       LTO of the _core extension is on by default in CMake
+#                       (ACTIONET_ENABLE_LTO).
+#   --native-macos      Deprecated alias of --native, as is ACTIONET_MACOS_NATIVE=1.
+#
+# Environment:
+#   ACTIONET_OPENMP_RUNTIME  AUTO (default), GNU, INTEL or LLVM. OpenMP is required.
+#   CXXFLAGS                 Kept; the flags above are appended after it.
+#   CMAKE_ARGS               Kept; this script's CMake arguments are appended after
+#                            it. A CMAKE_CXX_FLAGS value in it is merged as well.
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here"
 
-os="$(uname -s)"
-arch="$(uname -m)"
-runtime="${ACTIONET_OPENMP_RUNTIME:-AUTO}"  # set to INTEL/GNU/LLVM to force, otherwise auto
+is_on() {
+    case "${1:-}" in
+        1 | ON | on | TRUE | true | YES | yes) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 
-enable_macos_native="${ACTIONET_MACOS_NATIVE:-0}"
-enable_gpu="${LIBACTIONET_ENABLE_NVIDIA_GPU:-OFF}"
-declare -a pip_args=()
+native=0
+fp_contract_fast=0
+library_lto=0
+if is_on "${ACTIONET_NATIVE:-}"; then
+    native=1
+fi
+if is_on "${ACTIONET_MACOS_NATIVE:-}"; then
+    echo "[WARN] ACTIONET_MACOS_NATIVE is deprecated; use ACTIONET_NATIVE=1 or --native."
+    native=1
+fi
+
+pip_args=()
 for arg in "$@"; do
-    if [[ "$arg" == "--native-macos" ]]; then
-        enable_macos_native=1
-        continue
-    fi
-    if [[ "$arg" == "--gpu" ]]; then
-        enable_gpu="ON"
-        continue
-    fi
-    pip_args+=("$arg")
+    case "$arg" in
+        --native) native=1 ;;
+        --native-macos)
+            echo "[WARN] --native-macos is deprecated; use --native."
+            native=1
+            ;;
+        --fp-contract-fast) fp_contract_fast=1 ;;
+        --library-lto) library_lto=1 ;;
+        *) pip_args+=("$arg") ;;
+    esac
 done
 
-run_pip_install() {
-    python -m pip install . "${pip_args[@]}"
-}
+runtime="$(printf '%s' "${ACTIONET_OPENMP_RUNTIME:-AUTO}" | tr '[:lower:]' '[:upper:]')"
+case "$runtime" in
+    AUTO | GNU | INTEL | LLVM) ;;
+    *)
+        echo "[ERROR] ACTIONET_OPENMP_RUNTIME must be AUTO, GNU, INTEL or LLVM (got '${ACTIONET_OPENMP_RUNTIME}')." >&2
+        exit 1
+        ;;
+esac
 
-# Append GPU cmake flags to a cmake_args string (passed by name-ref).
-append_gpu_args() {
-    local -n _ref=$1
-    if [[ "$enable_gpu" == "ON" ]]; then
-        _ref+=" -DLIBACTIONET_ENABLE_NVIDIA_GPU=ON"
-        if [[ -n "${CUDAToolkit_ROOT:-}" ]]; then
-            _ref+=" -DCUDAToolkit_ROOT=${CUDAToolkit_ROOT}"
-        fi
-        if [[ -n "${CMAKE_CUDA_ARCHITECTURES:-}" ]]; then
-            _ref+=" -DCMAKE_CUDA_ARCHITECTURES=${CMAKE_CUDA_ARCHITECTURES}"
-        fi
-    fi
-}
-
-if [[ "$os" == "Darwin" ]]; then
-    if [[ "$enable_macos_native" != "1" ]]; then
-        echo "[INFO] macOS detected; running portable build."
-        echo "[INFO] Use --native-macos (or ACTIONET_MACOS_NATIVE=1) to enable non-portable native CPU tuning."
-        cmake_args=""
-        if [[ "$runtime" != "AUTO" ]]; then
-            cmake_args+=" -DLIBACTIONET_OPENMP_RUNTIME=${runtime}"
-        fi
-        append_gpu_args cmake_args
-        if [[ -n "${cmake_args// }" ]]; then
-            export CMAKE_ARGS="${CMAKE_ARGS:-}${cmake_args}"
-            echo "[INFO] Using CMAKE_ARGS=${CMAKE_ARGS}"
-        fi
-        run_pip_install
-        exit 0
-    fi
-
-    macos_common_flags="-O3 -ffp-contract=fast -fno-strict-aliasing"
-    if [[ "$arch" == "arm64" || "$arch" == "aarch64" ]]; then
-        native_cxxflags="-mcpu=native ${macos_common_flags}"
-    elif [[ "$arch" == "x86_64" || "$arch" == "amd64" ]]; then
-        native_cxxflags="-march=native -mtune=native ${macos_common_flags}"
-    else
-        echo "[WARN] Unrecognized macOS arch ($arch); using generic optimization flags without native CPU target."
-        native_cxxflags="${macos_common_flags}"
-    fi
-
-    cmake_args="-DCMAKE_CXX_FLAGS='${native_cxxflags}' -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON"
-    if [[ "$runtime" != "AUTO" ]]; then
-        cmake_args+=" -DLIBACTIONET_OPENMP_RUNTIME=${runtime}"
-    fi
-    append_gpu_args cmake_args
-
-    export CMAKE_ARGS="${CMAKE_ARGS:-} ${cmake_args}"
-    echo "[INFO] Using CMAKE_ARGS=${CMAKE_ARGS}"
-    echo "[INFO] Invoking pip install with macOS native optimized flags..."
-    run_pip_install
-    exit 0
+cxx_flags="${CXXFLAGS:-}"
+if [[ "${CMAKE_ARGS:-}" == *CMAKE_CXX_FLAGS* ]]; then
+    # The -DCMAKE_CXX_FLAGS appended below wins, so it must carry the user's value too.
+    cmake_words="$(xargs -n 1 printf '%s\n' <<<"$CMAKE_ARGS")"
+    while IFS= read -r word; do
+        case "$word" in
+            -DCMAKE_CXX_FLAGS=* | -DCMAKE_CXX_FLAGS:*=*) cxx_flags="${cxx_flags:+$cxx_flags }${word#*=}" ;;
+        esac
+    done <<<"$cmake_words"
 fi
 
-if [[ "$arch" != "x86_64" && "$arch" != "amd64" ]]; then
-    echo "[WARN] Non-x86_64 architecture ($arch) detected; skipping native flags. Running portable build."
-    cmake_args=""
-    if [[ "$runtime" != "AUTO" ]]; then
-        cmake_args+=" -DLIBACTIONET_OPENMP_RUNTIME=${runtime}"
-    fi
-    append_gpu_args cmake_args
-    if [[ -n "${cmake_args// }" ]]; then
-        export CMAKE_ARGS="${CMAKE_ARGS:-}${cmake_args}"
-        echo "[INFO] Using CMAKE_ARGS=${CMAKE_ARGS}"
-    fi
-    run_pip_install
-    exit 0
+cxx_flags="${cxx_flags:+$cxx_flags }-O3"
+if [[ "$native" == 1 ]]; then
+    arch="$(uname -m)"
+    case "$arch" in
+        x86_64 | amd64) cxx_flags+=" -march=native -mtune=native" ;;
+        # Apple clang rejects -march=native on arm64.
+        arm64 | aarch64) cxx_flags+=" -mcpu=native" ;;
+        *) echo "[WARN] No native tuning flags known for $arch; building without them." ;;
+    esac
+fi
+if [[ "$fp_contract_fast" == 1 ]]; then
+    cxx_flags+=" -ffp-contract=fast"
 fi
 
-native_cxxflags="-march=native -mtune=native -O3 -ffp-contract=fast -funroll-loops -fomit-frame-pointer -fno-strict-aliasing"
+cmake_args="-DCMAKE_CXX_FLAGS='${cxx_flags}'"
 
-cmake_args="-DCMAKE_CXX_FLAGS='${native_cxxflags}' -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON"
-if [[ "$runtime" != "AUTO" ]]; then
+# pip reuses build/<wheel tag>, whose CMake cache keeps values from earlier builds,
+# so script-owned settings are always passed unless CMAKE_ARGS already sets them.
+add_default_define() {
+    if [[ "${CMAKE_ARGS:-}" != *"$1"* ]]; then
+        cmake_args+=" -D$1=$2"
+    fi
+}
+
+if [[ -n "${ACTIONET_OPENMP_RUNTIME:-}" ]]; then
     cmake_args+=" -DLIBACTIONET_OPENMP_RUNTIME=${runtime}"
+else
+    add_default_define LIBACTIONET_OPENMP_RUNTIME AUTO
 fi
-append_gpu_args cmake_args
 
-export CMAKE_ARGS="${CMAKE_ARGS:-} ${cmake_args}"
+if [[ "$library_lto" == 1 ]]; then
+    cmake_args+=" -DACTIONET_ENABLE_LIBRARY_LTO=ON"
+else
+    add_default_define ACTIONET_ENABLE_LIBRARY_LTO OFF
+fi
 
-echo "[INFO] Using CMAKE_ARGS=${CMAKE_ARGS}"
-echo "[INFO] Invoking pip install with optimized flags..."
-run_pip_install
+export CMAKE_ARGS="${CMAKE_ARGS:+$CMAKE_ARGS }${cmake_args}"
+
+if [[ "$native" == 1 ]]; then
+    echo "[WARN] Native build: it can crash with SIGILL on CPUs older than this one."
+fi
+echo "[INFO] C++ flags: ${cxx_flags}"
+echo "[INFO] CMAKE_ARGS=${CMAKE_ARGS}"
+echo "[INFO] Running: python -m pip install .${pip_args[*]:+ ${pip_args[*]}}"
+python -m pip install . ${pip_args[@]+"${pip_args[@]}"}

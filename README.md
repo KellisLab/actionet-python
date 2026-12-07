@@ -188,7 +188,7 @@ An NVIDIA CUDA backend for SVD is on the roadmap but **not currently implemented
 
 The v1 GPU target is Linux x86_64 / WSL2 with NVIDIA Ampere+ hardware (SM 8.0+) and CUDA 12.2+. macOS remains CPU-only, native Windows is out of scope, and R-facing GPU APIs are deferred.
 
-The environment file `environment-gpu.yml` and the `--gpu` / `LIBACTIONET_ENABLE_NVIDIA_GPU=ON` scaffolding in `install_optimized.sh` are retained for the future re-attempt but have no runtime effect today. The current roadmap lives in [`plans/GPU_INTEGRATION.md`](plans/GPU_INTEGRATION.md) (Python surface), [`plans/GPU_BACKED_SVD_AGENT_LAUNCHPAD.md`](plans/GPU_BACKED_SVD_AGENT_LAUNCHPAD.md) (GPU-backed SVD launchpad), and [`src/libactionet/plans/GPU_BACKEND_PLAN.md`](src/libactionet/plans/GPU_BACKEND_PLAN.md) (C++ + build).
+The environment file `environment-gpu.yml` (CUDA 12.2 with GCC 12) is retained for the future re-attempt; until GPU support is wired into the build, it produces the same CPU-only build. The current roadmap lives in [`plans/GPU_INTEGRATION.md`](plans/GPU_INTEGRATION.md) (Python surface), [`plans/GPU_BACKED_SVD_AGENT_LAUNCHPAD.md`](plans/GPU_BACKED_SVD_AGENT_LAUNCHPAD.md) (GPU-backed SVD launchpad), and [`src/libactionet/plans/GPU_BACKEND_PLAN.md`](src/libactionet/plans/GPU_BACKEND_PLAN.md) (C++ + build).
 
 ---
 
@@ -474,11 +474,31 @@ The build system uses `scikit-build-core` with CMake. Key options:
 # Standard build
 pip install .
 
-# Enable architecture-specific optimizations (Linux only)
-pip install . -C cmake.define.ACTIONET_ENABLE_OPTIMIZED=ON
-
 # Verbose build output
 pip install . -v
+```
+
+Link-time optimization (LTO) of the `_core` extension is on by default in Release builds; disable it with `-C cmake.define.ACTIONET_ENABLE_LTO=OFF` (or `CMAKE_ARGS="-DACTIONET_ENABLE_LTO=OFF"`). LTO of the static `libactionet` library is opt-in: `-DACTIONET_ENABLE_LIBRARY_LTO=ON`, or `--library-lto` below.
+
+### Optimized Builds
+
+`install_optimized.sh` wraps `pip install .`, prints the compiler flags and `CMAKE_ARGS` it uses, and forwards other arguments (e.g. `-v`, `-e`) to pip:
+
+```bash
+./install_optimized.sh                     # portable -O3 build
+./install_optimized.sh --native            # tune for this machine's CPU
+./install_optimized.sh --fp-contract-fast  # add -ffp-contract=fast
+./install_optimized.sh --library-lto       # also LTO the static libactionet library
+```
+
+- `--native` adds `-march=native -mtune=native` (x86_64) or `-mcpu=native` (arm64). It mostly speeds up `build_network`, whose hnswlib distance kernels choose their SIMD instructions at compile time. **The build is machine-specific:** a binary built on a newer node can crash with `SIGILL` (illegal instruction) on older nodes of a heterogeneous cluster that share the install. Build on the oldest node type, or keep one install per node type.
+- `--fp-contract-fast` lets the compiler fuse multiply-adds, so results differ slightly between builds.
+- The script honors `ACTIONET_OPENMP_RUNTIME=GNU|INTEL|LLVM` and appends its settings to any `CXXFLAGS` and `CMAKE_ARGS` already set.
+
+The manual equivalent of `--native` on x86_64 (on arm64, use `-mcpu=native`):
+
+```bash
+CMAKE_ARGS="-DCMAKE_CXX_FLAGS='-O3 -march=native'" pip install .
 ```
 
 ### Platform-Specific Notes

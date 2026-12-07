@@ -5,8 +5,9 @@
 #   conda env create -f environment-gpu.yml
 #   conda activate actionet-gpu
 #
-# Then build the package with GPU support:
-#   LIBACTIONET_ENABLE_NVIDIA_GPU=ON pip install -e .
+# Then build the package (GPU support is not wired into the build yet, so this
+# is a CPU-only build):
+#   pip install -e .
 
 name: actionet-gpu
 
@@ -22,8 +23,9 @@ dependencies:
   # ---------- Build toolchain ----------
   - cmake>=3.19
   - ninja
-  - compilers
-  - cxx-compiler
+  # CUDA 12.2's nvcc supports GCC 12 at most; unpinned compilers resolve to GCC 13+.
+  - gcc_linux-64=12
+  - gxx_linux-64=12
   - pybind11>=2.13.0
   - scikit-build-core>=0.10.0
 
