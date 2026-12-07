@@ -208,3 +208,192 @@ After the push (2026-12-03):
     - the MKL `_core` RUNPATH needs the oneAPI environment;
     - LTO `-Wodr` warnings, which confirm P2.1;
     - libgomp detection on Ubuntu.
+
+---
+
+## P2 - Build and ABI hygiene (2026-12-07)
+
+- Parent: `680db2b` on `core-cleanup/p2-build-abi` (from `0226ea9`, `dev-core-cleanup`). Commits:
+  `053b37f` (pending plan edits and the CI locking stopgap, committed first), `c417df3`, `7bf06c3`,
+  `cb5be9c`, `9b7ca93`, `680db2b`. libactionet: `4e515db` on `core-cleanup/p2-build-abi` (from
+  `c84fde3`); commits `224de65`, `fc24b47`, `4e515db`. Local only, not pushed.
+- Build: AppleClang 21.0.0, Release (`-O3 -DNDEBUG`), Accelerate, Homebrew libomp 23.1.7, Homebrew
+  HDF5 2.3.0, Armadillo 15.2.3, pybind11 3.1.0, Python 3.14.5. Thin LTO on `_core` only. The h5py
+  3.16.0 wheel bundles HDF5 2.0.0, so two libhdf5 copies load in this environment. Editable install
+  at the SHAs above, confirmed by `build_info()["git"]`.
+
+| Item | Tier | Evidence |
+|---|---|---|
+| P2.1 OpenMP reaches the binding TUs | T0 | Binding TUs compiled with the OpenMP flag (`compile_commands.json`): 0/9 before, 11/11 at the P2 tip, including the new `wp_abi_checks.cpp` and `wp_build_info.cpp` (library 37/37). Bindings `#error` without `_OPENMP`. Fixed a macOS path that skipped linking OpenMP when `find_package(OpenMP)` succeeded. GCC's private libgomp directory is searched. No `-Wodr` check possible on macOS (ld64 does not report ODR violations) |
+| P2.2 One Armadillo configuration | T0 | `ARMA_*` macros are `PUBLIC` definitions; config header defines guarded; `wp_utils.h` includes `libactionet_config.hpp`; `wp_abi_checks.cpp` checks 64-bit `uword`, wrapper off and `ARMA_USE_OPENMP` |
+| P2.3 `ARMA_OPENMP_THREADS` | T0 | Fixed 256 (was 12 on this machine, 1 in the agent sandbox) |
+| P2.4 Symbol visibility | T0 | Exported symbols 225 -> 3 (below) |
+| P2.5 LTO in one place | T0 | `ACTIONET_ENABLE_LTO` (ON, `_core`) and `ACTIONET_ENABLE_LIBRARY_LTO` (OFF). `_core` moved from full to thin LTO on Clang; goldens unchanged. macOS gate neutral (below) |
+| P2.6 `PUBLIC` include directories | T0 | Manual include block removed from the top-level CMake |
+| P2.7 MKL layers at import | T0 (compile checks only) | `ACTIONET_OPENMP_RUNTIME_*` and `ACTIONET_BLAS_MKL_RT` definitions; layer selection at module init via `dlsym`, status in `build_info()`; ILP64 rejected; mixed-runtime warning. Checked with compile checks and a fake `libmkl_rt`; real MKL pending (Linux) |
+| P2.8 HDF5 floor and locking | T0 | Floor in CMake and at compile time. Locking policy approved 2026-12-07. New C++ held-file tests fail with the old open code and pass now. conda-forge single-libhdf5 environment (HDF5 2.2.0, Python 3.12) without `HDF5_USE_FILE_LOCKING`: full suite 780 passed, 2 skipped; `tests/backed` 380 passed; native leg 374 passed + 6 xfails; goldens 20/20. CI stopgap removed |
+| P2.9 `build_info()` | T0 | `_core.build_info()`, `actionet.build_info(print_=True)`, `hdf5_version()`, `loaded_hdf5_libraries()`, `loaded_openmp_runtimes()`; `tests/test_build_info.py` |
+| P2.10 Live thread count | T0 | `actionet::get_max_threads()` calls `omp_get_max_threads()` every time; deprecated global alias for R; `tests/test_thread_limits.py` shows `threadpoolctl` limits are honored |
+| P2.11 `install_optimized.sh` | T2 across builds (by nature); default build T0 | Default `-O3`; `--native`, `--fp-contract-fast`, `--library-lto` opt in. Three flags and the global LTO flag dropped without a per-flag bisection |
+| P2.12 Switches and packaging | T0 | GPU flag removed; `environment-gpu.yml` pins GCC 12 and `hdf5>=1.12.1`; `pybind11>=2.13.0,<4` (2.13.6 and 3.1.0 each pass 790); numpy dropped from build requirements; `dev` extra completed; CI runs the whole ctest suite; `ACTIONET_RPATH_LINK_DIRS` (default ON) |
+| P2.13 `LIBACTIONET_ENABLE_HDF5=OFF` | T0 | Library builds and passes ctest with no library change; the Python build fails early; CI job `libactionet-cpp-nohdf5` |
+| P2.14 `stderr_printf` | T0 for data | Writes to stderr in non-R builds |
+| P2.15 `ARMA_NO_DEBUG` | Deferred | As planned; gain not measured |
+
+Gate (final local state):
+- Full suite: default 789 passed, 1 skipped; native 783 passed + the 6 expected `native_gap` xfails;
+  python 786 passed + the same 3 D13 failures as P1 (2 CSC rewritten as CSR, 1 dense subset rejecting
+  unordered selectors).
+- Goldens: 20/20 against the committed goldens (exact mode, so T0). Synthetic captures made with the P1
+  and P2 builds are bitwise identical in every array.
+- C++: ctest 5/5.
+
+Perf, P1 against P2 (`scale_25k`, medians of 4 trials, rounds 3-6 of the run):
+
+| Step | Dataset | Threads | Wall P1 -> P2 (s) | Peak dRSS P1 -> P2 (MB) |
+|---|---|---|---|---|
+| `reduce_kernel` IRLB | scale_25k | 4 / 14 | 5.12 -> 5.14 / 4.47 -> 4.47 | 3452 -> 3451 / 3453 -> 3453 |
+| `reduce_kernel` Halko | scale_25k | 4 / 14 | 17.63 -> 17.63 / 17.66 -> 17.64 | 3401 -> 3445 / 3447 -> 3445 |
+| `reduce_kernel_backed` normalize | scale_25k | 4 / 14 | 1.04 -> 1.06 / 1.03 -> 1.05 | 1360 -> 1344 / 1357 -> 1348 |
+| `reduce_kernel_backed` Halko | scale_25k | 4 / 14 | 8.67 -> 8.62 / 6.11 -> 6.28 | 588 -> 783 / 571 -> 802 |
+| `run_action` | scale_25k | 4 / 14 | 37.28 -> 37.22 / 17.90 -> 17.89 | 518 -> 517 / 703 -> 697 |
+| `build_network` k*nn | scale_25k | 4 / 14 | 9.58 -> 9.55 / 3.82 -> 3.72 | 585 -> 585 / 662 -> 661 |
+| `batch_correction` vanilla | scale_25k | 4 / 14 | 1.84 -> 1.84 / 1.82 -> 1.83 | 3527 -> 3527 / 3527 -> 3527 |
+| `imputation` specificity | scale_25k | 4 / 14 | 1.49 -> 1.50 / 1.28 -> 1.29 | 3424 -> 3423 / 3426 -> 3426 |
+
+- No step is more than 3% slower. The only consistent delta is about +20 ms on backed normalize, the
+  first backed call in each process, from the one-time HDF5 runtime check (about 15 ms on its first
+  call).
+- Backed Halko dRSS is bimodal in every build (about 350 or 800 MB from trial to trial), so its median
+  shift is run-to-run variation.
+- Library LTO gate (P2.5): library-LTO/default median ratios 0.98-1.01 on every gate step
+  (`reduce_kernel` IRLB and Halko, `run_action`, `batch_correction` vanilla and grouped, the four
+  `imputation` variants), at 4 and 14 threads; none is faster or slower by the gate rule. The default
+  stays `_core`-only LTO. Provisional until the Linux gate.
+
+Details: `tests/benchmark_results/core_cleanup/P2_build_perf.md`.
+
+Exported symbols of `_core` (`nm -gU`): 225 before, 3 after:
+
+```text
+_.gomp_critical_user_arma_SpMat_cache.var
+_.gomp_critical_user_arma_SpMat_init.var
+_PyInit__core
+```
+
+The two lock variables come from Armadillo's named `omp critical` sections, which visibility flags
+cannot hide. Getting to 1 needs an exported-symbols list.
+
+Linkage (`otool -L`): Accelerate, Homebrew `libhdf5.320` and `libomp`, `libc++`, `libSystem`. At runtime,
+one OpenMP runtime and two libhdf5 copies (Homebrew's and h5py's bundled one), as expected with pip h5py.
+
+`actionet.build_info(print_=True)`, macOS arm64 (Accelerate, libomp, pip h5py):
+
+```text
+ACTIONet build info
+===================
+version  0.5.0
+cuda     no
+
+Git
+  actionet_python  680db2b (clean)
+  libactionet      4e515db (clean)
+
+Compiler
+  id           AppleClang
+  version      21.0.0.21000401
+  build_type   Release
+  cxx_flags    -O3 -DNDEBUG
+  march        default
+  lto_core     yes
+  lto_library  no
+
+BLAS / LAPACK
+  vendor               Accelerate
+  bla_vendor           All
+  libraries            /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework
+  lapack_libraries     /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework
+                       -lm
+                       -ldl
+  cblas_include_dir    /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework/Versions/Current/Frameworks/vecLib.framework/Headers
+  mkl_headers          no
+  accelerate           yes
+  mkl_rt               no
+  mkl_threading_layer  -
+  mkl_interface_layer  -
+
+OpenMP
+  runtime           LLVM
+  library           /opt/homebrew/opt/libomp/lib/libomp.dylib
+  version           202011
+  max_threads       14
+  resolved_library  /opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib
+  loaded_runtimes   /opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib
+
+Armadillo
+  version          15.2.3
+  arma_64bit_word  yes
+  openmp_threads   256
+  no_debug         no
+  use_openmp       yes
+  blas_long_long   no
+
+SIMD
+  hnswlib  none
+  macros:
+    __AVX512F__  no
+    __AVX2__     no
+    __AVX__      no
+    __SSE2__     no
+    __ARM_NEON   yes
+
+HDF5
+  compile_version   2.3.0
+  runtime_version   2.3.0
+  resolved_library  /opt/homebrew/Cellar/hdf5/2.3.0/lib/libhdf5.320.3.0.dylib
+  loaded_libraries  /Users/sebastian/Documents/git_projects/actionet-python/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib
+                    /opt/homebrew/Cellar/hdf5/2.3.0/lib/libhdf5.320.3.0.dylib
+
+Python
+  version            3.14.5
+  implementation     CPython
+  platform           macOS-27.2.1-arm64-arm-64bit-Mach-O
+  executable         /Users/sebastian/Documents/git_projects/actionet-python/.venv/bin/python
+  numpy              2.5.4
+  scipy              1.18.1
+  h5py               3.16.0
+  anndata            0.13.4
+  h5py_hdf5_version  2.0.0
+```
+
+The Linux entries of the build matrix are recorded by `linux_mkl/P2_LINUX_CHECK.md`.
+
+Decisions (new `DECISIONS.md` section "Build and platform"):
+- OpenMP and Armadillo configuration are usage requirements of libactionet; fixed
+  `ARMA_OPENMP_THREADS`; hidden visibility.
+- HDF5 floor and file-locking policy. The policy was approved by the maintainer on 2026-12-07 (D2).
+  It replaces the plan's recommendation of explicit `H5Pset_file_locking(true, true)`.
+- MKL layers selected at import for `mkl_rt` builds; ILP64 rejected.
+- Portable build defaults: `-march=native` and `-ffp-contract=fast` opt-in; `_core`-only LTO by
+  default, library LTO opt-in.
+- The thread count follows the OpenMP runtime on every call.
+
+Deferred:
+- P2.15 `ARMA_NO_DEBUG`: needs P3 `parallel_for_safe`, its adoption in P5/P6 and a hot-loop audit;
+  the expected gain is not measured yet.
+- Runtime SIMD dispatch for the hnswlib distance kernels (P2.11 candidate): moved to P3.
+- An exported-symbols list, to get from 3 exported symbols to 1.
+- Tests and benchmarks that still set `HDF5_USE_FILE_LOCKING` (`tests/test_irlb_svd_parity.py`,
+  `tests/test_backed_layers_none.py`, several benchmarks).
+- The effect of HDF5 ignoring a later opener's sieve-buffer size when the file is already open in the
+  same library (unmeasured).
+- Tolerance promotions from the P2 Validation section, until a green CI run.
+
+Pending verification:
+- GitHub CI: the branches are not pushed. The first run is also the first CI run without the locking
+  stopgap.
+- Linux (`linux_mkl/P2_LINUX_CHECK.md`): GCC with OpenBLAS and with MKL (`mkl_rt`). It covers the
+  `-Wodr` check with library LTO and `gcc-ar`, the `nm -D` count, libgomp detection, the MKL layer
+  selection with a real `mkl_rt` (including after an MKL-linked numpy), the RPATH import, and the
+  Linux LTO gate.
+- R CI after the OpenMP and visibility changes (`src/libactionet/TODO.md`).

@@ -75,7 +75,7 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | ID | Question | Phase | Recommendation | Fallback if not approved |
 |---|---|---|---|---|
 | D1 | Missing batch-label policy | P7.2 | `missing="raise"` for both vanilla and grouped (T3 for vanilla runs with NaN labels) | Keep vanilla's ignore, add a warning |
-| D2 | HDF5 file-locking policy | P2.8 | Never touch the environment at import; native read-only opens use `H5Pset_file_locking(true, ignore_when_disabled=true)` | Document only |
+| D2 | HDF5 file-locking policy | P2.8 | Never touch the environment at import; native read-only opens use `H5Pset_file_locking(true, ignore_when_disabled=true)`. **Decided 2026-12-07 (maintainer): native read-only opens use HDF5's default locking flags (like h5py) and retry once with locking disabled; writers use strict locking; actionet never sets `HDF5_USE_FILE_LOCKING`. Landed in P2 (`DECISIONS.md` "HDF5 version floor and file-locking policy")** | Document only |
 | D3 | HDF5 serialization against h5py on a shared libhdf5 | P8.4 | Hold `h5py._objects.phil` around native HDF5 sections | Keep the GIL during HDF5 calls |
 | D4 | Vendor the LZF filter natively | P9.4 | Only if P0.4 shows LZF inputs are common | Document the single-libhdf5 setup |
 | D5 | Sparse in-memory SVD default after the P3 kernels | P4.6 | Propose only if Halko beats IRLB by 10% or more | Keep IRLB; refresh the evidence |

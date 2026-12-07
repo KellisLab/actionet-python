@@ -563,6 +563,14 @@ pip install . -C cmake.define.LIBACTIONET_OPENMP_RUNTIME=INTEL
 **Linking errors on macOS:**
 Ensure Xcode Command Line Tools are installed and up to date.
 
+## Reporting problems
+
+Please include the output of this command in bug reports. It lists the build configuration (compiler, BLAS, OpenMP, Armadillo, HDF5, git SHAs) and the libraries loaded at runtime:
+
+```bash
+python -c "import actionet; actionet.build_info(print_=True)"
+```
+
 ## Development
 
 ### Running Tests

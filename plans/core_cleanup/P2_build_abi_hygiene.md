@@ -270,6 +270,16 @@ A and C both edit `src/libactionet/CMakeLists.txt`. Land A first, or split the f
    If the maintainers prefer another policy, record that instead. This is a decision point; do not
    implement until it's confirmed.
 
+   **Decided 2026-12-07 (maintainer), replacing the recommendation above:**
+   - native read-only opens use HDF5's default locking flags, the same as h5py and AnnData, so
+     `HDF5_USE_FILE_LOCKING` applies; if that open fails, they retry once with locking disabled;
+   - native writers use strict default locking with no fallback;
+   - actionet never sets `HDF5_USE_FILE_LOCKING`.
+
+   Default flags were chosen over an explicit `H5Pset_file_locking(true, true)` so the native open
+   always matches h5py's default open, which within one libhdf5 is required, without hard-coding
+   HDF5's defaults. Recorded in `DECISIONS.md` ("HDF5 version floor and file-locking policy").
+
 ## P2.9 `_core.build_info()` and `actionet.build_info()` (T0)
 
 **Change:** add `wp_build_info.cpp`, which returns a dict with:
@@ -483,3 +493,60 @@ pytest tests/core_cleanup -q
 - `-Wl,--exclude-libs,ALL` hides symbols that a Python-side ctypes user might rely on. None are known.
 - MKL layer calls are no-ops if another package initialized MKL first. Detect it and report it; don't
   fail.
+
+## Results
+
+Landed 2026-12-07 on `core-cleanup/p2-build-abi` (parent `680db2b`, libactionet `4e515db`). Every item
+except P2.15 is done; the goldens are T0. Ledger entry, perf tables, symbol counts and the macOS
+`build_info()` output: [RESULTS.md](RESULTS.md) ("P2 - Build and ABI hygiene"). The Linux checks are in
+[linux_mkl/P2_LINUX_CHECK.md](linux_mkl/P2_LINUX_CHECK.md).
+
+| Item | Status |
+|---|---|
+| P2.1 OpenMP in binding TUs | Done with deviation (macOS link fix). `-Wodr` and libgomp detection pending on Linux |
+| P2.2 Armadillo configuration | Done with deviation (empty-valued defines) |
+| P2.3 `ARMA_OPENMP_THREADS` | Done |
+| P2.4 Symbol visibility | Done with deviation (3 exported symbols, not 1) |
+| P2.5 LTO | Done with deviation (pybind11's LTO flag). Library LTO stays opt-in on the macOS gate; Linux gate pending |
+| P2.6 Include directories | Done |
+| P2.7 MKL layers | Done with deviation (`LIBACTIONET_INFO_*` properties). Needs a real MKL run on Linux |
+| P2.8 HDF5 | Done with deviations (floor check, call sites); item 4 decided 2026-12-07 |
+| P2.9 `build_info()` | Done. There is no issue template or `docs/troubleshooting.md`; README asks for the output in bug reports |
+| P2.10 Thread-count helper | Done |
+| P2.11 `install_optimized.sh` | Done with deviation (no per-flag bisection). Runtime SIMD dispatch for hnswlib moved to P3 |
+| P2.12 Switches and packaging | Done. `test_xicor_enrichment` was already registered with CTest in P1, so only the CI step changed |
+| P2.13 `LIBACTIONET_ENABLE_HDF5=OFF` | Done; no library change was needed |
+| P2.14 `stderr_printf` | Done |
+| P2.15 `ARMA_NO_DEBUG` | Deferred, as planned |
+
+Deviations:
+- **pybind11's LTO flag (P2.5).** `pybind11_add_module` adds its own `-flto` unless
+  `CMAKE_INTERPROCEDURAL_OPTIMIZATION` is defined, so the top-level CMake defines it as OFF (a user
+  value is ignored with a warning) and sets the property per target. On Clang `_core` moved from full
+  to thin LTO; goldens unchanged.
+- **macOS OpenMP link fix (P2.1).** Not in the plan: when `find_package(OpenMP)` succeeded (for example
+  with `-DOpenMP_ROOT`), an inverted condition skipped the link, and the library compiled without
+  OpenMP.
+- **Empty-valued Armadillo defines (P2.2).** The definitions are `ARMA_BLAS_UNDERSCORE=` and so on,
+  because Armadillo's `config.hpp` defines `ARMA_BLAS_UNDERSCORE` without a guard; an empty value makes
+  the redefinition identical.
+- **3 exported symbols, not 1 (P2.4).** Besides `PyInit__core`, `_core` exports the two lock variables
+  of Armadillo's named `omp critical` sections, which visibility flags cannot hide. Reaching 1 needs an
+  exported-symbols list, which was not added.
+- **`LIBACTIONET_INFO_*` target properties (P2.7, P2.9).** The resolved BLAS and OpenMP values for
+  `build_info()` are properties of the `actionet` target instead of cache variables, so they are
+  recomputed on every configure.
+- **HDF5 floor check (P2.8 item 1).** An explicit version check replaces
+  `find_package(HDF5 1.10.7 ...)`, because FindHDF5 module mode and some config packages do not
+  enforce a `find_package` version.
+- **Extra HDF5 check call sites (P2.8 item 2).** There is no single backed entry point, so the
+  once-per-process check is called from the native transfer helpers, backed operator creation, backed
+  normalization and checkpointing.
+- **No per-flag bisection (P2.11).** `-funroll-loops`, `-fomit-frame-pointer` and
+  `-fno-strict-aliasing` were dropped without one. The P1 Linux runs showed the combined flags only
+  cost time, and the default build never used them; no test needed `-fno-strict-aliasing`.
+- **No `OMP_NUM_THREADS` cap (P2.10).** `get_max_threads()` no longer caps `OMP_NUM_THREADS` at the
+  hardware count; the OpenMP runtime's value is used as is.
+
+Follow-ups: see "Deferred" and "Pending verification" in the RESULTS.md entry, and the R items in
+`src/libactionet/TODO.md`.

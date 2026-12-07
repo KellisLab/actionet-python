@@ -35,6 +35,7 @@ This work aims to develop a multi-language computational biology data analysis t
 - Python bindings: pybind11
 - Runtime dependencies: BLAS/LAPACK, HDF5 (C library), OpenMP
 - No containerization
+- `actionet.build_info(print_=True)` reports the build and runtime configuration (compiler, BLAS, OpenMP, HDF5, loaded libraries); ask for it in bug reports
 
 ## Key Principles (for humans + agents)
 

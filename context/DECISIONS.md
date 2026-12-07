@@ -480,6 +480,185 @@ This document records **deliberate architectural and operational decisions** for
 
 ---
 
+## Build and platform
+
+### OpenMP and Armadillo configuration are usage requirements of libactionet
+
+**Decision:**
+
+- Outside the R SHLIB build, `libactionet`'s OpenMP compile and link
+  settings, its Armadillo macros (`ARMA_DONT_USE_WRAPPER`,
+  `ARMA_BLAS_UNDERSCORE`, `ARMA_USE_LAPACK`, `ARMA_USE_BLAS`,
+  `ARMA_64BIT_WORD`, `ARMA_OPENMP_THREADS`) and its include directories are
+  `PUBLIC` usage requirements, so every consumer translation unit compiles
+  Armadillo the way the library does.
+- The Python bindings enforce this at compile time: `wp_utils.h` includes
+  `libactionet_config.hpp` and fails without `_OPENMP`, and
+  `wp_abi_checks.cpp` fails unless `arma::uword` is 64-bit, Armadillo's
+  wrapper is off and `ARMA_USE_OPENMP` is defined.
+- `ARMA_OPENMP_THREADS` is a fixed 256, so the runtime
+  `omp_get_max_threads()` decides Armadillo's thread count.
+- The static library is compiled with hidden visibility (inline functions
+  included). On Linux, `_core` also links with `--exclude-libs,ALL`, and
+  `-fno-gnu-unique` is added when the compiler accepts it. `_core` exports
+  `PyInit__core` plus the two lock variables of Armadillo's named
+  `omp critical` sections, which visibility flags cannot hide.
+
+**Rationale:**
+
+- The bindings compiled without `-fopenmp` and with Armadillo's default
+  configuration, so shared inline templates differed between binding and
+  library objects. That is an ODR violation (15 `-Wodr` warnings in Linux
+  builds with LTO on both targets), and `#pragma omp` in headers compiled into
+  the bindings was silently ignored.
+- The previous `ARMA_OPENMP_THREADS` was the build host's core count minus 2.
+  It capped Armadillo on larger compute nodes, and a sandboxed build silently
+  baked in 1.
+- With default visibility, `_core` re-exported 225 symbols (Armadillo, hnswlib,
+  HDF5 wrappers) that can interpose with other extensions in the process.
+
+**Related:**
+
+- `src/libactionet/cmake/ConfigureOpenMP.cmake`, `src/libactionet/CMakeLists.txt`
+- `src/actionet/bindings/wp_abi_checks.cpp`
+- `plans/core_cleanup/P2_build_abi_hygiene.md` (P2.1-P2.4, P2.6)
+
+### HDF5 version floor and file-locking policy
+
+**Decision:**
+
+- HDF5 must be at least 1.10.7 and not 1.12.0, the releases that provide
+  `H5Pset_file_locking`. CMake and a compile-time `#error` both enforce it.
+- Native read-only opens use HDF5's default file-locking flags, the same as
+  h5py and AnnData, so `HDF5_USE_FILE_LOCKING` applies to them. If that open
+  fails, they retry once with locking disabled; HDF5 error printing is
+  suppressed for the first attempt only.
+- Native writers (the private temporary destination of a rewrite) use the
+  default strict locking with no fallback.
+- actionet never sets `HDF5_USE_FILE_LOCKING`.
+- `actionet.io.HDF5RuntimeWarning` is emitted once per process, at the first
+  native backed operation, when more than one libhdf5 is loaded or the
+  versions differ from h5py's. The recommended setups share one libhdf5
+  (`README.md`).
+- Approved by the maintainer on 2026-12-07.
+
+**Rationale:**
+
+- Within one libhdf5, HDF5 refuses a second open of an already-open file when
+  the locking flags differ; both the use-locking and ignore-when-disabled flags
+  are compared. The previous forced "locking off" therefore broke every native
+  open of a file AnnData held open whenever h5py and `_core` shared a libhdf5,
+  which is what failed GitHub CI. Taking HDF5's defaults, as h5py does, keeps
+  the flags equal without hard-coding them (a probe on HDF5 2.0 found h5py's
+  default open compatible only with h5py's `best-effort` flags).
+- With two libraries, opens interact only through OS locks. The unlocked
+  retry covers an exclusive lock held through the other library, a
+  same-library holder that disabled locking, and filesystems without lock
+  support.
+- No h5py handle is open on a native write destination during native writes,
+  so writers can stay strict.
+
+**Known edges:**
+
+- A same-library h5py handle opened with an explicit `locking=True` still
+  blocks native opens. AnnData never passes `locking=`; any
+  `HDF5_USE_FILE_LOCKING` value works around it.
+- With two libraries, a native read-only handle holds a shared OS lock for
+  its lifetime, so writing that file through h5py while the handle is open
+  now fails instead of racing silently.
+
+**Related:**
+
+- `src/libactionet/src/io/backed_h5ad/_h5_utils.hpp`
+- `src/actionet/io/_hdf5_runtime.py`
+- `plans/core_cleanup/P2_build_abi_hygiene.md` (P2.8)
+
+### MKL threading and interface layers selected at import
+
+**Decision:**
+
+- When the extension links `mkl_rt`, module init selects MKL's threading
+  layer to match the OpenMP runtime (GNU for libgomp; INTEL for libiomp5 and
+  libomp) and the LP64 interface, unless `MKL_THREADING_LAYER` or
+  `MKL_INTERFACE_LAYER` is set. The entry points are resolved with `dlsym`, so
+  builds without MKL headers get the same behavior.
+- `build_info()` reports each layer as applied, not applied (MKL was already
+  initialized, for example by an MKL-linked numpy imported first), skipped
+  because of the environment, or symbol missing. Not applied is reported,
+  not raised.
+- ILP64 BLAS/LAPACK is rejected at configure time, because Armadillo passes
+  32-bit integers. Configure warns when more than one OpenMP runtime family
+  reaches the link, or when an explicit MKL threading library does not match
+  the runtime.
+
+**Rationale:**
+
+- With `mkl_rt` and GNU OpenMP, MKL defaults to Intel threading and loads
+  `libiomp5` next to `libgomp`: two OpenMP runtimes, oversubscription and
+  possible crashes. The previous configure-time `set(ENV{MKL_THREADING_LAYER})`
+  had no effect at runtime.
+
+**Related:**
+
+- `src/actionet/bindings/wp_build_info.cpp`, `src/libactionet/cmake/ConfigureBLAS.cmake`
+- `plans/core_cleanup/P2_build_abi_hygiene.md` (P2.7)
+
+### Portable build defaults
+
+**Decision:**
+
+- Default builds are portable: `-O3` with no `-march=native` and no
+  `-ffp-contract=fast`. `install_optimized.sh --native` and
+  `--fp-contract-fast` opt in to them.
+- LTO applies to the `_core` extension by default (`ACTIONET_ENABLE_LTO=ON`).
+  LTO of the static library is opt-in (`ACTIONET_ENABLE_LIBRARY_LTO=ON` or
+  `--library-lto`) and requires `_core` LTO. The build defines
+  `CMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF` and ignores a user value, which also
+  stops pybind11 from adding its own `-flto`.
+
+**Rationale:**
+
+- `-march=native` binaries can crash with `SIGILL` on older nodes sharing the
+  install, and `-ffp-contract=fast` makes results differ between builds. On
+  Linux, `-march=native` alone gave every gain of the old optimized flag set
+  (`build_network` 1.6x faster from hnswlib's compile-time SIMD kernels);
+  the other flags only cost time.
+- Library LTO gate on macOS (`scale_25k`, 4 and 14 threads, `reduce_kernel`,
+  `run_action`, `batch_correction`, `imputation`): library-LTO/default median
+  ratios 0.98-1.01, with no step faster or slower by the gate rule, so library
+  LTO stays opt-in. The Linux gate is still pending.
+
+**Related:**
+
+- `install_optimized.sh`, `CMakeLists.txt`
+- `tests/benchmark_results/core_cleanup/P2_build_perf.md`
+- `plans/core_cleanup/P2_build_abi_hygiene.md` (P2.5, P2.11)
+
+### Thread count follows the OpenMP runtime
+
+**Decision:**
+
+- `actionet::get_max_threads()` returns `omp_get_max_threads()` on every
+  call, with no caching and no parsing of `OMP_NUM_THREADS` or the affinity
+  mask. `OMP_NUM_THREADS`, `omp_set_num_threads()` and `threadpoolctl` limits
+  therefore apply at any time, and `OMP_NUM_THREADS` is no longer capped at the
+  hardware count.
+- A deprecated global-namespace `get_max_threads()` forwards to it for one
+  release, for `actionet-r`.
+
+**Rationale:**
+
+- The cached value ignored any limit set after the first call, including
+  `threadpoolctl`. The OpenMP runtimes already apply `OMP_NUM_THREADS` and the
+  affinity mask, and the call is cheap.
+
+**Related:**
+
+- `src/libactionet/include/utils_internal/utils_parallel.hpp`
+- `tests/test_thread_limits.py`
+
+---
+
 ## Change management
 
 ### Native H5AD backed-I/O boundary
