@@ -14,6 +14,21 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Export compile commands for IDE integration
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+include(CheckCXXCompilerFlag)
+include(CheckIPOSupported)
+include(CheckLinkerFlag)
+
+option(ACTIONET_ENABLE_LTO "Link-time optimization for the _core extension (Release builds)" ON)
+option(ACTIONET_ENABLE_LIBRARY_LTO "Also apply LTO to the libactionet static library" OFF)
+
+# pybind11_add_module adds its own LTO flags unless this variable is defined.
+# LTO is set per target from the ACTIONET_ENABLE_*LTO options below instead.
+if(DEFINED CACHE{CMAKE_INTERPROCEDURAL_OPTIMIZATION})
+    message(WARNING "CMAKE_INTERPROCEDURAL_OPTIMIZATION is ignored; "
+                    "use ACTIONET_ENABLE_LTO and ACTIONET_ENABLE_LIBRARY_LTO.")
+endif()
+set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
+
 # ==============================================================================
 # Platform-Specific Configuration
 # ==============================================================================
@@ -45,8 +60,13 @@ elseif(UNIX AND NOT APPLE)
     set(CMAKE_INSTALL_RPATH "$ORIGIN")
     set(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
 
-    # Ensure compatibility with older glibc
-    add_compile_options(-fno-gnu-unique)
+    # GCC emits function-local statics of inline functions as STB_GNU_UNIQUE,
+    # which binds them across modules and prevents unloading. Clang lacks the flag.
+    # Added before add_subdirectory so it covers both _core and libactionet.
+    check_cxx_compiler_flag(-fno-gnu-unique ACTIONET_CXX_HAS_FNO_GNU_UNIQUE)
+    if(ACTIONET_CXX_HAS_FNO_GNU_UNIQUE)
+        add_compile_options(-fno-gnu-unique)
+    endif()
 
     message(STATUS "Building for Linux (manylinux2014 compatible)")
 endif()
@@ -87,6 +107,7 @@ set(WRAPPER_SOURCES
     src/actionet/bindings/wp_io.cpp
     src/actionet/bindings/wp_tools.cpp
     src/actionet/bindings/wp_visualization.cpp
+    src/actionet/bindings/wp_abi_checks.cpp
 )
 
 # Create pybind11 extension module
@@ -95,21 +116,48 @@ pybind11_add_module(_core MODULE ${WRAPPER_SOURCES})
 # Set target properties
 set_target_properties(_core PROPERTIES
     CXX_VISIBILITY_PRESET hidden
-    INTERPROCEDURAL_OPTIMIZATION TRUE
+    VISIBILITY_INLINES_HIDDEN ON
 )
 
-# Include directories
-# Must include libactionet headers and its external dependencies (Armadillo, etc.)
-target_include_directories(_core PRIVATE
-    ${LIBACTIONET_DIR}/include
-    ${LIBACTIONET_DIR}/include/extern
-    ${LIBACTIONET_DIR}/include/extern/armadillo
-)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Keep symbols from static archives (libactionet, vendored code) out of
+    # the extension's dynamic symbol table.
+    check_linker_flag(CXX "-Wl,--exclude-libs,ALL" ACTIONET_LINKER_HAS_EXCLUDE_LIBS)
+    if(ACTIONET_LINKER_HAS_EXCLUDE_LIBS)
+        target_link_options(_core PRIVATE "-Wl,--exclude-libs,ALL")
+    endif()
+endif()
 
 # Link against libactionet
 # This provides access to all libactionet functions and transitively links
-# BLAS, LAPACK, and OpenMP (required)
+# BLAS, LAPACK, and OpenMP (required), plus the include directories, OpenMP
+# flags and Armadillo configuration every binding TU must share.
 target_link_libraries(_core PRIVATE actionet)
+
+# ==============================================================================
+# Link-Time Optimization
+# ==============================================================================
+
+set(ACTIONET_CORE_LTO OFF)
+set(ACTIONET_LIBRARY_LTO OFF)
+if(ACTIONET_ENABLE_LTO AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    check_ipo_supported(RESULT _actionet_ipo_supported OUTPUT _actionet_ipo_output LANGUAGES CXX)
+    if(_actionet_ipo_supported)
+        set(ACTIONET_CORE_LTO ON)
+        if(ACTIONET_ENABLE_LIBRARY_LTO)
+            set(ACTIONET_LIBRARY_LTO ON)
+        endif()
+    else()
+        message(STATUS "LTO requested but not supported: ${_actionet_ipo_output}")
+    endif()
+elseif(ACTIONET_ENABLE_LIBRARY_LTO AND NOT ACTIONET_ENABLE_LTO)
+    message(WARNING "ACTIONET_ENABLE_LIBRARY_LTO requires ACTIONET_ENABLE_LTO; library LTO disabled.")
+endif()
+
+set_target_properties(_core PROPERTIES INTERPROCEDURAL_OPTIMIZATION ${ACTIONET_CORE_LTO})
+set_target_properties(actionet PROPERTIES INTERPROCEDURAL_OPTIMIZATION ${ACTIONET_LIBRARY_LTO})
+message(STATUS "LTO: _core=${ACTIONET_CORE_LTO}, libactionet=${ACTIONET_LIBRARY_LTO} "
+               "(build type: ${CMAKE_BUILD_TYPE})")
 
 # ==============================================================================
 # Installation

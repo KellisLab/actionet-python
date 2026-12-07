@@ -5,6 +5,7 @@
 #include "libactionet.hpp"
 #include "io/backed_h5ad/backed_sparse_matrix_operator.hpp"
 #include "io/backed_h5ad/backed_dense_matrix_operator.hpp"
+#include "utils_internal/utils_parallel.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -627,6 +628,11 @@ py::dict apply_guide_thresholds_backed_operator(std::shared_ptr<actionet::Matrix
 // =====================================================================================================================
 
 void init_tools(py::module_ &m) {
+    // parallelism
+    m.def("get_max_threads", []() { return actionet::get_max_threads(); },
+          "Thread count the next OpenMP parallel region would use "
+          "(honors OMP_NUM_THREADS, omp_set_num_threads and threadpoolctl limits)");
+
     // autocorrelation
     m.def("autocorrelation_moran", &autocorrelation_moran, "Compute Moran's I autocorrelation",
           py::arg("G"), py::arg("scores"), py::arg("normalization_method") = 1,

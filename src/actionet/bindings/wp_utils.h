@@ -4,12 +4,16 @@
 #ifndef WP_UTILS_H
 #define WP_UTILS_H
 
+#if !defined(_OPENMP)
+#error "actionet bindings must be compiled with OpenMP (see ConfigureOpenMP.cmake)"
+#endif
+
 #include <pybind11/pybind11.h>
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 
-// Armadillo includes (libactionet uses Armadillo)
-#include "armadillo"
+// libactionet's Armadillo configuration, then Armadillo itself
+#include "libactionet_config.hpp"
 #include "action/reduce_kernel.hpp"
 #include "decomposition/svd_main.hpp"
 #include "decomposition/matrix_operator.hpp"
