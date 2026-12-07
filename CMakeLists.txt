@@ -108,6 +108,7 @@ set(WRAPPER_SOURCES
     src/actionet/bindings/wp_tools.cpp
     src/actionet/bindings/wp_visualization.cpp
     src/actionet/bindings/wp_abi_checks.cpp
+    src/actionet/bindings/wp_build_info.cpp
 )
 
 # Create pybind11 extension module
@@ -134,6 +135,9 @@ endif()
 # flags and Armadillo configuration every binding TU must share.
 target_link_libraries(_core PRIVATE actionet)
 
+# dlsym/dladdr (MKL layer selection, build_info); libdl on glibc < 2.34.
+target_link_libraries(_core PRIVATE ${CMAKE_DL_LIBS})
+
 # ==============================================================================
 # Link-Time Optimization
 # ==============================================================================
@@ -158,6 +162,136 @@ set_target_properties(_core PROPERTIES INTERPROCEDURAL_OPTIMIZATION ${ACTIONET_C
 set_target_properties(actionet PROPERTIES INTERPROCEDURAL_OPTIMIZATION ${ACTIONET_LIBRARY_LTO})
 message(STATUS "LTO: _core=${ACTIONET_CORE_LTO}, libactionet=${ACTIONET_LIBRARY_LTO} "
                "(build type: ${CMAKE_BUILD_TYPE})")
+
+# ==============================================================================
+# Build Information (_core.build_info)
+# ==============================================================================
+
+find_package(Git QUIET)
+
+# Short HEAD SHA and dirty flag (tracked changes) of the repository rooted at
+# source_dir; "unknown" / -1 without git or outside a checkout.
+function(actionet_git_state out_sha out_dirty source_dir)
+    set(_sha "unknown")
+    set(_dirty -1)
+    if(GIT_EXECUTABLE)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --show-toplevel
+                        WORKING_DIRECTORY "${source_dir}"
+                        OUTPUT_VARIABLE _toplevel RESULT_VARIABLE _rc
+                        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        file(REAL_PATH "${source_dir}" _source_real)
+        if(_rc EQUAL 0 AND _toplevel)
+            file(REAL_PATH "${_toplevel}" _toplevel)
+        endif()
+        # A source tree without its own .git (e.g. an unpacked sdist) must not
+        # report the SHA of an enclosing repository.
+        if(_rc EQUAL 0 AND _toplevel STREQUAL _source_real)
+            execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+                            WORKING_DIRECTORY "${source_dir}"
+                            OUTPUT_VARIABLE _head RESULT_VARIABLE _rc
+                            OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+            if(_rc EQUAL 0 AND _head)
+                set(_sha "${_head}")
+                execute_process(COMMAND "${GIT_EXECUTABLE}" status --porcelain --untracked-files=no
+                                WORKING_DIRECTORY "${source_dir}"
+                                OUTPUT_VARIABLE _status RESULT_VARIABLE _rc
+                                OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+                if(_rc EQUAL 0)
+                    if(_status STREQUAL "")
+                        set(_dirty 0)
+                    else()
+                        set(_dirty 1)
+                    endif()
+                endif()
+            endif()
+        endif()
+    endif()
+    set(${out_sha} "${_sha}" PARENT_SCOPE)
+    set(${out_dirty} "${_dirty}" PARENT_SCOPE)
+endfunction()
+
+# Escape a value for a C string literal.
+function(actionet_c_string out value)
+    string(REPLACE "\\" "\\\\" value "${value}")
+    string(REPLACE "\"" "\\\"" value "${value}")
+    string(REPLACE "\n" "\\n" value "${value}")
+    set(${out} "${value}" PARENT_SCOPE)
+endfunction()
+
+# String-valued LIBACTIONET_INFO_* property of the actionet target, C-escaped.
+function(actionet_info_property out property)
+    get_target_property(_value actionet LIBACTIONET_INFO_${property})
+    if(NOT _value AND NOT _value STREQUAL "0")
+        set(_value "")
+    endif()
+    actionet_c_string(_value "${_value}")
+    set(${out} "${_value}" PARENT_SCOPE)
+endfunction()
+
+if(DEFINED SKBUILD_PROJECT_VERSION)
+    set(ACTIONET_BI_VERSION "${SKBUILD_PROJECT_VERSION}")
+else()
+    set(ACTIONET_BI_VERSION "${actionet_python_VERSION}")
+endif()
+
+actionet_git_state(ACTIONET_BI_GIT_SHA ACTIONET_BI_GIT_DIRTY "${CMAKE_CURRENT_SOURCE_DIR}")
+actionet_git_state(ACTIONET_BI_LIBACTIONET_GIT_SHA ACTIONET_BI_LIBACTIONET_GIT_DIRTY "${LIBACTIONET_DIR}")
+
+set(ACTIONET_BI_COMPILER_ID "${CMAKE_CXX_COMPILER_ID}")
+set(ACTIONET_BI_COMPILER_VERSION "${CMAKE_CXX_COMPILER_VERSION}")
+set(ACTIONET_BI_BUILD_TYPE "${CMAKE_BUILD_TYPE}")
+
+string(TOUPPER "${CMAKE_BUILD_TYPE}" _actionet_build_type_upper)
+set(_actionet_cxx_flags "${CMAKE_CXX_FLAGS}")
+if(_actionet_build_type_upper)
+    string(APPEND _actionet_cxx_flags " ${CMAKE_CXX_FLAGS_${_actionet_build_type_upper}}")
+endif()
+string(STRIP "${_actionet_cxx_flags}" _actionet_cxx_flags)
+
+# Last -march= wins; -mcpu= (arm64, install_optimized.sh --native) otherwise.
+set(_actionet_march "")
+set(_actionet_mcpu "")
+separate_arguments(_actionet_cxx_flag_list NATIVE_COMMAND "${_actionet_cxx_flags}")
+foreach(_flag IN LISTS _actionet_cxx_flag_list)
+    if(_flag MATCHES "^-march=(.+)$")
+        set(_actionet_march "${CMAKE_MATCH_1}")
+    elseif(_flag MATCHES "^-mcpu=(.+)$")
+        set(_actionet_mcpu "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+if(_actionet_march)
+    set(ACTIONET_BI_MARCH "${_actionet_march}")
+elseif(_actionet_mcpu)
+    set(ACTIONET_BI_MARCH "${_actionet_mcpu}")
+else()
+    set(ACTIONET_BI_MARCH "default")
+endif()
+
+actionet_c_string(ACTIONET_BI_CXX_FLAGS "${_actionet_cxx_flags}")
+actionet_c_string(ACTIONET_BI_MARCH "${ACTIONET_BI_MARCH}")
+actionet_c_string(ACTIONET_BI_COMPILER_VERSION "${ACTIONET_BI_COMPILER_VERSION}")
+foreach(_lto CORE LIBRARY)
+    if(ACTIONET_${_lto}_LTO)
+        set(ACTIONET_BI_LTO_${_lto} 1)
+    else()
+        set(ACTIONET_BI_LTO_${_lto} 0)
+    endif()
+endforeach()
+
+actionet_info_property(ACTIONET_BI_BLA_VENDOR BLA_VENDOR)
+actionet_info_property(ACTIONET_BI_BLAS_VENDOR BLAS_VENDOR)
+actionet_info_property(ACTIONET_BI_BLAS_LIBRARIES BLAS_LIBRARIES)
+actionet_info_property(ACTIONET_BI_LAPACK_LIBRARIES LAPACK_LIBRARIES)
+actionet_info_property(ACTIONET_BI_CBLAS_INCLUDE_DIR CBLAS_INCLUDE_DIR)
+actionet_info_property(ACTIONET_BI_OPENMP_LIBRARY OPENMP_LIBRARY)
+
+set(ACTIONET_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/actionet/bindings/wp_build_info_config.h.in"
+    "${ACTIONET_GENERATED_INCLUDE_DIR}/wp_build_info_config.h"
+    @ONLY
+)
+target_include_directories(_core PRIVATE "${ACTIONET_GENERATED_INCLUDE_DIR}")
 
 # ==============================================================================
 # Installation

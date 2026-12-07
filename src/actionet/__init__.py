@@ -17,6 +17,7 @@ try:
 except PackageNotFoundError:
     __version__ = "unknown"
 
+from ._build_info import build_info
 from .action import (
     collect_archetypes,
     compute_archetype_centrality,
@@ -96,6 +97,8 @@ from .visualization import (
 
 __all__ = [
     "__version__",
+    # Diagnostics
+    "build_info",
     # Pipeline
     "run_actionet",
     # Action (decomposition + archetypes)
