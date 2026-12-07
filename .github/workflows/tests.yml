@@ -1,6 +1,7 @@
 name: Tests
 
-# Python suite under each backed-I/O engine, plus the libactionet C++ tests.
+# Python suite under each backed-I/O engine, plus the libactionet C++ tests
+# with and without HDF5.
 #
 # The `native` leg pins ACTIONET_BACKED_IO_ENGINE=native, so a backed path that
 # would silently fall back to the Python engine in `auto` mode fails instead.
@@ -76,10 +77,6 @@ jobs:
           export CMAKE_ARGS="${CMAKE_ARGS:-} -DBLA_VENDOR=OpenBLAS -DLIBACTIONET_OPENMP_RUNTIME=GNU"
           python -m pip install --upgrade pip
           python -m pip install -v -e ".[dev]"
-          # Test dependencies outside the dev extra: the plotting tests
-          # importorskip matplotlib and lets-plot; the core_cleanup harness
-          # uses psutil and PyYAML.
-          python -m pip install matplotlib lets-plot psutil pyyaml
 
       - name: Verify resolved HDF5, BLAS and OpenMP linkage
         run: |
@@ -136,12 +133,56 @@ jobs:
           -DLIBACTIONET_OPENMP_RUNTIME=GNU
           -DLIBACTIONET_BUILD_TESTS=ON
 
-      - name: Build test targets
-        run: cmake --build build/libactionet --target test_h5ad_matrix_io test_xicor_enrichment --parallel
+      - name: Build libactionet and tests
+        run: cmake --build build/libactionet --parallel
 
-      - name: Run test_h5ad_matrix_io
-        run: ctest --test-dir build/libactionet -R '^h5ad_matrix_io$' --output-on-failure --no-tests=error
+      - name: Run C++ tests
+        run: ctest --test-dir build/libactionet --output-on-failure --no-tests=error
 
-      # Not registered with add_test in src/libactionet/tests/CMakeLists.txt.
-      - name: Run test_xicor_enrichment
-        run: ./build/libactionet/tests/test_xicor_enrichment
+  # Downstream front-ends (R) may build libactionet without HDF5.
+  libactionet-cpp-nohdf5:
+    name: libactionet C++ tests (HDF5 off)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up conda-forge toolchain (no HDF5)
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: libactionet-nohdf5-tests
+          create-args: >-
+            compilers
+            cmake
+            ninja
+            openblas
+            libblas=*=*openblas
+            liblapack=*=*openblas
+          condarc: |
+            channels:
+              - conda-forge
+            channel_priority: strict
+          cache-environment: true
+
+      # HDF5 headers in the environment could hide a missing LIBACTIONET_NO_HDF5 guard.
+      - name: Check that HDF5 is absent
+        run: test ! -e "$CONDA_PREFIX/include/hdf5.h"
+
+      - name: Configure libactionet without HDF5
+        run: >-
+          cmake -S src/libactionet -B build/libactionet-nohdf5 -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
+          -DBLA_VENDOR=OpenBLAS
+          -DLIBACTIONET_OPENMP_RUNTIME=GNU
+          -DLIBACTIONET_ENABLE_HDF5=OFF
+          -DLIBACTIONET_BUILD_TESTS=ON
+
+      - name: Build libactionet and tests
+        run: cmake --build build/libactionet-nohdf5 --parallel
+
+      - name: Run C++ tests
+        run: ctest --test-dir build/libactionet-nohdf5 --output-on-failure --no-tests=error

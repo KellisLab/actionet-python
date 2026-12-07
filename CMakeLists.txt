@@ -20,6 +20,18 @@ include(CheckLinkerFlag)
 
 option(ACTIONET_ENABLE_LTO "Link-time optimization for the _core extension (Release builds)" ON)
 option(ACTIONET_ENABLE_LIBRARY_LTO "Also apply LTO to the libactionet static library" OFF)
+option(ACTIONET_RPATH_LINK_DIRS
+       "Embed RPATH entries for linked libraries outside system directories (source builds)" ON)
+
+# libactionet can drop HDF5 for other front-ends, but backed H5AD I/O is part
+# of the Python API.
+if(DEFINED LIBACTIONET_ENABLE_HDF5 AND NOT LIBACTIONET_ENABLE_HDF5)
+    message(FATAL_ERROR
+        "LIBACTIONET_ENABLE_HDF5=OFF is not supported for the Python extension: backed H5AD I/O "
+        "is part of the actionet Python API and requires the HDF5 C library (>= 1.10.7, not 1.12.0).\n"
+        "Remove -DLIBACTIONET_ENABLE_HDF5=OFF, or build libactionet alone "
+        "(cmake -S src/libactionet -DLIBACTIONET_ENABLE_HDF5=OFF).")
+endif()
 
 # pybind11_add_module adds its own LTO flags unless this variable is defined.
 # LTO is set per target from the ACTIONET_ENABLE_*LTO options below instead.
@@ -119,6 +131,13 @@ set_target_properties(_core PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
 )
+
+# Appends absolute directories after $ORIGIN / @loader_path: turn off for
+# redistributable wheels (auditwheel/delocate vendor the libraries instead).
+if(ACTIONET_RPATH_LINK_DIRS)
+    set_target_properties(_core PROPERTIES INSTALL_RPATH_USE_LINK_PATH ON)
+endif()
+message(STATUS "RPATH link directories on _core: ${ACTIONET_RPATH_LINK_DIRS}")
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Keep symbols from static archives (libactionet, vendored code) out of

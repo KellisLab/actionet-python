@@ -80,9 +80,9 @@ Check with `python -c "import actionet; actionet.build_info(print_=True)"`: the 
 
 Native read-only opens use HDF5's default file locking, like h5py, so they can share a file AnnData already holds open; if that open fails they retry once with locking disabled. ACTIONet honors `HDF5_USE_FILE_LOCKING` and never sets it.
 
-### Building with Intel MKL (Recommended for Best Performance)
+### Building with Intel MKL
 
-Intel MKL provides highly optimized BLAS/LAPACK implementations and can significantly improve performance, especially for large matrix operations. ACTIONet will automatically detect and use MKL if available.
+Intel MKL is an alternative BLAS/LAPACK backend (see [Performance](#performance) below). ACTIONet will automatically detect and use MKL if available.
 
 #### Option 1: Using Conda (Easiest)
 
@@ -174,13 +174,9 @@ export OMP_NUM_THREADS=$(nproc)
 export MKL_NUM_THREADS=1
 ```
 
-#### Expected Performance Improvements
+#### Performance
 
-With Intel MKL, you should see:
-- **2-4x faster** matrix operations (SVD, matrix multiplication)
-- **Especially beneficial** for large datasets (>100K cells)
-- **Better multi-threading** efficiency
-- **Lower memory usage** for some operations
+MKL is not required for good performance. On Linux, MKL and OpenBLAS builds with identical compiler flags were within 4% of each other on five pipeline steps (25k cells, 4 threads); high thread counts have not been compared. With `mkl_rt` (`BLA_VENDOR=Intel10_64_dyn`), the extension selects MKL's threading layer at import to match its OpenMP runtime, unless `MKL_THREADING_LAYER` is set.
 
 #### Troubleshooting MKL Builds
 
@@ -196,6 +192,9 @@ With Intel MKL, you should see:
 **Link errors with Intel compiler:**
 - Ensure `setvars.sh` is sourced before building
 - Try: `export LDFLAGS="-L${MKLROOT}/lib/intel64"`
+
+**`ImportError: libiomp5.so` (or an MKL library) at import:**
+- The build was made with `-DACTIONET_RPATH_LINK_DIRS=OFF`; source `setvars.sh` before importing, or rebuild with the option on (the default)
 
 ### GPU support (planned, not yet implemented)
 
@@ -495,6 +494,10 @@ pip install . -v
 
 Link-time optimization (LTO) of the `_core` extension is on by default in Release builds; disable it with `-C cmake.define.ACTIONET_ENABLE_LTO=OFF` (or `CMAKE_ARGS="-DACTIONET_ENABLE_LTO=OFF"`). LTO of the static `libactionet` library is opt-in: `-DACTIONET_ENABLE_LIBRARY_LTO=ON`, or `--library-lto` below.
 
+Source builds embed the directories of linked libraries outside the system directories (e.g. MKL, `libiomp5`, a conda or module HDF5) in the extension's RPATH, after `$ORIGIN` (`@loader_path` on macOS), so `import actionet` works without the build environment loaded. These are absolute paths: when producing redistributable wheels, set `-DACTIONET_RPATH_LINK_DIRS=OFF` and repair the wheels with `auditwheel` (Linux) or `delocate` (macOS) instead. MKL builds with the option off need the oneAPI environment (`source /opt/intel/oneapi/setvars.sh`) at runtime.
+
+`LIBACTIONET_ENABLE_HDF5=OFF` is rejected at configure time: backed H5AD I/O is part of the Python API. Only standalone `libactionet` builds (`cmake -S src/libactionet`) can disable HDF5.
+
 ### Optimized Builds
 
 `install_optimized.sh` wraps `pip install .`, prints the compiler flags and `CMAKE_ARGS` it uses, and forwards other arguments (e.g. `-v`, `-e`) to pip:
@@ -528,7 +531,7 @@ CMAKE_ARGS="-DCMAKE_CXX_FLAGS='-O3 -march=native'" pip install .
 **Linux:**
 - Targets glibc ≥ 2.17
 - OpenMP via `libgomp` (GCC) by default; override with `-C cmake.define.LIBACTIONET_OPENMP_RUNTIME=GNU|INTEL|LLVM`
-- **For best performance**, consider building with Intel MKL (see installation section above)
+- Intel MKL is supported as an alternative to OpenBLAS (see installation section above)
 
 ### Troubleshooting
 

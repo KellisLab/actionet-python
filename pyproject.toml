@@ -1,8 +1,7 @@
 [build-system]
 requires = [
     "scikit-build-core>=0.10.0",
-    "pybind11>=2.13.0",
-    "numpy>=2.0.0",
+    "pybind11>=2.13.0,<4",
 ]
 build-backend = "scikit_build_core.build"
 
@@ -45,6 +44,10 @@ dev = [
     "black>=24.0.0",
     "ruff>=0.1.0",
     "threadpoolctl>=3.1",
+    "psutil>=5.9",
+    "pyyaml>=6.0",
+    "matplotlib>=3.9.0",
+    "lets-plot>=4.5.0",
 ]
 plotting = [
     "lets-plot>=4.5.0",
@@ -69,9 +72,6 @@ build-dir = "build/{wheel_tag}"
 build.verbose = true
 cmake.build-type = "Release"
 wheel.packages = ["src/actionet"]
-
-# [tool.scikit-build.cmake.define]
-# ACTIONET_ENABLE_OPTIMIZED = "OFF"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
