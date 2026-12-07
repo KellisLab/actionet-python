@@ -213,14 +213,15 @@ After the push (2026-12-03):
 
 ## P2 - Build and ABI hygiene (2026-12-07)
 
-- Parent: `680db2b` on `core-cleanup/p2-build-abi` (from `0226ea9`, `dev-core-cleanup`). Commits:
-  `053b37f` (pending plan edits and the CI locking stopgap, committed first), `c417df3`, `7bf06c3`,
-  `cb5be9c`, `9b7ca93`, `680db2b`. libactionet: `4e515db` on `core-cleanup/p2-build-abi` (from
-  `c84fde3`); commits `224de65`, `fc24b47`, `4e515db`. Local only, not pushed.
+- Parent: `core-cleanup/p2-build-abi` (from `0226ea9`, `dev-core-cleanup`), tested at `680db2b`.
+  Commits: `053b37f` (pending plan edits and the CI locking stopgap, committed first), `c417df3`,
+  `7bf06c3`, `cb5be9c`, `9b7ca93`, `680db2b`, then `ef20cb6` (docs only) and the audit follow-up below.
+  libactionet: `core-cleanup/p2-build-abi` (from `c84fde3`), tested at `4e515db`; commits `224de65`,
+  `fc24b47`, `4e515db`, then `208a7fe` (docs only) and the audit follow-up. Local only, not pushed.
 - Build: AppleClang 21.0.0, Release (`-O3 -DNDEBUG`), Accelerate, Homebrew libomp 23.1.7, Homebrew
   HDF5 2.3.0, Armadillo 15.2.3, pybind11 3.1.0, Python 3.14.5. Thin LTO on `_core` only. The h5py
   3.16.0 wheel bundles HDF5 2.0.0, so two libhdf5 copies load in this environment. Editable install
-  at the SHAs above, confirmed by `build_info()["git"]`.
+  at the tested SHAs, confirmed by `build_info()["git"]`.
 
 | Item | Tier | Evidence |
 |---|---|---|
@@ -397,3 +398,15 @@ Pending verification:
   selection with a real `mkl_rt` (including after an MKL-linked numpy), the RPATH import, and the
   Linux LTO gate.
 - R CI after the OpenMP and visibility changes (`src/libactionet/TODO.md`).
+
+Audit follow-up (2026-12-07), after the commits above:
+- OpenMP linking (Linux, non-R builds). P2.1 made the OpenMP link options `PUBLIC`, so the compiler's
+  `-fopenmp` link flag reached `_core` and added the compiler's own runtime next to the selected one:
+  GCC with `LIBACTIONET_OPENMP_RUNTIME=LLVM` loaded libgomp and libomp. The flag is now passed only
+  when the compiler's runtime is the selected one, as the INTEL branch already did for `-qopenmp`.
+  `AUTO` now selects LLVM with Clang: it selected GNU, which since P2 loaded libgomp next to Clang's
+  libomp (before P2, Clang's `__kmpc_*` calls were left unresolved). Clang with `GNU` fails at
+  configure. macOS is unchanged. The Linux check adds the `clang_auto` and `gcc_llvm` builds and the
+  Clang with `GNU` configure check (`linux_mkl/P2_LINUX_CHECK.md`).
+- Docs: the libactionet README (OpenMP selection, LTO variables, C++ tests, optimized builds), the
+  README's MKL threading-layer examples, and the `operator.py` docstrings on the native open's locking.

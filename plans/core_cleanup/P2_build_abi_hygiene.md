@@ -496,7 +496,8 @@ pytest tests/core_cleanup -q
 
 ## Results
 
-Landed 2026-12-07 on `core-cleanup/p2-build-abi` (parent `680db2b`, libactionet `4e515db`). Every item
+Landed 2026-12-07 on `core-cleanup/p2-build-abi`, tested at parent `680db2b` and libactionet `4e515db`
+(followed by the docs-only `ef20cb6` / `208a7fe` and an audit follow-up). Every item
 except P2.15 is done; the goldens are T0. Ledger entry, perf tables, symbol counts and the macOS
 `build_info()` output: [RESULTS.md](RESULTS.md) ("P2 - Build and ABI hygiene"). The Linux checks are in
 [linux_mkl/P2_LINUX_CHECK.md](linux_mkl/P2_LINUX_CHECK.md).
@@ -547,6 +548,11 @@ Deviations:
   cost time, and the default build never used them; no test needed `-fno-strict-aliasing`.
 - **No `OMP_NUM_THREADS` cap (P2.10).** `get_max_threads()` no longer caps `OMP_NUM_THREADS` at the
   hardware count; the OpenMP runtime's value is used as is.
+- **OpenMP driver link flag and Clang `AUTO` (P2.1, audit follow-up).** With `PUBLIC` link options,
+  the compiler's `-fopenmp` link flag added its own runtime next to the selected one (GCC with
+  `LLVM`, Clang with `AUTO`). The flag is now passed only when the compiler's runtime is the selected
+  one, `AUTO` selects LLVM with Clang, and Clang with `GNU` fails at configure. See the RESULTS.md
+  entry.
 
 Follow-ups: see "Deferred" and "Pending verification" in the RESULTS.md entry, and the R items in
 `src/libactionet/TODO.md`.

@@ -530,7 +530,7 @@ CMAKE_ARGS="-DCMAKE_CXX_FLAGS='-O3 -march=native'" pip install .
 
 **Linux:**
 - Targets glibc ≥ 2.17
-- OpenMP via `libgomp` (GCC) by default; override with `-C cmake.define.LIBACTIONET_OPENMP_RUNTIME=GNU|INTEL|LLVM`
+- OpenMP via `libgomp` with GCC and `libomp` with Clang by default (`libiomp5` when MKL and `libiomp5` are found); override with `-C cmake.define.LIBACTIONET_OPENMP_RUNTIME=GNU|INTEL|LLVM`. Clang cannot use `GNU`: its OpenMP code needs `libomp` or `libiomp5`
 - Intel MKL is supported as an alternative to OpenBLAS (see installation section above)
 
 ### Troubleshooting
@@ -545,19 +545,25 @@ Armadillo headers are bundled in `libactionet/include/extern`. If CMake can't fi
 
 **OpenMP errors:**
 OpenMP is a hard requirement. The build will fail if no OpenMP runtime is found.
-- **Linux:** Install `libgomp` (`apt install libgomp1` or `yum install libgomp`).
+- **Linux:** Install `libgomp` for GCC (`apt install libgomp1` or `yum install libgomp`), or `libomp` for Clang (`apt install libomp-dev`).
 - **macOS:** Install `libomp` via Homebrew (`brew install libomp`).
 - **Conda:** Install compilers (`conda install -c conda-forge compilers`).
 
-If using MKL (e.g., conda numpy), avoid mixed OpenMP runtimes by setting `MKL_THREADING_LAYER=GNU` when using GNU OpenMP, or by selecting Intel OpenMP with an Intel toolchain.
+Avoid mixing OpenMP runtimes with MKL:
+- When ACTIONet links MKL through `mkl_rt` (`BLA_VENDOR=Intel10_64_dyn`), it selects MKL's threading layer to match its OpenMP runtime when it is imported.
+- An explicit MKL link line needs the matching threading library, chosen at build time with `MKL_THREADING`.
+- `MKL_THREADING_LAYER` is read when MKL initializes, so it only has an effect at runtime, not during `pip install`. Set it to `GNU` when another package's MKL (e.g., an MKL-linked numpy) shares the process with GNU OpenMP.
 
 Examples:
 ```bash
-# Force GNU OpenMP and align MKL
-MKL_THREADING_LAYER=GNU pip install . -C cmake.define.LIBACTIONET_OPENMP_RUNTIME=GNU
+# GNU OpenMP with an explicit MKL link line that uses mkl_gnu_thread
+pip install . -C cmake.define.LIBACTIONET_OPENMP_RUNTIME=GNU -C cmake.define.MKL_THREADING=GNU
 
-# Use Intel OpenMP (Intel/IntelLLVM toolchains)
+# Intel OpenMP (libiomp5)
 pip install . -C cmake.define.LIBACTIONET_OPENMP_RUNTIME=INTEL
+
+# At runtime: align another package's MKL with GNU OpenMP
+MKL_THREADING_LAYER=GNU python my_script.py
 ```
 
 **Linking errors on macOS:**

@@ -54,10 +54,11 @@ def _release_backed_handle(adata: Optional[AnnData], *, context: str) -> Optiona
     """Flush and close AnnData's h5py file manager, returning the prior file mode.
 
     On network filesystems (NFS/GPFS/Lustre) HDF5's in-process reconciliation
-    of the h5py handle against a second ``H5Fopen`` request rejects the second
-    open even when both handles are read-only and locking is disabled at the
-    C++ side. Releasing h5py's handle for the duration of the C++ read removes
-    that in-process entry and lets the second open succeed directly.
+    of the h5py handle against a second ``H5Fopen`` request can reject the
+    second open even when both handles are read-only and the C++ side retries
+    with locking disabled after its default-locking open fails. Releasing
+    h5py's handle for the duration of the C++ read removes that in-process
+    entry and lets the second open succeed directly.
 
     Returns the saved ``_filemode`` for a later :func:`_restore_backed_handle`
     call, or ``None`` when no restore is required (adata absent / not backed /
@@ -166,8 +167,9 @@ def _open_backed_operator(
     The backing AnnData's h5py file manager (when present) is flushed and
     closed for the duration of the yield, then reopened in its original mode
     on exit. This avoids the in-process HDF5 lock/handle reconciliation that
-    rejects a second ``H5Fopen`` on network filesystems (NFS/GPFS/Lustre) even
-    when the C++ side disables locking and requests read-only access.
+    can reject a second ``H5Fopen`` on network filesystems (NFS/GPFS/Lustre)
+    even though the C++ side opens read-only, first with HDF5's default
+    locking and then once with locking disabled.
 
     Callers must not touch ``adata.X``, ``adata.layers``, or any lazy backed
     ``obsm``/``obsp`` datasets inside the ``with`` block; all backed reads

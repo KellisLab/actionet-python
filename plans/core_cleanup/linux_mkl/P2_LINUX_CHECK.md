@@ -1,8 +1,9 @@
 # P2 on Linux: build, ABI and runtime checks, and the library-LTO gate
 
-This checks the P2 build and ABI changes on one Linux machine, ideally the 24-core Xeon used for the P1 check, so the numbers compare with `P1_LINUX_RESULTS.md`. It answers four questions:
+This checks the P2 build and ABI changes on one Linux machine, ideally the 24-core Xeon used for the P1 check, so the numbers compare with `P1_LINUX_RESULTS.md`. It answers five questions:
 
 - Do the GCC builds (OpenBLAS with libgomp, MKL through `mkl_rt` with libiomp5) compile every translation unit with OpenMP, link one OpenMP runtime, and export only a few symbols?
+- Optionally: do Clang with `AUTO` and GCC with the LLVM runtime link libomp alone, and does Clang with the GNU runtime fail at configure?
 - Does the MKL build select its threading layer at import, and import without the oneAPI environment?
 - Do the tests pass without `HDF5_USE_FILE_LOCKING`, both with pip h5py (two libhdf5 copies) and in a conda-forge environment with one shared libhdf5?
 - Is library LTO slower on Linux? This is the Linux half of the P2.5 gate; on macOS it was neutral.
@@ -16,6 +17,8 @@ macOS results for comparison are in [RESULTS.md](../RESULTS.md) ("P2 - Build and
 | `mkl_iomp` | MKL `mkl_rt` | libiomp5 | MKL layer selection, RPATH, tests |
 | `mkl_gomp` | MKL `mkl_rt` | libgomp | The case P2.7 fixes: MKL must use its GNU layer and not load libiomp5 |
 | `clang_openblas` (optional) | system OpenBLAS | libomp | Clang on Linux; needs `clang` and `libomp-dev` |
+| `clang_auto` (optional) | system OpenBLAS | libomp | Clang with `AUTO`, which must select LLVM; needs `clang` and `libomp-dev` |
+| `gcc_llvm` (optional) | system OpenBLAS | libomp | GCC with `LIBACTIONET_OPENMP_RUNTIME=LLVM`, which must link libomp alone; needs `libomp-dev` |
 | `cf` | conda-forge OpenBLAS | conda libgomp | One libhdf5 shared by h5py and `_core` |
 
 All builds use the same source checkout: the P2 tip of `core-cleanup/p2-build-abi` in both repos, that is, the commits that contain this file.
@@ -98,13 +101,15 @@ build openblas_liblto -DBLA_VENDOR=OpenBLAS -DLIBACTIONET_OPENMP_RUNTIME=GNU -DA
   build mkl_gomp -DBLA_VENDOR=Intel10_64_dyn -DLIBACTIONET_OPENMP_RUNTIME=GNU )
 # Optional:
 CC=clang CXX=clang++ build clang_openblas -DBLA_VENDOR=OpenBLAS -DLIBACTIONET_OPENMP_RUNTIME=LLVM
+CC=clang CXX=clang++ build clang_auto -DBLA_VENDOR=OpenBLAS
+build gcc_llvm -DBLA_VENDOR=OpenBLAS -DLIBACTIONET_OPENMP_RUNTIME=LLVM
 ```
 
 `BLA_VENDOR=Intel10_64_dyn` selects `mkl_rt`. Without it, MKL auto-detection picks the explicit `mkl_intel_lp64` + `mkl_intel_thread` + `mkl_core` link line (as in the P1 MKL build), where the threading layer is fixed at link time and the import-time selection does not apply.
 
 ## 4. Build checks (about 5 minutes)
 
-Run outside the oneAPI environment, so `ldd` and `import actionet` also test the MKL builds' RPATH. Drop `clang_openblas` from the list if you skipped it.
+Run outside the oneAPI environment, so `ldd` and `import actionet` also test the MKL builds' RPATH. Drop the optional builds you skipped (`clang_openblas`, `clang_auto`, `gcc_llvm`) from the list.
 
 ```bash
 cat > "$OUT/omp_tus.py" <<'EOF'
@@ -118,7 +123,7 @@ for label, part in (("binding", "/src/actionet/bindings/"), ("library", "/src/li
     print(f"{label} TUs with -fopenmp: {sum(map(has_omp, tus))}/{len(tus)}")
 EOF
 
-BUILDS="openblas openblas_liblto mkl_iomp mkl_gomp clang_openblas"
+BUILDS="openblas openblas_liblto mkl_iomp mkl_gomp clang_openblas clang_auto gcc_llvm"
 for b in $BUILDS; do
     V=$WORK/venv_$b; L=$OUT/build_$b.log
     CORE=$(ls "$V"/lib/python3*/site-packages/actionet/_core*.so)
@@ -130,6 +135,7 @@ for b in $BUILDS; do
       ldd "$CORE"
       grep -E 'ACTIONET_CXX_HAS_FNO_GNU_UNIQUE|ACTIONET_LINKER_HAS_EXCLUDE_LIBS' "$L"
       echo "libgomp fallback warnings: $(grep -c 'GNU OpenMP (libgomp) not found' "$L")"
+      grep -E 'AUTO OpenMP:|OpenMP runtime: |libomp not found' "$L"
       echo "ODR warnings: $(grep -cE 'Wodr|One Definition Rule' "$L")"
       echo "gcc-ar lines: $(grep -c 'gcc-ar' "$L")"
       grep -E 'BLAS vendor:|HDF5 version:|More than one OpenMP runtime|MKL link line uses|threading layer and LP64' "$L"
@@ -204,6 +210,12 @@ cat "$OUT"/mkl_preinit_*.txt "$OUT"/mkl_env_*.txt
   echo "mixed configure exit $?" )
 grep -n 'ILP64' "$OUT/cfg_ilp64.log" | head -3
 grep -n -A3 'MKL link line uses\|More than one OpenMP runtime' "$OUT/cfg_mixed.log"
+
+# Optional (needs clang): Clang with the GNU runtime is rejected
+CC=clang CXX=clang++ cmake -S "$SRC/src/libactionet" -B "$WORK/cfg_clang_gnu" -DBLA_VENDOR=OpenBLAS \
+    -DLIBACTIONET_OPENMP_RUNTIME=GNU > "$OUT/cfg_clang_gnu.log" 2>&1
+echo "clang+GNU configure exit $? (expect non-zero)"
+grep -m1 -A2 'LIBACTIONET_OPENMP_RUNTIME=GNU is not supported' "$OUT/cfg_clang_gnu.log"
 
 # Library-only builds: with HDF5 (includes the held-file locking tests) and without
 for h in ON OFF; do
@@ -367,6 +379,8 @@ The tarball holds the build logs, check outputs, `build_info` outputs, test logs
 | MKL layers (`runtime_*.txt`) | `mkl_iomp`: threading INTEL, `applied`. `mkl_gomp`: threading GNU, `applied`. Interface LP64, `applied`. Builds without `mkl_rt` report `None` |
 | MKL already initialized (`mkl_preinit_*.txt`) | `not_applied`, `effective` SEQUENTIAL, and no error. If it says `applied`, the detection does not work as designed: record it |
 | `MKL_THREADING_LAYER` set (`mkl_env_*.txt`) | `skipped_env`, `env` SEQUENTIAL |
+| OpenMP selection (`check_clang_auto.txt`, `check_gcc_llvm.txt`, `runtime_*.txt`) | `clang_auto` logs "AUTO OpenMP: Clang compiler detected; selecting LLVM runtime". Both builds log "OpenMP runtime: LLVM", show libomp and no libgomp in `ldd` and in the loaded libraries, and report runtime LLVM in `build_info()`. A "libomp not found" warning means `find_library` missed libomp and FindOpenMP's result was used: record it |
+| Clang with `GNU` (`cfg_clang_gnu.log`) | Configure fails with "LIBACTIONET_OPENMP_RUNTIME=GNU is not supported with Clang" |
 | ILP64 | Configure fails with a message naming ILP64 |
 | Mismatched MKL threading library | Warning "MKL link line uses mkl_intel_thread (Intel OpenMP) but the OpenMP runtime is GNU" |
 | C++ tests | ctest passes with HDF5 on and off. The Python build with HDF5 off fails early with "LIBACTIONET_ENABLE_HDF5=OFF is not supported" |
