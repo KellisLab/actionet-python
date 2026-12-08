@@ -253,6 +253,18 @@ arma::mat download(const Block& Y);            // CPU: move
   STREAM triad bandwidth at 14 threads, and the scatter fallback was not built. When the SVD matvecs
   move to the kernels, choose between a cached transposed copy (T0, deterministic, twice the memory)
   and the scatter fallback (T2, thread-count dependent unless `deterministic` is set).
+- (P3 Linux check, 2026-12-08; `linux_mkl/P3_LINUX_RESULTS.md`, Performance) On the 24-core Xeon,
+  cross-format `k = 1` keeps scaling past 8 threads, but its share of the triad falls.
+  - CSC `A X`: 42 -> 56 -> 69 -> 85 GB/s at 8 / 16 / 24 / 48 threads, and 53% of the triad at 4 threads
+    -> 30% at 16.
+  - CSR `A^T X`: 23 -> 37 -> 40 -> 36 GB/s, gaining little from 16 to 24 threads and losing at 48, and
+    30% -> 19%.
+  - So macOS's stop at 8 threads was partly its efficiency cores, but the ceiling is the algorithm: at
+    `k = 1` each thread gets one chunk, and every chunk rescans all the outer slices. CSR `A^T X` has
+    about 500 nonzeros per row, so a chunk finds about 31 per row at 16 threads and 10 at 48, while the
+    per-chunk cursor setup grows with the thread count (about 77 MB at 48 threads).
+  - Same-format `k = 1` reaches 54-63% of the triad at 16 threads, which is what a cached transposed copy
+    would give. This supports choosing that copy or the scatter fallback.
 - (P3 Results) Cross-format kernel calls allocate their per-slice cursor array on every call (up to about
   90 MB transient). Cache it in `SparseMatrixOperator`.
 

@@ -525,7 +525,7 @@ Commits:
 | Item | Tier | Evidence |
 |---|---|---|
 | P3.1 `ExecutionPolicy` | T0 | `core/execution_policy.hpp`, dependency-free: `Backend` (`Cpu`; `Cuda` reserved), `ExecutionPolicy{n_threads, backend, deterministic, seed, memory_budget_bytes, cancel}`, `resolved_threads(cap)` (equal to `get_num_threads_nested_safe(cap, n_threads)`, checked in `test_parallel_safe`), `policy_from_thread_no`. `core/threads.hpp` holds `get_max_threads` and `OuterParallelRegionScope`; `utils_parallel.hpp` forwards to it and keeps the deprecated global `get_max_threads` alias for R |
-| P3.2 Safe loops and cancellation | T0 | `core/parallel.hpp` (below, and `DECISIONS.md` "Execution policy and parallel safety"). Pilots: the `decompACTION` k-loop on `parallel_for_safe` (`Dynamic(1)`, same thread count), the four `build_network` HNSW regions under `ParallelGuard`, one `cancellation_point()` in `runAA`'s iteration loop, and `interruptible()` on `decomp_action`, `run_action` and `build_network`. Exceptions in the pilot regions surface as Python exceptions. Ctrl-C stops those calls 0.1-0.2 s after the signal (8-13 s uninterrupted). `decomp_action` with `k_max` above the reduction rank raises `RuntimeError` (it aborted with exit code 134 before). `test_parallel_safe`, `tests/test_parallel_safety.py` |
+| P3.2 Safe loops and cancellation | T0 | `core/parallel.hpp` (below, and `DECISIONS.md` "Execution policy and parallel safety"). Pilots: the `decompACTION` k-loop on `parallel_for_safe` (`Dynamic(1)`, same thread count), the four `build_network` HNSW regions under `ParallelGuard`, one `cancellation_point()` in `runAA`'s iteration loop, and `interruptible()` on `decomp_action`, `run_action` and `build_network`. Exceptions in the pilot regions surface as Python exceptions. Ctrl-C stops `build_network` about 0.05-0.2 s after the signal and ACTION 0.2-0.7 s, bounded by `ProgressMonitor`'s 500 ms tick; all within the 1 s acceptance (8-13 s uninterrupted). (Corrected 2026-12-08 by the Linux check, `linux_mkl/P3_LINUX_RESULTS.md` Finding 1: this said 0.1-0.2 s for all three.) `decomp_action` with `k_max` above the reduction rank raises `RuntimeError` (it aborted with exit code 134 before). `test_parallel_safe`, `tests/test_parallel_safety.py` |
 | P3.3 Views | T0 | `core/views.hpp` (`DType`, `DenseView`, `SparseFormat`, `SparseView` with a `canonical` flag; `values == nullptr` means implicit ones) and `core/views_arma.hpp` (`alias_const`, `OrientedDense` and `alias_oriented`, `materialize`, `view_of(mat)`, `view_of(sp_mat)` after `sync()`, `to_sp_mat`). `test_views` (23 checks) |
 | P3.4 Sparse kernels and operators | T0 against Armadillo; T2 in the recorded cases | Kernels, tiers and benchmark below. `MatrixOperator::normal_matmat` (default `matmat` then `rmatmat`); `SparseMatrixOperator` on the kernels; `DenseMatrixOperator` takes an `OrientedDense` (BLAS transpose flags, no copy). Only production consumer switched: orthogonalization; `batch_correction` goldens stayed T0. `test_sparse_kernels` (160 checks); `bench_sparse_kernels` (not a ctest) |
 | P3.5 Marshalling | T0; T2 for non-canonical sparse input | Helpers, copy budget and C-order returns below. `tests/test_marshalling.py` |
@@ -607,7 +607,10 @@ Speedups over Armadillo at 14 threads:
   product until P4 migrates the SVD matvecs. P4 chooses between a cached transposed copy (T0,
   deterministic, twice the memory) and the scatter fallback (T2, thread-count dependent unless
   `deterministic` is set).
-- The 16-thread target is still to be checked on the Linux server.
+- On the Linux server (2026-12-08; `linux_mkl/P3_LINUX_RESULTS.md`, Performance), the 16-thread targets
+  hold for k >= 30 (lowest 52.9x, or 3.3 x threads) and for same-format k = 1 (54-63% of the triad).
+  Cross-format k = 1 reaches 19-32%. It keeps scaling past 8 threads there, so macOS's stop was partly
+  its efficiency cores, but the per-chunk rescan of every outer slice caps it.
 
 ### Marshalling (P3.5)
 
@@ -702,7 +705,7 @@ Candidates left for the module phases:
   - uint64 axis indices of 2^63 and above are now accepted, and bounds-checked later.
   - COO input with duplicates picks the SVD algorithm from the nnz before duplicates are summed.
 - **R build (P3.7).** The R wrappers were compiled against the new headers; the R CMake build was not
-  run.
+  run. The Linux check ran it on 2026-12-08, and it passes (Pending verification, below).
 
 ### Follow-ups
 
@@ -714,6 +717,8 @@ Candidates left for the module phases:
   - the reduction and SVD C-to-F candidates above.
 - P5:
   - P5.1 clamps `k_max` to the reduction rank (P3 only turned the abort into `RuntimeError`);
+  - `ProgressMonitor`'s 500 ms tick sets ACTION's Ctrl-C latency and a 0.5 s floor under small ACTION
+    calls (Linux check; P5.2);
   - `collectArchetypes` const inputs, `mergeArchetypes`' in-place `H_stacked`;
   - the `run_action` C-to-F candidates; `move_to_numpy_transposed` for H (P5.4).
 - P6:
@@ -732,8 +737,22 @@ Candidates left for the module phases:
 - Golden harness (P0.1): make exact mode usable, by recording `core_build_info` in the committed
   manifests or by comparing a fingerprint without the git SHA. Until then, golden runs at a later commit
   use portable mode, and T0 has to be shown with `ACTIONET_GOLDEN_TIER=T0` or `--classify`.
-- Pending verification:
-  - the 16-thread kernel target, on the Linux server;
-  - the R CMake build (not run; the R wrappers compile against the new headers), and R CI
-    (`src/libactionet/TODO.md`);
-  - the Ctrl-C tests, which are calibrated at `thread_no=2` on this Mac.
+- Perf harness (P0.2): `perf_baseline.py`'s dRSS (`peak_rss_mb`) comes from a Python sampling thread,
+  which needs the GIL, so it misses memory that a binding allocates while holding it.
+  - On Linux it reads 1.1-1.3 GB for P2's in-memory reductions and batch correction at 25k, where the
+    parent's poll reads 3.2-3.4 GB (`linux_mkl/P3_LINUX_RESULTS.md`, Performance). The macOS tables
+    come from the same column but did show those copies.
+  - Measure dRSS with `ru_maxrss` or the parent's poll, and don't compare Linux `peak_rss_mb` with the
+    macOS tables for such steps (`tests/core_cleanup/README.md`).
+- Pending verification (Linux check of 2026-12-08: `linux_mkl/P3_LINUX_RESULTS.md`):
+  - the Linux suites: done. OpenBLAS, MKL and conda-forge pass with P2's failing, xfailed and skipped
+    tests, ctest passes, and P3 against P2 is T0 on all 11 golden steps;
+  - the R CMake build: done, and it passes (`actionet-r` `bfaf1e8`, Armadillo 15.6.2; testthat 24 tests
+    and 94 expectations; smoke outputs bitwise identical to the pre-P3 tip). R CI
+    (`src/libactionet/TODO.md`) is still pending;
+  - the Ctrl-C tests, calibrated at `thread_no=2` on this Mac: they hold on Linux, where the uninterrupted
+    calls are 7.7-17.7x longer than the test needs;
+  - the 16-thread kernel target, on the Linux server: done. It is met for k >= 30 (lowest 52.9x, or
+    3.3 x threads) and for same-format k = 1 (CSR `A X` 63% and CSC `A^T X` 54% of the STREAM triad).
+    Cross-format k = 1 reaches 19-21% (CSR `A^T X`) and 30-32% (CSC `A X`), as on macOS. All 96 rows are
+    bitwise equal to Armadillo. A P2-versus-P3 A/B finds no step slower (batch correction 2.1-8.3x faster).

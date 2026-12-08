@@ -169,6 +169,25 @@ each only if the round trip is bitwise.
   the same inputs. `--refresh-prep` rebuilds the cache; it is also rebuilt
   automatically if the source file changes.
 
+Known limitation (2026-12-08): `peak_rss_mb` comes from `StageProfiler`'s sampling
+thread, a Python thread that needs the GIL. It cannot sample while a binding holds
+the GIL, so it misses memory allocated and freed inside such a binding.
+- On Linux it misses P2's sparse-conversion copies, which were made under the GIL.
+  At `scale_25k` it reads 1.1-1.3 GB for P2's in-memory `reduce_kernel` and
+  `batch_correction`, where the parent's poll reads 3.2-3.4 GB
+  (`plans/core_cleanup/linux_mkl/P3_LINUX_RESULTS.md`, Performance).
+- On macOS the same column did show those copies (3.45 GB at `scale_25k`,
+  `BASELINE.md`). Linux `peak_rss_mb` figures for steps that allocate under the GIL
+  are therefore not comparable with the macOS tables (`BASELINE.md`, the RESULTS.md
+  P2 and P3 tables).
+- `child_peak_rss_mb` minus `rss_before_mb` catches those copies. It covers the
+  whole child, including input loading, so it is an upper bound for the call, and
+  its 100 ms poll can miss short peaks.
+
+Follow-up: measure dRSS from `getrusage` `ru_maxrss` in the child, or from the
+parent's poll. `ru_maxrss` is a lifetime high-water mark (kB on Linux, bytes on
+macOS), so read it before and after the call.
+
 ## Known library behaviors (not fixed here)
 
 - The synthetic spec passes `max_batch_frac=0.5` to grouped correction. The

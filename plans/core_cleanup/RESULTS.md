@@ -387,7 +387,11 @@ Deferred:
   the expected gain is not measured yet.
 - Runtime SIMD dispatch for the hnswlib distance kernels (P2.11 candidate): moved to P6 (P6.13,
   decided 2026-12-07).
-- An exported-symbols list, to get from 3 exported symbols to 1.
+- An exported-symbols list, to get from 3 exported symbols to 1. With libstdc++ on Linux the count is
+  higher: 7-8 with GCC and 15 with Clang at P2 (`linux_mkl/P2_LINUX_RESULTS.md`), and 24 at P3
+  (`linux_mkl/P3_LINUX_RESULTS.md`, Finding 3). P3's extras are 12 typeinfo symbols for the function types
+  of the three plain function-pointer bindings in `wp_debug.cpp`, plus libstdc++ instantiations. A version
+  script exporting only `PyInit__core` removes them all.
 - Tests and benchmarks that still set `HDF5_USE_FILE_LOCKING` (`tests/test_irlb_svd_parity.py`,
   `tests/test_backed_layers_none.py`, several benchmarks).
 - The effect of HDF5 ignoring a later opener's sieve-buffer size when the file is already open in the
@@ -477,7 +481,7 @@ Audit follow-up (2026-12-07), after the commits above:
 | Item | Tier | Evidence |
 |---|---|---|
 | P3.1 `ExecutionPolicy` | T0 | Dependency-free `core/execution_policy.hpp`; `resolved_threads(cap)` equals `get_num_threads_nested_safe`; `core/threads.hpp`, with forwarders in `utils_parallel.hpp` (deprecated global `get_max_threads` kept for R) |
-| P3.2 Safe loops and cancellation | T0 | `core/parallel.hpp`. Pilots: the `decompACTION` k-loop (`parallel_for_safe`, `Dynamic(1)`), four `build_network` HNSW regions (`ParallelGuard`), one `cancellation_point()` in `runAA`; `interruptible()` on `decomp_action`, `run_action` and `build_network`. Exceptions in pilot regions surface in Python. Ctrl-C stops those calls 0.1-0.2 s after the signal (8-13 s uninterrupted). `decomp_action` with `k_max` above the rank raises `RuntimeError` (exit code 134 before) |
+| P3.2 Safe loops and cancellation | T0 | `core/parallel.hpp`. Pilots: the `decompACTION` k-loop (`parallel_for_safe`, `Dynamic(1)`), four `build_network` HNSW regions (`ParallelGuard`), one `cancellation_point()` in `runAA`; `interruptible()` on `decomp_action`, `run_action` and `build_network`. Exceptions in pilot regions surface in Python. Ctrl-C stops `build_network` about 0.05-0.2 s after the signal and ACTION 0.2-0.7 s, bounded by `ProgressMonitor`'s 500 ms tick; all within the 1 s acceptance (8-13 s uninterrupted). (Corrected 2026-12-08 by the Linux check: this said 0.1-0.2 s for all three.) `decomp_action` with `k_max` above the rank raises `RuntimeError` (exit code 134 before) |
 | P3.3 Views | T0 | `core/views.hpp`, `core/views_arma.hpp`; `test_views` (23 checks) |
 | P3.4 Sparse kernels | T0 against Armadillo; T2 in the recorded cases | Identical for every thread count (1, 2, 7, 16). T2 only in Armadillo's BLAS `gemv` branch (54 test cases hit it: 42 still bitwise, 12 within 1e-12) and for `col_sums`/`col_sum_sq` against `sum(S, 0)`. `SparseMatrixOperator` runs on the kernels; orthogonalization is the only production consumer; `batch_correction` goldens stayed T0. `test_sparse_kernels` (160 checks) |
 | P3.5 Marshalling | T0; T2 for non-canonical sparse input | `held_dense`, `held_sparse`, one-pass `to_sp_mat` and `numpy_to_arma_mat`, move helpers (about 30 results moved instead of copied), `index_array`, `wp_to_dict.hpp` (15 dict builders -> 8 converters), `marshal_stats`. `tests/test_marshalling.py` |
@@ -559,7 +563,8 @@ Armadillo's serial products at 14 threads:
 - 50%-of-STREAM target: met only by the same-format products at k = 1, from 8 threads up. Cross-format
   k = 1 stops scaling after about 8 threads, because every chunk rescans all outer slices and the 4
   efficiency cores finish last.
-- The 16-thread target is still to be checked on the Linux server.
+- The 16-thread target holds on the Linux server for k >= 30 and for same-format k = 1. Cross-format k = 1
+  misses the bandwidth target there too (Linux check below).
 
 Copy budget (`marshal_stats`; 2000 x 500 dense, 20000 x 2000 CSR with 400k nnz):
 - `held_dense`, F- or C-order float64: 0 bytes, 0 passes.
@@ -607,12 +612,66 @@ Deferred:
 - Golden harness (P0.1): make exact mode usable. Either record `core_build_info` in the committed
   manifests, or compare a fingerprint that leaves out the git SHA. Until then, golden runs at any later
   commit use portable mode, and T0 has to be shown with `ACTIONET_GOLDEN_TIER=T0` or `--classify`.
+- Perf harness (P0.2): `perf_baseline.py`'s dRSS (`peak_rss_mb`) comes from a Python sampling thread,
+  which needs the GIL, so it misses memory that a binding allocates while holding it.
+  - On Linux it reads 1.1-1.3 GB for P2's in-memory reductions and batch correction at 25k, where the
+    parent's poll reads 3.2-3.4 GB.
+  - The macOS figures (this file's P2 and P3 tables, `BASELINE.md`) come from the same column but did
+    show those copies. So don't compare Linux `peak_rss_mb` with them for such steps.
+  - Measure dRSS with `ru_maxrss` or the parent's poll (`tests/core_cleanup/README.md`).
 
 Pending verification:
-- The 16-thread kernel target on the Linux server.
-- The Ctrl-C tests are calibrated at `thread_no=2` on this Mac.
-- The R CMake build (not run; the R wrappers were compiled against the new headers) and R CI
-  (`src/libactionet/TODO.md`).
+- The 16-thread kernel target on the Linux server: done. It is met for k >= 30 and for same-format k = 1,
+  but not for cross-format k = 1 (Linux check below).
+- The Ctrl-C tests are calibrated at `thread_no=2` on this Mac: they hold on Linux too, with margins of
+  7.7-17.7x (Linux check below).
+- The R CMake build: done 2026-12-08, passes (Linux check below). R CI (`src/libactionet/TODO.md`) is
+  still pending.
 - GitHub CI: the branches are not pushed.
+
+- **Linux check (2026-12-08):** results in `linux_mkl/P3_LINUX_RESULTS.md`. There is no separate check
+  doc; the check reused `linux_mkl/P2_LINUX_CHECK.md`'s procedure, with P3-specific additions.
+  - **Setup.** `3bff51c` / libactionet `15c871d` on the P1 and P2 server. The commits after the gate are
+    docs only. Builds: OpenBLAS, MKL `mkl_rt` with Intel libiomp5, conda-forge (GCC 15), and the P2 tip
+    with OpenBLAS.
+  - **Build checks.**
+    - The OpenMP flag is on 12/12 binding and 38/38 library TUs.
+    - 0 compiler warnings, and none in P3 files under `-Wall -Wextra`.
+    - Without the oneAPI environment, the MKL build finds `libmkl_rt` and `libiomp5` through its RUNPATH
+      and loads only Intel's libiomp5, which confirms P2's RPATH fix.
+    - 24 exported symbols (P2 tip 8): typeinfo from the `_debug` bindings and libstdc++
+      instantiations. Harmless; see the exported-symbols item in P2's Deferred list.
+  - **Tests.** Identical in all three P3 builds, with exactly P2's failing, xfailed and skipped tests:
+    default 905 passed; native 899 + 6 xfails; python 902 + the 3 D13 failures; goldens 17 passed + 3
+    soft xfails. ctest 8/8 with HDF5 and 7/7 without.
+  - **Parity.** P3 against P2 on this machine: T0 on all 11 steps.
+    - Forcing T0 against the committed goldens fails 9 of 20 tests, with the same output at the P2 tip:
+      drift between the macOS capture and Linux (T1 for most steps, T2 `build_network`, T3 Halko and
+      colors).
+    - So the gate's forced-T0 run confirms T0 only on the capture platform (macOS). On Linux, P3-versus-P2
+      parity comes from the same-machine `--classify`.
+  - **Ctrl-C.** `test_parallel_safety.py` passes 8/8 in 5 of 5 runs per build. The uninterrupted calls are
+    7.7-17.7x longer than the test needs.
+    - Latency: `build_network` about 0.05-0.2 s; ACTION 0.2-0.7 s, bounded by `ProgressMonitor`'s 500 ms
+      tick. The P3.2 row above is corrected.
+    - The same tick puts a 0.5 s floor under every small ACTION call, identically at the P2 tip. The fix
+      is in P5.2.
+  - **R.** `actionet-r` `bfaf1e8` builds against P3 with its CMake build, with RcppArmadillo's Armadillo
+    15.6.2. testthat passes (24 tests, 94 expectations), and smoke outputs are bitwise identical to the
+    pre-P3 tip. `k_max` above the rank gives an R error, where the pre-P3 builds abort R.
+  - **Perf.**
+    - Kernels (200k x 30k, 1e8 nonzeros, 1-48 threads): all 96 rows are bitwise equal to Armadillo. At
+      16 threads the speedup target holds (lowest 52.9x, or 3.3 x threads), and same-format k = 1 reaches
+      63% (CSR `A X`) and 54% (CSC `A^T X`) of the STREAM triad.
+    - Cross-format k = 1 reaches 19-21% and 30-32%. Unlike on macOS it keeps scaling past 8 threads, but
+      the per-chunk rescan of every outer slice caps it. That is now P4.6 evidence.
+    - P2-versus-P3 A/B (`scale_25k` at 4 / 16 / 48 threads, `scale_200k` at 4 / 48): no step is slower.
+      Batch correction is 4.3-8.3x faster (vanilla) and 2.1-2.6x (grouped). IRLB takes 2-19% less time,
+      and Halko 3-10%. `run_action` and `build_network` are unchanged.
+    - The peaks of the in-memory reductions and batch correction fall to about a third: 3.3 to 1.1 GB at
+      25k and 26.9 to 8.7 GB at 200k, by the parent's poll.
+    - The harness's own dRSS misses memory allocated under the GIL. On Linux it reads only 1.1-1.3 GB for
+      P2 at 25k. The macOS tables use the same column but did show P2's copies, so Linux `peak_rss_mb`
+      figures are not comparable with them (Deferred, above).
 
 Details: [P3_shared_cpp_seams.md](P3_shared_cpp_seams.md) ("Results").

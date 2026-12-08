@@ -61,6 +61,24 @@ B defines the solver workspace API (P5.6) before A uses it in AA (P5.5). C and D
   `trace.C_stacked.cols(off, off + k - 1) = AA_res(0)` (`action_decomp.cpp:48-49`) throws a dimension
   mismatch inside the OpenMP region, which calls `std::terminate`. P3 turns that into an exception, but
   the behavior is still wrong.
+- (Verified 2026-12-08: `spa.cpp`, `action_decomp.cpp`, and the R check in
+  `linux_mkl/P3_LINUX_RESULTS.md`.) This qualifies the bold claim above: the early break needs exact
+  zeros, and the existing clamp uses the wrong dimension.
+  - SPA breaks only when `a = 0`, that is, when every residual norm is exactly 0 after the clamp at 0
+    (`spa.cpp:26-34, 64-65`). With generic input, roundoff almost always leaves some residuals positive
+    (from reading the code; not run). SPA then keeps picking columns from roundoff-level residuals past
+    d, and `selected_cols` keeps k entries.
+  - So the crash needs a constructed input. The P3 test (`test_decomp_action_rank_exhaustion_raises`)
+    and the R check use cells that are positive multiples of the d basis vectors; the R check also
+    rounds the values to multiples of 1/16. On that input, P3 gives an R error and the session
+    survives; the pre-P3 builds abort R (exit 134).
+  - `decompACTION` already clamps `k_max = std::min(k_max, (int)S_r.n_cols)` (`action_decomp.cpp:14`,
+    and `k_max == -1` maps to the same value at line 11). In the internal orientation that is the number
+    of cells, not d.
+  - Clamp `k_max` to d first, and then to SPA's count. SPA's count alone misses generic input with
+    `k_max > d`, which the planned `run_action(k_max=n_components+20)` test will likely get from a real
+    reduction. Until P5.1, `actionet-r`'s `runACTION` could cap `k_max` at `ncol(S_r)`
+    (`src/libactionet/TODO.md`).
 
 **Change:**
 - Compute `ResSPA spa = runSPA(S_r, k_max)` once, before the loop.
@@ -85,11 +103,23 @@ B defines the solver workspace API (P5.6) before A uses it in AA (P5.5). C and D
 - The capacity checks in the active-set solver are `assert`s (`utils_active_set.cpp:193, 445`). They
   are compiled out under `NDEBUG`, which gives out-of-bounds writes on violation.
 - Armadillo bounds checks are the only other guard (see P2.15).
+- (Verified 2026-12-08, Linux check: `linux_mkl/P3_LINUX_RESULTS.md` Finding 1.) `ProgressMonitor`
+  (`include/utils_internal/utils_parallel.hpp:29-70`; its only user is `decompACTION`) sleeps in whole
+  500 ms slices, and `stop()` joins it. So `decompACTION` returns only at the first tick after the k-loop
+  exits, normally or through `Cancelled`.
+  - Ctrl-C stops `decomp_action` and `run_action` 0.2-0.7 s after the signal, against 0.05-0.2 s for
+    `build_network`. The test's 0.3 s interrupt always gets the best case, 0.2 s.
+  - Every `decomp_action` and `run_action` call takes at least 0.5 s, however small: 0.50 s on a 40 x 5
+    input, the same at the P2 tip. R's smoke `runACTION` takes 0.51 s.
 
 **Change:**
 - Replace the asserts with `throw_if(...)` (P3.6) and a message that names the solver and the sizes.
 - Check that the k-loop uses `parallel_for_safe` (P3 pilot) with `schedule(dynamic,1)` and descending k
   (P1.10).
+- Wake the progress monitor on `stop()`, for example with a condition variable and `wait_for` instead of
+  `sleep_for`. That removes the 0.5 s floor and brings ACTION's Ctrl-C latency to the cancellation poll's
+  (at most 200 ms). Output is unchanged (T0). `utils_parallel.hpp` is outside the file-ownership table;
+  `decompACTION` is its only user.
 
 ## P5.3 Input validation and NaN safety (T0 on valid input; fixes degenerate cases)
 

@@ -714,8 +714,9 @@ This document records **deliberate architectural and operational decisions** for
   above the reduction rank exited with code 134; it now raises
   `RuntimeError`.
 - Long loops released the GIL and never checked signals, so Ctrl-C did
-  nothing. Ctrl-C now stops `decomp_action`, `run_action` and
-  `build_network` 0.1-0.2 s after the signal.
+  nothing. Ctrl-C now stops `build_network` about 0.05-0.2 s after the
+  signal, and `decomp_action` and `run_action` 0.2-0.7 s, bounded by
+  `ProgressMonitor`'s 500 ms tick; all within the 1 s acceptance.
 - Explicit policy passing is the target, but it needs a new overload at every
   entry point. The bridge gives the pilot bindings cancellation now and
   shrinks as the module phases add overloads.
