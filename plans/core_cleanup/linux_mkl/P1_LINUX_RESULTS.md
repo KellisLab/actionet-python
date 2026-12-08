@@ -360,7 +360,7 @@ These numbers support P2.11 and refine it:
 | The 15 `-Wodr` warnings under LTO are the binding TUs compiled without `-fopenmp` (layout-compatible `state_type`, but undefined behavior). Recheck that they are gone after P2.1 with an LTO build | P2.1, P2.5 |
 | `libgomp` detection misses Ubuntu's layout (no unversioned `libgomp.so` in the multiarch directory); the fallback works | P2.1 |
 | `install_optimized.sh` flags: keep only `-march=native -mtune=native` for `--native` (see the table above) | P2.11 |
-| Runtime SIMD dispatch for hnswlib distance kernels in portable builds | P2.11 or P3 |
+| Runtime SIMD dispatch for hnswlib distance kernels in portable builds | P2.11 or P3 (moved to P6.13 on 2026-12-07) |
 | Halko is not reproducible across C++ standard libraries (libstdc++ against libc++ RNG) | P4.1 |
 | `tolerances.yaml`: `run_action` is `soft:T1` "until verified cross-platform". It is now T1 against macOS on all four Linux builds, and `batch_correction` and `imputation` are T1 where the policy is `soft:T2`. Promote them to hard tiers once the GitHub CI xfail list confirms the same on conda-forge OpenBLAS | P2 or later |
 

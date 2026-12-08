@@ -29,7 +29,7 @@ as the change.
 |---|---|---|---|---|
 | 1 | Portable Halko sketch RNG (`mt19937_64` + `aarand`, host-generated; seeds 0 and 1 now differ) | P4.1 | "Public SVD surface" | Cross-platform golden equality; first-values test |
 | 2 | Fused backed Halko and kernel terms (14 to 6 passes) | P8.10 (driver P4.5) | "Backed operator path: Halko as default" (replaces the "`2*(iters+1)` passes" wording) | Sigma and subspace parity across tiers; downstream ACTION decisions; wall time |
-| 3 | Tolerance-level kernel changes (parallel sparse products, diffusion SpMM, JSD precompute, block QR) | P3.4, P4.3, P6.3, P6.5, P7.1, P8.9 | No separate entry; each phase's Results records the T2 deltas | Max abs/rel deltas against goldens |
+| 3 | Tolerance-level kernel changes (parallel sparse products, diffusion SpMM, JSD precompute, block QR) | P3.4 (T0 target; T2 only in the recorded cases), P4.3, P6.3, P6.5, P7.1, P8.9 | No separate entry; each phase's Results records the T2 deltas | Max abs/rel deltas against goldens |
 | 4 | Exact zero-preserving `log1p` in lazy transforms | P8.1 | New: "Lazy transform numerics" | Lazy equals persisted; dense zeros exact; cost |
 | 5 | Lazy non-X backed elements | P9.3 | New: "Lazy non-X backed open" | Spike findings; opt-in surface |
 | 6 | float32 `obsp` graph weights | P6.7 | New: "Graph weight storage dtype" | Downstream T0 from the same graph; size savings |

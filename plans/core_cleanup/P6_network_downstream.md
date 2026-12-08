@@ -2,8 +2,8 @@
 
 **Repos:** both.
 **Depends on:**
-- P3: `parallel_for_safe` (already piloted in `build_network.cpp`), views, kernels, marshalling,
-  const-correctness;
+- P3: `ParallelGuard` (already piloted inside the existing `build_network.cpp` pragmas) and
+  `parallel_for_safe` (piloted on the ACTION k-loop), views, kernels, marshalling, const-correctness;
 - P1.4 (centrality), P1.9 (diagonal fill), P1.11 (pipeline persist).
 
 **Unblocks:** P7 (imputation reuses the prepared-graph cache).
@@ -35,7 +35,7 @@ outside the vendored copy.
 | Slice | Files |
 |---|---|
 | A (build) | `src/libactionet/src/network/build_network.cpp`, `src/libactionet/src/network/_hnsw_imp.hpp`, `src/libactionet/src/network/_hnsw_jensen_shannon.hpp`, `src/libactionet/include/extern/hnswlib/hnswalg.h` (2-line patch), new `src/libactionet/include/network/neighbor_backend.hpp`, new `src/libactionet/src/network/_hnsw_simd_space.hpp` (P6.13), `src/actionet/network/build.py`, `src/actionet/bindings/wp_network.cpp` (`build_network` entry only), `src/actionet/bindings/wp_build_info.cpp` (`hnswlib_simd_level` only) |
-| B (diffusion) | `src/libactionet/src/network/network_diffusion.cpp`, `src/libactionet/include/network/network_diffusion.hpp`, `src/libactionet/src/utils_internal/utils_matrix.cpp`, `src/libactionet/src/tools/matrix_transform.cpp` (view-based normalization only), `src/actionet/network/diffusion.py`, `src/actionet/bindings/wp_network.cpp` (diffusion entries only) |
+| B (diffusion) | `src/libactionet/src/network/network_diffusion.cpp`, `src/libactionet/include/network/network_diffusion.hpp`, `src/libactionet/src/utils_internal/utils_matrix.cpp`, `src/libactionet/src/tools/matrix_transform.cpp` and `src/libactionet/include/tools/matrix_transform.hpp` (view-based normalization and `normalizedGraph` only), `src/actionet/network/diffusion.py`, `src/actionet/bindings/wp_network.cpp` (diffusion entries only) |
 | C (centrality) | `src/libactionet/src/network/network_measures.cpp`, `src/libactionet/include/network/network_measures.hpp`, `src/actionet/network/centrality.py`, `src/actionet/bindings/wp_network.cpp` (centrality entries only) |
 | D (layout glue) | `src/libactionet/src/visualization/uwot_actionet.cpp`, `src/libactionet/include/visualization/UwotArgs.hpp`, `src/libactionet/src/visualization/layout_network.cpp`, `src/libactionet/src/visualization/color_map.cpp`, `src/actionet/bindings/wp_visualization.cpp`, `src/actionet/visualization/layout.py` |
 | E (pipeline + storage dtype) | `src/actionet/pipeline.py`, `src/actionet/tools/anndata.py` (`resolve_network`), `src/actionet/bindings/wp_utils.cpp` (`csr_graph_to_scipy` default only), docs |
@@ -168,6 +168,10 @@ Wall time in seconds at threads 1 / 4 / 14; dRSS is peak RSS above baseline.
   `spmat_mat_product_parallel`.
 - The diagonal fill (P1.9) is folded into the operator as an implicit identity term on isolated nodes,
   so nothing is inserted into G.
+- `normalizedGraph(const arma::sp_mat&, ...)`, the const, non-mutating variant of `normalizeGraph`
+  deferred from P3.7, lands here. It returns a new matrix, for callers that alias a graph and still need
+  a normalized `sp_mat`. Diffusion itself uses the `dinv` scaling above and needs no normalized copy.
+  `normalizeGraph` keeps its in-place contract.
 
 **Expected:** 3-10x faster diffusion at d = 30-100 with 16 threads (bandwidth-bound), and a graph-sized
 memory saving in Chebyshev.

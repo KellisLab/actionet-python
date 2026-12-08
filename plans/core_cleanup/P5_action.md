@@ -151,10 +151,11 @@ B defines the solver workspace API (P5.6) before A uses it in AA (P5.5). C and D
   - When `prenormalize=True`, the binding makes **one** owned copy with L1 row normalization applied
     in the same pass. Move the prenormalization into C++, and keep the Python flag and semantics.
   - Any other dtype or layout gets one `materialize`.
-- Return `H_stacked` and `H_merged` as C-order `cells x T` numpy views over the Armadillo buffers
-  (capsule move, no transpose).
-- `C_stacked` and `C_merged` (`cells x T`, column-major) are returned as F-order arrays (capsule move).
-  anndata and h5py accept these.
+- Return `H_stacked` and `H_merged` (Armadillo `T x cells`, column-major) through P3's
+  `move_to_numpy_transposed` (P3.5): a C-order `cells x T` numpy view over the same buffer, with no copy
+  and no transpose.
+- `C_stacked` and `C_merged` (`cells x T`, column-major) go through P3's `move_to_numpy` as F-order
+  arrays. anndata and h5py accept these.
 - Clear the result-struct slots as each one is converted, so peak memory drops progressively.
 - Remove `np.ascontiguousarray` and the Python-side prenormalization in `run_action.py`, but keep the
   public arguments.

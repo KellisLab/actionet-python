@@ -352,9 +352,12 @@ the tests record which cases those are.
        `mem_resize`/`access::rw`, or `sp_mat(rowind, colptr, values, n_rows, n_cols, false)` with
        pre-widened `uvec`s if direct storage access proves fragile.
    - Fix the two wrong comments.
-3. **Returns.** Return layouts are unchanged in P3.
-   - Where the result is already F-order (`arma_mat_to_numpy` on an expiring local), move it into a heap
-     `arma::mat` owned by a `py::capsule` and return an F-order `py::array` view with no copy.
+3. **Returns.** Return layouts are unchanged in P3. Two move helpers hand an `arma::mat` to a
+   `py::capsule` and return a numpy view over its buffer with no copy:
+   - `move_to_numpy(arma::mat&&)`: an `r x c` result as an F-order `r x c` array. Use it where the result
+     is already F-order (`arma_mat_to_numpy` on an expiring local).
+   - `move_to_numpy_transposed(arma::mat&&)`: an `r x c` column-major result as a C-order `c x r` array,
+     for cores that already build the transpose. P5.4 uses it for H; no P3 caller switches to it.
    - `arma_mat_to_numpy_c` results stay C-order. List each caller
      (`rg -n arma_mat_to_numpy_c src/actionet/bindings`) in Results as a C-to-F candidate for P4 (SVD)
      or P5 (ACTION). P3 does not flip them, because on backed persist a flip moves the transpose into the

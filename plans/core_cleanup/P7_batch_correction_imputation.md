@@ -2,7 +2,8 @@
 
 **Repos:** both.
 **Depends on:**
-- P3: kernels (`spmm_t`, `group_sum`), views, `to_dict` traits;
+- P3: kernels (`spmm_t`, `group_sum`), views, the named rvalue dict converters in `wp_to_dict.hpp`
+  (P3.5);
 - P4: the `layer` and resolved metadata in reduction params, `perturbedSVD` orientation (signs), the
   orthonormalization helpers;
 - P6: the prepared-graph cache.
@@ -116,7 +117,8 @@ These outputs are T3.
 - Keep the existing typed and field entry points (`orthogonalizeBatchEffect<T>`, `_Operator`,
   `_sparse_labels`) as thin shims for R, and log them in `src/libactionet/TODO.md`.
 - Binding: one `_core.orthogonalize(S_or_op, reduction_state: dict, spec: dict, n_threads)`. It accepts
-  in-memory dense, sparse (`held_sparse`) or a backed operator, and returns through `ToDict`. The seven
+  in-memory dense, sparse (`held_sparse`) or a backed operator, and returns through the
+  orthogonalization-result converter in `wp_to_dict.hpp` (P3.5). The seven
   old names stay as Python-side aliases for one release, implemented on top of it. Delete the C++
   duplicates.
 

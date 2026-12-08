@@ -213,13 +213,14 @@ method as `scipy.sparse.csr_matrix.sum_duplicates()`.
 - `matmat` parallelizes over X's columns and re-walks each chunk per thread (`:515-584`).
 
 **Change:**
-- Every product on a decoded chunk calls the P3 kernels.
-  - CSR files: `A X` is a row-parallel gather, deterministic. `A^T X` is a scatter with per-thread
-    accumulators, reduced in a fixed order.
-  - CSC files: the reverse.
-- With `deterministic=true`, results don't depend on the thread count (P3.4).
+- Every product on a decoded chunk calls the P3 kernels, which are gathers (P3.4):
+  - CSR files: `A X` is a row-parallel gather; `A^T X` uses column tiles with per-tile row cursors.
+  - CSC files: `A^T X` is a column-parallel gather; `A X` uses row tiles with per-tile column cursors.
+- Every kernel is deterministic for every thread count. Chunk contributions are added in chunk order,
+  so backed products don't depend on the thread count either.
 
-**Test:** parity at T2. Determinism across thread counts at T0 with `deterministic=true`.
+**Test:** parity at T2 against the current backed products. Results bitwise identical across thread
+counts (T0).
 
 ## P8.10 Fused backed Halko: fewer passes (T3, approved)
 
