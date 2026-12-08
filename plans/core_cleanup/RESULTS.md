@@ -382,7 +382,8 @@ Decisions (new `DECISIONS.md` section "Build and platform"):
 Deferred:
 - P2.15 `ARMA_NO_DEBUG`: needs P3 `parallel_for_safe`, its adoption in P5/P6 and a hot-loop audit;
   the expected gain is not measured yet.
-- Runtime SIMD dispatch for the hnswlib distance kernels (P2.11 candidate): moved to P3.
+- Runtime SIMD dispatch for the hnswlib distance kernels (P2.11 candidate): moved to P6 (P6.13,
+  decided 2026-12-07).
 - An exported-symbols list, to get from 3 exported symbols to 1.
 - Tests and benchmarks that still set `HDF5_USE_FILE_LOCKING` (`tests/test_irlb_svd_parity.py`,
   `tests/test_backed_layers_none.py`, several benchmarks).

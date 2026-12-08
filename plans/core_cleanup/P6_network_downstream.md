@@ -19,7 +19,8 @@ neighbor-backend seam.
 
 **Out of scope:** vendored uwot internals, except the glue in `uwot_actionet.cpp` and
 `layout_network.cpp`. The only changes to vendored hnswlib are a 2-line race fix (P6.1) and the
-optional portable level generator (P6.10).
+optional portable level generator (P6.10). The runtime SIMD dispatch (P6.13) lives in libactionet code,
+outside the vendored copy.
 
 ## Constraints
 
@@ -33,7 +34,7 @@ optional portable level generator (P6.10).
 
 | Slice | Files |
 |---|---|
-| A (build) | `src/libactionet/src/network/build_network.cpp`, `src/libactionet/src/network/_hnsw_imp.hpp`, `src/libactionet/src/network/_hnsw_jensen_shannon.hpp`, `src/libactionet/include/extern/hnswlib/hnswalg.h` (2-line patch), new `src/libactionet/include/network/neighbor_backend.hpp`, `src/actionet/network/build.py`, `src/actionet/bindings/wp_network.cpp` (`build_network` entry only) |
+| A (build) | `src/libactionet/src/network/build_network.cpp`, `src/libactionet/src/network/_hnsw_imp.hpp`, `src/libactionet/src/network/_hnsw_jensen_shannon.hpp`, `src/libactionet/include/extern/hnswlib/hnswalg.h` (2-line patch), new `src/libactionet/include/network/neighbor_backend.hpp`, new `src/libactionet/src/network/_hnsw_simd_space.hpp` (P6.13), `src/actionet/network/build.py`, `src/actionet/bindings/wp_network.cpp` (`build_network` entry only), `src/actionet/bindings/wp_build_info.cpp` (`hnswlib_simd_level` only) |
 | B (diffusion) | `src/libactionet/src/network/network_diffusion.cpp`, `src/libactionet/include/network/network_diffusion.hpp`, `src/libactionet/src/utils_internal/utils_matrix.cpp`, `src/libactionet/src/tools/matrix_transform.cpp` (view-based normalization only), `src/actionet/network/diffusion.py`, `src/actionet/bindings/wp_network.cpp` (diffusion entries only) |
 | C (centrality) | `src/libactionet/src/network/network_measures.cpp`, `src/libactionet/include/network/network_measures.hpp`, `src/actionet/network/centrality.py`, `src/actionet/bindings/wp_network.cpp` (centrality entries only) |
 | D (layout glue) | `src/libactionet/src/visualization/uwot_actionet.cpp`, `src/libactionet/include/visualization/UwotArgs.hpp`, `src/libactionet/src/visualization/layout_network.cpp`, `src/libactionet/src/visualization/color_map.cpp`, `src/actionet/bindings/wp_visualization.cpp`, `src/actionet/visualization/layout.py` |
@@ -301,7 +302,8 @@ and extrapolate; confirm on the atlas if available.
   level.
 - hnswlib's `level_generator_` is `std::default_random_engine` (`hnswalg.h:62`), which differs between
   libstdc++ and libc++. The distance kernels depend on the SIMD level (P2.11 evidence: T2 between
-  `-march=native` and generic builds on identical inputs).
+  `-march=native` and generic builds on identical inputs). After P6.13 that level is chosen by the
+  runtime CPU.
 - Swapping the generator for `std::mt19937_64` would remove the standard-library dependence. That is a
   second vendored patch: record it in `VENDORED_PATCHES.md` with P6.1's.
 - Identical graphs across SIMD levels would need fixed-order distance kernels. That is out of scope.
@@ -342,6 +344,46 @@ and extrapolate; confirm on the atlas if available.
 - C++: the orientation gives the same factors for `(U, s, V)` and `(-U, s, -V)`.
 - Regenerate the `colors` goldens, then promote `colors` in `tolerances.yaml` from `report` to `T2`.
 
+## P6.13 Runtime SIMD dispatch for the hnswlib distance kernels (T2 across CPUs; `build_network` stays `report`)
+
+Moved here from P2.11 via P3 (decided 2026-12-07).
+
+**Evidence:**
+- (Verified) hnswlib picks its SSE / AVX / AVX-512 distance kernels at compile time (`hnswlib.h:12-17`),
+  so portable `-O3` builds (the P2.11 default) get the generic kernels.
+- (Measured on Linux, 2026-12-03; `linux_mkl/P1_LINUX_RESULTS.md`) `-march=native` makes
+  `build_network` about 1.6x faster, from these kernels alone. With golden-fed inputs, `build_network`
+  is T2 between the native and generic builds.
+- (Verified) `wp_build_info.cpp:301` `hnswlib_simd_level()` reports the compile-time level.
+
+**Change:**
+- Add a libactionet-owned distance space for L2 and inner product (new
+  `src/libactionet/src/network/_hnsw_simd_space.hpp`). The vendored hnswlib under `include/extern/` is
+  not modified.
+  - One kernel per level (generic, AVX, AVX-512), built with function multiversioning or `target`
+    attributes, and selected once by a CPU check (`__builtin_cpu_supports`) when the space is built.
+  - `makeHnswSpace` (`_hnsw_imp.hpp:34`) returns it in place of `hnswlib::L2Space` and
+    `InnerProductSpace`. `JSDSpace` is unchanged unless the P6.5 profile shows a gain.
+  - hnswlib's SIMD paths are x86-only; other targets keep the generic kernels.
+- `build_info()["simd"]["hnswlib"]` reports the level selected at runtime, plus the compile-time
+  ceiling. The harness fingerprint embeds `build_info()` (`tests/core_cleanup/harness.py:805`), so the
+  golden manifest fingerprint changes with the selected level.
+
+**Parity caveat:** the kNN graph then depends on the CPU at runtime, not only on the build flags. Keep
+`build_network` at `report` in `tests/core_cleanup/tolerances.yaml`. P6.10's determinism then holds
+only on CPUs that select the same level.
+
+**Tests:**
+- C++: each kernel available on the test machine matches the generic kernel within `rtol=1e-6` on 10k
+  random pairs, at dimensions that hit the remainder paths (for example 15, 16, 17, 30, 64);
+- `tests/test_build_info.py`: `simd.hnswlib` is one of the known levels; a fingerprint test shows the
+  level is part of the manifest fingerprint;
+- `tests/test_build_network_invariants.py` passes.
+
+**Benchmark:** `build_network` k*nn and kNN on `scale_200k` at 14 threads (16 on the Linux server), in
+a portable build with dispatch, against the generic and `--native` builds. Target: recover most of the
+1.6x; record the ratio.
+
 ---
 
 ## Validation
@@ -350,7 +392,8 @@ and extrapolate; confirm on the atlas if available.
 pip install -e ".[dev]" -v
 pytest tests -q -m "not benchmark"
 pytest tests/test_build_network_invariants.py tests/test_build_network_params.py tests/test_diffusion_nonmutation.py \
-       tests/test_normalize_graph_fused.py tests/test_layout_network_uwot_options.py tests/test_network_robustness.py -q
+       tests/test_normalize_graph_fused.py tests/test_layout_network_uwot_options.py tests/test_network_robustness.py \
+       tests/test_build_info.py -q
 pytest tests/core_cleanup -q -k "network or centrality or diffusion or layout"
 (cd src/libactionet && cmake -B build -DLIBACTIONET_BUILD_TESTS=ON && cmake --build build -j && ctest --test-dir build --output-on-failure)
 python tests/benchmark_build_network.py
@@ -364,13 +407,16 @@ python tests/core_cleanup/perf_baseline.py --steps build_network,centrality,diff
 - No 32-bit overflow path. `UwotArgs` copies are safe.
 - Zero graph conversions per consumer with the symmetric flag.
 - Diffusion and centrality speedups recorded. Layout and build peak RSS recorded against targets.
+- Portable-build `build_network` speedup from runtime SIMD dispatch recorded against the generic and
+  `--native` builds (P6.13).
 - Goldens: T0, except diffusion (T2), the 3D z-init case (T3), the float32 `obsp` dtype (T3,
   storage only), and the color sign (T3, P6.12, if D17 is approved).
 
 ## Docs and `DECISIONS.md`
 
-- New entries: float32 graph weights; network determinism note (P6.10); color orientation (P6.12,
-  if D17 is approved).
+- New entries: float32 graph weights; network determinism note (P6.10, including the runtime-CPU
+  dependence from P6.13); color orientation (P6.12, if D17 is approved).
+- `README.md` build section: portable builds get the hnswlib SIMD kernels without `--native` (P6.13).
 - `docs/`: `run_actionet` steps (including centrality), required keys, the backed caveat, logging and
   `verbose`.
 - `src/libactionet/TODO.md`: R follow-ups (`UwotArgs` accessors, the float32 graph, centrality

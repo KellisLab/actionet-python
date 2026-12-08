@@ -514,7 +514,7 @@ except P2.15 is done; the goldens are T0. Ledger entry, perf tables, symbol coun
 | P2.8 HDF5 | Done with deviations (floor check, call sites); item 4 decided 2026-12-07 |
 | P2.9 `build_info()` | Done. There is no issue template or `docs/troubleshooting.md`; README asks for the output in bug reports |
 | P2.10 Thread-count helper | Done |
-| P2.11 `install_optimized.sh` | Done with deviation (no per-flag bisection). Runtime SIMD dispatch for hnswlib moved to P3 |
+| P2.11 `install_optimized.sh` | Done with deviation (no per-flag bisection). Runtime SIMD dispatch for hnswlib moved to P6 (P6.13, decided 2026-12-07) |
 | P2.12 Switches and packaging | Done. `test_xicor_enrichment` was already registered with CTest in P1, so only the CI step changed |
 | P2.13 `LIBACTIONET_ENABLE_HDF5=OFF` | Done; no library change was needed |
 | P2.14 `stderr_printf` | Done |
