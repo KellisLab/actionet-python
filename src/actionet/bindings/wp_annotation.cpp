@@ -2,6 +2,7 @@
 // Organized by module header in the order imported.
 
 #include "wp_utils.h"
+#include "wp_to_dict.hpp"
 #include "libactionet.hpp"
 #include "io/backed_h5ad/backed_sparse_matrix_operator.hpp"
 #include "io/backed_h5ad/backed_dense_matrix_operator.hpp"
@@ -26,7 +27,7 @@ py::array_t<double> compute_feature_stats(py::object G, py::object S, py::object
                                                approx, thread_no, ignore_baseline);
     }
 
-    return arma_mat_to_numpy(stats);
+    return move_to_numpy(std::move(stats));
 }
 
 py::array_t<double> compute_feature_stats_vision(py::object G, py::object S, py::object X, int norm_method = 2,
@@ -43,7 +44,7 @@ py::array_t<double> compute_feature_stats_vision(py::object G, py::object S, py:
                                                      alpha, max_it, approx, thread_no);
     }
 
-    return arma_mat_to_numpy(stats);
+    return move_to_numpy(std::move(stats));
 }
 
 py::array_t<double> compute_feature_stats_vision_from_stats(
@@ -69,7 +70,7 @@ py::array_t<double> compute_feature_stats_vision_from_stats(
             norm_method, alpha, max_it, approx, thread_no);
     }
 
-    return arma_mat_to_numpy(result);
+    return move_to_numpy(std::move(result));
 }
 
 // Fused VISION annotation: marker_stats + enrichment in one call.
@@ -112,8 +113,8 @@ py::dict annotate_cells_vision_fused(
     }
 
     py::dict out;
-    out["marker_stats"] = arma_mat_to_numpy(marker_stats);
-    out["log_pvals"] = arma_mat_to_numpy(log_pvals);
+    out["marker_stats"] = move_to_numpy(std::move(marker_stats));
+    out["log_pvals"] = move_to_numpy(std::move(log_pvals));
     return out;
 }
 
@@ -152,8 +153,8 @@ py::dict annotate_cells_actionet_fused(
     }
 
     py::dict out;
-    out["marker_stats"] = arma_mat_to_numpy(marker_stats);
-    out["log_pvals"] = arma_mat_to_numpy(log_pvals);
+    out["marker_stats"] = move_to_numpy(std::move(marker_stats));
+    out["log_pvals"] = move_to_numpy(std::move(log_pvals));
     return out;
 }
 
@@ -169,11 +170,7 @@ py::dict archetype_feature_specificity_sparse(py::object S, py::array_t<double> 
         res = actionet::computeFeatureSpecificity(S_sp, H_mat, thread_no);
     }
 
-    py::dict out;
-    out["archetypes"] = arma_mat_to_numpy(res(0));
-    out["upper_significance"] = arma_mat_to_numpy(res(1));
-    out["lower_significance"] = arma_mat_to_numpy(res(2));
-    return out;
+    return archetype_specificity_to_dict(std::move(res));
 }
 
 py::dict archetype_feature_specificity_dense(py::array_t<double> S, py::array_t<double> H, int thread_no = 0) {
@@ -186,11 +183,7 @@ py::dict archetype_feature_specificity_dense(py::array_t<double> S, py::array_t<
         res = actionet::computeFeatureSpecificity(S_mat, H_mat, thread_no);
     }
 
-    py::dict out;
-    out["archetypes"] = arma_mat_to_numpy(res(0));
-    out["upper_significance"] = arma_mat_to_numpy(res(1));
-    out["lower_significance"] = arma_mat_to_numpy(res(2));
-    return out;
+    return archetype_specificity_to_dict(std::move(res));
 }
 
 py::dict compute_feature_specificity_sparse(py::object S, py::array_t<int> labels, int thread_no = 0) {
@@ -204,11 +197,7 @@ py::dict compute_feature_specificity_sparse(py::object S, py::array_t<int> label
         res = actionet::computeFeatureSpecificity(S_sp, labels_vec, thread_no);
     }
 
-    py::dict out;
-    out["average_profile"] = arma_mat_to_numpy(res(0));
-    out["upper_significance"] = arma_mat_to_numpy(res(1));
-    out["lower_significance"] = arma_mat_to_numpy(res(2));
-    return out;
+    return label_specificity_to_dict(std::move(res));
 }
 
 py::dict compute_feature_specificity_dense(py::array_t<double> S, py::array_t<int> labels, int thread_no = 0) {
@@ -222,11 +211,7 @@ py::dict compute_feature_specificity_dense(py::array_t<double> S, py::array_t<in
         res = actionet::computeFeatureSpecificity(S_mat, labels_vec, thread_no);
     }
 
-    py::dict out;
-    out["average_profile"] = arma_mat_to_numpy(res(0));
-    out["upper_significance"] = arma_mat_to_numpy(res(1));
-    out["lower_significance"] = arma_mat_to_numpy(res(2));
-    return out;
+    return label_specificity_to_dict(std::move(res));
 }
 
 // =====================================================================================================================
@@ -245,11 +230,7 @@ py::dict archetype_feature_specificity_backed_operator(
         res = actionet::computeFeatureSpecificity(*op, H_mat, thread_no);
     }
 
-    py::dict out;
-    out["archetypes"]          = arma_mat_to_numpy(res(0));
-    out["upper_significance"]  = arma_mat_to_numpy(res(1));
-    out["lower_significance"]  = arma_mat_to_numpy(res(2));
-    return out;
+    return archetype_specificity_to_dict(std::move(res));
 }
 
 py::dict compute_feature_specificity_backed_operator(
@@ -267,11 +248,7 @@ py::dict compute_feature_specificity_backed_operator(
         res = actionet::computeFeatureSpecificity(*op, labels_vec, thread_no);
     }
 
-    py::dict out;
-    out["average_profile"]     = arma_mat_to_numpy(res(0));
-    out["upper_significance"]  = arma_mat_to_numpy(res(1));
-    out["lower_significance"]  = arma_mat_to_numpy(res(2));
-    return out;
+    return label_specificity_to_dict(std::move(res));
 }
 
 // =====================================================================================================================
@@ -360,11 +337,7 @@ void init_annotation(py::module_ &m) {
                   res = actionet::computeFeatureSpecificity(*op, H_mat, thread_no);
               }
 
-              py::dict out;
-              out["archetypes"]         = arma_mat_to_numpy(res(0));
-              out["upper_significance"] = arma_mat_to_numpy(res(1));
-              out["lower_significance"] = arma_mat_to_numpy(res(2));
-              return out;
+              return archetype_specificity_to_dict(std::move(res));
           },
           "Compute archetype feature specificity from HDF5-backed dense matrix",
           py::arg("op"), py::arg("H"), py::arg("thread_no") = 0);
@@ -388,11 +361,7 @@ void init_annotation(py::module_ &m) {
                   res = actionet::computeFeatureSpecificity(*op, labels_vec, thread_no);
               }
 
-              py::dict out;
-              out["average_profile"]    = arma_mat_to_numpy(res(0));
-              out["upper_significance"] = arma_mat_to_numpy(res(1));
-              out["lower_significance"] = arma_mat_to_numpy(res(2));
-              return out;
+              return label_specificity_to_dict(std::move(res));
           },
           "Compute cluster feature specificity from HDF5-backed dense matrix",
           py::arg("op"), py::arg("labels"), py::arg("thread_no") = 0);
@@ -417,7 +386,7 @@ void init_annotation(py::module_ &m) {
                               op, G_sp, X_sp, norm_method, alpha, max_it, approx, thread_no);
                       });
               }
-              return arma_mat_to_numpy(result);
+              return move_to_numpy(std::move(result));
           },
           "Compute VISION marker statistics from HDF5-backed matrix",
           py::arg("op"), py::arg("G"), py::arg("X"),
@@ -459,8 +428,8 @@ void init_annotation(py::module_ &m) {
               }
 
               py::dict out;
-              out["marker_stats"] = arma_mat_to_numpy(marker_stats);
-              out["log_pvals"] = arma_mat_to_numpy(log_pvals);
+              out["marker_stats"] = move_to_numpy(std::move(marker_stats));
+              out["log_pvals"] = move_to_numpy(std::move(log_pvals));
               return out;
           },
           "Fused backed VISION annotation: marker_stats + enrichment in one G crossing",

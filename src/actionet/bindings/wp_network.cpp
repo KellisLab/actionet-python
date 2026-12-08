@@ -62,7 +62,7 @@ py::array_t<double> run_lpa(py::object G, py::array_t<double> labels, double lam
         new_labels = actionet::runLPA(G_sp, labels_vec, lambda_param, iters, sig_threshold, fixed_labels_vec, thread_no);
     }
 
-    return arma_vec_to_numpy(new_labels);
+    return move_to_numpy(std::move(new_labels));
 }
 
 // network_diffusion ===================================================================================================
@@ -115,7 +115,7 @@ py::array_t<double> compute_archetype_centrality(py::object G, py::array_t<int> 
         conn = actionet::computeArchetypeCentrality(G_sp, assignments_vec);
     }
 
-    return arma_vec_to_numpy(conn);
+    return move_to_numpy(std::move(conn));
 }
 
 // =====================================================================================================================

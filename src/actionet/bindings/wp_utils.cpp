@@ -3,14 +3,20 @@
 
 #include "wp_utils.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
+
+std::atomic<std::uint64_t> g_bytes_copied{0};
+std::atomic<std::uint64_t> g_passes{0};
 
 template <typename SizeT>
 py::ssize_t checked_py_size(SizeT value, const char* name) {
@@ -69,6 +75,7 @@ py::object arma_sparse_to_scipy_csr_impl(const arma::sp_mat& sp_mat) {
         data_ptr[dest] = *it;
     }
 
+    record_marshal_copy(data.nbytes() + indices.nbytes() + indptr.nbytes());
     return scipy_sparse.attr("csr_matrix")(
         py::make_tuple(data, indices, indptr),
         py::make_tuple(n_rows, n_cols)
@@ -106,24 +113,25 @@ py::object arma_sparse_to_scipy_csc_impl(const arma::sp_mat& sp_mat) {
         data_ptr[i]    = arma_vals[i];
     }
 
+    record_marshal_copy(data.nbytes() + indices.nbytes() + indptr.nbytes());
     return scipy_sparse.attr("csc_matrix")(
         py::make_tuple(data, indices, indptr),
         py::make_tuple(n_rows, n_cols)
     );
 }
 
-template <typename IndexT>
+template <typename IndexT, typename ValueT>
 py::object csr_graph_to_scipy_impl(const actionet::CSRGraph& graph) {
     py::module_ scipy_sparse = py::module_::import("scipy.sparse");
 
     const py::ssize_t n = checked_py_size(graph.n, "Sparse matrix row count");
     const py::ssize_t nnz = checked_py_size(graph.nnz(), "Sparse matrix nnz");
 
-    py::array_t<double> data(nnz);
+    py::array_t<ValueT> data(nnz);
     py::array_t<IndexT> indices(nnz);
     py::array_t<IndexT> indptr(n + 1);
 
-    double* data_ptr = data.mutable_data();
+    ValueT* data_ptr = data.mutable_data();
     IndexT* indices_ptr = indices.mutable_data();
     IndexT* indptr_ptr = indptr.mutable_data();
 
@@ -135,93 +143,455 @@ py::object csr_graph_to_scipy_impl(const actionet::CSRGraph& graph) {
     for (py::ssize_t i = 0; i < nnz; ++i) {
         const size_t idx = static_cast<size_t>(i);
         indices_ptr[i] = static_cast<IndexT>(graph.indices[idx]);
-        data_ptr[i] = static_cast<double>(graph.data[idx]);
+        data_ptr[i] = static_cast<ValueT>(graph.data[idx]);
     }
 
+    record_marshal_copy(data.nbytes() + indices.nbytes() + indptr.nbytes());
     return scipy_sparse.attr("csr_matrix")(
         py::make_tuple(data, indices, indptr),
         py::make_tuple(n, n)
     );
 }
 
-} // namespace
-
-// Convert NumPy array to Armadillo dense matrix
-arma::mat numpy_to_arma_mat(py::array_t<double, py::array::c_style | py::array::forcecast> arr) {
-    py::buffer_info buf = arr.request();
-    if (buf.ndim != 2) {
-        throw std::runtime_error("Expected 2D array");
+template <typename IndexT>
+py::object csr_graph_to_scipy_typed(const actionet::CSRGraph& graph, actionet::DType value_dtype) {
+    if (value_dtype == actionet::DType::F32) {
+        return csr_graph_to_scipy_impl<IndexT, float>(graph);
     }
-
-    auto ptr = static_cast<const double*>(buf.ptr);
-    arma::uword n_rows = static_cast<arma::uword>(buf.shape[0]);
-    arma::uword n_cols = static_cast<arma::uword>(buf.shape[1]);
-
-    // C-contiguous row-major (n_rows, n_cols) is equivalent to Fortran-contiguous
-    // column-major (n_cols, n_rows).  Construct the transposed view without copying,
-    // then transpose in Armadillo (optimised for non-square matrices).
-    arma::mat tmp(const_cast<double*>(ptr), n_cols, n_rows, /*copy_aux_mem=*/false, /*strict=*/true);
-    return tmp.t();
+    return csr_graph_to_scipy_impl<IndexT, double>(graph);
 }
 
-// Convert SciPy sparse matrix to Armadillo sparse matrix
-arma::sp_mat scipy_to_arma_sparse(py::object scipy_sparse) {
-    // Ensure CSC format — AnnData typically stores X as CSC, so this is usually a no-op.
-    py::object csc = scipy_sparse.attr("tocsc")();
+// numpy -> views ======================================================================================================
 
-    auto data = csc.attr("data").cast<py::array_t<double, py::array::c_style | py::array::forcecast>>();
-    auto indices = csc.attr("indices").cast<py::array_t<py::ssize_t, py::array::c_style | py::array::forcecast>>();
-    auto indptr = csc.attr("indptr").cast<py::array_t<py::ssize_t, py::array::c_style | py::array::forcecast>>();
-    auto shape = csc.attr("shape").cast<std::pair<py::ssize_t, py::ssize_t>>();
+// arr's dtype as a view dtype, if it is one (native byte order).
+bool view_dtype(const py::array& arr, actionet::DType& out) {
+    using actionet::DType;
+    if (py::isinstance<py::array_t<double>>(arr)) {
+        out = DType::F64;
+    } else if (py::isinstance<py::array_t<float>>(arr)) {
+        out = DType::F32;
+    } else if (py::isinstance<py::array_t<std::int32_t>>(arr)) {
+        out = DType::I32;
+    } else if (py::isinstance<py::array_t<std::int64_t>>(arr)) {
+        out = DType::I64;
+    } else if (py::isinstance<py::array_t<std::uint32_t>>(arr)) {
+        out = DType::U32;
+    } else if (py::isinstance<py::array_t<std::uint64_t>>(arr)) {
+        out = DType::U64;
+    } else {
+        return false;
+    }
+    return true;
+}
 
-    auto data_ptr = data.data();
-    auto indices_ptr = indices.data();
-    auto indptr_ptr = indptr.data();
+// Every element is aligned for its type (views read elements through typed pointers).
+bool elements_aligned(const py::array& arr) {
+    const auto itemsize = static_cast<std::uintptr_t>(arr.itemsize());
+    if (reinterpret_cast<std::uintptr_t>(arr.data()) % itemsize != 0) return false;
+    for (py::ssize_t d = 0; d < arr.ndim(); ++d) {
+        if (static_cast<std::uintptr_t>(arr.strides(d)) % itemsize != 0) return false;
+    }
+    return true;
+}
 
+// arr (2-D) as a DenseView, if its dtype and strides allow one.
+bool dense_view_of(const py::array& arr, actionet::DenseView& out) {
+    actionet::DType dtype;
+    if (!view_dtype(arr, dtype) || !elements_aligned(arr)) return false;
+    const auto itemsize = static_cast<py::ssize_t>(arr.itemsize());
+    out.data = const_cast<void*>(arr.data());
+    out.dtype = dtype;
+    out.rows = static_cast<int64_t>(arr.shape(0));
+    out.cols = static_cast<int64_t>(arr.shape(1));
+    out.rs = static_cast<int64_t>(arr.strides(0) / itemsize);
+    out.cs = static_cast<int64_t>(arr.strides(1) / itemsize);
+    out.writable = arr.writeable();
+    return true;
+}
+
+// arr as float64 (one numpy conversion), for dtypes and strides views do not cover.
+py::array as_float64(const py::array& arr) {
+    py::array out = py::array_t<double, py::array::forcecast>(arr);
+    record_marshal_copy(static_cast<std::size_t>(out.nbytes()));
+    return out;
+}
+
+// materialize() with the GIL released, counted as one pass.
+arma::mat materialize_counted(const actionet::DenseView& v) {
+    arma::mat out = [&] {
+        py::gil_scoped_release release;
+        return actionet::materialize(v);
+    }();
+    record_marshal_copy(out.n_elem * sizeof(double));
+    return out;
+}
+
+// scipy -> views ======================================================================================================
+
+std::string scipy_format(const py::module_& scipy_sparse, const py::handle& obj) {
+    if (!scipy_sparse.attr("issparse")(obj).cast<bool>()) return {};
+    return obj.attr("format").cast<std::string>();
+}
+
+std::size_t sparse_nbytes(const py::handle& m) {
+    std::size_t total = 0;
+    for (const char* name : {"data", "indices", "indptr"}) {
+        total += static_cast<std::size_t>(m.attr(name).attr("nbytes").cast<py::ssize_t>());
+    }
+    return total;
+}
+
+// arr as a 1-D C-contiguous aligned T array: arr itself if it already is one,
+// else one numpy conversion.
+template <class T>
+py::array as_contiguous(const py::array& arr, bool& converted) {
+    if (py::isinstance<py::array_t<T>>(arr) && (arr.flags() & py::array::c_style) && elements_aligned(arr)) {
+        return arr;
+    }
+    py::array out = py::array_t<T, py::array::c_style | py::array::forcecast>(arr);
+    record_marshal_copy(static_cast<std::size_t>(out.nbytes()));
+    converted = true;
+    return out;
+}
+
+template <class I, class V>
+struct OwnedSparse {
+    std::vector<I> indptr;
+    std::vector<I> indices;
+    std::vector<V> values;
+};
+
+// Sorts each slice (ties in stored order) and sums its duplicates in that
+// order, in the value dtype as scipy's sum_duplicates does; explicit zeros stay.
+// Checks indptr and index ranges, which the sort reads anyway.
+template <class I, class V>
+std::shared_ptr<OwnedSparse<I, V>> canonicalize(const actionet::SparseView& v) {
+    const I* indptr = static_cast<const I*>(v.indptr);
+    const I* indices = static_cast<const I*>(v.indices);
+    const V* values = static_cast<const V*>(v.values);
+    const int64_t outer = v.outer();
+    const int64_t inner = v.inner();
+    const int64_t nnz = v.nnz;
+
+    auto out = std::make_shared<OwnedSparse<I, V>>();
+    out->indptr.resize(static_cast<std::size_t>(outer) + 1);
+    out->indices.reserve(static_cast<std::size_t>(std::max<int64_t>(nnz, 1)));
+    out->values.reserve(static_cast<std::size_t>(std::max<int64_t>(nnz, 1)));
+    out->indices.resize(static_cast<std::size_t>(nnz));
+    out->values.resize(static_cast<std::size_t>(nnz));
+    I* out_indices = out->indices.data();
+    V* out_values = out->values.data();
+    I* counts = out->indptr.data() + 1;
+
+    constexpr int64_t kSlicesPerTask = 256;
+    const int64_t n_tasks = (outer + kSlicesPerTask - 1) / kSlicesPerTask;
+    actionet::parallel_for_safe(0, n_tasks, actionet::ExecutionPolicy{}, actionet::Schedule::Dynamic(1),
+                                [&](std::ptrdiff_t t) {
+        std::vector<int64_t> order;
+        const int64_t q_end = std::min(outer, (t + 1) * kSlicesPerTask);
+        for (int64_t q = t * kSlicesPerTask; q < q_end; ++q) {
+            const auto p0 = static_cast<int64_t>(indptr[q]);
+            const auto p1 = static_cast<int64_t>(indptr[q + 1]);
+            actionet::throw_if(p0 < 0 || p1 < p0 || p1 > nnz,
+                               "sparse matrix: indptr must be non-decreasing within [0, nnz]");
+            bool sorted = true;
+            for (int64_t p = p0; p < p1; ++p) {
+                actionet::throw_if(indices[p] < 0 || static_cast<int64_t>(indices[p]) >= inner,
+                                   "sparse matrix: index ", indices[p], " out of range [0, ", inner, ")");
+                sorted = sorted && (p == p0 || indices[p - 1] <= indices[p]);
+            }
+            const auto emit = [&](auto position) {
+                int64_t w = p0;
+                for (int64_t k = 0; k < p1 - p0;) {
+                    const I index = indices[position(k)];
+                    V sum = values[position(k)];
+                    for (++k; k < p1 - p0 && indices[position(k)] == index; ++k) sum += values[position(k)];
+                    out_indices[w] = index;
+                    out_values[w] = sum;
+                    ++w;
+                }
+                counts[q] = static_cast<I>(w - p0);
+            };
+            if (sorted) {
+                emit([p0](int64_t k) { return p0 + k; });
+            } else {
+                order.resize(static_cast<std::size_t>(p1 - p0));
+                std::iota(order.begin(), order.end(), p0);
+                std::sort(order.begin(), order.end(), [indices](int64_t a, int64_t b) {
+                    return indices[a] < indices[b] || (indices[a] == indices[b] && a < b);
+                });
+                emit([&order](int64_t k) { return order[static_cast<std::size_t>(k)]; });
+            }
+        }
+    });
+
+    // Prefix-sum the counts; with duplicates removed, slide each slice left
+    // from its old offset to its new one.
+    out->indptr[0] = 0;
+    std::partial_sum(out->indptr.begin(), out->indptr.end(), out->indptr.begin());
+    const auto new_nnz = static_cast<int64_t>(out->indptr[static_cast<std::size_t>(outer)]);
+    if (new_nnz != nnz) {
+        for (int64_t q = 0; q < outer; ++q) {
+            const auto src = static_cast<std::size_t>(indptr[q]);
+            const auto dst = static_cast<std::size_t>(out->indptr[static_cast<std::size_t>(q)]);
+            const auto len = static_cast<std::size_t>(out->indptr[static_cast<std::size_t>(q) + 1]) - dst;
+            if (src == dst) continue;
+            std::copy(out_indices + src, out_indices + src + len, out_indices + dst);
+            std::copy(out_values + src, out_values + src + len, out_values + dst);
+        }
+        out->indices.resize(static_cast<std::size_t>(new_nnz));
+        out->values.resize(static_cast<std::size_t>(new_nnz));
+    }
+    return out;
+}
+
+// Points held.view at canonical owned buffers built from held.view.
+template <class I, class V>
+void canonicalize_into(Held<actionet::SparseView>& held) {
+    auto owned = [&] {
+        py::gil_scoped_release release;
+        return canonicalize<I, V>(held.view);
+    }();
+    actionet::SparseView& v = held.view;
+    v.nnz = static_cast<int64_t>(owned->indices.size());
+    v.indptr = owned->indptr.data();
+    v.indices = owned->indices.data();
+    v.values = owned->values.data();
+    v.canonical = true;
+    record_marshal_copy(owned->indptr.size() * sizeof(I) + owned->indices.size() * sizeof(I) +
+                        owned->values.size() * sizeof(V));
+    held.owned = std::move(owned);
+    held.owners.clear();
+    held.aliased = false;
+}
+
+// index arrays ========================================================================================================
+
+template <class T>
+void read_index_array(const py::array& arr, const char* name, std::uint64_t bound, const IndexOpts& opts,
+                      arma::uvec& out) {
+    const auto view = py::reinterpret_borrow<py::array_t<T>>(arr).template unchecked<1>();
+    const py::ssize_t n = view.shape(0);
+    out.set_size(static_cast<arma::uword>(n));
+    const auto out_of_bounds = [&](T val) {
+        return IndexArrayError(IndexArrayError::Kind::OutOfBounds, std::string(name) + " index " + std::to_string(val) +
+                                                                       " is out of bounds for size " +
+                                                                       std::to_string(bound));
+    };
+    for (py::ssize_t i = 0; i < n; ++i) {
+        const T val = view(i);
+        std::uint64_t index = static_cast<std::uint64_t>(val);
+        if constexpr (std::is_signed<T>::value) {
+            if (val < 0) {
+                if (!opts.allow_negative) {
+                    throw IndexArrayError(IndexArrayError::Kind::Negative,
+                                          std::string(name) + " values must be non-negative; got " + std::to_string(val));
+                }
+                const std::uint64_t magnitude = std::uint64_t{0} - static_cast<std::uint64_t>(val);
+                if (magnitude > bound) throw out_of_bounds(val);
+                index = bound - magnitude;
+            }
+        }
+        if (index >= bound) throw out_of_bounds(val);
+        out[static_cast<arma::uword>(i)] = index;
+    }
+}
+
+void check_index_order(const arma::uvec& idx, const char* name, std::uint64_t bound, const IndexOpts& opts) {
+    if (opts.require_sorted) {
+        for (arma::uword i = 1; i < idx.n_elem; ++i) {
+            if (idx[i] < idx[i - 1] || (!opts.allow_duplicates && idx[i] == idx[i - 1])) {
+                throw IndexArrayError(IndexArrayError::Kind::Unsorted,
+                                      std::string(name) + (opts.allow_duplicates ? " must be sorted (non-decreasing)"
+                                                                                 : " must be strictly increasing"));
+            }
+        }
+        return;
+    }
+    if (opts.allow_duplicates || idx.n_elem < 2) return;
+    const auto duplicate = [&](std::uint64_t value) {
+        return IndexArrayError(IndexArrayError::Kind::Duplicate,
+                               std::string(name) + " contains duplicate index " + std::to_string(value));
+    };
+    if (bound != kNoIndexBound && bound <= 8 * static_cast<std::uint64_t>(idx.n_elem) + 64) {
+        std::vector<bool> seen(static_cast<std::size_t>(bound), false);
+        for (const arma::uword value : idx) {
+            if (seen[static_cast<std::size_t>(value)]) throw duplicate(value);
+            seen[static_cast<std::size_t>(value)] = true;
+        }
+        return;
+    }
+    std::vector<std::uint64_t> sorted(idx.begin(), idx.end());
+    std::sort(sorted.begin(), sorted.end());
+    const auto it = std::adjacent_find(sorted.begin(), sorted.end());
+    if (it != sorted.end()) throw duplicate(*it);
+}
+
+} // namespace
+
+// marshalling counters ================================================================================================
+
+void record_marshal_copy(std::size_t bytes) noexcept {
+    g_bytes_copied.fetch_add(bytes, std::memory_order_relaxed);
+    g_passes.fetch_add(1, std::memory_order_relaxed);
+}
+
+MarshalCounts marshal_counts(bool reset) {
+    MarshalCounts counts;
+    if (reset) {
+        counts.bytes_copied = g_bytes_copied.exchange(0, std::memory_order_relaxed);
+        counts.passes = g_passes.exchange(0, std::memory_order_relaxed);
+    } else {
+        counts.bytes_copied = g_bytes_copied.load(std::memory_order_relaxed);
+        counts.passes = g_passes.load(std::memory_order_relaxed);
+    }
+    return counts;
+}
+
+// views ===============================================================================================================
+
+Held<actionet::DenseView> held_dense(py::handle obj, const char* name) {
+    Held<actionet::DenseView> held;
+    py::array arr;
+    bool converted = false;
+    if (py::isinstance<py::array>(obj)) {
+        arr = py::reinterpret_borrow<py::array>(obj);
+    } else {
+        arr = py::array::ensure(obj);
+        if (!arr) {
+            throw std::runtime_error(std::string(name) + ": expected an array");
+        }
+        record_marshal_copy(static_cast<std::size_t>(arr.nbytes()));
+        converted = true;
+    }
+    if (arr.ndim() != 2) {
+        throw std::runtime_error(std::string(name) + ": expected a 2D array, got " + std::to_string(arr.ndim()) + "D");
+    }
+    actionet::DenseView v;
+    if (!dense_view_of(arr, v)) {
+        arr = as_float64(arr);
+        converted = true;
+        dense_view_of(arr, v);
+    }
+    if (v.dtype == actionet::DType::F64 && (v.f_contiguous() || v.c_contiguous())) {
+        held.view = v;
+        held.owners.push_back(std::move(arr));
+        held.aliased = !converted;
+        return held;
+    }
+    auto owned = std::make_shared<arma::mat>(materialize_counted(v));
+    held.view = actionet::view_of(*owned);
+    held.owned = std::move(owned);
+    return held;
+}
+
+Held<actionet::SparseView> held_sparse(py::handle obj, const char* name) {
+    using actionet::DType;
+    Held<actionet::SparseView> held;
+    py::module_ scipy_sparse = py::module_::import("scipy.sparse");
+    py::object m = py::reinterpret_borrow<py::object>(obj);
+    bool converted = false;
+
+    std::string format = scipy_format(scipy_sparse, m);
+    if (format != "csr" && format != "csc") {
+        m = m.attr("tocsc")();
+        format = scipy_format(scipy_sparse, m);
+        if (format != "csc") {
+            throw std::runtime_error(std::string(name) + ": tocsc() did not return a scipy CSC matrix");
+        }
+        record_marshal_copy(sparse_nbytes(m));
+        converted = true;
+    }
+    const bool csr = format == "csr";
+    const char* label = csr ? "CSR" : "CSC";
+
+    const auto shape = m.attr("shape").cast<std::pair<py::ssize_t, py::ssize_t>>();
     if (shape.first < 0 || shape.second < 0) {
         throw std::runtime_error("Sparse matrix shape must be non-negative");
     }
-
-    const arma::uword n_rows = static_cast<arma::uword>(shape.first);
-    const arma::uword n_cols = static_cast<arma::uword>(shape.second);
-    const arma::uword nnz    = static_cast<arma::uword>(data.size());
-
-    if (indptr.size() < 1 || static_cast<arma::uword>(indptr.size()) != (n_cols + 1)) {
-        throw std::runtime_error("Invalid CSC indptr length");
-    }
-    if (indptr_ptr[indptr.size() - 1] != static_cast<py::ssize_t>(nnz)) {
-        throw std::runtime_error("CSC indptr does not match data length");
+    py::array data = py::array::ensure(m.attr("data"));
+    py::array indices = py::array::ensure(m.attr("indices"));
+    py::array indptr = py::array::ensure(m.attr("indptr"));
+    if (!data || !indices || !indptr || data.ndim() != 1 || indices.ndim() != 1 || indptr.ndim() != 1) {
+        throw std::runtime_error(std::string(name) + ": data, indices and indptr must be 1-D arrays");
     }
 
-    auto to_uword = [](py::ssize_t v, const char* name) -> arma::uword {
-        if (v < 0) {
-            throw std::runtime_error(std::string("Negative index in sparse matrix: ") + name);
+    const bool f32 = py::isinstance<py::array_t<float>>(data);
+    data = f32 ? as_contiguous<float>(data, converted) : as_contiguous<double>(data, converted);
+    const bool i32 = py::isinstance<py::array_t<std::int32_t>>(indices) &&
+                     py::isinstance<py::array_t<std::int32_t>>(indptr);
+    if (i32) {
+        indices = as_contiguous<std::int32_t>(indices, converted);
+        indptr = as_contiguous<std::int32_t>(indptr, converted);
+    } else {
+        indices = as_contiguous<std::int64_t>(indices, converted);
+        indptr = as_contiguous<std::int64_t>(indptr, converted);
+    }
+
+    actionet::SparseView& v = held.view;
+    v.fmt = csr ? actionet::SparseFormat::CSR : actionet::SparseFormat::CSC;
+    v.rows = static_cast<int64_t>(shape.first);
+    v.cols = static_cast<int64_t>(shape.second);
+    v.nnz = static_cast<int64_t>(data.shape(0));
+    v.indptr = indptr.data();
+    v.indptr_t = i32 ? DType::I32 : DType::I64;
+    v.indices = indices.data();
+    v.index_t = v.indptr_t;
+    v.values = data.data();
+    v.value_t = f32 ? DType::F32 : DType::F64;
+
+    if (static_cast<int64_t>(indptr.shape(0)) != v.outer() + 1) {
+        throw std::runtime_error(std::string("Invalid ") + label + " indptr length");
+    }
+    if (static_cast<int64_t>(indices.shape(0)) != v.nnz) {
+        throw std::runtime_error(std::string(label) + " indices and data lengths differ");
+    }
+    const int64_t last = i32 ? static_cast<const std::int32_t*>(v.indptr)[v.outer()]
+                             : static_cast<const std::int64_t*>(v.indptr)[v.outer()];
+    if (last != v.nnz) {
+        throw std::runtime_error(std::string(label) + " indptr does not match data length");
+    }
+
+    const py::object canonical = py::getattr(m, "has_canonical_format", py::none());
+    v.canonical = !canonical.is_none() && canonical.cast<bool>();
+    held.owners = {m, data, indices, indptr};
+    held.aliased = !converted;
+    if (!v.canonical) {
+        if (i32) {
+            f32 ? canonicalize_into<std::int32_t, float>(held) : canonicalize_into<std::int32_t, double>(held);
+        } else {
+            f32 ? canonicalize_into<std::int64_t, float>(held) : canonicalize_into<std::int64_t, double>(held);
         }
-        if (static_cast<unsigned long long>(v) > std::numeric_limits<arma::uword>::max()) {
-            throw std::runtime_error(std::string("Index too large for Armadillo uword: ") + name);
-        }
-        return static_cast<arma::uword>(v);
-    };
-
-    // Build Armadillo CSC arrays directly — no COO intermediary needed.
-    // Armadillo sp_mat internal layout is CSC: row_indices + col_ptrs + values.
-    arma::uvec row_indices(nnz);
-    arma::uvec col_ptrs(n_cols + 1);
-    arma::vec  values(nnz);
-
-    for (arma::uword i = 0; i < nnz; ++i) {
-        row_indices(i) = to_uword(indices_ptr[i], "row");
-        values(i)      = data_ptr[i];
     }
-    for (arma::uword i = 0; i <= n_cols; ++i) {
-        col_ptrs(i) = to_uword(indptr_ptr[i], "colptr");
-    }
-
-    // Armadillo batch CSC constructor: sp_mat(row_indices, col_ptrs, values, n_rows, n_cols)
-    // The CSC arrays from scipy are already sorted (per-column row indices are sorted),
-    // so sort_locations=false avoids an unnecessary sort pass.
-    return arma::sp_mat(row_indices, col_ptrs, values, n_rows, n_cols, /*sort_locations=*/false);
+    return held;
 }
+
+// numpy / scipy -> Armadillo ==========================================================================================
+
+arma::mat numpy_to_arma_mat(const py::array& arr) {
+    if (arr.ndim() != 2) {
+        throw std::runtime_error("Expected 2D array");
+    }
+    actionet::DenseView v;
+    py::array converted;
+    if (!dense_view_of(arr, v)) {
+        converted = as_float64(arr);
+        dense_view_of(converted, v);
+    }
+    return materialize_counted(v);
+}
+
+arma::sp_mat scipy_to_arma_sparse(py::handle scipy_sparse) {
+    const Held<actionet::SparseView> held = held_sparse(scipy_sparse);
+    arma::sp_mat out = [&] {
+        py::gil_scoped_release release;
+        return actionet::to_sp_mat(held.view);
+    }();
+    record_marshal_copy(out.n_nonzero * (sizeof(arma::uword) + sizeof(double)) + (out.n_cols + 1) * sizeof(arma::uword));
+    return out;
+}
+
+// Armadillo -> numpy / scipy ==========================================================================================
 
 // Convert Armadillo dense matrix to NumPy array (Fortran-order, single memcpy)
 py::array_t<double> arma_mat_to_numpy(const arma::mat& mat) {
@@ -238,7 +608,48 @@ py::array_t<double> arma_mat_to_numpy(const arma::mat& mat) {
 
     py::array_t<double> arr(shape, strides);
     std::memcpy(arr.mutable_data(), mat.memptr(), mat.n_elem * sizeof(double));
+    record_marshal_copy(mat.n_elem * sizeof(double));
     return arr;
+}
+
+namespace {
+// shape x strides (in bytes) array over m's buffer, owned by a capsule; no copy
+// unless m does not own its memory.
+py::array_t<double> adopt_mat(arma::mat&& m, std::vector<py::ssize_t> shape, std::vector<py::ssize_t> strides) {
+    if (m.n_elem == 0) {
+        return py::array_t<double>(std::move(shape), std::move(strides));
+    }
+    std::unique_ptr<arma::mat> owner;
+    if (m.mem_state == 0) {
+        owner = std::make_unique<arma::mat>(std::move(m));
+    } else {
+        owner = std::make_unique<arma::mat>(m);
+        record_marshal_copy(owner->n_elem * sizeof(double));
+    }
+    const double* data = owner->memptr();
+    py::capsule base(owner.get(), [](void* p) { delete static_cast<arma::mat*>(p); });
+    owner.release();
+    return py::array_t<double>(std::move(shape), std::move(strides), data, base);
+}
+} // namespace
+
+py::array_t<double> move_to_numpy(arma::mat&& m) {
+    const auto n_rows = static_cast<py::ssize_t>(m.n_rows);
+    const auto n_cols = static_cast<py::ssize_t>(m.n_cols);
+    const auto elem = static_cast<py::ssize_t>(sizeof(double));
+    return adopt_mat(std::move(m), {n_rows, n_cols}, {elem, n_rows * elem});
+}
+
+py::array_t<double> move_to_numpy_transposed(arma::mat&& m) {
+    const auto n_rows = static_cast<py::ssize_t>(m.n_rows);
+    const auto n_cols = static_cast<py::ssize_t>(m.n_cols);
+    const auto elem = static_cast<py::ssize_t>(sizeof(double));
+    return adopt_mat(std::move(m), {n_cols, n_rows}, {n_rows * elem, elem});
+}
+
+py::array_t<double> move_to_numpy_1d(arma::mat&& m) {
+    const auto n = static_cast<py::ssize_t>(m.n_elem);
+    return adopt_mat(std::move(m), {n}, {static_cast<py::ssize_t>(sizeof(double))});
 }
 
 // Convert Armadillo dense matrix to C-contiguous (row-major) NumPy array.
@@ -276,6 +687,7 @@ py::array_t<double> arma_mat_to_numpy_c(const arma::mat& mat) {
             }
         }
     }
+    record_marshal_copy(mat.n_elem * sizeof(double));
     return arr;
 }
 
@@ -301,18 +713,21 @@ py::object arma_sparse_to_scipy(const arma::sp_mat& sp_mat) {
     }
 }
 
-py::object csr_graph_to_scipy(const actionet::CSRGraph& graph) {
+py::object csr_graph_to_scipy(const actionet::CSRGraph& graph, actionet::DType value_dtype) {
     if (graph.indptr.size() != static_cast<size_t>(graph.n) + 1) {
         throw std::runtime_error("CSRGraph indptr length does not match row count");
     }
     if (graph.indices.size() != graph.data.size()) {
         throw std::runtime_error("CSRGraph indices/data lengths do not match");
     }
+    if (value_dtype != actionet::DType::F64 && value_dtype != actionet::DType::F32) {
+        throw std::invalid_argument("csr_graph_to_scipy: value_dtype must be float32 or float64");
+    }
 
     if (fits_sparse_index_type<std::int32_t>(graph)) {
-        return csr_graph_to_scipy_impl<std::int32_t>(graph);
+        return csr_graph_to_scipy_typed<std::int32_t>(graph, value_dtype);
     }
-    return csr_graph_to_scipy_impl<std::int64_t>(graph);
+    return csr_graph_to_scipy_typed<std::int64_t>(graph, value_dtype);
 }
 
 // Convert NumPy vector to Armadillo vector
@@ -325,6 +740,7 @@ arma::vec numpy_to_arma_vec(py::array_t<double, py::array::c_style | py::array::
     auto ptr = static_cast<double*>(buf.ptr);
     arma::vec vec(static_cast<arma::uword>(buf.shape[0]));
     std::memcpy(vec.memptr(), ptr, static_cast<size_t>(buf.shape[0]) * sizeof(double));
+    record_marshal_copy(vec.n_elem * sizeof(double));
     return vec;
 }
 
@@ -334,38 +750,69 @@ py::array_t<double> arma_vec_to_numpy(const arma::vec& vec) {
     auto buf = arr.request();
     double* ptr = static_cast<double*>(buf.ptr);
     std::memcpy(ptr, vec.memptr(), vec.n_elem * sizeof(double));
+    record_marshal_copy(vec.n_elem * sizeof(double));
     return arr;
 }
 
-arma::field<arma::mat> pack_reduction_field(const arma::mat& S_r, const arma::vec& sigma,
-                                            const arma::mat& U, const arma::mat& A,
-                                            const arma::mat& B) {
+// index arrays ========================================================================================================
+
+arma::uvec index_array(py::handle obj, const char* name, std::uint64_t bound, IndexOpts opts) {
+    if (opts.allow_negative && bound == kNoIndexBound) {
+        throw std::invalid_argument(std::string("index_array(") + name + "): allow_negative needs a bound");
+    }
+    py::array arr;
+    if (py::isinstance<py::array>(obj)) {
+        arr = py::reinterpret_borrow<py::array>(obj);
+    }
+    const auto read = [&](arma::uvec& out) -> bool {
+        if (!arr) return false;
+        if (py::isinstance<py::array_t<std::int8_t>>(arr)) {
+            read_index_array<std::int8_t>(arr, name, bound, opts, out);
+        } else if (py::isinstance<py::array_t<std::int16_t>>(arr)) {
+            read_index_array<std::int16_t>(arr, name, bound, opts, out);
+        } else if (py::isinstance<py::array_t<std::int32_t>>(arr)) {
+            read_index_array<std::int32_t>(arr, name, bound, opts, out);
+        } else if (py::isinstance<py::array_t<std::int64_t>>(arr)) {
+            read_index_array<std::int64_t>(arr, name, bound, opts, out);
+        } else if (py::isinstance<py::array_t<std::uint8_t>>(arr)) {
+            read_index_array<std::uint8_t>(arr, name, bound, opts, out);
+        } else if (py::isinstance<py::array_t<std::uint16_t>>(arr)) {
+            read_index_array<std::uint16_t>(arr, name, bound, opts, out);
+        } else if (py::isinstance<py::array_t<std::uint32_t>>(arr)) {
+            read_index_array<std::uint32_t>(arr, name, bound, opts, out);
+        } else if (py::isinstance<py::array_t<std::uint64_t>>(arr)) {
+            read_index_array<std::uint64_t>(arr, name, bound, opts, out);
+        } else {
+            return false;
+        }
+        return true;
+    };
+
+    arma::uvec out;
+    const bool integer = arr && (arr.dtype().kind() == 'i' || arr.dtype().kind() == 'u');
+    if (!integer) {
+        arr = py::array_t<std::int64_t, py::array::forcecast>(py::reinterpret_borrow<py::object>(obj));
+    }
+    if (arr.ndim() != 1) {
+        throw IndexArrayError(IndexArrayError::Kind::NotOneD, std::string("Expected a 1D array for ") + name);
+    }
+    if (!read(out)) {
+        arr = py::array_t<std::int64_t, py::array::forcecast>(arr);
+        read(out);
+    }
+    check_index_order(out, name, bound, opts);
+    return out;
+}
+
+// reductions ==========================================================================================================
+
+arma::field<arma::mat> pack_reduction_field(arma::mat S_r, arma::vec sigma, arma::mat U, arma::mat A,
+                                            arma::mat B) {
     arma::field<arma::mat> out(5);
-    out(0) = S_r;
-    out(1) = sigma;
-    out(2) = U;
-    out(3) = A;
-    out(4) = B;
+    out(0) = std::move(S_r);
+    out(1) = std::move(sigma);
+    out(2) = std::move(U);
+    out(3) = std::move(A);
+    out(4) = std::move(B);
     return out;
 }
-
-py::dict kernel_field_to_dict(const arma::field<arma::mat>& reduction) {
-    py::dict out;
-    out["S_r"]   = arma_mat_to_numpy_c(reduction(0));
-    out["sigma"] = arma_vec_to_numpy(arma::vec(reduction(1)));
-    out["U"]     = arma_mat_to_numpy_c(reduction(2));
-    out["A"]     = arma_mat_to_numpy_c(reduction(3));
-    out["B"]     = arma_mat_to_numpy_c(reduction(4));
-    return out;
-}
-
-py::dict kernel_result_to_dict(const actionet::KernelReductionResult& res) {
-    py::dict out;
-    out["S_r"]   = arma_mat_to_numpy_c(res.S_r);
-    out["sigma"] = arma_vec_to_numpy(res.sigma);
-    out["U"]     = arma_mat_to_numpy_c(res.U);
-    out["A"]     = arma_mat_to_numpy_c(res.A);
-    out["B"]     = arma_mat_to_numpy_c(res.B);
-    return out;
-}
-

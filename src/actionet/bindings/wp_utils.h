@@ -1,5 +1,19 @@
 // Pybind11 interface utilities for ACTIONet
 // Conversion functions between Python and C++ data structures
+//
+// GIL and lifetime rule for every binding that reads numpy or scipy buffers:
+//   1. With the GIL held, build every view and convert every Python object
+//      (held_dense, held_sparse, numpy_to_arma_mat, scipy_to_arma_sparse, ...).
+//      A Held<> keeps the py::object owners of the buffers its view reads, so
+//      declare it before the release block: it is then destroyed after the GIL
+//      is reacquired.
+//   2. Compute inside py::gil_scoped_release (or interruptible()), touching no
+//      Python object.
+//   3. Build the outputs after the block, with the GIL held again.
+// Inputs must not be mutated from other Python threads during the call (the rule
+// of the numpy and scipy C APIs).  An alias of a Python buffer (alias_const,
+// alias_oriented of a held view) may only be passed to functions that take it
+// by const reference.
 
 #ifndef WP_UTILS_H
 #define WP_UTILS_H
@@ -21,13 +35,64 @@
 #include "io/backed_h5ad/backed_sparse_matrix_operator.hpp"
 #include "network/build_network_core.hpp"
 #include "core/parallel.hpp"
+#include "core/views.hpp"
+#include "core/views_arma.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace py = pybind11;
+
+/// @brief Bytes written and conversion passes made by the marshalling helpers
+/// since the last reset (relaxed counters, always compiled; read through
+/// ``_core._debug.marshal_stats``).
+struct MarshalCounts {
+    std::uint64_t bytes_copied = 0;
+    std::uint64_t passes = 0;
+};
+
+/// @brief Count one conversion pass that wrote ``bytes``.
+void record_marshal_copy(std::size_t bytes) noexcept;
+
+/// @brief Current counts; ``reset`` zeroes them.
+MarshalCounts marshal_counts(bool reset);
+
+/// @brief A view plus whatever keeps its buffers alive.
+///
+/// ``owners`` are the Python objects whose buffers ``view`` reads; ``owned``
+/// holds C++ buffers when a conversion or canonicalization was needed.
+/// ``aliased`` is true when ``view`` reads the caller's buffers with no copy.
+/// See the GIL rule at the top of this file.
+template <class View>
+struct Held {
+    View view{};
+    std::vector<py::object> owners;
+    std::shared_ptr<void> owned;
+    bool aliased = false;
+};
+
+/// @brief View of a 2-D numpy array (or array-like).
+///
+/// F-contiguous float64 is aliased; C-contiguous float64 is aliased as is, for
+/// ``alias_oriented``.  Anything else (float32, integers, strided, misaligned)
+/// is materialized once into an owned F-order float64 matrix.
+Held<actionet::DenseView> held_dense(py::handle obj, const char* name);
+
+/// @brief Canonical view of a scipy sparse matrix or array.
+///
+/// CSR and CSC with float32/float64 values and int32/int64 indices are viewed
+/// with no copy (if indptr and indices differ in width, the narrower is
+/// widened).  Other formats take one ``tocsc()``, other dtypes or non-contiguous
+/// arrays one numpy conversion.  Input that is not in canonical format (or does
+/// not say) is sorted and its duplicates summed, keeping explicit zeros, into
+/// owned buffers.
+Held<actionet::SparseView> held_sparse(py::handle obj, const char* name = "sparse matrix");
 
 /// @brief Run ``f()`` with the GIL released and Ctrl-C as cooperative cancellation.
 ///
@@ -85,14 +150,29 @@ inline void validate_python_svd_algorithm(int algorithm, const char* context) {
         std::to_string(algorithm) + "; valid IDs: 0 (IRLB), 1 (Halko)");
 }
 
-// Convert NumPy array to Armadillo dense matrix
-arma::mat numpy_to_arma_mat(py::array_t<double, py::array::c_style | py::array::forcecast> arr);
+// Owned float64 copy of a 2-D NumPy array, in one pass for any dtype and layout.
+// Callers may modify the result.
+arma::mat numpy_to_arma_mat(const py::array& arr);
 
-// Convert SciPy sparse matrix to Armadillo sparse matrix
-arma::sp_mat scipy_to_arma_sparse(py::object scipy_sparse);
+// Owned sp_mat of a SciPy sparse matrix: held_sparse, then one to_sp_mat pass
+// with the GIL released.
+arma::sp_mat scipy_to_arma_sparse(py::handle scipy_sparse);
 
 // Convert Armadillo dense matrix to NumPy array (Fortran-order, single memcpy)
 py::array_t<double> arma_mat_to_numpy(const arma::mat& mat);
+
+// r x c F-order array that takes over m's buffer (no copy).
+py::array_t<double> move_to_numpy(arma::mat&& m);
+
+// m (r x c, column-major) as a C-order c x r array that takes over its buffer
+// (no copy), for cores that build the transpose of the result.
+py::array_t<double> move_to_numpy_transposed(arma::mat&& m);
+
+// 1-D array of m's n_elem values that takes over its buffer (no copy).
+py::array_t<double> move_to_numpy_1d(arma::mat&& m);
+
+// A vec becomes a 1-D array, never an n x 1 one.
+inline py::array_t<double> move_to_numpy(arma::vec&& v) { return move_to_numpy_1d(std::move(v)); }
 
 // Convert Armadillo dense matrix to C-contiguous NumPy array.
 // Uses a cache-blocked (32x32) tiled transpose so both reads and writes hit
@@ -103,8 +183,10 @@ py::array_t<double> arma_mat_to_numpy_c(const arma::mat& mat);
 // Convert Armadillo sparse matrix to SciPy CSC sparse matrix (direct internal copy)
 py::object arma_sparse_to_scipy(const arma::sp_mat& sp_mat);
 
-// Convert libactionet CSRGraph to SciPy CSR sparse matrix.
-py::object csr_graph_to_scipy(const actionet::CSRGraph& graph);
+// Convert libactionet CSRGraph to SciPy CSR sparse matrix with float32 or
+// float64 values.
+py::object csr_graph_to_scipy(const actionet::CSRGraph& graph,
+                              actionet::DType value_dtype = actionet::DType::F64);
 
 // Convert NumPy vector to Armadillo vector
 arma::vec numpy_to_arma_vec(py::array_t<double, py::array::c_style | py::array::forcecast> arr);
@@ -112,12 +194,35 @@ arma::vec numpy_to_arma_vec(py::array_t<double, py::array::c_style | py::array::
 // Convert Armadillo vector to NumPy array
 py::array_t<double> arma_vec_to_numpy(const arma::vec& vec);
 
+/// @brief Options of ``index_array``.
+struct IndexOpts {
+    bool allow_negative = false;    ///< -bound <= v < 0 counts from the end, as in numpy
+    bool require_sorted = false;    ///< non-decreasing (increasing if duplicates are not allowed)
+    bool allow_duplicates = true;
+};
+
+/// @brief ``index_array`` bound meaning "no upper bound".
+constexpr std::uint64_t kNoIndexBound = std::numeric_limits<std::uint64_t>::max();
+
+/// @brief The failure ``index_array`` reports, for callers that keep their own messages.
+struct IndexArrayError : std::runtime_error {
+    enum class Kind { NotOneD, Negative, OutOfBounds, Unsorted, Duplicate };
+    IndexArrayError(Kind k, const std::string& what) : std::runtime_error(what), kind(k) {}
+    Kind kind;
+};
+
+/// @brief Read a 1-D integer index array (any strides, order kept) into an ``arma::uvec``.
+///
+/// Integer arrays are read in their own dtype; anything else is converted
+/// with ``forcecast`` to int64 first.  Values must lie in ``[0, bound)`` (in
+/// ``[-bound, bound)`` with ``allow_negative``).  Throws ``IndexArrayError``.
+arma::uvec index_array(py::handle obj, const char* name, std::uint64_t bound = kNoIndexBound,
+                       IndexOpts opts = {});
+
 /// @brief Copy a 1-D signed integer NumPy array into an ``arma::uvec``.
 ///
-/// Consolidates the label / index unpacking loops that were previously
-/// duplicated across ``wp_annotation.cpp``, ``wp_io.cpp``, and
-/// ``wp_network.cpp``.  Enforces the same non-negative index invariant that
-/// the original loops assumed but did not always check.
+/// Thin wrapper over ``index_array`` with no bound, shared by
+/// ``wp_annotation.cpp``, ``wp_io.cpp`` and ``wp_network.cpp``.
 ///
 /// @tparam T  Element type of the source array (``int``, ``int64_t``, ...).
 /// @param arr Source NumPy array (must be 1-D).
@@ -125,24 +230,7 @@ py::array_t<double> arma_vec_to_numpy(const arma::vec& vec);
 template <typename T>
 arma::uvec int_array_to_uvec(const py::array_t<T>& arr, const char* name = "index array") {
     static_assert(std::is_integral<T>::value, "int_array_to_uvec requires an integer element type");
-
-    if (arr.ndim() != 1) {
-        throw std::runtime_error(
-            std::string("Expected a 1D array for ") + name);
-    }
-    const auto view = arr.template unchecked<1>();
-    const auto n = static_cast<arma::uword>(view.shape(0));
-    arma::uvec out(n);
-    for (arma::uword i = 0; i < n; ++i) {
-        const T val = view(static_cast<py::ssize_t>(i));
-        if (val < 0) {
-            throw std::runtime_error(
-                std::string(name) + " values must be non-negative; got " +
-                std::to_string(val));
-        }
-        out(i) = static_cast<arma::uword>(val);
-    }
-    return out;
+    return index_array(arr, name);
 }
 
 /// @brief Copy an Armadillo integer index vector (uword) into a NumPy array of
@@ -175,18 +263,10 @@ py::array_t<T> arma_ivec_to_numpy(const arma::ivec& vec) {
 }
 
 /// @brief Pack (S_r, sigma, U, A, B) into an arma::field<arma::mat> in Plan-02
-/// public layout: {S_r (cells x k), sigma, U (genes x k), A, B}.
-arma::field<arma::mat> pack_reduction_field(const arma::mat& S_r, const arma::vec& sigma,
-                                            const arma::mat& U, const arma::mat& A,
-                                            const arma::mat& B);
-
-/// @brief Unpack a 5-element arma::field<arma::mat> in the Plan-02 layout
-/// to a Python dict with keys ("S_r","sigma","U","A","B").
-py::dict kernel_field_to_dict(const arma::field<arma::mat>& reduction);
-
-/// @brief Convert a KernelReductionResult struct to a Python dict with keys
-/// ("S_r","sigma","U","A","B"). Used by reduce_kernel / orthogonalize APIs.
-py::dict kernel_result_to_dict(const actionet::KernelReductionResult& res);
+/// public layout: {S_r (cells x k), sigma, U (genes x k), A, B}.  Moves its
+/// arguments; pass them with std::move to avoid copies.
+arma::field<arma::mat> pack_reduction_field(arma::mat S_r, arma::vec sigma, arma::mat U, arma::mat A,
+                                            arma::mat B);
 
 /// @brief Parse a flexible singular-value argument (1D, Nx1, or 1xN) into arma::vec.
 inline arma::vec parse_sigma(py::object d) {

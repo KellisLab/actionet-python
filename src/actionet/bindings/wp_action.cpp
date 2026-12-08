@@ -2,6 +2,7 @@
 // Organized by module header in the order imported.
 
 #include "wp_utils.h"
+#include "wp_to_dict.hpp"
 #include "libactionet.hpp"
 
 namespace py = pybind11;
@@ -18,10 +19,11 @@ py::dict run_aa(py::array_t<double> A, py::array_t<double> W0, int max_it = 100,
         res = actionet::runAA(A_mat, W0_mat, max_it, tol);
     }
 
+    arma::mat W = A_mat * res(0);
     py::dict out;
-    out["C"] = arma_mat_to_numpy(res(0));
-    out["H"] = arma_mat_to_numpy(res(1));
-    out["W"] = arma_mat_to_numpy(A_mat * res(0));
+    out["C"] = move_to_numpy(std::move(res(0)));
+    out["H"] = move_to_numpy(std::move(res(1)));
+    out["W"] = move_to_numpy(std::move(W));
 
     return out;
 }
@@ -49,29 +51,7 @@ py::dict decomp_action(py::array_t<double> S_r, int k_min = 2, int k_max = 30,
         return actionet::decompACTION(S_r_internal, k_min, k_max, max_it, tol, thread_no);
     });
 
-    py::dict res;
-    py::list C_list;
-    py::list H_list;
-
-    // Extract per-k slices from the pre-stacked buffers over the clamped range
-    // the core actually ran, not the requested one.
-    // C_stacked is n_cells x T (columns); H_stacked is T x n_cells (rows).
-    for (int k = trace.k_min; k <= trace.k_max; k++) {
-        const size_t off = trace.col_offset[static_cast<size_t>(k)];
-        arma::mat cur_C = trace.C_stacked.cols(off, off + k - 1);
-        arma::mat cur_H = trace.H_stacked.rows(off, off + k - 1);
-        C_list.append(arma_mat_to_numpy(cur_C));
-        H_list.append(arma_mat_to_numpy(cur_H));
-    }
-
-    res["k_min"] = trace.k_min;
-    res["k_max"] = trace.k_max;
-    res["C"] = C_list;
-    res["H"] = H_list;
-    res["C_stacked"] = arma_mat_to_numpy(trace.C_stacked);
-    res["H_stacked"] = arma_mat_to_numpy(trace.H_stacked);
-
-    return res;
+    return action_trace_to_dict(std::move(trace));
 }
 
 py::dict run_action(py::array_t<double> S_r, int k_min = 2, int k_max = 30,
@@ -127,8 +107,8 @@ py::dict collect_archetypes(py::array_t<double> C_stacked, py::array_t<double> H
         selected_archs_list.append(results.selected_archs(i));
     }
     out["selected_archs"] = selected_archs_list;
-    out["C_stacked"] = arma_mat_to_numpy(results.C_stacked);
-    out["H_stacked"] = arma_mat_to_numpy(results.H_stacked);
+    out["C_stacked"] = move_to_numpy(std::move(results.C_stacked));
+    out["H_stacked"] = move_to_numpy(std::move(results.H_stacked));
 
     return out;
 }
@@ -150,8 +130,8 @@ py::dict merge_archetypes(py::array_t<double> S_r, py::array_t<double> C_stacked
     // Return 0-indexed for Python
     out["selected_archetypes"] = arma_uvec_to_numpy<int>(results.selected_archetypes);
 
-    out["C_merged"] = arma_mat_to_numpy(results.C_merged);
-    out["H_merged"] = arma_mat_to_numpy(results.H_merged);
+    out["C_merged"] = move_to_numpy(std::move(results.C_merged));
+    out["H_merged"] = move_to_numpy(std::move(results.H_merged));
 
     out["assigned_archetypes"] = arma_uvec_to_numpy<int>(results.assigned_archetypes);
 
@@ -169,7 +149,7 @@ py::dict reduce_kernel_sparse(py::object S, int k = 50, int svd_alg = 0,
         py::gil_scoped_release release;
         res = actionet::reduceKernel(S_sp, k, svd_alg, max_it, seed, verbose);
     }
-    return kernel_field_to_dict(res);
+    return reduction_field_to_dict(std::move(res));
 }
 
 py::dict reduce_kernel_dense(py::array_t<double> S, int k = 50, int svd_alg = 0,
@@ -181,7 +161,7 @@ py::dict reduce_kernel_dense(py::array_t<double> S, int k = 50, int svd_alg = 0,
         py::gil_scoped_release release;
         res = actionet::reduceKernel(S_mat, k, svd_alg, max_it, seed, verbose);
     }
-    return kernel_field_to_dict(res);
+    return reduction_field_to_dict(std::move(res));
 }
 
 py::dict reduce_kernel_from_svd_sparse(py::object S, py::array_t<double> u, py::object d,
@@ -198,7 +178,7 @@ py::dict reduce_kernel_from_svd_sparse(py::object S, py::array_t<double> u, py::
         py::gil_scoped_release release;
         res = actionet::reduceKernelFromSVD_InMemory(S_sp, svd, verbose);
     }
-    return kernel_result_to_dict(res);
+    return kernel_reduction_to_dict(std::move(res));
 }
 
 py::dict reduce_kernel_from_svd_dense(py::array_t<double> S, py::array_t<double> u, py::object d,
@@ -215,7 +195,7 @@ py::dict reduce_kernel_from_svd_dense(py::array_t<double> S, py::array_t<double>
         py::gil_scoped_release release;
         res = actionet::reduceKernelFromSVD_InMemory(S_mat, svd, verbose);
     }
-    return kernel_result_to_dict(res);
+    return kernel_reduction_to_dict(std::move(res));
 }
 
 // simplex_regression ==================================================================================================
@@ -230,7 +210,7 @@ py::array_t<double> run_simplex_regression(py::array_t<double> A, py::array_t<do
         X = actionet::runSimplexRegression(A_mat, B_mat, computeXtX);
     }
 
-    return arma_mat_to_numpy(X);
+    return move_to_numpy(std::move(X));
 }
 
 // spa =================================================================================================================
@@ -247,7 +227,7 @@ py::dict run_spa(py::array_t<double> A, int k) {
     py::dict out;
     // Return 0-indexed for Python
     out["selected_cols"] = arma_uvec_to_numpy<int>(res.selected_cols);
-    out["norms"] = arma_vec_to_numpy(res.column_norms);
+    out["norms"] = move_to_numpy(std::move(res.column_norms));
 
     return out;
 }

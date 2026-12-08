@@ -320,8 +320,6 @@ def run_svd(
             if temp_path is not None and os.path.exists(temp_path):
                 os.remove(temp_path)
     elif sp.issparse(matrix):
-        if not sp.isspmatrix_csr(matrix):
-            matrix = matrix.tocsr()
         algorithm_id = _select_svd_algorithm_inmemory(matrix, algorithm_name, verbose)
         result = _core.run_svd_sparse(matrix, n_components, max_iter, seed, algorithm_id, verbose)
     else:

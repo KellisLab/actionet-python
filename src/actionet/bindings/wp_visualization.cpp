@@ -75,7 +75,7 @@ py::array_t<double> layout_network(py::object G, py::array_t<double> initial_coo
         coords = actionet::layoutNetwork(G_sp, init_mat, std::move(uwot_args));
     }
 
-    return arma_mat_to_numpy(coords);
+    return move_to_numpy(std::move(coords));
 }
 
 py::array_t<double> compute_node_colors(py::array_t<double> coordinates, int thread_no = 1) {
@@ -85,7 +85,7 @@ py::array_t<double> compute_node_colors(py::array_t<double> coordinates, int thr
         py::gil_scoped_release release;
         colors = actionet::computeNodeColors(coords_mat, thread_no);
     }
-    return arma_mat_to_numpy(colors);
+    return move_to_numpy(std::move(colors));
 }
 
 // =====================================================================================================================

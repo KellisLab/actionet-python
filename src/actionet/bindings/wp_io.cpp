@@ -1,6 +1,7 @@
 // Pybind11 interface for backed HDF5 matrix operators.
 
 #include "wp_utils.h"
+#include "wp_to_dict.hpp"
 #include "libactionet.hpp"
 #ifndef LIBACTIONET_NO_HDF5
 #include "io/backed_h5ad/backed_sparse_matrix_operator.hpp"
@@ -21,14 +22,6 @@ namespace py = pybind11;
 #ifndef LIBACTIONET_NO_HDF5
 
 namespace {
-    py::dict svd_to_dict(const actionet::SVDResult& res) {
-        py::dict out;
-        out["u"] = arma_mat_to_numpy_c(res.U);
-        out["d"] = arma_vec_to_numpy(res.sigma);
-        out["v"] = arma_mat_to_numpy_c(res.V);
-        return out;
-    }
-
     std::vector<double> optional_row_scale(py::object row_scale_factors) {
         if (row_scale_factors.is_none()) {
             return {};
@@ -149,22 +142,19 @@ namespace {
             return actionet::h5ad::AxisSelection::all();
         }
 
-        py::array_t<std::int64_t, py::array::c_style | py::array::forcecast> arr(value);
-        const py::buffer_info buffer = arr.request();
-        if (buffer.ndim != 1) {
-            throw std::runtime_error(std::string(argument_name) + " must be a 1D integer array or None");
-        }
-
-        const auto* values = static_cast<const std::int64_t*>(buffer.ptr);
-        std::vector<std::uint64_t> converted;
-        converted.reserve(static_cast<std::size_t>(buffer.shape[0]));
-        for (py::ssize_t i = 0; i < buffer.shape[0]; ++i) {
-            if (values[i] < 0) {
+        arma::uvec indices;
+        try {
+            indices = index_array(value, argument_name);
+        } catch (const IndexArrayError& e) {
+            if (e.kind == IndexArrayError::Kind::NotOneD) {
+                throw std::runtime_error(std::string(argument_name) + " must be a 1D integer array or None");
+            }
+            if (e.kind == IndexArrayError::Kind::Negative) {
                 throw std::runtime_error(std::string(argument_name) + " cannot contain negative indices");
             }
-            converted.push_back(static_cast<std::uint64_t>(values[i]));
+            throw;
         }
-        return actionet::h5ad::AxisSelection::from_indices(std::move(converted));
+        return actionet::h5ad::AxisSelection::from_indices(std::vector<std::uint64_t>(indices.begin(), indices.end()));
     }
 
     actionet::h5ad::TransferOptions transfer_options_from_python(
@@ -232,7 +222,7 @@ py::dict run_svd_backed_operator(std::shared_ptr<actionet::MatrixOperator> op,
         py::gil_scoped_release release;
         res = actionet::runSVD_Operator(*op, k, max_it, seed, algorithm, verbose);
     }
-    return svd_to_dict(res);
+    return svd_to_dict(std::move(res));
 }
 
 py::dict reduce_kernel_backed_operator(std::shared_ptr<actionet::MatrixOperator> op,
@@ -247,7 +237,7 @@ py::dict reduce_kernel_backed_operator(std::shared_ptr<actionet::MatrixOperator>
         py::gil_scoped_release release;
         res = actionet::reduceKernel_Operator(*op, k, svd_alg, max_it, seed, verbose);
     }
-    return kernel_result_to_dict(res);
+    return kernel_reduction_to_dict(std::move(res));
 }
 
 py::dict reduce_kernel_from_svd_backed_operator(std::shared_ptr<actionet::MatrixOperator> op,
@@ -266,7 +256,7 @@ py::dict reduce_kernel_from_svd_backed_operator(std::shared_ptr<actionet::Matrix
         py::gil_scoped_release release;
         res = actionet::reduceKernelFromSVD_Operator(*op, svd, verbose);
     }
-    return kernel_result_to_dict(res);
+    return kernel_reduction_to_dict(std::move(res));
 }
 
 void init_io(py::module_ &m) {
@@ -382,7 +372,7 @@ void init_io(py::module_ &m) {
                               return concrete_op.takeColumnsDense(col_indices, row_indices);
                           });
                   }
-                  return py::cast<py::object>(arma_mat_to_numpy(result));
+                  return py::cast<py::object>(move_to_numpy(std::move(result)));
               }
           },
           "Extract columns from a backed matrix operator",

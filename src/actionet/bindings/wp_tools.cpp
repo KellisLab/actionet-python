@@ -2,6 +2,7 @@
 // Organized by module header in the order imported.
 
 #include "wp_utils.h"
+#include "wp_to_dict.hpp"
 #include "libactionet.hpp"
 #include "io/backed_h5ad/backed_sparse_matrix_operator.hpp"
 #include "io/backed_h5ad/backed_dense_matrix_operator.hpp"
@@ -114,10 +115,10 @@ py::dict autocorrelation_moran(py::object G, py::array_t<double> scores, int nor
     }
 
     py::dict res;
-    res["Moran_I"] = arma_vec_to_numpy(out[0]);
-    res["zscore"] = arma_vec_to_numpy(out[1]);
-    res["mu"] = arma_vec_to_numpy(out[2]);
-    res["sigma"] = arma_vec_to_numpy(out[3]);
+    res["Moran_I"] = move_to_numpy(std::move(out[0]));
+    res["zscore"] = move_to_numpy(std::move(out[1]));
+    res["mu"] = move_to_numpy(std::move(out[2]));
+    res["sigma"] = move_to_numpy(std::move(out[3]));
 
     return res;
 }
@@ -134,10 +135,10 @@ py::dict autocorrelation_geary(py::object G, py::array_t<double> scores, int nor
     }
 
     py::dict res;
-    res["Geary_C"] = arma_vec_to_numpy(out[0]);
-    res["zscore"] = arma_vec_to_numpy(out[1]);
-    res["mu"] = arma_vec_to_numpy(out[2]);
-    res["sigma"] = arma_vec_to_numpy(out[3]);
+    res["Geary_C"] = move_to_numpy(std::move(out[0]));
+    res["zscore"] = move_to_numpy(std::move(out[1]));
+    res["mu"] = move_to_numpy(std::move(out[2]));
+    res["sigma"] = move_to_numpy(std::move(out[3]));
 
     return res;
 }
@@ -154,7 +155,7 @@ py::array_t<double> compute_graph_label_enrichment(py::object G, py::array_t<dou
         logPvals = actionet::computeGraphLabelEnrichment(G_sp, scores_mat, thread_no);
     }
 
-    return arma_mat_to_numpy(logPvals);
+    return move_to_numpy(std::move(logPvals));
 }
 
 py::dict assess_enrichment(py::array_t<double> scores, py::object associations, int thread_no = 0) {
@@ -168,11 +169,11 @@ py::dict assess_enrichment(py::array_t<double> scores, py::object associations, 
     }
 
     py::dict out;
-    out["logPvals"] = arma_mat_to_numpy(res(0));
+    out["logPvals"] = move_to_numpy(std::move(res(0)));
     // 0-based position, in the descending sort of each score column, at
     // which the logPval peaks. NOT a score threshold; to recover the
     // score, index into np.sort(scores[:, j])[::-1] with this value.
-    out["peak_rank_idx"] = arma_mat_to_numpy(res(1));
+    out["peak_rank_idx"] = move_to_numpy(std::move(res(1)));
 
     return out;
 }
@@ -188,7 +189,7 @@ py::array_t<double> compute_grouped_sums_sparse(py::object S, py::array_t<double
         py::gil_scoped_release release;
         pb = actionet::computeGroupedSums<arma::sp_mat, arma::mat>(S_sp, assignments_vec, axis);
     }
-    return arma_mat_to_numpy(pb);
+    return grouped_stat_to_numpy(std::move(pb));
 }
 
 py::object compute_grouped_sums_sparse2(py::object S, py::array_t<double> sample_assignments, int axis = 0) {
@@ -200,7 +201,7 @@ py::object compute_grouped_sums_sparse2(py::object S, py::array_t<double> sample
         py::gil_scoped_release release;
         pb = actionet::computeGroupedSums<arma::sp_mat, arma::sp_mat>(S_sp, assignments_vec, axis);
     }
-    return arma_sparse_to_scipy(pb);
+    return grouped_stat_to_scipy(pb);
 }
 
 py::array_t<double> compute_grouped_sums_dense(py::array_t<double> S, py::array_t<double> sample_assignments, int axis = 0) {
@@ -212,7 +213,7 @@ py::array_t<double> compute_grouped_sums_dense(py::array_t<double> S, py::array_
         py::gil_scoped_release release;
         pb = actionet::computeGroupedSums<arma::mat, arma::mat>(S_mat, assignments_vec, axis);
     }
-    return arma_mat_to_numpy(pb);
+    return grouped_stat_to_numpy(std::move(pb));
 }
 
 py::array_t<double> compute_grouped_means_sparse(py::object S, py::array_t<double> sample_assignments, int axis = 0) {
@@ -224,7 +225,7 @@ py::array_t<double> compute_grouped_means_sparse(py::object S, py::array_t<doubl
         py::gil_scoped_release release;
         pb = actionet::computeGroupedMeans<arma::sp_mat, arma::mat>(S_sp, assignments_vec, axis);
     }
-    return arma_mat_to_numpy(pb);
+    return grouped_stat_to_numpy(std::move(pb));
 }
 
 py::object compute_grouped_means_sparse2(py::object S, py::array_t<double> sample_assignments, int axis = 0) {
@@ -236,7 +237,7 @@ py::object compute_grouped_means_sparse2(py::object S, py::array_t<double> sampl
         py::gil_scoped_release release;
         pb = actionet::computeGroupedMeans<arma::sp_mat, arma::sp_mat>(S_sp, assignments_vec, axis);
     }
-    return arma_sparse_to_scipy(pb);
+    return grouped_stat_to_scipy(pb);
 }
 
 py::array_t<double> compute_grouped_means_dense(py::array_t<double> S, py::array_t<double> sample_assignments, int axis = 0) {
@@ -248,7 +249,7 @@ py::array_t<double> compute_grouped_means_dense(py::array_t<double> S, py::array
         py::gil_scoped_release release;
         pb = actionet::computeGroupedMeans<arma::mat, arma::mat>(S_mat, assignments_vec, axis);
     }
-    return arma_mat_to_numpy(pb);
+    return grouped_stat_to_numpy(std::move(pb));
 }
 
 py::array_t<double> compute_grouped_vars_sparse(py::object S, py::array_t<double> sample_assignments, int axis = 0) {
@@ -260,7 +261,7 @@ py::array_t<double> compute_grouped_vars_sparse(py::object S, py::array_t<double
         py::gil_scoped_release release;
         pb = actionet::computeGroupedVars<arma::sp_mat, arma::mat>(S_sp, assignments_vec, axis);
     }
-    return arma_mat_to_numpy(pb);
+    return grouped_stat_to_numpy(std::move(pb));
 }
 
 py::object compute_grouped_vars_sparse2(py::object S, py::array_t<double> sample_assignments, int axis = 0) {
@@ -272,7 +273,7 @@ py::object compute_grouped_vars_sparse2(py::object S, py::array_t<double> sample
         py::gil_scoped_release release;
         pb = actionet::computeGroupedVars<arma::sp_mat, arma::sp_mat>(S_sp, assignments_vec, axis);
     }
-    return arma_sparse_to_scipy(pb);
+    return grouped_stat_to_scipy(pb);
 }
 
 py::array_t<double> compute_grouped_vars_dense(py::array_t<double> S, py::array_t<double> sample_assignments, int axis = 0) {
@@ -284,7 +285,7 @@ py::array_t<double> compute_grouped_vars_dense(py::array_t<double> S, py::array_
         py::gil_scoped_release release;
         pb = actionet::computeGroupedVars<arma::mat, arma::mat>(S_mat, assignments_vec, axis);
     }
-    return arma_mat_to_numpy(pb);
+    return grouped_stat_to_numpy(std::move(pb));
 }
 
 // matrix_transform ====================================================================================================
@@ -306,7 +307,7 @@ py::array_t<double> normalize_matrix_dense(py::array_t<double> X, unsigned int p
         py::gil_scoped_release release;
         Xn = actionet::normalizeMatrix(X_mat, p, dim);
     }
-    return arma_mat_to_numpy(Xn);
+    return move_to_numpy(std::move(Xn));
 }
 
 py::array_t<double> scale_matrix_dense(py::array_t<double> X, py::array_t<double> v, unsigned int dim = 0) {
@@ -317,7 +318,7 @@ py::array_t<double> scale_matrix_dense(py::array_t<double> X, py::array_t<double
         py::gil_scoped_release release;
         Xs = actionet::scaleMatrix(X_mat, v_vec, dim);
     }
-    return arma_mat_to_numpy(Xs);
+    return move_to_numpy(std::move(Xs));
 }
 
 py::object scale_matrix_sparse(py::object X, py::array_t<double> v, unsigned int dim = 0) {
@@ -350,7 +351,7 @@ py::tuple normalize_graph_with_col_sums(py::object G, int norm_method = 0) {
         py::gil_scoped_release release;
         actionet::normalizeGraph(G_sp, norm_method, col_sums);
     }
-    return py::make_tuple(arma_sparse_to_scipy(G_sp), arma_vec_to_numpy(col_sums));
+    return py::make_tuple(arma_sparse_to_scipy(G_sp), move_to_numpy(std::move(col_sums)));
 }
 
 // mwm =================================================================================================================
@@ -362,7 +363,7 @@ py::array_t<double> mwm_hungarian(py::array_t<double> G) {
         py::gil_scoped_release release;
         G_matched = actionet::MWM_hungarian(G_mat);
     }
-    return arma_mat_to_numpy(G_matched);
+    return move_to_numpy(std::move(G_matched));
 }
 
 py::array_t<int> mwm_rank1(py::array_t<double> u, py::array_t<double> v,
@@ -403,7 +404,7 @@ py::array_t<double> xicor(py::array_t<double> xvec, py::array_t<double> yvec,
         res = actionet::xicor(std::move(x_vec), std::move(y_vec), compute_pval, seed);
     }
 
-    return arma_vec_to_numpy(res);
+    return move_to_numpy(std::move(res));
 }
 
 py::dict xicor_matrix(py::array_t<double> X, py::array_t<double> Y,
@@ -418,8 +419,8 @@ py::dict xicor_matrix(py::array_t<double> X, py::array_t<double> Y,
     }
 
     py::dict res;
-    res["XI"] = arma_mat_to_numpy(out(0));
-    res["Z"] = arma_mat_to_numpy(out(1));
+    res["XI"] = move_to_numpy(std::move(out(0)));
+    res["Z"] = move_to_numpy(std::move(out(1)));
 
     return res;
 }
@@ -510,8 +511,8 @@ py::dict derive_guide_thresholds_quantile(py::array_t<double> weights,
     }
 
     py::dict out;
-    out["background"] = arma_vec_to_numpy(thresholds.background);
-    out["foreground"] = arma_vec_to_numpy(thresholds.foreground);
+    out["background"] = move_to_numpy(std::move(thresholds.background));
+    out["foreground"] = move_to_numpy(std::move(thresholds.foreground));
     return out;
 }
 
@@ -528,8 +529,8 @@ py::dict derive_guide_thresholds_equal_density(py::array_t<double> weights,
     }
 
     py::dict out;
-    out["background"] = arma_vec_to_numpy(thresholds.background);
-    out["foreground"] = arma_vec_to_numpy(thresholds.foreground);
+    out["background"] = move_to_numpy(std::move(thresholds.background));
+    out["foreground"] = move_to_numpy(std::move(thresholds.foreground));
     return out;
 }
 
@@ -550,8 +551,8 @@ py::dict derive_guide_thresholds_valley(py::array_t<double> weights,
     }
 
     py::dict out;
-    out["background"] = arma_vec_to_numpy(thresholds.background);
-    out["foreground"] = arma_vec_to_numpy(thresholds.foreground);
+    out["background"] = move_to_numpy(std::move(thresholds.background));
+    out["foreground"] = move_to_numpy(std::move(thresholds.foreground));
     return out;
 }
 
@@ -573,8 +574,8 @@ py::dict sweep_guide_thresholds_quantile(py::array_t<double> weights,
     }
 
     py::dict out;
-    out["background"] = arma_mat_to_numpy(thresholds.background);
-    out["foreground"] = arma_mat_to_numpy(thresholds.foreground);
+    out["background"] = move_to_numpy(std::move(thresholds.background));
+    out["foreground"] = move_to_numpy(std::move(thresholds.foreground));
     return out;
 }
 

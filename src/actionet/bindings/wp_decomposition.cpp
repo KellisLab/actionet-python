@@ -2,6 +2,7 @@
 // Organized by module header in the order imported.
 
 #include "wp_utils.h"
+#include "wp_to_dict.hpp"
 #include "libactionet.hpp"
 
 namespace py = pybind11;
@@ -21,7 +22,8 @@ py::dict orthogonalize_batch_effect_sparse(py::object S, py::array_t<double> old
     arma::mat design_mat = numpy_to_arma_mat(design);
 
     // Plan 02 public layout: {S_r (cells x k), sigma, U (genes x k), A, B}
-    arma::field<arma::mat> SVD_results = pack_reduction_field(S_r_mat, sigma_vec, U_mat, A_mat, B_mat);
+    arma::field<arma::mat> SVD_results = pack_reduction_field(std::move(S_r_mat), std::move(sigma_vec), std::move(U_mat),
+                                                              std::move(A_mat), std::move(B_mat));
 
     arma::field<arma::mat> orth_reduction;
     {
@@ -29,7 +31,7 @@ py::dict orthogonalize_batch_effect_sparse(py::object S, py::array_t<double> old
         orth_reduction = actionet::orthogonalizeBatchEffect(S_sp, SVD_results, design_mat);
     }
 
-    return kernel_field_to_dict(orth_reduction);
+    return reduction_field_to_dict(std::move(orth_reduction));
 }
 
 py::dict orthogonalize_batch_effect_sparse_labels(
@@ -64,7 +66,8 @@ py::dict orthogonalize_batch_effect_sparse_labels(
         labels(i) = static_cast<arma::sword>(lbl_ptr[i]);
     }
 
-    arma::field<arma::mat> SVD_results = pack_reduction_field(S_r_mat, sigma_vec, U_mat, A_mat, B_mat);
+    arma::field<arma::mat> SVD_results = pack_reduction_field(std::move(S_r_mat), std::move(sigma_vec), std::move(U_mat),
+                                                              std::move(A_mat), std::move(B_mat));
 
     arma::field<arma::mat> orth_reduction;
     {
@@ -73,7 +76,7 @@ py::dict orthogonalize_batch_effect_sparse_labels(
             S_sp, SVD_results, labels, static_cast<arma::uword>(n_batches));
     }
 
-    return kernel_field_to_dict(orth_reduction);
+    return reduction_field_to_dict(std::move(orth_reduction));
 }
 
 py::dict orthogonalize_batch_effect_dense(py::array_t<double> S, py::array_t<double> old_S_r,
@@ -89,7 +92,8 @@ py::dict orthogonalize_batch_effect_dense(py::array_t<double> S, py::array_t<dou
     arma::mat design_mat = numpy_to_arma_mat(design);
 
     // Plan 02 public layout: {S_r (cells x k), sigma, U (genes x k), A, B}
-    arma::field<arma::mat> SVD_results = pack_reduction_field(S_r_mat, sigma_vec, U_mat, A_mat, B_mat);
+    arma::field<arma::mat> SVD_results = pack_reduction_field(std::move(S_r_mat), std::move(sigma_vec), std::move(U_mat),
+                                                              std::move(A_mat), std::move(B_mat));
 
     arma::field<arma::mat> orth_reduction;
     {
@@ -97,7 +101,7 @@ py::dict orthogonalize_batch_effect_dense(py::array_t<double> S, py::array_t<dou
         orth_reduction = actionet::orthogonalizeBatchEffect(S_mat, SVD_results, design_mat);
     }
 
-    return kernel_field_to_dict(orth_reduction);
+    return reduction_field_to_dict(std::move(orth_reduction));
 }
 
 py::dict orthogonalize_basal_sparse(py::object S, py::array_t<double> old_S_r,
@@ -113,7 +117,8 @@ py::dict orthogonalize_basal_sparse(py::object S, py::array_t<double> old_S_r,
     arma::mat basal_mat = numpy_to_arma_mat(basal);
 
     // Plan 02 public layout: {S_r (cells x k), sigma, U (genes x k), A, B}
-    arma::field<arma::mat> SVD_results = pack_reduction_field(S_r_mat, sigma_vec, U_mat, A_mat, B_mat);
+    arma::field<arma::mat> SVD_results = pack_reduction_field(std::move(S_r_mat), std::move(sigma_vec), std::move(U_mat),
+                                                              std::move(A_mat), std::move(B_mat));
 
     arma::field<arma::mat> orth_reduction;
     {
@@ -121,7 +126,7 @@ py::dict orthogonalize_basal_sparse(py::object S, py::array_t<double> old_S_r,
         orth_reduction = actionet::orthogonalizeBasal(S_sp, SVD_results, basal_mat);
     }
 
-    return kernel_field_to_dict(orth_reduction);
+    return reduction_field_to_dict(std::move(orth_reduction));
 }
 
 py::dict orthogonalize_basal_dense(py::array_t<double> S, py::array_t<double> old_S_r,
@@ -137,7 +142,8 @@ py::dict orthogonalize_basal_dense(py::array_t<double> S, py::array_t<double> ol
     arma::mat basal_mat = numpy_to_arma_mat(basal);
 
     // Plan 02 public layout: {S_r (cells x k), sigma, U (genes x k), A, B}
-    arma::field<arma::mat> SVD_results = pack_reduction_field(S_r_mat, sigma_vec, U_mat, A_mat, B_mat);
+    arma::field<arma::mat> SVD_results = pack_reduction_field(std::move(S_r_mat), std::move(sigma_vec), std::move(U_mat),
+                                                              std::move(A_mat), std::move(B_mat));
 
     arma::field<arma::mat> orth_reduction;
     {
@@ -145,7 +151,7 @@ py::dict orthogonalize_basal_dense(py::array_t<double> S, py::array_t<double> ol
         orth_reduction = actionet::orthogonalizeBasal(S_mat, SVD_results, basal_mat);
     }
 
-    return kernel_field_to_dict(orth_reduction);
+    return reduction_field_to_dict(std::move(orth_reduction));
 }
 
 py::dict orthogonalize_batch_effect_operator(
@@ -167,11 +173,11 @@ py::dict orthogonalize_batch_effect_operator(
     arma::mat design_mat = numpy_to_arma_mat(design);
 
     actionet::KernelReductionResult reduction;
-    reduction.S_r   = S_r_mat;
-    reduction.sigma = sigma_vec;
-    reduction.U     = U_mat;
-    reduction.A     = A_mat;
-    reduction.B     = B_mat;
+    reduction.S_r   = std::move(S_r_mat);
+    reduction.sigma = std::move(sigma_vec);
+    reduction.U     = std::move(U_mat);
+    reduction.A     = std::move(A_mat);
+    reduction.B     = std::move(B_mat);
 
     actionet::KernelReductionResult result;
     {
@@ -180,7 +186,7 @@ py::dict orthogonalize_batch_effect_operator(
             *op, reduction, design_mat);
     }
 
-    return kernel_result_to_dict(result);
+    return kernel_reduction_to_dict(std::move(result));
 }
 
 py::dict orthogonalize_basal_operator(
@@ -202,11 +208,11 @@ py::dict orthogonalize_basal_operator(
     arma::mat basal_mat = numpy_to_arma_mat(basal);
 
     actionet::KernelReductionResult reduction;
-    reduction.S_r   = S_r_mat;
-    reduction.sigma = sigma_vec;
-    reduction.U     = U_mat;
-    reduction.A     = A_mat;
-    reduction.B     = B_mat;
+    reduction.S_r   = std::move(S_r_mat);
+    reduction.sigma = std::move(sigma_vec);
+    reduction.U     = std::move(U_mat);
+    reduction.A     = std::move(A_mat);
+    reduction.B     = std::move(B_mat);
 
     actionet::KernelReductionResult result;
     {
@@ -215,20 +221,10 @@ py::dict orthogonalize_basal_operator(
             *op, reduction, basal_mat);
     }
 
-    return kernel_result_to_dict(result);
+    return kernel_reduction_to_dict(std::move(result));
 }
 
 // perturbed_svd ============================================================================================================
-
-static py::dict perturbed_svd_result_to_dict(const actionet::PerturbedSVDResult& res) {
-    py::dict out;
-    out["u"] = arma_mat_to_numpy_c(res.U);
-    out["d"] = arma_vec_to_numpy(res.sigma);
-    out["v"] = arma_mat_to_numpy_c(res.V);
-    out["A"] = arma_mat_to_numpy_c(res.A);
-    out["B"] = arma_mat_to_numpy_c(res.B);
-    return out;
-}
 
 py::dict perturbed_svd(py::array_t<double> u, py::array_t<double> d, py::array_t<double> v,
                        py::array_t<double> A, py::array_t<double> B) {
@@ -245,7 +241,7 @@ py::dict perturbed_svd(py::array_t<double> u, py::array_t<double> d, py::array_t
         py::gil_scoped_release release;
         perturbed = actionet::perturbedSVD(svd, A_mat, B_mat);
     }
-    return perturbed_svd_result_to_dict(perturbed);
+    return perturbed_svd_to_dict(std::move(perturbed));
 }
 
 // svd_main ============================================================================================================
@@ -260,11 +256,7 @@ py::dict run_svd_sparse(py::object A, int k = 30, int max_it = 0, int seed = 0,
         res = actionet::runSVD(A_sp, k, max_it, seed, algorithm, verbose);
     }
 
-    py::dict out;
-    out["u"] = arma_mat_to_numpy_c(res(0));
-    out["d"] = arma_vec_to_numpy(arma::vec(res(1)));
-    out["v"] = arma_mat_to_numpy_c(res(2));
-    return out;
+    return svd_field_to_dict(std::move(res));
 }
 
 py::dict run_svd_dense(py::object A, int k = 30, int max_it = 0, int seed = 0,
@@ -277,11 +269,7 @@ py::dict run_svd_dense(py::object A, int k = 30, int max_it = 0, int seed = 0,
         res = actionet::runSVD(A_mat, k, max_it, seed, algorithm, verbose);
     }
 
-    py::dict out;
-    out["u"] = arma_mat_to_numpy_c(res(0));
-    out["d"] = arma_vec_to_numpy(arma::vec(res(1)));
-    out["v"] = arma_mat_to_numpy_c(res(2));
-    return out;
+    return svd_field_to_dict(std::move(res));
 }
 
 // =====================================================================================================================
