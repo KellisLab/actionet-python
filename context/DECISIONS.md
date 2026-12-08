@@ -659,6 +659,166 @@ This document records **deliberate architectural and operational decisions** for
 
 ---
 
+## Parallel execution and the Python/C++ boundary
+
+### Execution policy and parallel safety
+
+**Decision:**
+
+- One execution-policy object, `actionet::ExecutionPolicy`
+  (`core/execution_policy.hpp`), carries the thread count, the backend (CPU;
+  CUDA reserved), a deterministic flag, a seed, a memory budget and an
+  explicit cancellation token. `n_threads` keeps the `thread_no` meaning
+  (0 = all available, 1 = serial, more = cap). New and migrated C++ APIs take
+  `const ExecutionPolicy&`; `int thread_no` entry points stay as shims. The
+  Python API is unchanged.
+- No exception escapes an OpenMP region. Parallel bodies run through
+  `ParallelGuard` (inside the existing pragmas) or `parallel_for_safe`: the
+  first exception is captured, the remaining iterations are skipped, and the
+  exception is rethrown after the region. Each module phase converts its own
+  regions.
+- Cancellation is hybrid:
+  - The explicit `ExecutionPolicy::cancel` token is the primary path.
+  - A thread-local `CancellationScope`, installed by the bindings, covers
+    entry points that don't take a policy yet. An explicit token wins over
+    the scope.
+  - The bridge is temporary. Each module phase removes it for the entry
+    points it gives policy overloads, and it is deleted once no binding needs
+    it.
+  - Only the token's owner, the thread that constructed it, runs the poll, at
+    most every 200 ms. `omp_get_thread_num() == 0` is not used, because it is
+    true in every serialized nested team.
+  - Python: `interruptible()` (`wp_utils.h`) releases the GIL and polls
+    `PyErr_CheckSignals`, and Ctrl-C surfaces as `KeyboardInterrupt`. Signal
+    handlers run only on Python's main thread, so a call made from another
+    Python thread can't be interrupted.
+- The CPU product backend is a library of deterministic gather kernels
+  (`kernels/sparse_kernels.hpp`) over sparse views. Each output is owned by
+  one thread and accumulated in increasing inner index, as in Armadillo's
+  serial products. Results are identical for every thread count and bitwise
+  equal to Armadillo 15.2.3, except in the recorded cases (T2): Armadillo's
+  BLAS `gemv` branch (within `1e-12`), and column sums against `sum(S, 0)`.
+  `SparseMatrixOperator` runs on these kernels.
+- The scatter fallback (per-thread accumulators; T2 and thread-count
+  dependent unless deterministic) was not built. P4 chooses between it and a
+  cached transposed copy for the cross-format `k = 1` products.
+- Decided 2026-12-07.
+
+**Rationale:**
+
+- `int thread_no` had mixed semantics, and no place for determinism, seeds,
+  memory budgets, cancellation or a backend. The GPU backend needs the
+  backend field before any module adopts it.
+- An exception escaping an OpenMP structured block calls `std::terminate`,
+  which killed the Python process. For example, `decomp_action` with `k_max`
+  above the reduction rank exited with code 134; it now raises
+  `RuntimeError`.
+- Long loops released the GIL and never checked signals, so Ctrl-C did
+  nothing. Ctrl-C now stops `decomp_action`, `run_action` and
+  `build_network` 0.1-0.2 s after the signal.
+- Explicit policy passing is the target, but it needs a new overload at every
+  entry point. The bridge gives the pilot bindings cancellation now and
+  shrinks as the module phases add overloads.
+- Gathers need no per-thread accumulators or memory budget, keep results
+  independent of the thread count, and keep today's Armadillo results. On a
+  200k x 30k matrix with 1e8 nonzeros at 14 threads, they are 33-193x faster
+  than Armadillo's serial products for `k >= 30`. At `k = 1`, same-format
+  products reach 87-88% of the STREAM triad bandwidth and cross-format
+  products 24-27%.
+
+**Related:**
+
+- `src/libactionet/include/core/` (`execution_policy.hpp`, `parallel.hpp`,
+  `threads.hpp`), `src/libactionet/include/kernels/sparse_kernels.hpp`
+- `src/actionet/bindings/wp_utils.h` (`interruptible`),
+  `src/actionet/bindings/_core.cpp` (`Cancelled` translator)
+- `tests/test_parallel_safety.py`,
+  `src/libactionet/tests/test_parallel_safe.cpp`,
+  `src/libactionet/tests/test_sparse_kernels.cpp`
+- `plans/core_cleanup/P3_shared_cpp_seams.md` (P3.1, P3.2, P3.4, Results)
+
+### Boundary views alias only into const consumers
+
+**Decision:**
+
+- Bindings build views of numpy and scipy buffers (`core/views.hpp`) before
+  releasing the GIL. A `Held<>` object keeps the Python owners alive until
+  the call returns.
+- GIL rule (`wp_utils.h`): convert every Python object with the GIL held,
+  compute inside `py::gil_scoped_release` or `interruptible()` without
+  touching Python objects, then build the outputs with the GIL held again.
+- An alias of a Python buffer is passed only to functions that take it by
+  const reference. Functions that write to an input get an owned copy.
+- Inputs must not be mutated from other Python threads during a call (the
+  numpy and scipy C API rule).
+- `arma::sp_mat` cannot alias external memory, so a consumer that needs one
+  pays exactly one conversion (`to_sp_mat`). Consumers should move to sparse
+  views or `MatrixOperator`.
+- In P3 the production bindings still pass owned copies. Each module phase
+  switches its consumers to aliases.
+
+**Rationale:**
+
+- Aliasing removes the input copies (float64 dense in F or C order: 0 bytes;
+  canonical CSR or CSC into `sp_mat`: one pass instead of 4-5 copies). A
+  function that wrote through an alias would silently modify the caller's
+  array.
+
+**Related:**
+
+- `src/libactionet/include/core/views.hpp`, `core/views_arma.hpp`
+- `src/actionet/bindings/wp_utils.h`, `tests/test_marshalling.py`
+- `plans/core_cleanup/P3_shared_cpp_seams.md` (P3.3, P3.5)
+
+### Non-canonical sparse input is canonicalized
+
+**Decision:**
+
+- Sparse input whose `has_canonical_format` is false or missing is
+  canonicalized in C++ by the binding (`held_sparse`) to scipy's canonical
+  form: indices sorted within each row or column, duplicates summed in stored
+  order, explicit zeros kept.
+- Results for such input are T2 against earlier releases. Canonical input is
+  unchanged (T0).
+
+**Rationale:**
+
+- Such input previously reached Armadillo unchanged, with unsorted or
+  duplicate entries. The cross-format kernels also require canonical input.
+
+**Related:**
+
+- `src/actionet/bindings/wp_utils.cpp` (`held_sparse`), `tests/test_marshalling.py`
+
+### Const input contracts of core entry points
+
+**Decision:**
+
+- These entry points take their inputs by const reference, with no writes and
+  no internal copies: `layoutNetwork` and `optimize_layout_uwot`,
+  `computeCoreness`, `computeArchetypeCentrality`, `computeFeatureStats`,
+  `computeFeatureStatsVision` (all overloads),
+  `computeFeatureStatsVisionFromStats`, `orthogonalizeBatchEffect`,
+  `orthogonalizeBasal`, `reduceKernel` and `MWM_hungarian`.
+- `normalizeGraph` stays in place by design. Its header documents it, and the
+  bindings pass owned copies.
+- The signature changes are const-only, so the R wrappers are unaffected.
+- The remaining non-const or undocumented in-place inputs are left to their
+  module phases (list in the P3 Results).
+
+**Rationale:**
+
+- Aliasing numpy memory is safe only into const consumers (previous
+  entries); the compiler now enforces it for these functions.
+  `tests/test_const_inputs.py` checks that numpy inputs are unchanged.
+
+**Related:**
+
+- `plans/core_cleanup/P3_shared_cpp_seams.md` (P3.7, Results)
+- `tests/test_const_inputs.py`
+
+---
+
 ## Change management
 
 ### Native H5AD backed-I/O boundary

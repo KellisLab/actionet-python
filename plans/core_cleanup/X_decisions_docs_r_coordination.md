@@ -62,7 +62,7 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | `decomp_action` out-of-range k | P1.5 | Wrong slices or exception |
 | Strided input readers | P1.6 | Wrong values or segfault |
 | Python `_core.normalize_graph` / `normalize_graph_with_col_sums` on graphs with empty rows or columns (only consumer: `annotate_cells` graph enrichment) | P1.9 | The unit diagonal fill was missing and the converter read past the CSC arrays (they were stale until `sync()`). R was unaffected |
-| `k_max` above the reduction rank | P5.1 | Process abort |
+| `k_max` above the reduction rank | P3.2 (exception), P5.1 (clamp) | Process abort. Since P3 it raises `RuntimeError`; P5.1 clamps `k_max` to the rank |
 | Constant H row in pruning | P5.3 | Pruning silently disabled |
 | Non-converged IRLB assembly | P4.2 | Invalid partial SVD |
 | Small-scale Halko rank collapse | P4.3 | Zeroed sketch |

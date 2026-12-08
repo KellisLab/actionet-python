@@ -116,6 +116,12 @@ numpy/scipy versions, numpy BLAS, the BLAS/OpenMP libraries linked by `_core`,
   second platform has been checked.
 - **forced**: `ACTIONET_GOLDEN_TIER=T0|T1|T2|T3` applies one tier to every item.
 
+Known limitation (2026-12-08): exact mode never triggers against the committed goldens. Their P0
+manifests have `core_build_info = None`, while later builds report `_core.build_info()`, which includes
+the git SHAs. Golden runs at later commits therefore use portable mode; show T0 with
+`ACTIONET_GOLDEN_TIER=T0` or `capture_goldens.py --classify`. Follow-up: record `core_build_info` in the
+manifests, or compare a fingerprint without the git SHA.
+
 | Variable | Effect |
 |---|---|
 | `ACTIONET_GOLDEN_TIER` | Force a tier for all items |

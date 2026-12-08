@@ -239,10 +239,9 @@ arma::mat download(const Block& Y);            // CPU: move
 ## P4.6 Zero-copy in-memory sparse path (T2 for IRLB and Halko; T3 only if a default changes)
 
 **Evidence:**
-- (Verified) `src/actionet/decomposition/svd.py:322-326` converts any non-CSR sparse input to CSR
-  before `_core.run_svd_sparse`.
-- (Verified) The binding (`scipy_to_arma_sparse`) then calls `tocsc()` and copies 2-3 more times
-  (P3.5).
+- (Done in P3.5) `svd.py` no longer converts sparse input to CSR before `_core.run_svd_sparse`, and
+  `scipy_to_arma_sparse` is one pass (`to_sp_mat(held_sparse(obj))`, GIL released). The `sp_mat`
+  copy itself remains until the bindings pass the view to `SparseMatrixOperator`.
 - (Reported) In-memory IRLB uses Armadillo `sp_mat` products in its matvec lambda, which are serial.
 - (Verified) `reduce_kernel.cpp:59-76` `computeKernelPerturbationTermsInMemory` has its own path,
   separate from the operator version (`:106-132`).
@@ -250,9 +249,14 @@ arma::mat download(const Block& Y);            // CPU: move
   the post-load baseline for a 0.78 GB normalized matrix, for both IRLB and Halko. Halko takes 17.6 s
   against 5.1 s for IRLB. The official baseline in
   `tests/benchmark_results/core_cleanup/BASELINE.md` supersedes these numbers.
+- (P3 Results) Cross-format `k = 1` kernel products (CSC `A X`, CSR `A^T X`) reach only 24-27% of the
+  STREAM triad bandwidth at 14 threads, and the scatter fallback was not built. When the SVD matvecs
+  move to the kernels, choose between a cached transposed copy (T0, deterministic, twice the memory)
+  and the scatter fallback (T2, thread-count dependent unless `deterministic` is set).
+- (P3 Results) Cross-format kernel calls allocate their per-slice cursor array on every call (up to about
+  90 MB transient). Cache it in `SparseMatrixOperator`.
 
 **Change:**
-- `svd.py`: drop the `tocsr()`. Pass CSR or CSC as is.
 - Bindings (`run_svd_sparse`, the in-memory `reduce_kernel` entries in `wp_decomposition.cpp`):
   `held_sparse`, then `SparseMatrixOperator(view, policy)`. Dispatch:
   - Halko goes through the driver;
@@ -386,6 +390,10 @@ driver exists. The R legacy field APIs keep the current behavior until the R pac
   operator dispatch). The field-returning APIs (`reduceKernel<T>`, `runSVD<T>`) stay as thin R shims.
   List them in `src/libactionet/TODO.md`.
 - Returns use the P3 capsule-move path.
+- C-to-F candidates left by P3 (still C-order through `arma_mat_to_numpy_c` in `wp_to_dict.hpp`):
+  `reduction_field_to_dict` and `kernel_reduction_to_dict` (`S_r`, `U`, `A`, `B`), `svd_to_dict` and
+  `svd_field_to_dict` (`u`, `v`), `perturbed_svd_to_dict` (`u`, `v`, `A`, `B`). On backed persist a flip
+  moves the transpose into the h5py write, so check that path when flipping.
 
 ## P4.8 Python metadata and UX (T0, metadata additions only)
 

@@ -37,6 +37,14 @@ This work aims to develop a multi-language computational biology data analysis t
 - No containerization
 - `actionet.build_info(print_=True)` reports the build and runtime configuration (compiler, BLAS, OpenMP, HDF5, loaded libraries); ask for it in bug reports
 
+## Architecture
+
+- `libactionet` modules (`action/`, `annotation/`, `decomposition/`, `io/`, `network/`, `tools/`, `visualization/`) sit on two shared layers:
+  - `include/core/`: `ExecutionPolicy` (threads, backend, determinism, seed, memory budget, cancellation), exception-safe and cancellable OpenMP loops (`parallel_for_safe`, `ParallelGuard`), and non-owning `DenseView` / `SparseView` buffers with their Armadillo adapters. The policy and view headers have no Armadillo dependency.
+  - `include/kernels/`: deterministic parallel sparse-dense products and reductions over `SparseView`, the CPU product backend behind `SparseMatrixOperator`.
+- Python bindings (`src/actionet/bindings/`) marshal through `wp_utils.h`: views of numpy/scipy buffers held for the call, one-pass conversions when a copy is needed, the GIL released around compute (`interruptible()` adds Ctrl-C), and named result converters in `wp_to_dict.hpp`. Aliases go only into const-taking core functions.
+- Decisions: `context/DECISIONS.md` ("Parallel execution and the Python/C++ boundary").
+
 ## Key Principles (for humans + agents)
 
 - Changes must preserve correctness and (where applicable) parity between R and Python front-ends.

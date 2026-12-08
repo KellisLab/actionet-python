@@ -506,3 +506,234 @@ python tests/core_cleanup/perf_baseline.py --steps reduce_kernel,batch_correctio
 - **Cancellation polling** reacquires the GIL from the owner thread. If a caller invoked the binding from
   a non-main Python thread, `PyErr_CheckSignals` is a no-op. Document this; it's acceptable.
 - **Scope creep.** Do not migrate module call sites here, beyond the pilots.
+
+## Results
+
+Implemented on `core-cleanup/p3-seams` in both repos (local only, not pushed), from parent `ba168ad` and
+libactionet `e72616c` (`dev-core-cleanup` after P2). Every item P3.1-P3.7 is done, with the pilot
+consumers listed above and no others. Status: complete and the gate passed (below). Pending human review
+before the merge into `dev-core-cleanup`. Ledger entry: [RESULTS.md](RESULTS.md) ("P3 - Shared C++
+seams").
+
+Commits:
+- libactionet: `7e8f732` slice A; `fa31598` slices B1 and C; `b134b6e` slice B2 (`to_sp_mat`); `ac56fc5`
+  slice D.
+- Parent: `8794e27` plan refinements (hnswlib SIMD dispatch moved to P6.13); `b93286d` slice A bindings;
+  `eb84091` plan cross-references (P5-P8, X); `a7c9ddc` slices B1 and C (submodule bump); `09bca33` slice
+  B2; `e930ef7` slice D.
+
+| Item | Tier | Evidence |
+|---|---|---|
+| P3.1 `ExecutionPolicy` | T0 | `core/execution_policy.hpp`, dependency-free: `Backend` (`Cpu`; `Cuda` reserved), `ExecutionPolicy{n_threads, backend, deterministic, seed, memory_budget_bytes, cancel}`, `resolved_threads(cap)` (equal to `get_num_threads_nested_safe(cap, n_threads)`, checked in `test_parallel_safe`), `policy_from_thread_no`. `core/threads.hpp` holds `get_max_threads` and `OuterParallelRegionScope`; `utils_parallel.hpp` forwards to it and keeps the deprecated global `get_max_threads` alias for R |
+| P3.2 Safe loops and cancellation | T0 | `core/parallel.hpp` (below, and `DECISIONS.md` "Execution policy and parallel safety"). Pilots: the `decompACTION` k-loop on `parallel_for_safe` (`Dynamic(1)`, same thread count), the four `build_network` HNSW regions under `ParallelGuard`, one `cancellation_point()` in `runAA`'s iteration loop, and `interruptible()` on `decomp_action`, `run_action` and `build_network`. Exceptions in the pilot regions surface as Python exceptions. Ctrl-C stops those calls 0.1-0.2 s after the signal (8-13 s uninterrupted). `decomp_action` with `k_max` above the reduction rank raises `RuntimeError` (it aborted with exit code 134 before). `test_parallel_safe`, `tests/test_parallel_safety.py` |
+| P3.3 Views | T0 | `core/views.hpp` (`DType`, `DenseView`, `SparseFormat`, `SparseView` with a `canonical` flag; `values == nullptr` means implicit ones) and `core/views_arma.hpp` (`alias_const`, `OrientedDense` and `alias_oriented`, `materialize`, `view_of(mat)`, `view_of(sp_mat)` after `sync()`, `to_sp_mat`). `test_views` (23 checks) |
+| P3.4 Sparse kernels and operators | T0 against Armadillo; T2 in the recorded cases | Kernels, tiers and benchmark below. `MatrixOperator::normal_matmat` (default `matmat` then `rmatmat`); `SparseMatrixOperator` on the kernels; `DenseMatrixOperator` takes an `OrientedDense` (BLAS transpose flags, no copy). Only production consumer switched: orthogonalization; `batch_correction` goldens stayed T0. `test_sparse_kernels` (160 checks); `bench_sparse_kernels` (not a ctest) |
+| P3.5 Marshalling | T0; T2 for non-canonical sparse input | Helpers, copy budget and C-order returns below. `tests/test_marshalling.py` |
+| P3.6 Exception translation | T0 | `Cancelled` -> `KeyboardInterrupt` translator in `_core.cpp` (fallback when no Python error is pending); `std::invalid_argument` -> `ValueError` and `std::bad_alloc` -> `MemoryError` stay pybind11 defaults. `throw_if` in `core/checks.hpp`. `_core._debug` submodule: `throw_in_parallel`, `spin_parallel`, `cancel_in_parallel` |
+| P3.7 Const-correct entry points | T0 | Contracts below. The `actionet-r` wrappers (`src/wr_*.cpp`, six files) compile against the new headers; no overload was removed. `tests/test_const_inputs.py` (29 cases; SHA-256 and `np.shares_memory` checks) |
+
+Gate (tested at parent `e930ef7` and libactionet `ac56fc5`; a clean editable rebuild with P2's
+toolchain; details and the perf table in the RESULTS.md entry):
+- Full suite: default 925 passed, 1 skipped; native 919 passed, 1 skipped, 6 `native_gap` xfails;
+  python 920 passed, 1 skipped, 2 xfails (report-only golden drift from the Python I/O engine itself)
+  and the same 3 D13 failures as P2.
+- Goldens: 20 passed in portable mode. All 11 steps are T0, including `batch_correction`, both with
+  `ACTIONET_GOLDEN_TIER=T0` (20/20) and with `capture_goldens.py --classify`. Exact mode can't trigger
+  against the committed P0 manifests (follow-ups).
+- C++: ctest 8/8; the `bench_sparse_kernels` smoke run passes.
+- pybind11 2.13.6: the three P3 test files (116 passed) and the full default suite (927 passed,
+  1 skipped).
+- Perf: the one-pass sparse marshalling cuts the in-memory `reduce_kernel` and `batch_correction` peaks
+  to about a third at `scale_25k` (IRLB 3451 -> 1112 MB). The kernel-backed `SparseMatrixOperator` makes
+  vanilla batch correction 3.7-4.7x faster at 25k and about 8x at 200k. `run_action` and
+  `build_network` are unchanged in a same-session A/B against P2 (ratios 0.99-1.05).
+- Not covered by this gate: the 16-thread kernel target (Linux server) and the R CMake build (not run;
+  the R wrappers compile against the new headers).
+
+### Cancellation behavior (P3.2)
+
+- `CancellationToken`: the owner is the `std::thread::id` that constructed it. Only the owner runs the
+  poll, at most every 200 ms. After its share of a loop, the owner keeps polling until the rest of the
+  team is done (it spins for 1 ms, then sleeps 50 us between polls).
+- `CancellationScope` is the thread-local bridge; `current_cancellation_token()` reads it, and
+  `effective_token(pol)` returns `pol.cancel` when set, otherwise the bridge's token.
+- `cancellation_point()` throws `Cancelled` only outside any OpenMP region, or directly in a guarded body.
+  Elsewhere it polls without throwing, and the guard stops at its next check.
+- `ParallelGuard` and `Worker` sit inside the existing pragmas. They capture the first exception, set a
+  stop flag that skips the remaining bodies, and restore the thread-local token on pooled threads
+  (RAII). `parallel_for_safe` wraps them with `Schedule::Static()` or `Schedule::Dynamic(chunk)`.
+- `interruptible(f)` (`wp_utils.h`): its poll reacquires the GIL and calls `PyErr_CheckSignals`. It is
+  only effective when the binding is called from Python's main thread. It also raises a
+  `KeyboardInterrupt` that arrives after `f()` has finished.
+
+### Sparse kernels (P3.4)
+
+- Entry points (`actionet::kernels`): `spmm`, `spmm_t`, `spmv`, `spmv_t`, `group_sum`, `row_sums`,
+  `col_sums`, `row_sum_sq`, `col_sum_sq`. Index dtypes int32, int64 and uint64; values float32, float64 or
+  implicit ones; CSR or CSC; float64 accumulation.
+- Same-format products (CSR `A X`, CSC `A^T X`) gather over the outer slices. Cross-format products (CSC
+  `A X`, CSR `A^T X`) use contiguous tiles of output rows (1 MiB each) with per-slice cursors, and need
+  canonical input (`std::invalid_argument` otherwise).
+- Every output is owned by one thread and accumulated in increasing inner index, so results are
+  identical for every thread count (tested at 1, 2, 7 and 16).
+- Tiers against Armadillo 15.2.3, whose float64 sparse-dense products accumulate each output in
+  increasing inner index:
+  - products are T0, except where Armadillo takes its BLAS `gemv` branch (k >= 2 and k equal to the inner
+    dimension / 100, outside a parallel region). Those cases are T2 at `rtol=1e-12`: 54 test cases hit the
+    branch, 42 are still bitwise equal, and 12 differ by at most 1e-12;
+  - `row_sums` and `row_sum_sq` are T0 against `sum(S, 1)` and `sum(square(S), 1)`;
+  - `col_sums` and `col_sum_sq` equal `spmv_t` with a vector of ones. They are T2 against `sum(S, 0)`,
+    which uses two interleaved accumulators.
+- `SparseMatrixOperator` has `sp_mat` and `SparseView` constructors (its rvalue constructors are
+  deleted) and carries an `ExecutionPolicy`. The default uses all available threads, nested-safe.
+
+Benchmark (`bench_sparse_kernels`, this Mac, 200k x 30k with 1e8 nnz). The built-in STREAM triad
+measured 120 GB/s at 1 thread and about 216 GB/s at 4-14 threads. The Armadillo baseline is serial.
+Speedups over Armadillo at 14 threads:
+
+| Product | Formats | k = 1 | k = 1 bandwidth (% of STREAM) | k = 30 | k = 60 | k = 128 |
+|---|---|---|---|---|---|---|
+| CSR `A X` | same | 1.19x | 189 GB/s (88%) | 83x | 140x | 100x |
+| CSR `A^T X` | cross | 3.05x | 58 GB/s (27%) | 33x | 37x | 79x |
+| CSC `A X` | cross | 3.18x | 52 GB/s (24%) | 91x | 159x | 193x |
+| CSC `A^T X` | same | 1.26x | 186 GB/s (87%) | 56x | 76x | 90x |
+
+- The speedup target (at least 0.6 x threads for k >= 30) is met in every case. The lowest is 33x, or
+  2.4 x threads.
+- The bandwidth target (at least 50% of STREAM) is met only by the same-format products at k = 1, from 8
+  threads up. Cross-format k = 1 stops scaling after about 8 threads: every chunk rescans all outer
+  slices, and the 4 efficiency cores finish last.
+- **Decision: the scatter fallback was not built.** No production consumer uses a cross-format k = 1
+  product until P4 migrates the SVD matvecs. P4 chooses between a cached transposed copy (T0,
+  deterministic, twice the memory) and the scatter fallback (T2, thread-count dependent unless
+  `deterministic` is set).
+- The 16-thread target is still to be checked on the Linux server.
+
+### Marshalling (P3.5)
+
+- The GIL and lifetime rule is documented at the top of `wp_utils.h`. `Held<>` keeps the `py::object`
+  owners of the viewed buffers.
+- `held_dense`: F- or C-order float64 is aliased (C-order as the transposed matrix); anything else takes
+  one `materialize`.
+- `held_sparse`: scipy CSR or CSC with float32/float64 values and int32/int64 indices, no copy. Other
+  formats and dtypes take one conversion. Non-canonical input is canonicalized in C++ to scipy's form:
+  indices sorted, duplicates summed in stored order, explicit zeros kept. Such input is T2.
+- `to_sp_mat`: one pass into Armadillo's storage through its reserve constructor; CSR goes through a
+  parallel counting transpose. It matches the batch constructor for every dtype combination at 1, 2, 7
+  and 16 threads. `scipy_to_arma_sparse` is now `to_sp_mat(held_sparse(obj))` with the GIL released.
+- `numpy_to_arma_mat`: one pass for any layout.
+- `move_to_numpy`, `move_to_numpy_1d` and `move_to_numpy_transposed` hand an `arma` result to a capsule
+  with no copy. About 30 expiring F-order results are now moved instead of copied.
+  `move_to_numpy_transposed` has no caller yet (P5.4).
+- `pack_reduction_field` takes its inputs by value. `csr_graph_to_scipy` takes `value_dtype` (default
+  float64).
+- `index_array` merges `axis_selection_from_python` and `int_array_to_uvec`; both stay as thin wrappers
+  with their current messages.
+- `wp_to_dict.hpp`: 15 dict builders (11 inline, 4 helpers) became 8 named converters, and the 9
+  grouped-stat returns go through named helpers.
+- Always-compiled copy counter `_core._debug.marshal_stats()`, plus `echo_dense` and `echo_sparse`.
+- `svd.py`: the redundant `tocsr()` is removed.
+
+Copy budget (`marshal_stats`; dense 2000 x 500; sparse 20000 x 2000 with 400k nnz):
+
+| Input | Helper | Bytes copied | Passes |
+|---|---|---|---|
+| F- or C-order float64 dense | `held_dense` | 0 | 0 |
+| C-order float64 dense | `numpy_to_arma_mat` | 8,000,000 | 1 |
+| Canonical CSR or CSC | `held_sparse` | 0 | 0 |
+| Canonical CSR or CSC | `to_sp_mat` | 6,416,008 | 1 (4-5 copies before) |
+
+COO input takes 2 passes.
+
+C-order returns. `arma_mat_to_numpy_c` results stay C-order in P3, because on backed persist a flip moves
+the transpose into the h5py write. C-to-F candidates:
+
+| Caller | Arrays | Phase |
+|---|---|---|
+| `wp_to_dict.hpp` `reduction_field_to_dict`, `kernel_reduction_to_dict` | `S_r`, `U`, `A`, `B` | P4 (`reduction_field_to_dict` also returns the orthogonalization results: P7) |
+| `wp_to_dict.hpp` `svd_to_dict`, `svd_field_to_dict` | `u`, `v` | P4 |
+| `wp_to_dict.hpp` `perturbed_svd_to_dict` | `u`, `v`, `A`, `B` | P4 |
+| `wp_action.cpp:70-74` `run_action` | `H_stacked`, `H_merged`, `C_stacked`, `C_merged` | P5 |
+| `wp_network.cpp:85` `compute_network_diffusion` | the diffused matrix | P6 |
+
+Bindings that still compute with the GIL held: none listed. The bindings were not audited beyond the
+migrated helpers and the three `interruptible` pilots.
+
+### Const contracts (P3.7)
+
+Read-only: these take their inputs by const reference, with no body writes and no internal copies.
+- `layoutNetwork` (both overloads) and the uwot glue `optimize_layout_uwot` (`getCoords`,
+  `buildEdgeVectors`): `G`, `initial_coordinates`.
+- `computeCoreness`, `computeArchetypeCentrality`: `G`.
+- `computeFeatureStats`, `computeFeatureStatsVision`: `S`, `X`; the backed overloads' `X`; and
+  `computeFeatureStatsVisionFromStats`.
+- `orthogonalizeBatchEffect`, `orthogonalizeBasal` (4 instantiations, including the `_sparse_labels`
+  path): `S`, `reduction_results`.
+- `reduceKernel` (2 instantiations): `S`.
+- `MWM_hungarian`: `G`.
+
+In place by design: `normalizeGraph` (both overloads) writes `G`. The header documents it, and the
+bindings pass owned copies. The copying `normalizedGraph` stays deferred to P6.3.
+
+Candidates left for the module phases:
+- `collectArchetypes`: inputs are read-only but not const (P5).
+- `mergeArchetypes`: normalizes `H_stacked` in place, undocumented (P5).
+- `computeNetworkDiffusion`: `X0` is read-only but not const (P6).
+- `getCoords`: makes three intermediate copies, and computes an unused `Ht` in non-batch mode (P6.8).
+- `normalizeMatrix` and `scaleMatrix` overwrite `X` in place and return it, undocumented (`scaleMatrix`'s
+  `v` is read-only). `zscore`, `robust_zscore` and `tzscoret` work in place, undocumented. No phase is
+  assigned yet.
+
+### Deviations
+
+- **`resolved_threads(cap = 0)` (P3.1).** One function with a default cap replaces the planned pair of
+  overloads; the behavior is the same.
+- **Guards inside raw OpenMP regions (P3.2).** A `ParallelGuard` created inside a raw OpenMP region
+  ignores cancellation and rethrows only real exceptions, because unwinding there is unsafe. The guarded
+  level is set only while a run body executes.
+- **No scatter fallback (P3.4).** Cross-format k = 1 misses the 50%-of-STREAM target (above); the choice
+  moves to P4.
+- **`to_sp_mat` through Armadillo's reserve constructor (P3.5).** It replaces the planned
+  `mem_resize`/`access::rw` writes, and is tested against the batch constructor.
+- **Python-visible marshalling changes (P3.5).**
+  - Bad indices in canonical sparse input raise `ValueError`, where they raised `RuntimeError`
+    ("Negative index...").
+  - Moved result arrays have `OWNDATA` false, with a capsule as their base.
+  - uint64 axis indices of 2^63 and above are now accepted, and bounds-checked later.
+  - COO input with duplicates picks the SVD algorithm from the nnz before duplicates are summed.
+- **R build (P3.7).** The R wrappers were compiled against the new headers; the R CMake build was not
+  run.
+
+### Follow-ups
+
+- P4:
+  - choose the cross-format k = 1 strategy (cached transposed copy or scatter fallback) when the SVD
+    matvecs move to the kernels;
+  - cross-format calls allocate their cursor array on every call (up to about 90 MB transient);
+    `SparseMatrixOperator` could cache it;
+  - the reduction and SVD C-to-F candidates above.
+- P5:
+  - P5.1 clamps `k_max` to the reduction rank (P3 only turned the abort into `RuntimeError`);
+  - `collectArchetypes` const inputs, `mergeArchetypes`' in-place `H_stacked`;
+  - the `run_action` C-to-F candidates; `move_to_numpy_transposed` for H (P5.4).
+- P6:
+  - `computeNetworkDiffusion` `X0` const; `getCoords` copies (P6.8);
+  - `build_network` is interruptible only in the HNSW build and query loops, not in the sort and
+    symmetrize steps;
+  - the `compute_network_diffusion` C-to-F candidate; `csr_graph_to_scipy` float32 (P6.7).
+- P7: the orthogonalization returns through `reduction_field_to_dict` (C-to-F candidate).
+- Module phases: production bindings still take owned copies. Each phase switches its consumers to
+  aliases once they take const inputs. Each phase also removes the cancellation bridge for the entry
+  points it gives `ExecutionPolicy` overloads.
+- `held_sparse` reads `has_canonical_format`, which makes scipy run an O(nnz) check under the GIL when the
+  flag is not cached.
+- P2.15 (`ARMA_NO_DEBUG`): its prerequisite, `parallel_for_safe`, now exists. Its adoption in P5/P6 and a
+  hot-loop audit remain.
+- Golden harness (P0.1): make exact mode usable, by recording `core_build_info` in the committed
+  manifests or by comparing a fingerprint without the git SHA. Until then, golden runs at a later commit
+  use portable mode, and T0 has to be shown with `ACTIONET_GOLDEN_TIER=T0` or `--classify`.
+- Pending verification:
+  - the 16-thread kernel target, on the Linux server;
+  - the R CMake build (not run; the R wrappers compile against the new headers), and R CI
+    (`src/libactionet/TODO.md`);
+  - the Ctrl-C tests, which are calibrated at `thread_no=2` on this Mac.

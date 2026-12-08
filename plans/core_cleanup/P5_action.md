@@ -106,6 +106,8 @@ B defines the solver workspace API (P5.6) before A uses it in AA (P5.5). C and D
 - `utils_small_dense.hpp:86-94` `gemv` transpose branch: `y[col] = alpha*sum + beta*y[col]` reads `y`
   when `beta == 0`. BLAS semantics say `y` need not be initialized then, so NaN garbage propagates.
 - Python `run_action.py` does no validation of the k range, finiteness or `min_observations`.
+- (P3.7 audit) `mergeArchetypes` normalizes its `H_stacked` argument in place, and its header doesn't say
+  so. Document the in-place contract, or copy internally and make the parameter const.
 
 **Change:**
 - `collectArchetypes`: run `backbone.replace(arma::datum::nan, 0.0)` right after `cor`. When
@@ -141,6 +143,9 @@ B defines the solver workspace API (P5.6) before A uses it in AA (P5.5). C and D
   `H_merged_t = merged.H_merged.t()`, then the binding copies again with memcpy. An Armadillo `T x cells`
   column-major buffer **is** a C-order `cells x T` numpy array. At 1M cells and T=465 that is about
   3.7 GB per copy.
+- (P3 Results) `run_action` still returns `H_stacked`, `H_merged`, `C_stacked` and `C_merged` through
+  `arma_mat_to_numpy_c` (`wp_action.cpp:70-74`). `move_to_numpy_transposed` exists for H but has no
+  caller yet.
 
 **Change:**
 - New internal entry: `runACTION_internal(const arma::mat& S_r_kxn, const ACTIONOptions&, const ExecutionPolicy&)`.
@@ -218,6 +223,8 @@ iteration, so that is millions of allocations per run.
 - `action_post.cpp:94-98`: `conv_to<umat>::from(C_stacked > tol)` materializes a `cells x T` 64-bit
   matrix (about 3.7 GB at 1M x 465) just to count supports.
 - The landmark loop (`:76-92`) already visits each column.
+- (P3.7 audit) `collectArchetypes(arma::mat& C_stacked, arma::mat& H_stacked, ...)` only reads its inputs.
+  Make them const in this pass.
 
 **Change:**
 - One parallel loop over archetype columns computes the support count and the landmark intersection

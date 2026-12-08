@@ -2,7 +2,8 @@
 
 Date: 2026-11-30
 Status: in progress. P0 (except the atlas subset profile), P1 and P2 have landed on their topic
-branches; results are in [RESULTS.md](RESULTS.md).
+branches. P3 is complete on `core-cleanup/p3-seams` and passed its gate; it awaits human review before
+the merge into `dev-core-cleanup`. Results are in [RESULTS.md](RESULTS.md).
 
 This directory holds the phased plan for a cleanup, bug-fix, speed/memory, and GPU-seam pass over the
 `run_actionet()` core path and the routines around it:

@@ -81,6 +81,11 @@ These outputs are T3.
 - (Verified) `orthogonalization.cpp:170-175`: `arma::mat Z_raw = arma::mat(S.t() * design);` is a
   serial Armadillo sparse-transpose product.
 - (Verified) `:202-232`: the sparse-labels path accumulates `Z` with a serial walk over every nonzero.
+- (P3 Results) P3 moved only the operator products (`SparseMatrixOperator`) onto the parallel kernels.
+  `Z_raw = S.t() * design` (`orthogonalization.cpp:174-175`) still uses Armadillo, and the
+  `_sparse_labels` `Z` loop above is still serial. Even so, vanilla correction
+  is 3.7-4.7x faster than P2 at `scale_25k`, about 8x at `scale_200k`, with about a third of the peak
+  memory at 25k (RESULTS.md, P3 gate).
 - (Verified) The basal path builds a dense `n_vars x 1` indicator (`batch_correction.py:743-745`).
 - (Reported) The grouped design is a dense `n x q` matrix: one-hot columns centered within groups, plus
   an optional depth column. That's about 4 GB at 1M cells and q=500.

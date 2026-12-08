@@ -155,6 +155,10 @@ Wall time in seconds at threads 1 / 4 / 14; dRSS is peak RSS above baseline.
 - `utils_matrix.cpp:11-28` `spmat_mat_product_parallel` is the same pattern, used by Chebyshev.
 - `:93-94`: `arma::sp_mat Gn_unscaled = G; normalizeGraph(Gn_unscaled, norm_method);` is a full graph
   copy per Chebyshev call.
+- (P3.7 audit) `computeNetworkDiffusion(const arma::sp_mat& G, T& X0, ...)` only reads `X0`. Make it
+  const.
+- (P3 Results) The `compute_network_diffusion` binding returns through `arma_mat_to_numpy_c`
+  (`wp_network.cpp:85`), a tiled transpose copy. It is a C-to-F candidate.
 
 **Change:**
 - `PreparedGraph` holds the `SparseView` of G (or an owned CSR if not symmetric) plus the normalization
@@ -218,6 +222,8 @@ distance call.
 **Evidence (Reported):**
 - Edge assembly copies at `build_network.cpp:692-710` (merge into `all_edges`), `:368-438`
   (`symmetrize_to_csr`, which sorts all directed edges, O(E log E)), and `:479, 508`.
+- (P3 Results) Since P3, Ctrl-C reaches `build_network` only in the HNSW build and query loops. The edge
+  merge, sort and `symmetrize_to_csr` never check for cancellation; add a check to the new assembly.
 
 **Change:**
 - Build the CSR by counting sort on the source: histogram, prefix sum, scatter. Edges stay in the
@@ -253,6 +259,9 @@ computed from the same graph.
   `arma::sp_mat Ht = arma::trans(H).eval();` (a second copy and a transpose).
 - (Reported) Measured layout RSS is 69-91 GB at 1.15M cells. Contributors: binding conversions (P3/P6.2)
   and these copies.
+- (P3.7 audit) `Ht` is built even in non-batch mode, where it is unused. `getCoords`
+  (`uwot_actionet.cpp:121-131`) makes three intermediate copies of the init coordinates (transposed
+  slice, `fmat` conversion, `std::vector`).
 
 **Change:**
 - Iterate the symmetric CSR view directly with the threshold predicate applied inline.

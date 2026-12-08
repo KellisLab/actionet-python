@@ -245,8 +245,11 @@ Gate (final local state):
 - Full suite: default 789 passed, 1 skipped; native 783 passed + the 6 expected `native_gap` xfails;
   python 786 passed + the same 3 D13 failures as P1 (2 CSC rewritten as CSR, 1 dense subset rejecting
   unordered selectors).
-- Goldens: 20/20 against the committed goldens (exact mode, so T0). Synthetic captures made with the P1
-  and P2 builds are bitwise identical in every array.
+- Goldens: 20/20 against the committed goldens, in portable mode. (Corrected 2026-12-08: this bullet
+  said exact mode. The committed P0 manifests have `core_build_info = None`, so exact mode never
+  triggers at a later commit. P3 confirmed T0 for every step by forcing `ACTIONET_GOLDEN_TIER=T0` and
+  with `capture_goldens.py --classify`; see the P3 gate.) Synthetic captures made with the P1 and P2
+  builds are bitwise identical in every array.
 - C++: ctest 5/5.
 
 Perf, P1 against P2 (`scale_25k`, medians of 4 trials, rounds 3-6 of the run):
@@ -457,3 +460,159 @@ Audit follow-up (2026-12-07), after the commits above:
     - Verified with the MKL builds (libiomp5 and libgomp), OpenBLAS built inside `setvars.sh`
       (RUNPATH unchanged), GCC and Clang with libomp, and five configure checks. The default leg
       (789 passed) and goldens pass on the libiomp5, GCC/libomp and Clang builds.
+
+---
+
+## P3 - Shared C++ seams (2026-12-08)
+
+- Parent: `core-cleanup/p3-seams` (from `ba168ad`, `dev-core-cleanup` after P2). Commits: `8794e27`
+  (plan refinements; hnswlib SIMD dispatch moved to P6.13), `b93286d` (slice A bindings), `eb84091`
+  (P5-P8 and X cross-references), `a7c9ddc` (slices B1 and C, submodule bump), `09bca33` (slice B2),
+  `e930ef7` (slice D). libactionet: `core-cleanup/p3-seams` (from `e72616c`); commits `7e8f732` (slice
+  A), `fa31598` (slices B1 and C), `b134b6e` (slice B2, `to_sp_mat`), `ac56fc5` (slice D). Local only,
+  not pushed.
+- Status: complete and the gate passed (below). Pending human review before the merge into
+  `dev-core-cleanup`.
+
+| Item | Tier | Evidence |
+|---|---|---|
+| P3.1 `ExecutionPolicy` | T0 | Dependency-free `core/execution_policy.hpp`; `resolved_threads(cap)` equals `get_num_threads_nested_safe`; `core/threads.hpp`, with forwarders in `utils_parallel.hpp` (deprecated global `get_max_threads` kept for R) |
+| P3.2 Safe loops and cancellation | T0 | `core/parallel.hpp`. Pilots: the `decompACTION` k-loop (`parallel_for_safe`, `Dynamic(1)`), four `build_network` HNSW regions (`ParallelGuard`), one `cancellation_point()` in `runAA`; `interruptible()` on `decomp_action`, `run_action` and `build_network`. Exceptions in pilot regions surface in Python. Ctrl-C stops those calls 0.1-0.2 s after the signal (8-13 s uninterrupted). `decomp_action` with `k_max` above the rank raises `RuntimeError` (exit code 134 before) |
+| P3.3 Views | T0 | `core/views.hpp`, `core/views_arma.hpp`; `test_views` (23 checks) |
+| P3.4 Sparse kernels | T0 against Armadillo; T2 in the recorded cases | Identical for every thread count (1, 2, 7, 16). T2 only in Armadillo's BLAS `gemv` branch (54 test cases hit it: 42 still bitwise, 12 within 1e-12) and for `col_sums`/`col_sum_sq` against `sum(S, 0)`. `SparseMatrixOperator` runs on the kernels; orthogonalization is the only production consumer; `batch_correction` goldens stayed T0. `test_sparse_kernels` (160 checks) |
+| P3.5 Marshalling | T0; T2 for non-canonical sparse input | `held_dense`, `held_sparse`, one-pass `to_sp_mat` and `numpy_to_arma_mat`, move helpers (about 30 results moved instead of copied), `index_array`, `wp_to_dict.hpp` (15 dict builders -> 8 converters), `marshal_stats`. `tests/test_marshalling.py` |
+| P3.6 Exception translation | T0 | `Cancelled` -> `KeyboardInterrupt` fallback translator; `throw_if`; `_core._debug` |
+| P3.7 Const-correct entry points | T0 | Contracts in the phase file's Results; `normalizeGraph` stays in place (documented); R wrappers compile against the new headers. `tests/test_const_inputs.py` (29 cases) |
+
+Gate (final local state):
+- Tested at parent `e930ef7` and libactionet `ac56fc5`: a clean editable rebuild with the same
+  toolchain as P2 and pybind11 3.1.0. `build_info()` reports both SHAs, not dirty.
+- Full suite:
+  - default: 925 passed, 1 skipped;
+  - native: 919 passed, 1 skipped, plus the 6 expected `native_gap` xfails;
+  - python: 920 passed, 1 skipped, 2 xfailed, plus the same 3 D13 failures as P2 (2 CSC rewritten as
+    CSR, 1 dense subset rejecting unordered selectors). The 2 xfails are report-only golden drift
+    caused by the Python I/O engine itself (the CSC layout rewrite, and `S_r` drift whose input digest
+    already differs), not by P3.
+  - `tests/test_parallel_safety.py` passed 8/8 on three extra runs.
+- Goldens: 20 passed, in portable mode. Exact mode needs a matching fingerprint, which includes the git
+  SHA, and the committed P0 manifests have `core_build_info = None`, so it never triggers at a later
+  commit (follow-up under Deferred). Forcing `ACTIONET_GOLDEN_TIER=T0` gives 20/20, and
+  `capture_goldens.py --classify` on a fresh capture gives T0 for all 11 steps, including
+  `batch_correction`. Every step is T0.
+- C++: ctest 8/8 (fresh configure, no warnings). The `bench_sparse_kernels` smoke run passes; its
+  3000-column shape at k = 30 hits the recorded Armadillo BLAS `gemv` T2 case, as documented.
+- pybind11 2.13.6, built with P2's method (a build venv with pybind11 2.13.6 and scikit-build-core
+  1.1.2, wheel built without isolation): `test_parallel_safety`, `test_marshalling` and
+  `test_const_inputs` 116 passed; the full default suite 927 passed, 1 skipped (it includes 2 ad-hoc
+  checks).
+- Not covered by this gate: the 16-thread kernel target (Linux server) and the R CMake build (not run;
+  the R wrappers compile against the new headers).
+
+Perf (`perf_baseline.py`, medians of 3 trials). `scale_25k` is compared with P2 (the P2 table above and
+`P2_build_perf.md`). `scale_200k` is compared with P0 (one trial; P0's `all` is 14 threads), because P2
+has no 200k numbers on this machine.
+
+| Step | Dataset (baseline) | Threads | Wall before -> P3 (s) | Peak dRSS before -> P3 (MB) |
+|---|---|---|---|---|
+| `reduce_kernel` IRLB | scale_25k (P2) | 4 / 14 | 5.14 -> 4.65 / 4.47 -> 4.00 | 3451 -> 1112 / 3453 -> 1113 |
+| `reduce_kernel` Halko | scale_25k (P2) | 4 / 14 | 17.63 -> 17.11 / 17.64 -> 17.11 | 3445 -> 1106 / 3445 -> 1106 |
+| `reduce_kernel` normalize | scale_25k (P2) | 4 / 14 | 0.312 -> 0.313 / 0.309 -> 0.326 | 1300 -> 1300 |
+| `batch_correction` vanilla | scale_25k (P2) | 4 / 14 | 1.84 -> 0.50 / 1.83 -> 0.39 | 3527 -> 1174 / 3527 -> 1181 |
+| `batch_correction` grouped | scale_25k (P2) | 4 / 14 | 2.64 -> 1.54 / 2.65 -> 1.44 | 3533 -> 1177 / 3529 -> 1182 |
+| `run_action` | scale_25k (P2) | 4 / 14 | 37.22 -> 37.99 / 17.89 -> 20.80 | 517 -> 513 / 697 -> 705 |
+| `build_network` k*nn | scale_25k (P2) | 4 / 14 | 9.55 -> 9.95 / 3.72 -> 4.24 | 585 -> 585 / 661 -> 658 |
+| `build_network` knn k=30 | scale_25k (P2) | 4 / 14 | 2.95 -> 3.06 / 1.16 -> 1.36 | 114 -> 114 / 114 -> 108 |
+| `reduce_kernel` IRLB | scale_200k (P0) | 4 / 14 | 48.0 -> 39.0 / 41.9 -> 34.9 | 10347 -> 5726 / 10170 -> 5370 |
+| `reduce_kernel` Halko | scale_200k (P0) | 4 / 14 | 219.4 -> 206.1 / 210.1 -> 213.8 | 9871 -> 7889 / 11887 -> 7133 |
+| `batch_correction` vanilla | scale_200k (P0) | 4 / 14 | 25.1 -> 4.76 / 24.0 -> 6.83 | 7904 -> 4481 / 9748 -> 3167 |
+| `batch_correction` grouped | scale_200k (P0) | 4 / 14 | 34.3 -> 17.0 / 32.0 -> 19.1 | 8035 -> 4654 / 10439 -> 3465 |
+
+- The one-pass sparse marshalling (slice B2) cuts the in-memory `reduce_kernel` and `batch_correction`
+  peaks to about a third at 25k (IRLB 3451 -> 1112 MB).
+- The kernel-backed `SparseMatrixOperator` (slice C) makes vanilla batch correction 3.7x and 4.7x faster
+  at 25k (4 and 14 threads). At 200k, a repeat run gave 3.58 / 2.84 s against P2's 26.3 / 25.7 s, about 8x.
+- The 14-thread `run_action` and `build_network` deltas against the P2 table are machine drift. An
+  interleaved same-session A/B of the P2 tip (`ba168ad` / `e72616c`) and P3, three rounds each, gives
+  ratios of 0.99-1.05 with overlapping ranges (`run_action` at 14 threads: P2 20.33 s, P3 20.31 s).
+  Background CPU load slowed the full-width teams.
+- In-memory Halko still doesn't scale with threads: its sparse products stay on Armadillo until P4.
+- The 200k normalize is pure numpy/scipy and is the same on both builds in the A/B (P2 5.20 s, P3
+  5.02 s). The 200k session ran under heavy memory pressure (swap grew from 1.4 to 13 GB), so its dRSS
+  numbers are indicative only.
+- Raw outputs (gitignored), under `tests/benchmark_results/core_cleanup/`: `20261208T054605Z_e930ef72/`,
+  `20261208T062408Z_e930ef72/`, `20261208_p3gate_ab_r{1..6}_{p2,p3}/` and
+  `20261208T064316Z_e930ef72_repeat/`.
+
+Sparse kernel benchmark (`bench_sparse_kernels`, this Mac, 200k x 30k with 1e8 nnz). The built-in
+STREAM triad measured 120 GB/s at 1 thread and about 216 GB/s at 4-14 threads. Speedups over
+Armadillo's serial products at 14 threads:
+
+| Product | Formats | k = 1 | k = 1 bandwidth (% of STREAM) | k = 30 | k = 60 | k = 128 |
+|---|---|---|---|---|---|---|
+| CSR `A X` | same | 1.19x | 189 GB/s (88%) | 83x | 140x | 100x |
+| CSR `A^T X` | cross | 3.05x | 58 GB/s (27%) | 33x | 37x | 79x |
+| CSC `A X` | cross | 3.18x | 52 GB/s (24%) | 91x | 159x | 193x |
+| CSC `A^T X` | same | 1.26x | 186 GB/s (87%) | 56x | 76x | 90x |
+
+- Speedup target (at least 0.6 x threads for k >= 30): met everywhere; the lowest is 2.4 x threads.
+- 50%-of-STREAM target: met only by the same-format products at k = 1, from 8 threads up. Cross-format
+  k = 1 stops scaling after about 8 threads, because every chunk rescans all outer slices and the 4
+  efficiency cores finish last.
+- The 16-thread target is still to be checked on the Linux server.
+
+Copy budget (`marshal_stats`; 2000 x 500 dense, 20000 x 2000 CSR with 400k nnz):
+- `held_dense`, F- or C-order float64: 0 bytes, 0 passes.
+- `numpy_to_arma_mat` from C-order: 8,000,000 bytes, 1 pass.
+- `held_sparse`, canonical CSR or CSC: 0 bytes, 0 passes.
+- `to_sp_mat`, canonical CSR or CSC: 6,416,008 bytes, 1 pass (4-5 copies before). COO: 2 passes.
+
+Python-visible changes (changelog):
+- `decomp_action` with `k_max` above the reduction rank raises `RuntimeError` instead of aborting the
+  process. P5.1 still adds the clamp.
+- Ctrl-C interrupts `decomp_action`, `run_action` and `build_network`, from Python's main thread.
+- Bad indices in canonical sparse input raise `ValueError` (was `RuntimeError` "Negative index...").
+- Non-canonical sparse input is canonicalized (scipy's form, explicit zeros kept); results for it are
+  T2.
+- Moved result arrays have `OWNDATA` false, with a capsule as their base.
+- uint64 axis indices of 2^63 and above are accepted, and bounds-checked later.
+- COO input with duplicates picks the SVD algorithm from the nnz before duplicates are summed.
+
+Decisions (new `DECISIONS.md` section "Parallel execution and the Python/C++ boundary", both repos):
+- Execution policy and parallel safety (2026-12-07): one policy object; no exception escapes an OpenMP
+  region; hybrid cancellation (explicit `ExecutionPolicy::cancel` first, a thread-local bridge for
+  entry points without a policy, removed per entry point); deterministic gather kernels as the CPU
+  product backend.
+- Boundary views alias only into const consumers (with the GIL rule).
+- Non-canonical sparse input is canonicalized (T2).
+- Const input contracts of the P3.7 entry points.
+- The scatter fallback was not built. P4 chooses between a cached transposed copy (T0, twice the
+  memory) and the scatter fallback (T2) for cross-format k = 1 products.
+- hnswlib runtime SIMD dispatch moved to P6.13 (decided 2026-12-07).
+
+Deferred:
+- P4: the cross-format k = 1 strategy; caching the per-call cursor array in `SparseMatrixOperator` (up
+  to about 90 MB transient per call); C-to-F flips of the reduction and SVD returns.
+- P5: the `k_max` clamp (P5.1); `collectArchetypes` const inputs; `mergeArchetypes` normalizes
+  `H_stacked` in place (undocumented); C-to-F flips of the `run_action` returns.
+- P6: `computeNetworkDiffusion` `X0` const; `getCoords` copies and the unused `Ht` (P6.8); `build_network`
+  is not interruptible in its sort and symmetrize steps; C-to-F flip of `compute_network_diffusion`.
+- P7: C-to-F flip of the orthogonalization returns.
+- No phase assigned: `normalizeMatrix`, `scaleMatrix`, `zscore`, `robust_zscore` and `tzscoret` work in
+  place without documenting it.
+- Module phases: switching production bindings from owned copies to aliases, and removing the
+  cancellation bridge per entry point.
+- `held_sparse` reads `has_canonical_format`, which makes scipy run an O(nnz) check under the GIL when
+  the flag is not cached.
+- Golden harness (P0.1): make exact mode usable. Either record `core_build_info` in the committed
+  manifests, or compare a fingerprint that leaves out the git SHA. Until then, golden runs at any later
+  commit use portable mode, and T0 has to be shown with `ACTIONET_GOLDEN_TIER=T0` or `--classify`.
+
+Pending verification:
+- The 16-thread kernel target on the Linux server.
+- The Ctrl-C tests are calibrated at `thread_no=2` on this Mac.
+- The R CMake build (not run; the R wrappers were compiled against the new headers) and R CI
+  (`src/libactionet/TODO.md`).
+- GitHub CI: the branches are not pushed.
+
+Details: [P3_shared_cpp_seams.md](P3_shared_cpp_seams.md) ("Results").
