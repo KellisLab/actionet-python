@@ -121,6 +121,7 @@ set(WRAPPER_SOURCES
     src/actionet/bindings/wp_visualization.cpp
     src/actionet/bindings/wp_abi_checks.cpp
     src/actionet/bindings/wp_build_info.cpp
+    src/actionet/bindings/wp_debug.cpp
 )
 
 # Create pybind11 extension module

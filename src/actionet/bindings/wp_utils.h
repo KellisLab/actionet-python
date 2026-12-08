@@ -20,6 +20,7 @@
 #include "io/backed_h5ad/backed_dense_matrix_operator.hpp"
 #include "io/backed_h5ad/backed_sparse_matrix_operator.hpp"
 #include "network/build_network_core.hpp"
+#include "core/parallel.hpp"
 
 #include <memory>
 #include <stdexcept>
@@ -27,6 +28,48 @@
 #include <type_traits>
 
 namespace py = pybind11;
+
+/// @brief Run ``f()`` with the GIL released and Ctrl-C as cooperative cancellation.
+///
+/// Installs a ``CancellationScope`` whose token reacquires the GIL on the
+/// calling thread, at most every 200 ms, to run ``PyErr_CheckSignals``. Once a
+/// signal handler raises, the core stops at its next cancellation check, and
+/// the pending Python exception (normally ``KeyboardInterrupt``) is raised. A
+/// handler that raises after ``f()`` finished still discards the result.
+///
+/// Python runs signal handlers only on the main thread: called from any other
+/// Python thread, the poll is a no-op and the call cannot be interrupted.
+/// ``f`` must not touch Python objects.
+template <class F>
+auto interruptible(F&& f) -> decltype(f()) {
+    actionet::CancellationToken token([] {
+        py::gil_scoped_acquire gil;
+        return PyErr_CheckSignals() != 0;
+    });
+    actionet::CancellationScope scope(&token);
+    const auto raise_if_signalled = [&token] {
+        if (token.requested() && PyErr_Occurred()) throw py::error_already_set();
+    };
+    try {
+        if constexpr (std::is_void_v<decltype(f())>) {
+            {
+                py::gil_scoped_release release;
+                f();
+            }
+            raise_if_signalled();
+        } else {
+            auto result = [&] {
+                py::gil_scoped_release release;
+                return f();
+            }();
+            raise_if_signalled();
+            return result;
+        }
+    } catch (const actionet::Cancelled&) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        throw;
+    }
+}
 
 /// @brief Validate SVD algorithm IDs accepted by the Python extension.
 ///

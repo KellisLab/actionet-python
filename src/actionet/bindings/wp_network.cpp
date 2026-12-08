@@ -32,16 +32,14 @@ py::object build_network(py::array_t<float, py::array::c_style | py::array::forc
     params.k = k;
 
     const auto* ptr = static_cast<const float*>(buf.ptr);
-    actionet::CSRGraph graph;
-    {
-        py::gil_scoped_release release;
-        graph = actionet::buildNetworkCore(
+    const actionet::CSRGraph graph = interruptible([&] {
+        return actionet::buildNetworkCore(
             ptr,
             static_cast<std::size_t>(buf.shape[0]),
             static_cast<std::size_t>(buf.shape[1]),
             params
         );
-    }
+    });
     return csr_graph_to_scipy(graph);
 }
 

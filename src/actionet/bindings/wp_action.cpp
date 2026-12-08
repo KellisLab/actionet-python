@@ -45,11 +45,9 @@ py::dict decomp_action(py::array_t<double> S_r, int k_min = 2, int k_max = 30,
     arma::mat S_r_mat = numpy_to_arma_mat(S_r);
     arma::mat S_r_internal = S_r_mat.t();  // cells x k -> k x cells for internal API
 
-    actionet::ResACTION trace;
-    {
-        py::gil_scoped_release release;
-        trace = actionet::decompACTION(S_r_internal, k_min, k_max, max_it, tol, thread_no);
-    }
+    actionet::ResACTION trace = interruptible([&] {
+        return actionet::decompACTION(S_r_internal, k_min, k_max, max_it, tol, thread_no);
+    });
 
     py::dict res;
     py::list C_list;
@@ -82,13 +80,11 @@ py::dict run_action(py::array_t<double> S_r, int k_min = 2, int k_max = 30,
                     bool return_c_matrices = true) {
     arma::mat S_r_mat = numpy_to_arma_mat(S_r);
 
-    arma::field<arma::mat> res;
-    {
-        py::gil_scoped_release release;
-        res = actionet::runACTION(
+    arma::field<arma::mat> res = interruptible([&] {
+        return actionet::runACTION(
             S_r_mat, k_min, k_max, max_it, tol, spec_th, min_obs, thread_no, return_c_matrices
         );
-    }
+    });
 
     py::dict out;
     out["H_stacked"] = arma_mat_to_numpy_c(res(0));
