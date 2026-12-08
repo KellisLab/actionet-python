@@ -494,7 +494,7 @@ pip install . -v
 
 Link-time optimization (LTO) of the `_core` extension is on by default in Release builds; disable it with `-C cmake.define.ACTIONET_ENABLE_LTO=OFF` (or `CMAKE_ARGS="-DACTIONET_ENABLE_LTO=OFF"`). LTO of the static `libactionet` library is opt-in: `-DACTIONET_ENABLE_LIBRARY_LTO=ON`, or `--library-lto` below.
 
-Source builds embed the directories of linked libraries outside the system directories (e.g. MKL, `libiomp5`, a conda or module HDF5) in the extension's RPATH, after `$ORIGIN` (`@loader_path` on macOS), so `import actionet` works without the build environment loaded. These are absolute paths: when producing redistributable wheels, set `-DACTIONET_RPATH_LINK_DIRS=OFF` and repair the wheels with `auditwheel` (Linux) or `delocate` (macOS) instead. MKL builds with the option off need the oneAPI environment (`source /opt/intel/oneapi/setvars.sh`) at runtime.
+Source builds embed the directories of linked libraries outside the system directories (e.g. MKL, `libiomp5`, a conda or module HDF5, including directories that only `LIBRARY_PATH` names, as with oneAPI's `setvars.sh`) in the extension's RPATH, after `$ORIGIN` (`@loader_path` on macOS), so `import actionet` works without the build environment loaded. These are absolute paths: when producing redistributable wheels, set `-DACTIONET_RPATH_LINK_DIRS=OFF` and repair the wheels with `auditwheel` (Linux) or `delocate` (macOS) instead. MKL builds with the option off need the oneAPI environment (`source /opt/intel/oneapi/setvars.sh`) at runtime.
 
 `LIBACTIONET_ENABLE_HDF5=OFF` is rejected at configure time: backed H5AD I/O is part of the Python API. Only standalone `libactionet` builds (`cmake -S src/libactionet`) can disable HDF5.
 
@@ -530,7 +530,7 @@ CMAKE_ARGS="-DCMAKE_CXX_FLAGS='-O3 -march=native'" pip install .
 
 **Linux:**
 - Targets glibc ≥ 2.17
-- OpenMP via `libgomp` with GCC and `libomp` with Clang by default (`libiomp5` when MKL and `libiomp5` are found); override with `-C cmake.define.LIBACTIONET_OPENMP_RUNTIME=GNU|INTEL|LLVM`. Clang cannot use `GNU`: its OpenMP code needs `libomp` or `libiomp5`
+- OpenMP via `libgomp` with GCC and `libomp` with Clang by default (`libiomp5` when MKL and `libiomp5` are found); override with `-C cmake.define.LIBACTIONET_OPENMP_RUNTIME=GNU|INTEL|LLVM`. If the selected runtime is not found, configure fails instead of using another one (point `OPENMP_OMP_LIBRARY` / `OPENMP_IOMP5_LIBRARY` at the library). Clang cannot use `GNU`: its OpenMP code needs `libomp` or `libiomp5`
 - Intel MKL is supported as an alternative to OpenBLAS (see installation section above)
 
 ### Troubleshooting

@@ -270,7 +270,9 @@ eval "$(conda shell.bash hook)"
 conda create -y -p "$WORK/cf_env" -c conda-forge --override-channels python=3.12 pip numpy scipy h5py hdf5 \
     compilers cmake ninja openblas "libblas=*=*openblas" "liblapack=*=*openblas" > "$OUT/cf_env_create.log" 2>&1
 ( conda activate "$WORK/cf_env"
-  CMAKE_ARGS="-DCMAKE_PREFIX_PATH=$CONDA_PREFIX -DBLA_VENDOR=OpenBLAS -DLIBACTIONET_OPENMP_RUNTIME=GNU" \
+  # As an environment variable: a -DCMAKE_PREFIX_PATH in CMAKE_ARGS replaces scikit-build-core's
+  # prefix list, and CMake then cannot find pybind11.
+  CMAKE_PREFIX_PATH="$CONDA_PREFIX" CMAKE_ARGS="-DBLA_VENDOR=OpenBLAS -DLIBACTIONET_OPENMP_RUNTIME=GNU" \
       python -m pip install -v "$SRC[dev]" -Cbuild-dir="$WORK/build_cf" > "$OUT/build_cf.log" 2>&1
   echo "cf install exit $?"
   python -m pip freeze > "$OUT/pip_freeze_cf.txt"

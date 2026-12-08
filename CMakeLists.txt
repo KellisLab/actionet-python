@@ -136,6 +136,28 @@ set_target_properties(_core PROPERTIES
 # redistributable wheels (auditwheel/delocate vendor the libraries instead).
 if(ACTIONET_RPATH_LINK_DIRS)
     set_target_properties(_core PROPERTIES INSTALL_RPATH_USE_LINK_PATH ON)
+
+    # GCC and Clang report LIBRARY_PATH entries (oneAPI setvars.sh, environment
+    # modules) as implicit link directories, which the link-path RPATH skips
+    # although the loader does not search them. CMake reads this variable from
+    # _core's directory at generate time; the platform and multiarch system
+    # directories stay implicit through CMAKE_PLATFORM_IMPLICIT_LINK_DIRECTORIES.
+    if(DEFINED ENV{LIBRARY_PATH})
+        string(REPLACE ":" ";" _actionet_library_path "$ENV{LIBRARY_PATH}")
+        set(_actionet_library_path_dirs "")
+        foreach(_dir IN LISTS _actionet_library_path)
+            if(_dir)
+                get_filename_component(_dir "${_dir}" ABSOLUTE)
+                if(_dir IN_LIST CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES)
+                    list(APPEND _actionet_library_path_dirs "${_dir}")
+                endif()
+            endif()
+        endforeach()
+        if(_actionet_library_path_dirs)
+            list(REMOVE_ITEM CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES ${_actionet_library_path_dirs})
+            message(STATUS "RPATH: LIBRARY_PATH directories eligible for _core: ${_actionet_library_path_dirs}")
+        endif()
+    endif()
 endif()
 message(STATUS "RPATH link directories on _core: ${ACTIONET_RPATH_LINK_DIRS}")
 

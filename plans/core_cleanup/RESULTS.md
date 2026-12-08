@@ -270,7 +270,7 @@ Perf, P1 against P2 (`scale_25k`, medians of 4 trials, rounds 3-6 of the run):
 - Library LTO gate (P2.5): library-LTO/default median ratios 0.98-1.01 on every gate step
   (`reduce_kernel` IRLB and Halko, `run_action`, `batch_correction` vanilla and grouped, the four
   `imputation` variants), at 4 and 14 threads; none is faster or slower by the gate rule. The default
-  stays `_core`-only LTO. Provisional until the Linux gate.
+  stays `_core`-only LTO. The Linux gate is also neutral (Linux check below).
 
 Details: `tests/benchmark_results/core_cleanup/P2_build_perf.md`.
 
@@ -393,10 +393,8 @@ Deferred:
 Pending verification:
 - GitHub CI: the branches are not pushed. The first run is also the first CI run without the locking
   stopgap.
-- Linux (`linux_mkl/P2_LINUX_CHECK.md`): GCC with OpenBLAS and with MKL (`mkl_rt`). It covers the
-  `-Wodr` check with library LTO and `gcc-ar`, the `nm -D` count, libgomp detection, the MKL layer
-  selection with a real `mkl_rt` (including after an MKL-linked numpy), the RPATH import, and the
-  Linux LTO gate.
+- Linux (`linux_mkl/P2_LINUX_CHECK.md`): done 2026-12-07 (Linux check below), except the MKL layer
+  check after an MKL-linked numpy (none at hand).
 - R CI after the OpenMP and visibility changes (`src/libactionet/TODO.md`).
 
 Audit follow-up (2026-12-07), after the commits above:
@@ -410,3 +408,51 @@ Audit follow-up (2026-12-07), after the commits above:
   Clang with `GNU` configure check (`linux_mkl/P2_LINUX_CHECK.md`).
 - Docs: the libactionet README (OpenMP selection, LTO variables, C++ tests, optimized builds), the
   README's MKL threading-layer examples, and the `operator.py` docstrings on the native open's locking.
+
+- **Linux check (2026-12-07):** instructions in `linux_mkl/P2_LINUX_CHECK.md`; results in
+  `linux_mkl/P2_LINUX_RESULTS.md`.
+  - **Setup.** `f684536` / libactionet `9ff1f8f` on the P1 server (Xeon 8581C, 48 threads, Ubuntu
+    24.04). Nine builds:
+    - GCC 13 with OpenBLAS, with and without library LTO;
+    - MKL `mkl_rt` with libiomp5 and with libgomp;
+    - Clang 18 with libomp, explicit and `AUTO`;
+    - GCC with libomp;
+    - conda-forge (GCC 15, HDF5 2.2.0).
+  - **Build checks.**
+    - OpenMP flag on 11/11 binding and 37/37 library TUs in every build.
+    - 0 `-Wodr` with library LTO (P1: 15); `gcc-ar` used.
+    - Exported symbols 7-8 (GCC) and 15 (Clang), against 636 and 252 in P1, with no GNU unique. All
+      the extras are libstdc++ `std::` instantiations, which keep default visibility.
+  - **MKL layers with a real `mkl_rt`.** INTEL / GNU and LP64 are `applied`. With MKL initialized
+    first: `not_applied`. With `MKL_THREADING_LAYER` set: `skipped_env`. `mkl_gomp` loads no
+    libiomp5.
+  - **Configure checks.** ILP64, the mismatched MKL threading library and Clang with GNU behave as
+    designed. ctest passes 5/5 with HDF5 and 4/4 without. The Python HDF5=OFF build fails early.
+  - **Tests.** OpenBLAS, MKL and conda-forge match macOS: 789 / 783 + 6 xfails / 786 + 3 D13, and
+    goldens 17 passed + 3 soft xfails.
+  - **Parity.** T0 against P1 on all 11 steps.
+  - **conda-forge.** One libhdf5, equal to h5py's; the legs pass without `HDF5_USE_FILE_LOCKING`.
+  - **Library-LTO gate.** Neutral: ratios 0.95-1.04 on steps of a second or more, none slower or
+    faster. The default stays `_core`-only LTO.
+  - **Two bugs found.**
+    - `ACTIONET_RPATH_LINK_DIRS` misses directories that come from `LIBRARY_PATH`, which oneAPI's
+      `setvars.sh` sets. The MKL `_core`'s RUNPATH has no oneAPI directory, so `libiomp5` resolves
+      only through the environment (or, on this machine, to LLVM's libomp through `libomp-dev`'s
+      `libiomp5.so` symlink).
+    - `LIBACTIONET_OPENMP_RUNTIME=LLVM` with GCC falls back to libgomp with only a warning. Ubuntu's
+      `libomp.so` is in `/usr/lib/llvm-18/lib`, which isn't searched. With the library given
+      explicitly, GCC links libomp alone, which confirms the audit follow-up's link fix.
+  - **Check doc error.** Section 8's `-DCMAKE_PREFIX_PATH` in `CMAKE_ARGS` hides pybind11 from
+    CMake; the environment variable works.
+  - **Fixes** (working tree, not committed yet; details in `P2_LINUX_RESULTS.md`, "Fixes after the
+    check"):
+    - `CMakeLists.txt` takes `LIBRARY_PATH` entries out of the compiler's implicit link directories.
+      The fixed MKL build's RUNPATH then holds the oneAPI MKL and compiler directories, and it loads
+      the real libiomp5 without the environment.
+    - `ConfigureOpenMP.cmake` searches libomp next to Clang and in `/usr/lib/llvm-*/lib`, and fails
+      at configure when an explicit runtime would be replaced by another one. GCC with `LLVM` now
+      links libomp without a hint.
+    - Check doc section 8 is corrected.
+    - Verified with the MKL builds (libiomp5 and libgomp), OpenBLAS built inside `setvars.sh`
+      (RUNPATH unchanged), GCC and Clang with libomp, and five configure checks. The default leg
+      (789 passed) and goldens pass on the libiomp5, GCC/libomp and Clang builds.
