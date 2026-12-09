@@ -509,11 +509,12 @@ python tests/core_cleanup/perf_baseline.py --steps reduce_kernel,batch_correctio
 
 ## Results
 
-Implemented on `core-cleanup/p3-seams` in both repos (local only, not pushed), from parent `ba168ad` and
-libactionet `e72616c` (`dev-core-cleanup` after P2). Every item P3.1-P3.7 is done, with the pilot
-consumers listed above and no others. Status: complete and the gate passed (below). Pending human review
-before the merge into `dev-core-cleanup`. Ledger entry: [RESULTS.md](RESULTS.md) ("P3 - Shared C++
-seams").
+Implemented on `core-cleanup/p3-seams` in both repos, from parent `ba168ad` and libactionet `e72616c`
+(`dev-core-cleanup` after P2), then fast-forwarded into `dev-core-cleanup` and pushed on 2026-12-08.
+Every item P3.1-P3.7 is done, with the pilot consumers listed above and no others. Status: complete and
+the gate passed (below); in `dev` (both repos) since 2026-12-09. GitHub CI matches the P2 runs: green
+except the 3 D13 failures in the `python`-engine legs (RESULTS.md, "Pending verification"). Ledger
+entry: [RESULTS.md](RESULTS.md) ("P3 - Shared C++ seams").
 
 Commits:
 - libactionet: `7e8f732` slice A; `fa31598` slices B1 and C; `b134b6e` slice B2 (`to_sp_mat`); `ac56fc5`

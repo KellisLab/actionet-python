@@ -217,7 +217,8 @@ After the push (2026-12-03):
   Commits: `053b37f` (pending plan edits and the CI locking stopgap, committed first), `c417df3`,
   `7bf06c3`, `cb5be9c`, `9b7ca93`, `680db2b`, then `ef20cb6` (docs only) and the audit follow-up below.
   libactionet: `core-cleanup/p2-build-abi` (from `c84fde3`), tested at `4e515db`; commits `224de65`,
-  `fc24b47`, `4e515db`, then `208a7fe` (docs only) and the audit follow-up. Local only, not pushed.
+  `fc24b47`, `4e515db`, then `208a7fe` (docs only) and the audit follow-up. Pushed on 2026-12-07,
+  merged into `dev-core-cleanup`, and in `dev` (both repos) since 2026-12-09.
 - Build: AppleClang 21.0.0, Release (`-O3 -DNDEBUG`), Accelerate, Homebrew libomp 23.1.7, Homebrew
   HDF5 2.3.0, Armadillo 15.2.3, pybind11 3.1.0, Python 3.14.5. Thin LTO on `_core` only. The h5py
   3.16.0 wheel bundles HDF5 2.0.0, so two libhdf5 copies load in this environment. Editable install
@@ -399,8 +400,11 @@ Deferred:
 - Tolerance promotions from the P2 Validation section, until a green CI run.
 
 Pending verification:
-- GitHub CI: the branches are not pushed. The first run is also the first CI run without the locking
-  stopgap.
+- GitHub CI: done 2026-12-07 and 2026-12-08 (Tests on `core-cleanup/p2-build-abi` at `f684536` and
+  `ba168ad`), the first runs without the locking stopgap. The C++ jobs (HDF5 on and off), the default
+  and native legs on Python 3.12 and 3.14, and the golden harness in all six legs pass. The test-suite
+  step fails in both `python`-engine legs, as in the P2 Linux check's conda-forge build: the 3 D13
+  failures (P9.9). Same outcome at P3 (below).
 - Linux (`linux_mkl/P2_LINUX_CHECK.md`): done 2026-12-07 (Linux check below), except the MKL layer
   check after an MKL-linked numpy (none at hand).
 - R CI after the OpenMP and visibility changes (`src/libactionet/TODO.md`).
@@ -473,10 +477,9 @@ Audit follow-up (2026-12-07), after the commits above:
   (plan refinements; hnswlib SIMD dispatch moved to P6.13), `b93286d` (slice A bindings), `eb84091`
   (P5-P8 and X cross-references), `a7c9ddc` (slices B1 and C, submodule bump), `09bca33` (slice B2),
   `e930ef7` (slice D). libactionet: `core-cleanup/p3-seams` (from `e72616c`); commits `7e8f732` (slice
-  A), `fa31598` (slices B1 and C), `b134b6e` (slice B2, `to_sp_mat`), `ac56fc5` (slice D). Local only,
-  not pushed.
-- Status: complete and the gate passed (below). Pending human review before the merge into
-  `dev-core-cleanup`.
+  A), `fa31598` (slices B1 and C), `b134b6e` (slice B2, `to_sp_mat`), `ac56fc5` (slice D). Fast-forwarded
+  into `dev-core-cleanup` and pushed on 2026-12-08; the topic branches are not on `origin`.
+- Status: complete and the gate passed (below). In `dev` (both repos) since 2026-12-09, with P2.
 
 | Item | Tier | Evidence |
 |---|---|---|
@@ -627,7 +630,11 @@ Pending verification:
   7.7-17.7x (Linux check below).
 - The R CMake build: done 2026-12-08, passes (Linux check below). R CI (`src/libactionet/TODO.md`) is
   still pending.
-- GitHub CI: the branches are not pushed.
+- GitHub CI: done (Tests on `dev-core-cleanup` at `3bff51c` and `3775b3c`, 2026-12-08). Same outcome as
+  P2: everything passes except the test-suite step of both `python`-engine legs. Rerun on 2026-12-09 in
+  the P3 Linux check's conda-forge environment (Python 3.12, one libhdf5) with
+  `ACTIONET_BACKED_IO_ENGINE=python`: 902 passed, 1 skipped, and exactly the 3 D13 failures. The job
+  logs need admin rights, so the CI failures were matched by job and step, not by test ID.
 
 - **Linux check (2026-12-08):** results in `linux_mkl/P3_LINUX_RESULTS.md`. There is no separate check
   doc; the check reused `linux_mkl/P2_LINUX_CHECK.md`'s procedure, with P3-specific additions.

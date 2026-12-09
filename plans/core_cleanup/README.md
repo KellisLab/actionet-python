@@ -1,9 +1,10 @@
 # Core cleanup and optimization program
 
 Date: 2026-11-30
-Status: in progress. P0 (except the atlas subset profile), P1 and P2 have landed on their topic
-branches. P3 is complete on `core-cleanup/p3-seams` and passed its gate; it awaits human review before
-the merge into `dev-core-cleanup`. Results are in [RESULTS.md](RESULTS.md).
+Status: in progress. P0 (except the atlas subset profile), P1, P2 and P3 are complete and on `dev` in
+both repos; `dev-core-cleanup` was last fast-forwarded into `dev` on 2026-12-09, after P3. GitHub CI is
+green except the 3 known D13 failures in the two `python`-engine legs (P9.9). Results are in
+[RESULTS.md](RESULTS.md).
 
 This directory holds the phased plan for a cleanup, bug-fix, speed/memory, and GPU-seam pass over the
 `run_actionet()` core path and the routines around it:
@@ -28,7 +29,7 @@ updates it owes.
 | `actionet-python` (parent) | `dev-core-cleanup` | `dev` | `0024f6d` |
 | `libactionet` (submodule `src/libactionet`) | `dev-core-cleanup` | `dev` | `bcd3bfd` |
 
-Both branches are local and not yet pushed. Rules:
+Both branches are pushed to `origin`. Rules:
 
 - C++ changes are committed in the submodule on `dev-core-cleanup`. The parent then commits the updated
   submodule pointer in the same logical change, so Python never builds against a mismatched core.
