@@ -237,7 +237,7 @@ py::dict reduce_kernel_backed_operator(std::shared_ptr<actionet::MatrixOperator>
         py::gil_scoped_release release;
         res = actionet::reduceKernel_Operator(*op, k, svd_alg, max_it, seed, verbose);
     }
-    return kernel_reduction_to_dict(std::move(res));
+    return kernel_reduction_with_svd_to_dict(std::move(res));
 }
 
 py::dict reduce_kernel_from_svd_backed_operator(std::shared_ptr<actionet::MatrixOperator> op,

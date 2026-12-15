@@ -138,6 +138,41 @@ This document records **deliberate architectural and operational decisions** for
 - `plans/core_cleanup/P4_kernel_reduction_svd.md` (P4.1, P4.3, P4.4); output changes 1, 3 and 9 in `plans/core_cleanup/X_decisions_docs_r_coordination.md`.
 - `src/libactionet/tests/test_decomp_utils.cpp`, `tests/test_svd_robustness.py`.
 
+### IRLB diagnostics and the non-convergence warning (2026-12-15)
+
+**Decision:**
+
+- Every SVD binding (`_core.run_svd_*`) and every kernel reduction that runs its own SVD (`_core.reduce_kernel_*`) returns `svd_converged`, `svd_n_restarts` and `svd_n_matvec` (products with the matrix or its transpose, counted per vector). Halko reports `converged=True` and 0 restarts.
+- `run_svd(..., return_operator_compatible=False)` and `reduce_kernel`'s `uns[f"{key_added}_params"]` record these three keys. The operator-compatible `run_svd` result stays `{"u", "d", "v"}`, and `reduce_kernel` omits the keys when `precomputed_svd` is supplied.
+- When IRLB stops at `max_iter` without converging, `run_svd` and `reduce_kernel` emit a `RuntimeWarning` that names `max_iter`. The C++ message prints only with `verbose=True`.
+- At the iteration limit, IRLB returns the approximation from its last Lanczos basis, which is a valid partial SVD (orthonormal `U` and `V`, `U' A V = diag(d)`).
+- The Lanczos basis is at most `min(n_obs, n_vars)` wide, so small inputs (for example 10 x 8 with `n_components=5`) are exact.
+- IRLB keeps restarting with at most `n_components` Ritz vectors (the `k > dim` clamp).
+
+**Rationale:**
+
+- At the iteration limit, IRLB used to return `U` and `V` that were not orthonormal (errors of 0.5-0.7 with `max_iter` 1 to 3), and the only signal was a message on stderr.
+- A basis wider than the matrix produced singular values around 1e11 on small inputs.
+- The restart clamp benchmark (IRLB, sparse; median of 3 runs, 2 interleaved reps; `max_iter=0`):
+
+  | Matrix | k | Clamp (s) | No clamp (s) | Sigma error, clamp | Sigma error, no clamp |
+  |---|---|---|---|---|---|
+  | Synthetic flat spectrum, 20000 x 5000 | 30 | 13.9 | 17.1 | 9.7e-7 | 1.3e-6 |
+  | Synthetic flat spectrum, 20000 x 5000 | 50 | 16.4 | 19.5 | 1.7e-6 | 1.3e-6 |
+  | `scale_subset_25k` (normalized) | 30 | 5.35 | 5.05 | 1.8e-8 | 7.4e-8 |
+  | `scale_subset_25k` | 50 | 15.5 | 13.1 | 1.3e-6 | 1.4e-5 |
+  | `scale_subset_50k` | 30 | 11.8 | 10.7 | 2.1e-10 | 1.5e-8 |
+  | `scale_subset_50k` | 50 | 25.2 | 23.1 | 1.2e-6 | 1.1e-6 |
+
+  Sigma error is the largest relative error against ARPACK (`scipy.sparse.linalg.svds`, `tol=1e-13`). Removing the clamp is 6-15% faster on the real data but up to 70x less accurate, and about 20% slower on the flat spectrum, so the clamp stays.
+
+**Effect:** converged results are bitwise unchanged (every synthetic golden is T0). Non-converged IRLB results and small inputs with `n_components + 7 > min(n_obs, n_vars)` change (T3; both were invalid before). R follow-ups are in `src/libactionet/TODO.md`.
+
+**Related:**
+
+- `plans/core_cleanup/P4_kernel_reduction_svd.md` (P4.2); `src/libactionet/context/DECISIONS.md` "IRLB iteration limit, basis width and SVD diagnostics".
+- `tests/test_svd_robustness.py`, `tests/test_marshalling.py`.
+
 ---
 
 ## Backed SVD algorithm default

@@ -144,24 +144,24 @@ py::dict reduce_kernel_sparse(py::object S, int k = 50, int svd_alg = 0,
                                int max_it = 0, int seed = 0, bool verbose = true) {
     validate_python_svd_algorithm(svd_alg, "reduce_kernel_sparse");
     arma::sp_mat S_sp = scipy_to_arma_sparse(S);
-    arma::field<arma::mat> res;
+    actionet::KernelReductionResult res;
     {
         py::gil_scoped_release release;
-        res = actionet::reduceKernel(S_sp, k, svd_alg, max_it, seed, verbose);
+        res = actionet::reduceKernel_InMemory(S_sp, k, svd_alg, max_it, seed, verbose);
     }
-    return reduction_field_to_dict(std::move(res));
+    return kernel_reduction_with_svd_to_dict(std::move(res));
 }
 
 py::dict reduce_kernel_dense(py::array_t<double> S, int k = 50, int svd_alg = 0,
                               int max_it = 0, int seed = 0, bool verbose = true) {
     validate_python_svd_algorithm(svd_alg, "reduce_kernel_dense");
     arma::mat S_mat = numpy_to_arma_mat(S);
-    arma::field<arma::mat> res;
+    actionet::KernelReductionResult res;
     {
         py::gil_scoped_release release;
-        res = actionet::reduceKernel(S_mat, k, svd_alg, max_it, seed, verbose);
+        res = actionet::reduceKernel_InMemory(S_mat, k, svd_alg, max_it, seed, verbose);
     }
-    return reduction_field_to_dict(std::move(res));
+    return kernel_reduction_with_svd_to_dict(std::move(res));
 }
 
 py::dict reduce_kernel_from_svd_sparse(py::object S, py::array_t<double> u, py::object d,

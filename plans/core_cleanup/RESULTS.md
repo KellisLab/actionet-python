@@ -688,7 +688,7 @@ Details: [P3_shared_cpp_seams.md](P3_shared_cpp_seams.md) ("Results").
 ## P4 - Kernel reduction and SVD (in progress)
 
 - Parent: `core-cleanup/p4-svd` (from `a84c2d0`); libactionet: `core-cleanup/p4-svd` (from `4aab3ee`).
-  Slice A: libactionet `1dc47da`.
+  Slice A: libactionet `1dc47da`. Slice B: libactionet `ba12578`.
 - Build: AppleClang 21, Accelerate, Homebrew libomp, Release `-O3`; pybind11 3.1.0, scikit-build-core
   1.2.0 (editable).
 
@@ -697,14 +697,20 @@ Details: [P3_shared_cpp_seams.md](P3_shared_cpp_seams.md) ("Results").
 | P4.1 Portable Halko sketch | T3 Halko; T0 IRLB | `mt19937_64` + aarand, host-generated; reference draws for seeds 0, 1 and 42 in `test_decomp_utils`. Halko singular values move by up to 2.6% with unchanged accuracy against IRLB (mean relative error 1.46% -> 1.47%) |
 | P4.3 CholeskyQR2 | T2; small-scale fix | Halko on `1e-8 A` equals the scaled result to about 1e-15 (the old code zeroed that sketch); rank-deficient input stays orthonormal. `tests/test_svd_robustness.py` |
 | P4.4 `perturbedSVD` orientation | T3, signs only | `batch_correction`: 17-18 of 30 columns flip, bitwise equal otherwise; `reduce_kernel` IRLB unchanged |
+| P4.2 IRLB at the iteration limit | T3 non-converged; T0 converged | Breaks before restarting on the last iteration: `max_iter` 1 and 3 give orthonormal U, V and `U' A V = diag(d)` to 1e-15 (the old restart left 0.5-0.7 orthonormality error) and a `RuntimeWarning` |
+| P4.2 Basis width | T3 small inputs | `min(dim + 7, min(m, n))`: 10 x 8 with k = 5 is exact (it was off by about 7e11) |
+| P4.2 Diagnostics | T0, new keys | `svd_converged`, `svd_n_restarts`, `svd_n_matvec` in the `_core` dicts, `run_svd(return_operator_compatible=False)` and `uns["action_params"]` |
+| P4.2 `k > dim` clamp | Kept | Without it: 6-15% faster on 25k/50k cells but up to 70x less accurate, and about 20% slower on a flat spectrum |
 
 Goldens re-captured for slice A: T0 on every step except `reduce_kernel` Halko and
 `reduce_kernel_backed` (T3) and `batch_correction` (signs). Full suite 938 passed, 1 skipped; goldens
-20 passed; ctest 9/9.
+20 passed; ctest 9/9. Slice B: goldens T0 on every step (not re-captured); full suite 949 passed,
+1 skipped; ctest 9/9.
 
 Decisions: `DECISIONS.md` "Portable Halko sketch, block orthonormalization and oriented perturbed
-SVD" (both repos).
+SVD" and "IRLB diagnostics and the non-convergence warning" (libactionet: "IRLB iteration limit,
+basis width and SVD diagnostics").
 Pending: a Linux capture to confirm cross-platform Halko agreement before tightening `reduce_kernel`
-in `tolerances.yaml`; slices B, C and D.
+in `tolerances.yaml`; slices C and D.
 
 Details: [P4_kernel_reduction_svd.md](P4_kernel_reduction_svd.md) ("Results").

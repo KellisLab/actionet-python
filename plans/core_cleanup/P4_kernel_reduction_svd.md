@@ -528,3 +528,57 @@ Deviations from the plan text:
   agrees across platforms; the comment is updated.
 - The orthonormalization fallback count is logged under `verbose` in slice C, where the driver takes
   over Halko's progress output.
+
+### Slice B (P4.2), 2026-12-15
+
+Commits: libactionet `ba12578`; parent: the commit that bumps the submodule to it.
+
+| Item | Tier | Evidence |
+|---|---|---|
+| Live-basis result at the iteration limit | T3 for non-converged output; T0 when converged | IRLB breaks before restarting on its last permitted iteration. `max_iter` 1 and 3 on a 300 x 200 matrix (k = 10, dense and sparse) give orthonormal U and V and `U' A V = diag(d)` to about 1e-15, plus the `RuntimeWarning`. With the old restart restored through a temporary toggle, the orthonormality error is 0.5-0.7 |
+| Basis width `min(dim + 7, min(m, n))` | T3 where `dim + 7 > min(m, n)` | 10 x 8 and 8 x 10 with k = 5 match LAPACK to 3e-15 and 1.3e-9 (the wide case stops on the normal residual test). Without the clamp: errors around 7e11. Once the width is clamped, an exhausted basis has a zero residual, so IRLB also counts as converged when the residual is at most `1e-12 * sigma_max` |
+| Small-SVD check | T0 | A failed `arma::svd` of B throws `std::runtime_error("IRLB: small SVD failed at restart N")` |
+| Diagnostics and warning | T0 (new keys) | `SVDResult::diagnostics` (`converged`, `n_restarts`, `n_matvec`) reaches the `_core` dicts, `run_svd(return_operator_compatible=False)` and `uns["action_params"]`; omitted for `precomputed_svd`. The C++ message is verbose-only |
+| `k > dim` restart clamp | Kept | Benchmark below |
+
+Clamp benchmark (IRLB, sparse, `max_iter=0`, default threads; median of 3 runs, 2 interleaved reps
+that agree to within 2%; separate processes per setting). Real data is `scale_subset_25k` and
+`scale_subset_50k` with `_prepare_sparse_matrix` from `tests/benchmark_svd_inmemory_defaults.py`. The
+reference is ARPACK (`svds`, `tol=1e-13`).
+
+| Matrix | k | Clamp (s) | No clamp (s) | Restarts | Matvecs | Sigma error, clamp | Sigma error, no clamp |
+|---|---|---|---|---|---|---|---|
+| Synthetic flat spectrum, 20000 x 5000 | 30 | 13.9 | 17.1 | 79 / 216 | 1180 / 1446 | 9.7e-7 | 1.3e-6 |
+| Synthetic flat spectrum | 50 | 16.4 | 19.5 | 91 / 244 | 1388 / 1630 | 1.7e-6 | 1.3e-6 |
+| 25k cells | 30 | 5.35 | 5.05 | 5 / 9 | 144 / 136 | 1.8e-8 | 7.4e-8 |
+| 25k cells | 50 | 15.5 | 13.1 | 22 / 39 | 422 / 356 | 1.3e-6 | 1.4e-5 |
+| 50k cells | 30 | 11.8 | 10.7 | 6 / 10 | 158 / 142 | 2.1e-10 | 1.5e-8 |
+| 50k cells | 50 | 25.2 | 23.1 | 16 / 31 | 338 / 308 | 1.2e-6 | 1.1e-6 |
+
+Removing the clamp is 6-15% faster on real data but up to 70x less accurate there, and 19-23% slower
+on the flat spectrum. It fails the plan's bar (faster at equal accuracy), so the clamp stays, with a
+comment in `svd_irbla.cpp`.
+
+Goldens: a fresh capture classifies T0 on all 11 steps against the slice A goldens, so they are not
+re-captured.
+
+Tests: full suite 949 passed, 1 skipped (11 new in `tests/test_svd_robustness.py`); ctest 9/9.
+
+Deviations from the plan text:
+- The diagnostics are a nested `SVDDiagnostics` struct (`SVDResult::diagnostics`), so
+  `KernelReductionResult` carries them as one member.
+- Added the invariant-residual convergence test. The width clamp needs it: without it an exhausted
+  basis never passes `irlb_convtests` on the first iteration.
+- The clamp A/B used a scratch script instead of `benchmark_irlb_svd_simple.py` and
+  `benchmark_svd_inmemory_defaults.py`. The toggle is read once per process, and the plan's accuracy
+  criterion needs a converged reference, which neither script computes. It uses the same tiers and
+  preprocessing.
+- The tests are in `tests/test_svd_robustness.py`. `tests/test_marshalling.py` (exact key lists) and
+  the `_core` fakes in `tests/backed/test_write_chunk_controls.py` include the new keys.
+
+Findings, not changed:
+- At its fixed tolerance (residual below `1e-5 * sigma_max`), IRLB's singular values are accurate to
+  about 1e-6 relative at k = 50 on these matrices, with or without the clamp, so the plan's 1e-8 bar
+  isn't reachable at the default. The tolerance isn't exposed.
+- IRLB's breakdown thresholds are absolute (`eps = 3e-13`), so input with entries below about 1e-12
+  can trigger spurious breakdowns.

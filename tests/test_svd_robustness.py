@@ -1,5 +1,9 @@
-"""Robustness tests for the SVD solvers: input scale, rank deficiency and seeding."""
+"""Robustness tests for the SVD solvers: input scale, rank deficiency, seeding, iteration limits
+and diagnostics."""
 
+import warnings
+
+import anndata as ad
 import numpy as np
 import pytest
 import scipy.sparse as sp
@@ -29,6 +33,22 @@ def _as_format(X, fmt: str):
 
 def _halko(X, k: int, seed: int = 0) -> dict:
     return an.run_svd(X, n_components=k, algorithm="halko", seed=seed, verbose=False)
+
+
+def _irlb(X, k: int, max_iter: int = 0) -> dict:
+    return an.run_svd(X, n_components=k, algorithm="irlb", max_iter=max_iter, verbose=False,
+                      return_operator_compatible=False)
+
+
+def _assert_valid_partial_svd(X, res: dict, k: int) -> None:
+    U, d, V = np.asarray(res["u"]), np.asarray(res["d"]).ravel(), np.asarray(res["v"])
+    assert U.shape[1] == V.shape[1] == d.size == k
+    for M in (U, d, V):
+        assert np.all(np.isfinite(M))
+    np.testing.assert_allclose(U.T @ U, np.eye(k), atol=1e-10)
+    np.testing.assert_allclose(V.T @ V, np.eye(k), atol=1e-10)
+    A = X.toarray() if sp.issparse(X) else np.asarray(X)
+    np.testing.assert_allclose(U.T @ A @ V, np.diag(d), atol=1e-10 * d[0])
 
 
 @pytest.mark.parametrize("fmt", ["dense", "sparse"])
@@ -77,3 +97,77 @@ def test_halko_seed_changes_sketch():
     assert not np.array_equal(r0["u"], r1["u"])
     np.testing.assert_array_equal(r0["u"], r0_again["u"])
     np.testing.assert_array_equal(r0["d"], r0_again["d"])
+
+
+@pytest.mark.parametrize("fmt", ["dense", "sparse"])
+@pytest.mark.parametrize("max_iter", [1, 3])
+def test_irlb_iteration_limit_gives_valid_partial_svd(fmt, max_iter):
+    X = _as_format(_sparse_test_matrix(300, 200, seed=2), fmt)
+
+    with pytest.warns(RuntimeWarning, match="did not converge"):
+        res = _irlb(X, k=10, max_iter=max_iter)
+
+    assert res["svd_converged"] is False
+    assert res["svd_n_restarts"] == max_iter - 1
+    _assert_valid_partial_svd(X, res, k=10)
+
+
+@pytest.mark.parametrize("fmt", ["dense", "sparse"])
+@pytest.mark.parametrize("shape", [(10, 8), (8, 10)])
+def test_irlb_basis_wider_than_input(fmt, shape):
+    rng = np.random.default_rng(4)
+    A = rng.standard_normal(shape)
+    X = _as_format(A, fmt)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        res = _irlb(X, k=5)
+
+    assert res["svd_converged"] is True
+    # IRLB's 1e-5 relative residual tolerance leaves Ritz values accurate to about its square.
+    np.testing.assert_allclose(np.asarray(res["d"]).ravel(), np.linalg.svd(A, compute_uv=False)[:5],
+                               rtol=1e-8)
+    _assert_valid_partial_svd(X, res, k=5)
+
+
+@pytest.mark.parametrize("fmt", ["dense", "sparse"])
+def test_irlb_rank_deficient_input(fmt):
+    sigma_true = np.array([10.0, 5.0, 2.0])
+    X = _as_format(_matrix_with_spectrum(200, 80, sigma_true, seed=3), fmt)
+
+    res = _irlb(X, k=10)
+
+    d = np.asarray(res["d"]).ravel()
+    np.testing.assert_allclose(d[:3], sigma_true, rtol=1e-10)
+    assert np.all(np.abs(d[3:]) < 1e-10 * d[0])
+    for M in (res["u"], res["v"]):
+        assert np.all(np.isfinite(M))
+        np.testing.assert_allclose(M.T @ M, np.eye(10), atol=1e-10)
+
+
+def test_svd_diagnostics_in_results_and_uns():
+    X = _sparse_test_matrix(300, 200, seed=6)
+
+    irlb = _irlb(X, k=8)
+    assert irlb["svd_converged"] is True
+    assert irlb["svd_n_restarts"] >= 0 and irlb["svd_n_matvec"] > 0
+
+    halko = an.run_svd(X, n_components=8, algorithm="halko", verbose=False,
+                       return_operator_compatible=False)
+    assert halko["svd_converged"] is True and halko["svd_n_restarts"] == 0
+    assert halko["svd_n_matvec"] == (2 * 5 + 2) * (8 + 2)
+
+    adata = ad.AnnData(X=X)
+    an.reduce_kernel(adata, n_components=8, svd_algorithm="irlb", verbose=False)
+    params = adata.uns["action_params"]
+    assert params["svd_converged"] is True
+    assert params["svd_n_restarts"] == irlb["svd_n_restarts"]
+    assert params["svd_n_matvec"] == irlb["svd_n_matvec"]
+
+    with pytest.warns(RuntimeWarning, match="reduce_kernel: IRLB did not converge"):
+        an.reduce_kernel(adata, n_components=8, svd_algorithm="irlb", max_iter=1, verbose=False)
+    assert adata.uns["action_params"]["svd_converged"] is False
+
+    an.reduce_kernel(adata, n_components=8, verbose=False,
+                     precomputed_svd={"u": irlb["u"], "d": irlb["d"], "v": irlb["v"]})
+    assert "svd_converged" not in adata.uns["action_params"]

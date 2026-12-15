@@ -38,21 +38,29 @@ inline py::dict kernel_reduction_to_dict(actionet::KernelReductionResult&& res) 
     return out;
 }
 
-/// SVDResult -> {"u", "d", "v"}: u, v C-order, d 1-D.
+/// SVDDiagnostics -> "svd_converged" (bool), "svd_n_restarts", "svd_n_matvec" (int) in @p out.
+inline void add_svd_diagnostics(py::dict& out, const actionet::SVDDiagnostics& diag) {
+    out["svd_converged"]  = diag.converged;
+    out["svd_n_restarts"] = diag.n_restarts;
+    out["svd_n_matvec"]   = diag.n_matvec;
+}
+
+/// SVDResult -> {"u", "d", "v"} plus the add_svd_diagnostics keys: u, v C-order, d 1-D.
 inline py::dict svd_to_dict(actionet::SVDResult&& res) {
     py::dict out;
     out["u"] = arma_mat_to_numpy_c(res.U);
     out["d"] = move_to_numpy(std::move(res.sigma));
     out["v"] = arma_mat_to_numpy_c(res.V);
+    add_svd_diagnostics(out, res.diagnostics);
     return out;
 }
 
-/// runSVD's field {U, sigma, V} -> the keys and layouts of svd_to_dict.
-inline py::dict svd_field_to_dict(arma::field<arma::mat>&& res) {
-    py::dict out;
-    out["u"] = arma_mat_to_numpy_c(res(0));
-    out["d"] = move_to_numpy_1d(std::move(res(1)));
-    out["v"] = arma_mat_to_numpy_c(res(2));
+/// KernelReductionResult computed by an in-house SVD -> kernel_reduction_to_dict plus the
+/// add_svd_diagnostics keys.
+inline py::dict kernel_reduction_with_svd_to_dict(actionet::KernelReductionResult&& res) {
+    const actionet::SVDDiagnostics diag = res.svd_diagnostics;
+    py::dict out = kernel_reduction_to_dict(std::move(res));
+    add_svd_diagnostics(out, diag);
     return out;
 }
 

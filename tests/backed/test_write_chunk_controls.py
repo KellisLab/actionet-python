@@ -24,6 +24,8 @@ kernel_module = importlib.import_module("actionet.decomposition.kernel")
 filter_module = importlib.import_module("actionet.preprocessing.filter")
 normalize_module = importlib.import_module("actionet.preprocessing.normalize")
 
+SVD_DIAGNOSTICS = {"svd_converged": True, "svd_n_restarts": 0, "svd_n_matvec": 1}
+
 
 @pytest.mark.parametrize("value", [0, -1])
 def test_validate_chunk_size_rejects_nonpositive(value):
@@ -112,6 +114,7 @@ def test_run_svd_routes_compute_and_write_chunks(
             "u": np.zeros((backed.n_obs, 2)),
             "d": np.ones(2),
             "v": np.zeros((backed.n_vars, 2)),
+            **SVD_DIAGNOSTICS,
         }
 
     monkeypatch.setattr(svd_module, "_maybe_decompress_backed_path", fake_decompress)
@@ -161,6 +164,7 @@ def test_reduce_kernel_routes_compute_and_write_chunks(
             "U": np.zeros((backed.n_vars, 2)),
             "A": np.zeros((2, 2)),
             "sigma": np.ones(2),
+            **SVD_DIAGNOSTICS,
         }
 
     monkeypatch.setattr(kernel_module, "_maybe_decompress_backed_path", fake_decompress)

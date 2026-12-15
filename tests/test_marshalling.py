@@ -300,9 +300,13 @@ def test_grouped_sums_copy_budget():
 # ---------------------------------------------------------------------------
 
 C2, F2, V1 = "C", "F", "1d"
+BOOL, INT = "bool", "int"
 
 
 def _assert_layout(arr, layout):
+    if layout in (BOOL, INT):
+        assert type(arr) is (bool if layout == BOOL else int)
+        return
     arr = np.asarray(arr)
     assert arr.dtype == np.float64
     if layout == V1:
@@ -319,7 +323,9 @@ def _assert_dict_layout(out, layouts):
 
 
 REDUCTION = {"S_r": C2, "sigma": V1, "U": C2, "A": C2, "B": C2}
-SVD = {"u": C2, "d": V1, "v": C2}
+DIAGNOSTICS = {"svd_converged": BOOL, "svd_n_restarts": INT, "svd_n_matvec": INT}
+REDUCTION_WITH_SVD = {**REDUCTION, **DIAGNOSTICS}
+SVD = {"u": C2, "d": V1, "v": C2, **DIAGNOSTICS}
 
 
 @pytest.fixture(scope="module")
@@ -332,8 +338,8 @@ def counts():
 def test_reduction_layouts(counts):
     S, dense = counts
     sparse_out = _core.reduce_kernel_sparse(S, 6, 0, 0, 0, False)
-    _assert_dict_layout(sparse_out, REDUCTION)
-    _assert_dict_layout(_core.reduce_kernel_dense(dense, 6, 0, 0, 0, False), REDUCTION)
+    _assert_dict_layout(sparse_out, REDUCTION_WITH_SVD)
+    _assert_dict_layout(_core.reduce_kernel_dense(dense, 6, 0, 0, 0, False), REDUCTION_WITH_SVD)
 
     svd = _core.run_svd_sparse(S, 6, 0, 0, 0, False)
     _assert_dict_layout(svd, SVD)
@@ -362,7 +368,7 @@ def test_backed_operator_layouts(counts, tmp_path):
     try:
         svd = _core.run_svd_backed_operator(op, 6, 0, 0, 1, False)
         _assert_dict_layout(svd, SVD)
-        _assert_dict_layout(_core.reduce_kernel_backed_operator(op, 6, 1, 0, 0, False), REDUCTION)
+        _assert_dict_layout(_core.reduce_kernel_backed_operator(op, 6, 1, 0, 0, False), REDUCTION_WITH_SVD)
         reduction = _core.reduce_kernel_from_svd_backed_operator(op, svd["u"], svd["d"], svd["v"], False)
         _assert_dict_layout(reduction, REDUCTION)
         old = [reduction[k] for k in ("S_r", "U", "A", "B", "sigma")]

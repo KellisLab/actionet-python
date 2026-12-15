@@ -42,6 +42,27 @@ _SVD_ID_TO_ALGORITHM = {v: k for k, v in _SVD_ALGORITHM_TO_ID.items()}
 _SVD_BACKEND_CPU = "cpu"
 
 
+def _svd_diagnostics(result: dict) -> dict:
+    """The solver diagnostics of a ``_core`` SVD or kernel-reduction result, as Python scalars."""
+    return {
+        "svd_converged": bool(result["svd_converged"]),
+        "svd_n_restarts": int(result["svd_n_restarts"]),
+        "svd_n_matvec": int(result["svd_n_matvec"]),
+    }
+
+
+def _warn_if_not_converged(diagnostics: dict, *, context: str) -> None:
+    if diagnostics["svd_converged"]:
+        return
+    n_iter = diagnostics["svd_n_restarts"] + 1
+    warnings.warn(
+        f"{context}: IRLB did not converge in {n_iter} iterations; the result is the "
+        "approximation from the last iteration. Increase `max_iter`.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+
+
 def _normalize_algorithm(algorithm: Optional[str], *, context: str) -> str:
     if algorithm is None:
         return "auto"
@@ -246,14 +267,25 @@ def run_svd(
         features x k).
 
         When ``return_operator_compatible=False``, the result additionally
-        carries provenance metadata alongside ``"u"``, ``"d"``, ``"v"`` and
-        any raw solver diagnostics returned by the C++ layer:
+        carries provenance metadata and solver diagnostics alongside ``"u"``,
+        ``"d"``, ``"v"``:
 
         - ``svd_algorithm``: integer id of the SVD algorithm actually used
           (``0`` = IRLB, ``1`` = Halko).
         - ``svd_algorithm_name``: human-readable name for the resolved id.
         - ``svd_backend_requested`` / ``svd_backend_resolved``: SVD backend
           slot for future GPU dispatch. Both are currently ``"cpu"``.
+        - ``svd_converged``: False when IRLB reached ``max_iter`` before
+          converging (always True for Halko).
+        - ``svd_n_restarts``: IRLB restarts (0 for Halko).
+        - ``svd_n_matvec``: products with the matrix or its transpose,
+          counted per vector.
+
+    Warns
+    -----
+    RuntimeWarning
+        If IRLB does not converge within ``max_iter`` iterations. The result
+        is then the approximation from the last iteration.
     """
     backed_chunk_size, backed_write_chunk_size = resolve_backed_write_chunk_size(
         backed_chunk_size,
@@ -326,10 +358,14 @@ def run_svd(
         algorithm_id = _select_svd_algorithm_inmemory(matrix, algorithm_name, verbose)
         result = _core.run_svd_dense(matrix, n_components, max_iter, seed, algorithm_id, verbose)
 
+    diagnostics = _svd_diagnostics(result)
+    _warn_if_not_converged(diagnostics, context="run_svd")
+
     if return_operator_compatible:
         result = {"u": result["u"], "d": result["d"], "v": result["v"]}
     else:
         result = dict(result)
+        result.update(diagnostics)
         result.update(
             {
                 "svd_algorithm": algorithm_id,

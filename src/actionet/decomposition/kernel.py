@@ -35,6 +35,8 @@ from .svd import (
     _normalize_algorithm,
     _select_svd_algorithm_backed,
     _select_svd_algorithm_inmemory,
+    _svd_diagnostics,
+    _warn_if_not_converged,
 )
 
 
@@ -126,8 +128,16 @@ def reduce_kernel(
       ``precomputed_svd``.
     - ``operator_mode``: True when the kernel ran over a backed HDF5
       operator (streaming path) instead of an in-memory matrix.
+    - ``svd_converged``, ``svd_n_restarts``, ``svd_n_matvec``: solver
+      diagnostics (see :func:`.svd.run_svd`); absent when
+      ``precomputed_svd`` was supplied.
     - Lazy-transform provenance (``lazy_row_scale`` etc.) when
       ``lazy_transform`` is supplied.
+
+    Warns
+    -----
+    RuntimeWarning
+        If IRLB does not converge within ``max_iter`` iterations.
     """
     backed_chunk_size, backed_write_chunk_size = resolve_backed_write_chunk_size(
         backed_chunk_size,
@@ -254,6 +264,10 @@ def reduce_kernel(
         "used_precomputed_svd": used_precomputed_svd,
         "operator_mode": use_operator,
     }
+    if not used_precomputed_svd:
+        diagnostics = _svd_diagnostics(result)
+        _warn_if_not_converged(diagnostics, context="reduce_kernel")
+        params.update(diagnostics)
     params.update(_lazy_params_for_metadata(lazy_transform if apply_log1p else None))
     persist_updates(
         adata,
