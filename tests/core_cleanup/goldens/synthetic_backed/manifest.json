@@ -24,18 +24,18 @@
       "seed": 0
     }
   },
-  "created_utc": "2026-11-30T23:55:16Z",
+  "created_utc": "2026-12-15T06:52:29Z",
   "feed_from": null,
   "git": {
     "actionet-python": {
-      "sha": "0024f6dfc4e98bc25bddb2547f1e022180bb967f",
+      "sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
       "dirty": true,
-      "branch": "core-cleanup/p0-baselines"
+      "branch": "core-cleanup/p4-svd"
     },
     "libactionet": {
-      "sha": "bcd3bfd23f9b9be770df7d659877e0411c95fdf2",
+      "sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
       "dirty": false,
-      "branch": "dev-core-cleanup"
+      "branch": "core-cleanup/p4-svd"
     }
   },
   "versions": {
@@ -47,7 +47,7 @@
     "h5py": "3.16.0",
     "pandas": "3.1.0",
     "psutil": "7.2.2",
-    "threadpoolctl": null
+    "threadpoolctl": "3.8.0"
   },
   "numpy_config": {
     "Compilers": {
@@ -126,7 +126,16 @@
       ]
     }
   },
-  "threadpoolctl": null,
+  "threadpoolctl": [
+    {
+      "user_api": "openmp",
+      "internal_api": "openmp",
+      "num_threads": 2,
+      "prefix": "libomp",
+      "filepath": "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib",
+      "version": null
+    }
+  ],
   "core_linked_libraries": [
     "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
     "/usr/lib/libSystem.B.dylib",
@@ -137,7 +146,84 @@
   "openmp_runtime": [
     "/opt/homebrew/opt/libomp/lib/libomp.dylib"
   ],
-  "core_build_info": null,
+  "core_build_info": {
+    "version": "0.5.0",
+    "git": {
+      "actionet_python": {
+        "sha": "a84c2d0",
+        "dirty": true
+      },
+      "libactionet": {
+        "sha": "1dc47da",
+        "dirty": false
+      }
+    },
+    "compiler": {
+      "id": "AppleClang",
+      "version": "21.0.0.21000401",
+      "build_type": "Release",
+      "cxx_flags": "-O3 -DNDEBUG",
+      "march": "default",
+      "lto_core": true,
+      "lto_library": false
+    },
+    "blas": {
+      "vendor": "Accelerate",
+      "bla_vendor": "All",
+      "libraries": [
+        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework"
+      ],
+      "lapack_libraries": [
+        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework",
+        "-lm",
+        "-ldl"
+      ],
+      "cblas_include_dir": "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework/Versions/Current/Frameworks/vecLib.framework/Headers",
+      "mkl_headers": false,
+      "accelerate": true,
+      "mkl_rt": false,
+      "mkl_threading_layer": null,
+      "mkl_interface_layer": null
+    },
+    "openmp": {
+      "runtime": "LLVM",
+      "library": "/opt/homebrew/opt/libomp/lib/libomp.dylib",
+      "version": 202011,
+      "max_threads": 2,
+      "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib",
+      "loaded_runtimes": [
+        "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib"
+      ]
+    },
+    "armadillo": {
+      "version": "15.2.3",
+      "arma_64bit_word": true,
+      "openmp_threads": 256,
+      "no_debug": false,
+      "use_openmp": true,
+      "blas_long_long": false
+    },
+    "simd": {
+      "hnswlib": "none",
+      "macros": {
+        "__AVX512F__": false,
+        "__AVX2__": false,
+        "__AVX__": false,
+        "__SSE2__": false,
+        "__ARM_NEON": true
+      }
+    },
+    "hdf5": {
+      "compile_version": "2.3.0",
+      "runtime_version": "2.3.0",
+      "resolved_library": "/opt/homebrew/Cellar/hdf5/2.3.0/lib/libhdf5.320.3.0.dylib",
+      "loaded_libraries": [
+        "/Users/sebastian/Documents/git_projects/actionet-python/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib",
+        "/opt/homebrew/Cellar/hdf5/2.3.0/lib/libhdf5.320.3.0.dylib"
+      ]
+    },
+    "cuda": false
+  },
   "threads": 1,
   "cpu_count": 14,
   "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
@@ -162,32 +248,111 @@
       "Accelerate",
       "libomp.dylib"
     ],
-    "core_build_info": null,
+    "core_build_info": {
+      "version": "0.5.0",
+      "git": {
+        "actionet_python": {
+          "sha": "a84c2d0",
+          "dirty": true
+        },
+        "libactionet": {
+          "sha": "1dc47da",
+          "dirty": false
+        }
+      },
+      "compiler": {
+        "id": "AppleClang",
+        "version": "21.0.0.21000401",
+        "build_type": "Release",
+        "cxx_flags": "-O3 -DNDEBUG",
+        "march": "default",
+        "lto_core": true,
+        "lto_library": false
+      },
+      "blas": {
+        "vendor": "Accelerate",
+        "bla_vendor": "All",
+        "libraries": [
+          "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework"
+        ],
+        "lapack_libraries": [
+          "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework",
+          "-lm",
+          "-ldl"
+        ],
+        "cblas_include_dir": "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework/Versions/Current/Frameworks/vecLib.framework/Headers",
+        "mkl_headers": false,
+        "accelerate": true,
+        "mkl_rt": false,
+        "mkl_threading_layer": null,
+        "mkl_interface_layer": null
+      },
+      "openmp": {
+        "runtime": "LLVM",
+        "library": "/opt/homebrew/opt/libomp/lib/libomp.dylib",
+        "version": 202011,
+        "max_threads": 2,
+        "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib",
+        "loaded_runtimes": [
+          "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib"
+        ]
+      },
+      "armadillo": {
+        "version": "15.2.3",
+        "arma_64bit_word": true,
+        "openmp_threads": 256,
+        "no_debug": false,
+        "use_openmp": true,
+        "blas_long_long": false
+      },
+      "simd": {
+        "hnswlib": "none",
+        "macros": {
+          "__AVX512F__": false,
+          "__AVX2__": false,
+          "__AVX__": false,
+          "__SSE2__": false,
+          "__ARM_NEON": true
+        }
+      },
+      "hdf5": {
+        "compile_version": "2.3.0",
+        "runtime_version": "2.3.0",
+        "resolved_library": "/opt/homebrew/Cellar/hdf5/2.3.0/lib/libhdf5.320.3.0.dylib",
+        "loaded_libraries": [
+          "/Users/sebastian/Documents/git_projects/actionet-python/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib",
+          "/opt/homebrew/Cellar/hdf5/2.3.0/lib/libhdf5.320.3.0.dylib"
+        ]
+      },
+      "cuda": false
+    },
     "backed_io_engine": "auto",
     "threads": 1
   },
-  "fingerprint_id": "7a9dce3040a9e46d",
+  "fingerprint_id": "f331421dfaec1c7f",
   "steps": {
     "reduce_kernel_backed": {
       "file": "reduce_kernel_backed.npz",
-      "seconds": 0.274,
+      "seconds": 0.307,
       "n_items": 15,
-      "bytes": 688991,
-      "warnings": [],
-      "fingerprint_id": "7a9dce3040a9e46d",
-      "actionet_python_sha": "0024f6dfc4e98bc25bddb2547f1e022180bb967f",
-      "libactionet_sha": "bcd3bfd23f9b9be770df7d659877e0411c95fdf2",
+      "bytes": 688685,
+      "warnings": [
+        "HDF5RuntimeWarning: More than one HDF5 library is in use: actionet._core uses HDF5 2.3.0 (/opt/homebrew/Cellar/hdf5/2.3.0/lib/libhdf5.320.3.0.dylib), h5py uses HDF5 2.0.0; loaded libhdf5 copies: /Users/sebastian/Documents/git_projects/actionet-python/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib"
+      ],
+      "fingerprint_id": "f331421dfaec1c7f",
+      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
+      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
       "threads": 1
     },
     "subset_backed": {
       "file": "subset_backed.npz",
-      "seconds": 0.27,
+      "seconds": 0.283,
       "n_items": 88,
       "bytes": 31191,
       "warnings": [],
-      "fingerprint_id": "7a9dce3040a9e46d",
-      "actionet_python_sha": "0024f6dfc4e98bc25bddb2547f1e022180bb967f",
-      "libactionet_sha": "bcd3bfd23f9b9be770df7d659877e0411c95fdf2",
+      "fingerprint_id": "f331421dfaec1c7f",
+      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
+      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
       "threads": 1
     }
   }

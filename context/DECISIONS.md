@@ -116,6 +116,28 @@ This document records **deliberate architectural and operational decisions** for
 - `src/libactionet/plans/GPU_BACKEND_PLAN.md` for C++/build-side GPU constraints.
 - `docs/svd_algorithm_benchmark.md` for the empirical evidence justifying the Feng retirement.
 
+### Portable Halko sketch, block orthonormalization and oriented perturbed SVD (2026-12-15)
+
+**Decision:**
+
+- Halko's Gaussian sketch comes from `randNorm` (`utils_internal/utils_decomp.hpp`): `std::mt19937_64(seed)` with aarand Box-Muller pairs, filled in column-major order. IRLB uses the same generator and fill (`fill_standard_normal`). Neither depends on the C++ standard library, so the sketch is the same on every platform up to libm rounding. Seeds 0 and 1 now give different sketches.
+- The sketch is generated on the host. Accelerator backends upload it and never draw their own (no cuRAND), so their sketches match the CPU's.
+- Halko orthonormalizes each block with CholeskyQR2 (`orthonormalize`): two passes of `chol(Y'Y)` and a triangular solve, with a sign-fixed Householder QR fallback when the Cholesky factorization fails or the first factor's reciprocal condition number is below 1e-7. There is no absolute threshold.
+- `perturbedSVD` orients its output columns with `orient_svd`, the rule IRLB already applied: a column pair is negated when its negative mass is the larger part. This covers `reduce_kernel`, batch orthogonalization and `smooth_kernel`.
+
+**Rationale:**
+
+- The previous `std::default_random_engine` and `std::normal_distribution` differ between libstdc++ and libc++, which made Halko goldens T3 between Linux and macOS. That engine also maps seed 0 to seed 1.
+- The previous column-wise Gram-Schmidt zeroed the remaining columns as soon as one residual norm fell below an absolute 1e-4, so small-scale input (entries around 1e-3 and below) silently lost rank. CholeskyQR2 is all BLAS-3 and maps directly to cuBLAS and cuSOLVER.
+- Perturbed-SVD signs depended on LAPACK, BLAS threading and the RNG. ACTION, simplex regression and graph construction are invariant to column sign flips, so orienting only makes outputs comparable.
+
+**Effect:** on the synthetic goldens, IRLB paths and every step fed from them are bitwise unchanged. Halko (dense in-memory and all backed input) is T3 from the new sketch, with the same accuracy: the mean relative error of its 30 singular values against IRLB is 1.46% before and 1.47% after. Batch correction flips the sign of 17-18 of 30 columns and is otherwise bitwise equal. R follow-ups are in `src/libactionet/TODO.md`.
+
+**Related:**
+
+- `plans/core_cleanup/P4_kernel_reduction_svd.md` (P4.1, P4.3, P4.4); output changes 1, 3 and 9 in `plans/core_cleanup/X_decisions_docs_r_coordination.md`.
+- `src/libactionet/tests/test_decomp_utils.cpp`, `tests/test_svd_robustness.py`.
+
 ---
 
 ## Backed SVD algorithm default

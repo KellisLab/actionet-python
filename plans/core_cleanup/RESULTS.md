@@ -682,3 +682,29 @@ Pending verification:
       figures are not comparable with them (Deferred, above).
 
 Details: [P3_shared_cpp_seams.md](P3_shared_cpp_seams.md) ("Results").
+
+---
+
+## P4 - Kernel reduction and SVD (in progress)
+
+- Parent: `core-cleanup/p4-svd` (from `a84c2d0`); libactionet: `core-cleanup/p4-svd` (from `4aab3ee`).
+  Slice A: libactionet `1dc47da`.
+- Build: AppleClang 21, Accelerate, Homebrew libomp, Release `-O3`; pybind11 3.1.0, scikit-build-core
+  1.2.0 (editable).
+
+| Item | Tier | Evidence |
+|---|---|---|
+| P4.1 Portable Halko sketch | T3 Halko; T0 IRLB | `mt19937_64` + aarand, host-generated; reference draws for seeds 0, 1 and 42 in `test_decomp_utils`. Halko singular values move by up to 2.6% with unchanged accuracy against IRLB (mean relative error 1.46% -> 1.47%) |
+| P4.3 CholeskyQR2 | T2; small-scale fix | Halko on `1e-8 A` equals the scaled result to about 1e-15 (the old code zeroed that sketch); rank-deficient input stays orthonormal. `tests/test_svd_robustness.py` |
+| P4.4 `perturbedSVD` orientation | T3, signs only | `batch_correction`: 17-18 of 30 columns flip, bitwise equal otherwise; `reduce_kernel` IRLB unchanged |
+
+Goldens re-captured for slice A: T0 on every step except `reduce_kernel` Halko and
+`reduce_kernel_backed` (T3) and `batch_correction` (signs). Full suite 938 passed, 1 skipped; goldens
+20 passed; ctest 9/9.
+
+Decisions: `DECISIONS.md` "Portable Halko sketch, block orthonormalization and oriented perturbed
+SVD" (both repos).
+Pending: a Linux capture to confirm cross-platform Halko agreement before tightening `reduce_kernel`
+in `tolerances.yaml`; slices B, C and D.
+
+Details: [P4_kernel_reduction_svd.md](P4_kernel_reduction_svd.md) ("Results").

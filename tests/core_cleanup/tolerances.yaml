@@ -38,7 +38,8 @@ T2:
 
 steps:
   reduce_kernel:
-    # Halko's RNG (std::default_random_engine) is platform-dependent until P4;
+    # Halko's sketch is portable since P4.1 (mt19937_64 + aarand); stays soft until a
+    # Linux capture confirms cross-platform T2.
     # IRLB converges to tol 1e-5 and near-degenerate tail singular values rotate.
     portable: {"*": "soft:T2", "input/counts_sha256": "T0", "input/normalized_digest": "T3"}
   reduce_kernel_backed:

@@ -486,3 +486,45 @@ python tests/core_cleanup/perf_baseline.py --steps reduce_kernel --datasets scal
 - **CholeskyQR2 stability.** It's less stable for very ill-conditioned blocks; the `qr_econ` fallback
   covers that. Log the fallback count under `verbose`.
 - **Small-matrix behavior changes** with the IRLB `work` clamp. Covered by the new test.
+
+## Results
+
+In progress on `core-cleanup/p4-svd` in both repos, from parent `a84c2d0` and libactionet `4aab3ee`.
+Ledger entry: [RESULTS.md](RESULTS.md) ("P4 - Kernel reduction and SVD").
+
+### Slice A (P4.1, P4.3, P4.4), 2026-12-15
+
+Commits: libactionet `1dc47da`; parent: the commit that bumps the submodule to it.
+
+| Item | Tier | Evidence |
+|---|---|---|
+| P4.1 Portable Halko sketch | T3 for Halko; T0 for IRLB | `randNorm(l, m, seed)` is `std::mt19937_64` with aarand pairs through `fill_standard_normal`, IRLB's former `irlb_StdNorm` stream (including its even-`n` last draw). `test_decomp_utils`: the first 8 draws for seeds 0, 1 and 42 match an independent Python implementation of mt19937_64 and aarand to 1e-14; seeds 0 and 1 differ |
+| P4.3 CholeskyQR2 | T2 for regular input (inside P4.1's T3 for Halko); fixes the small-scale collapse | `orthonormalize` replaces `gram_schmidt` (deleted). `tests/test_svd_robustness.py`: Halko on `1e-8 A` and `1e6 A` equals the scaled Halko of `A` to about 1e-15 relative, dense and sparse, both orientations. At `1e-8` the sketch columns have norms of about 3e-6, below the old absolute 1e-4 cutoff, so the old code zeroed the whole sketch. Rank-3 input with k = 10 gives the exact 3 singular values, the rest below 1e-15, and orthonormal U and V. `test_decomp_utils` covers the fallback (rank 3, cond 1e10, zero block) and the no-fallback case (cond 1e5) |
+| P4.4 Orientation after `perturbedSVD` | T3, signs only | `batch_correction` flips 18 (vanilla) and 17 (grouped) of 30 columns and is bitwise equal after the flips. `reduce_kernel` with IRLB was already oriented, so it stays T0. `smooth_kernel` (`_core.perturbed_svd`) and R's `C_perturbedSVD` are oriented too |
+
+Goldens (fresh capture against the P3 goldens at threads = 1; the chained and golden-fed captures
+classify the same):
+- T0: `reduce_kernel` IRLB items, `run_action`, `build_network`, `centrality`, `diffusion`, `layout`,
+  `colors`, `imputation`, `subset_backed`.
+- T2 (column signs): `batch_correction`.
+- T3: `reduce_kernel` Halko items and `reduce_kernel_backed` (CSR and CSC bitwise equal to each other).
+  Halko's singular values move by up to 2.6%, with unchanged accuracy: against IRLB, mean relative
+  error 1.46% before and 1.47% after, max 5.4% and 4.8%, captured energy 0.014% lower. That spread
+  is Halko's own tail error at oversampling 2 (D6), not the change.
+- Re-captured at libactionet `1dc47da`. `pytest tests/core_cleanup`: 20 passed; 11/11 with
+  `ACTIONET_GOLDEN_TIER=T0`.
+
+Tests: full suite 938 passed, 1 skipped (P3 had 925; 13 new robustness tests); ctest 9/9.
+
+Deviations from the plan text:
+- The C++ tests are in `test_decomp_utils.cpp`, which covers the RNG, orthonormalization and
+  orientation, instead of a separate `test_decomp_rng.cpp`.
+- `orthonormalize(arma::mat&)` takes no `ExecutionPolicy`. It does only BLAS-3 and LAPACK work, which
+  the policy doesn't control; the slice C driver's backend owns that choice.
+- The P7 fixture `tests/fixtures/batch_correction_grouped_reference.npz` is not regenerated. It
+  records the pre-change prototype output on purpose, and `test_batch_correction_grouped.py` compares
+  columns up to sign, so it still passes and stays a regression anchor.
+- `reduce_kernel` stays `soft:T2` in `tolerances.yaml` until a Linux capture confirms that Halko
+  agrees across platforms; the comment is updated.
+- The orthonormalization fallback count is logged under `verbose` in slice C, where the driver takes
+  over Halko's progress output.
