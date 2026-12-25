@@ -738,6 +738,9 @@ Backed corrections now take as long as the backed reduction (about 50 s at 200k)
 - **CI** at `7a196e9`: every job passes except the two `python`-engine legs (the 3 D13 failures; matched by a local run
   on the same toolchain, not by the CI log).
 
+- **`run_action` baseline for P5** at the merged tip (`b08aefb` / `8202e04`), Linux, 200k cells: 386.6 / 206.6 /
+  190.8 s at 8 / 16 / 48 threads, peak 3.7 / 4.4 / 5.6 GB. Full table: `P5_action.md`, "Baseline".
+
 Open: D6 (Halko oversampling and iterations; data in `docs/svd_algorithm_benchmark.md`).
 Deferred: the R rebuild; the arbitrary basis in the stored `A` and `B` (P7.1); block widths that are not multiples
 of 8 (P8.9).

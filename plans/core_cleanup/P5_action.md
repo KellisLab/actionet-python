@@ -45,6 +45,35 @@ B defines the solver workspace API (P5.6) before A uses it in AA (P5.5). C and D
 
 ---
 
+## Baseline (2026-12-25, merged P4 tip)
+
+Compare P5 against these numbers, not `BASELINE.md`: P4.9 changed the reduction that ACTION runs on. `run_action`,
+k = 2..30, C matrices returned, on the Linux server (Xeon 8581C, 24 cores / 48 threads; GCC 13, OpenBLAS, `-O3`), at
+parent `b08aefb` and libactionet `8202e04`.
+
+| Dataset | Threads | Trials | Wall s, median (range) | Peak dRSS MB, parent / in-child |
+|---|---|---|---|---|
+| `scale_25k` | 1 | 3 | 308.3 (293.3-309.2) | 306 / 364 |
+| `scale_25k` | 4 | 3 | 76.9 (76.0-77.9) | 337 / 373 |
+| `scale_25k` | 8 | 3 | 40.9 (40.4-40.9) | 392 / 415 |
+| `scale_25k` | 16 | 3 | 21.9 (21.9-22.9) | 543 / 543 |
+| `scale_25k` | 48 | 3 | 20.0 (19.5-21.4) | 704 / 704 |
+| `scale_200k` | 1 | 1 | 3083 | 3027 / 3080 |
+| `scale_200k` | 4 | 1 | 758.9 | 3369 / 3410 |
+| `scale_200k` | 8 | 3 | 386.6 (383.1-389.4) | 3651 / 3693 |
+| `scale_200k` | 16 | 3 | 206.6 (205.6-207.0) | 4356 / 4375 |
+| `scale_200k` | 48 | 3 | 190.8 (176.9-192.8) | 5610 / 5618 |
+
+- "Parent" is `child_peak_rss_mb` minus `rss_before_mb`; "in-child" is `peak_rss_mb`. They agree at 200k. Quote the
+  parent's, since the in-child sampler can miss memory allocated under the GIL.
+- The 30% peak-reduction target (Acceptance) means at most about 3050 MB at 200k cells and 16 threads.
+- 48 threads gain only 8-9% over 16, because there are 29 k levels and 24 cores (P5.B3).
+- To reproduce, reuse the cached inputs: `perf_baseline.py --steps run_action --prep-dir
+  /data/actionet_p4_linux_check/scratch/perf_cache_p4`. Raw results:
+  `/data/actionet_p4_linux_check/results/run_action_baseline/`.
+
+---
+
 ## P5.1 SPA once at `k_max`, and the rank-exhaustion crash (T0 for full-rank input; fixes a crash)
 
 **Evidence (Verified):**
