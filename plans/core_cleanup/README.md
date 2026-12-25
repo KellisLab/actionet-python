@@ -93,7 +93,7 @@ Every work item declares one tier. Tests must enforce it.
 T3 items approved for this program, each landing in its own phase:
 
 1. Portable Halko sketch RNG (P4).
-2. Fused backed Halko and kernel terms, 14 to 6 passes (P8, driver in P4).
+2. Fused backed Halko and kernel terms, 14 to 7 passes (P8, driver in P4).
 3. Tolerance-level kernel changes: parallel sparse products, diffusion SpMM, JSD entropy precompute, block QR (P3, P4, P6, P7, P8).
 4. Exact zero-preserving `log1p` replacing `fastlog` in lazy transforms (P8).
 5. Lazy non-X elements for backed AnnData (P9).
@@ -101,6 +101,8 @@ T3 items approved for this program, each landing in its own phase:
 7. `max_batch_frac` validation and diagnostic semantics (P1).
 8. Smoothing and PCA imputation on corrected reductions undo only the centering columns (P7).
 9. Sign orientation after `perturbedSVD` (P4).
+11. Direct solves for the kernel reduction and every correction, in place of the truncated Brand update
+    (P4.9). Approved on 2026-12-24.
 
 ## Evidence labels
 

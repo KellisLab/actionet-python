@@ -290,109 +290,81 @@ arma::mat download(const Block& Y);            // CPU: move
 - Peak RSS above baseline for in-memory `reduce_kernel` is at most about 1.5x the normalized matrix
   (P0.2 measured about 4.4x).
 
-## P4.9 Truncation loss in the low-rank (Brand) updates (T3; pending decision D14; added after P0)
+## P4.9 Direct solves for the kernel reduction and every correction (T3; D14 approved 2026-12-24)
+
+Replaces the earlier P4.9 options. Three independent investigations and a cross-check are in
+[p4_9_proposals/](p4_9_proposals/) (`BRIEF.md`, `fable.md`, `carbon.md`, `astra.md`).
 
 ### Mechanism (Verified)
 
-- `reduceKernel` computes exactly `k` SVD components (`reduce_kernel.cpp:193, 236`). It then applies a
-  rank-2 update through `perturbedSVD` (`:144`) and truncates back to `k`. The update has two parts:
-  - `b1 a1'` projects the gene-mean profile `a1` out of every cell;
-  - `b2 a2'` row-centers what remains.
-- `perturbedSVD` works only inside `span([U_k, B]) x span([V_k, A])`, so it never sees
-  `S - U_k Sigma_k V_k'`.
-- For non-negative expression data, `a1` is almost exactly `v_1`: 1.18 degrees apart on the
-  synthetic data, where `sigma_1 = 989`. Projecting it out removes one strong component from the basis.
-  - The k-th output is then a residue of size about `sigma_1 * sin(angle)`.
-  - The true k-th component of the perturbed matrix is the original `sigma_(k+1)` direction, which
-    was never computed.
-- Batch orthogonalization (`orthogonalization.cpp:140`) uses the same truncated update. Each removed
-  batch direction costs tail components the same way, so the losses add up.
-- **History:** inherited from the original ACTIONet. libactionet's initial upload (`473ce1d`,
-  2024-07, `src/decomposition/reduced_kernels.cc`, `SVD2ACTIONred`) already computes `dim` components
-  and truncates after the same two updates. The R package calls the same C++ (`C_reduceKernelSparse`).
-  This is not a regression.
+- With the stored history `A = [a1, 1, Z...]`, every column of `B` is `S` times a column-space vector:
+  `B = S C`, with `C[:,0] = -a1`, `C[:,1] = mean(a1) a1 - 1/n` and `C[:,j] = -Z_j`. The matrix a
+  reduction describes is therefore always `T = S + B A' = S (I + C A')`.
+- The Brand update (`perturbedSVD`) computed the SVD of `T - R`, where `R` is the part of its input
+  that the truncated SVD discarded. The perturbation of `R` still enters, through `B`, but `R` itself
+  does not:
+  - **kernel:** the last component is the row-centering of the discarded tail (predicted sigma
+    74.4375, observed 74.437 on 25k cells; exact 265.18);
+  - **corrections:** the extra term is `-(R Z) Z'`, so removed batch directions come back with the
+    opposite sign.
+- History: inherited from the original ACTIONet (libactionet `473ce1d`). Not a regression.
 
-### Measurements (P0, `.venv` build at `0024f6d` / `bcd3bfd`)
+### Measurements (2026-12-24, IRLB, k = 30, against ARPACK on `T`)
 
-**Kernel reduction, last component:**
+| | Synthetic | 25k cells |
+|---|---|---|
+| Kernel: worst sigma error, Brand / direct | 67% / 2e-8 | 72% / 5e-9 |
+| Batch correction: worst sigma error, Brand / direct | 70% / 2e-9 | 30% / 7e-8 |
+| Batch R² of the worst corrected component, before / Brand / direct | 0.38 / 0.75 / 0.0001 | 0.37 / 0.42 / 0.0021 |
+| Corrected loadings lying inside the removed directions, Brand | 1 partly (0.43) | 4 of 30 |
 
-| Data | `sigma_30` now | `sigma_30` exact or reference | Correlation of column 30 with the true direction |
-|---|---|---|---|
-| synthetic, IRLB | 28.99 | 87.66 (exact SVD of the perturbed matrix) | 0.011 (fix: 0.994) |
-| `scale_25k`, IRLB | 37.13 | 183.69 (k=40 reference) | 0.114 (fix: 1.000) |
+IRLB products on 25k: `S` 144, kernel 158, batch-corrected 396-620 at k and 218-232 at k + 2.
 
-- The first 29 components are unaffected: relative sigma error below 1e-4.
-- Emulating the fix (compute `k + 2`, keep `k`) recovers the exact value for IRLB.
+### Decision
 
-**Batch correction, tail loss:**
-- Synthetic, 3 batches, k=30: the last 3 corrected components are degenerate (34, 31, 26 against
-  about 88). That is 1 inherited plus `n_batches - 1 = 2`.
-- `scale_25k`, `batch_key="Sample_ID"` (26 samples), k=30, compared with a k=56 reference cut to 30:
-  - 9 of 30 corrected components are more than 5% off, from component 22 onward;
-  - 4 corrected directions are nearly orthogonal to the reference (cosines 0.015, 0.032, 0.09, 0.13).
-- With k=40 computed and the first 30 kept, all 30 components are within 5%.
-- This is the default `run_actionet` path for multi-sample data.
+- `reduce_kernel`, `correct_batch_effect` and `correct_basal_expression` solve `T` directly with the
+  selected solver, in memory and backed. No headroom arrays and no `exact=` flag.
+- A correction costs one full solve: backed Halko goes from 2 passes to 14 until P8.10.
+- IRLB corrections request `k + 2` components and keep `k`. The kernel solve doesn't: the extra width
+  slows it on real data (158 to 176-190 products).
+- `precomputed_svd` keeps the Brand update, with a warning. The field-returning APIs that R calls keep
+  it too, until R opts in (X.2).
 
-**Downstream (ACTION on `scale_25k`, 4 threads, adjusted Rand index):**
+**Rejected:**
+- Headroom (extra stored components). For corrections, 10 spare components leave a worst error of 5.6%
+  at 26 batches and 7.5% at 130, and 30 spare still leave 3.1% and 4.0%. For the kernel, `k + 2` is
+  accurate only to about 1e-3 and costs more products than the direct solve (204 against 158).
+- `exact=True` as an option: the default would stay wrong.
+- Documenting the unreliable columns: they carry batch effect.
 
-| Reduction | Merged archetypes | vs `CellType` | vs `full_label` |
-|---|---|---|---|
-| Current k=30 | 22 | 0.459 | 0.501 |
-| Fix k=29 | 22 | 0.467 | 0.513 |
-| Fix k=30 | 23 | 0.429 | 0.472 |
-| Fix k=31 | 22 | 0.454 | 0.496 |
+**Not fixed here:** Halko's own tail error, 5-10% worst case at oversampling 2 on 25k (D6).
 
-- ARI between any two of these runs is 0.67-0.77; current vs fix at k=30 is 0.75. The quality change
-  from the fix is inside the spread from changing k by one, so no gain or loss is measurable with one
-  dataset and one seed.
-- Separate observation: ACTION's discrete output is very sensitive to small changes in the reduction.
-  Every T3 change to a reduction will move assignments by about this much.
+### Change
 
-**Halko side note:** on the flat-tailed synthetic spectrum, Halko (oversampling 2, 5 power iterations)
-has 4-5% sigma error even on the exact perturbed matrix. Its accuracy is limited by the spectrum, not
-by the mean component, which is evidence for D6. Real-data accuracy wasn't measured here.
+- New `include/decomposition/right_filtered_operator.hpp`: `RightFilteredOperator`, `S (I + C A')` on
+  the `MatrixOperator` interface. It wraps dense, sparse and backed operators and composes with a fused
+  `normal_matmat`.
+- `reduceKernel_Operator` and `reduceKernel_InMemory` solve it. `reduceKernel<T>` (R) keeps Brand.
+- `orthogonalize_core_` keeps the construction of `Z`, appends it to `A` and solves once with the full
+  history. New typed entry points take `(svd_alg, max_it, seed)`. The field entry points (R) keep Brand.
+- Python corrections gain `svd_algorithm`, `max_iter`, `seed` and `allow_compressed`, record the solver
+  and its diagnostics, and check that the stored `B` belongs to the matrix they are given.
 
-### Options (choose under D14)
+### Acceptance
 
-1. **Extra components ("headroom"), recommended baseline.**
-   - `reduceKernel` computes `k + p` components, with `p = 2 + headroom`.
-   - Keep the extra components in the stored reduction metadata (`uns`/`varm`/`obsm` side arrays), so
-     later orthogonalizations (batch correction, basal correction) have spare basis to absorb removed
-     directions.
-   - Expose only `k` columns.
-   - Batch correction truncates to `k` after its own update and warns when the removed rank exceeds
-     the remaining headroom.
-   - Cost: IRLB time grows about linearly in the component count (k=40 instead of 30 is about +33%);
-     memory is small.
-2. **Implicit perturbed operator, exact.**
-   - Run IRLB or Halko on `S + B A'` (and `(I - P_batch)(...)` for correction) as a `MatrixOperator`
-     wrapper. Each matvec costs only `O(m + n)` extra, and sparsity is kept.
-   - Exact with no extra components, and it fits the P4.5 product backend and P8.10 (folding the
-     perturbation into Halko's first pass).
-   - Batch correction then needs a fresh SVD pass over `S` instead of the cheap k-space update, which
-     is expensive for backed data. Offer it as `exact=True` for correction; make it the default for
-     the kernel reduction.
-3. **Document only.** Note that the last `1 + (n_batches - 1)` columns are unreliable, and recommend a
-   larger `k`.
+| Check | Threshold |
+|---|---|
+| Kernel sigma, IRLB, against an exact reference | 1e-6 relative |
+| Corrected sigma, IRLB | 1e-6 with a clear gap at k; 1e-4 when nearly tied at k |
+| Removed directions left in the corrected loadings | at most 5e-5 |
+| Batch R², vanilla, worst component, 25k | at most 0.01 |
+| Halko sigma at seed 0, 25k | kernel 7%, corrected 11% |
+| Batch then basal against basal then batch (sigma, IRLB) | 1e-6 |
+| IRLB products, 25k | kernel at most 200, vanilla correction at most 300 |
+| R field entry points | unchanged |
 
-**Recommendation:** option 2 for `reduce_kernel` (exact, essentially no extra cost), plus option 1's
-headroom for batch and basal correction. Keep an `exact=True` re-SVD path for correction once P4.5's
-driver exists. The R legacy field APIs keep the current behavior until the R package opts in (X.2).
-
-**Change (only after D14 is approved):**
-- C++: a `PerturbedOperator` (`S + B A'`) in `include/decomposition/` on the P3 operator interface;
-  `reduceKernel_*` runs the SVD on it. A precomputed SVD with exactly `k` components still uses the
-  Brand update, with a warning.
-- Python: record `n_components_computed`, `reduction_headroom` and `exact_perturbation` in
-  `uns[f"{key}_params"]` (P4.8). Batch correction reads the headroom (P7.1).
-
-**Tests:**
-- Synthetic: `sigma_k` within 1e-6 relative of the exact SVD of the perturbed matrix (IRLB).
-- `sigma[:k]` of a `k` run matches a `k + 5` run at T2.
-- Corrected reduction with 3 batches: no component below 0.5x its neighbor when the spectrum is flat.
-
-**R parity:** the R package shares this code path. Log the behavior change and the opt-in shim in
-`src/libactionet/TODO.md` (X.2).
+**Stop rule:** at 200k cells, stop and ask if a correction needs more than 3x the kernel's IRLB products,
+fails to converge, or takes more than twice as long as `reduce_kernel` when backed.
 
 ## P4.7 Result path and memory (T0)
 
@@ -438,7 +410,7 @@ driver exists. The R legacy field APIs keep the current behavior until the R pac
 
 - The fused backed `normal_matmat` implementation, and folding the kernel perturbation passes
   (`reduce_kernel.cpp:106-132`, 2 extra passes) into Halko's first pass. Target: `reduce_kernel` on
-  backed input goes from 14 passes to 6.
+  backed input goes from 14 passes to 7 (see P8.10).
 - Changing the `fused_power` default for backed inputs.
 
 ---

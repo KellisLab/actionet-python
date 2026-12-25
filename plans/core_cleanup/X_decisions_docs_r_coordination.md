@@ -28,7 +28,7 @@ as the change.
 | # | Item | Phase | `DECISIONS.md` section | Evidence required in the entry |
 |---|---|---|---|---|
 | 1 | Portable Halko sketch RNG (`mt19937_64` + `aarand`, host-generated; seeds 0 and 1 now differ) | P4.1 | "Public SVD surface" | Cross-platform golden equality; first-values test |
-| 2 | Fused backed Halko and kernel terms (14 to 6 passes) | P8.10 (driver P4.5) | "Backed operator path: Halko as default" (replaces the "`2*(iters+1)` passes" wording) | Sigma and subspace parity across tiers; downstream ACTION decisions; wall time |
+| 2 | Fused backed Halko and kernel terms (14 to 7 passes) | P8.10 (driver P4.5) | "Backed operator path: Halko as default" (replaces the "`2*(iters+1)` passes" wording) | Sigma and subspace parity across tiers; downstream ACTION decisions; wall time |
 | 3 | Tolerance-level kernel changes (parallel sparse products, diffusion SpMM, JSD precompute, block QR) | P3.4 (T0 target; T2 only in the recorded cases), P4.3, P6.3, P6.5, P7.1, P8.9 | No separate entry; each phase's Results records the T2 deltas | Max abs/rel deltas against goldens |
 | 4 | Exact zero-preserving `log1p` in lazy transforms | P8.1 | New: "Lazy transform numerics" | Lazy equals persisted; dense zeros exact; cost |
 | 5 | Lazy non-X backed elements | P9.3 | New: "Lazy non-X backed open" | Spike findings; opt-in surface |
@@ -36,6 +36,10 @@ as the change.
 | 7 | `max_batch_frac` semantics | P1.12 | "Batch correction" (the confounding-threshold bullet) | 2/3-batch cases; the three-regime check, or "provisional" |
 | 8 | Smoothing and PCA imputation of corrected reductions undo only the kernel columns | P7.4 | New: "Corrected-reduction smoothing semantics" | Batch-mixing retention test |
 | 9 | Sign orientation after `perturbedSVD` | P4.4 | "Public SVD surface" | Sign stability across BLAS and thread counts; ACTION T1 |
+
+Item 11 (approved 2026-12-24): direct solves for the kernel reduction and every correction, P4.9.
+Sections "Batch correction" and "Public SVD surface". Evidence: sigma against an exact reference,
+removed directions absent from the loadings, batch R², products and passes, wall time at 25k and 200k.
 
 ### X.1.2 `DECISIONS.md` updates that are not output changes
 
@@ -87,7 +91,7 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | D11 | Approximate vs exact diffusion output scale | P7.5 | Document the difference | Align (T3) |
 | D12 | Delete `new_batch_corr.qmd` | P7.7 | Delete, or move to `docs/drafts/` | Keep |
 | D13 | Python-engine divergences (CSC rewritten as CSR; dense subset rejects unordered/duplicate selectors): fix the rollback engine, or scope those boundaries to native only? (added after P0) | P9.9 | **Decided 2026-11-30 (user): fix the dense selector bug; scope orientation preservation to the native engine and make the 2 orientation tests engine-aware** | n/a |
-| D14 | Truncation loss in the low-rank updates: the kernel reduction's last component is degenerate, and batch correction loses about `n_batches - 1` more tail components (9/30 more than 5% off with 26 samples). Inherited from the original ACTIONet (added after P0; investigated 2026-11-30, see P4.9) | P4.9, P7.1 | Exact implicit perturbed operator for `reduce_kernel`; stored headroom components plus an optional `exact=True` re-SVD for correction. T3 for every reduction; R keeps the current behavior through legacy shims until it opts in. **Deferred 2026-11-30 (user): decide when P4/P7 start** | Document that the last `1 + (n_batches - 1)` columns are unreliable; recommend a larger `k` |
+| D14 | Truncation loss in the low-rank updates: the kernel reduction's last component is degenerate, and batch correction loses about `n_batches - 1` more tail components (9/30 more than 5% off with 26 samples). Inherited from the original ACTIONet (added after P0; investigated 2026-11-30, see P4.9) | P4.9, P7.1 | **Decided 2026-12-24 (user): solve the centered or corrected matrix directly for `reduce_kernel` and every correction, backed input included; no stored headroom and no `exact=` flag. Both land in P4. T3 for every reduction; R and `precomputed_svd` keep the Brand update** | Document that the last `1 + (n_batches - 1)` columns are unreliable; recommend a larger `k` |
 | D15 | CI h5py source: conda (one shared HDF5 1.14) or pip (bundled second copy, like local dev) (added after P0) | P0.3 / P2.8 | Conda for the main matrix; add one pip-h5py leg after P2.8/P8.4 land | Conda only |
 | D16 | Forced `native` engine still uses the Python writer for non-X content that anndata loads into memory (`layers`, `obsp`, `varp`) (added after P0) | P9.3 / P9.4 | Keep until P9.3; count and log it under P9.4's fallback visibility | Raise in native mode (breaks current native-leg passes) |
 | D17 | Orient the SVD in `compute_node_colors` (signs are arbitrary today; `colors_fixed` is T3 between Linux and macOS from a sign flip) (added after the P1 Linux check) | P6.12 | Apply `orient_SVD`; T3 for colors on platforms whose sign differs; R follow-up, since the core is shared | Keep `colors` at `report` in `tolerances.yaml` |
@@ -116,7 +120,7 @@ commit.
 | P4.4 | Perturbed-SVD sign orientation affects R reductions | Behavior (T3) |
 | P4.5 | `reduceKernelFromSVD(svd, A, B)` removed, unless R uses it (check first) | Shim or removal |
 | P4.7 | Field-returning `reduceKernel<T>`, `runSVD<T>` kept as R shims | Shim |
-| P4.9 | `k + 2` components before the centering update (if D14 is approved): R reductions change | Behavior (T3) |
+| P4.9 | R's field entry points (`reduceKernel<T>`, `orthogonalize*` on fields) keep the Brand update and its truncation loss. To opt in, call the typed `reduceKernel_InMemory` and `orthogonalize*_Operator` | Opportunity (T3 when adopted) |
 | P5.3 | `mergeArchetypes` takes `ExecutionPolicy` (int shim kept) | Shim |
 | P5.4 | `runACTION(cells x k)` kept as an R shim over `runACTION_internal` | Shim |
 | P6.1 | `UwotArgs` reference members become accessors (R code using `.alpha`/`.gamma` must switch) | **Breaking for R glue** |

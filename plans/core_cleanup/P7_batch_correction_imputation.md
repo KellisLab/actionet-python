@@ -25,7 +25,7 @@
 ## Constraints (from `context/DECISIONS.md` "Batch correction"; do not re-litigate)
 
 - Project `Z = orth(S^T D)` off `span([A_prior, 1_g])`, with rank detection (relative tolerance 1e-10)
-  and the full Brand rank-k update. No intercept augmentation.
+  and the direct solve of the corrected matrix (P4.9). No intercept augmentation.
 - Vanilla `batch_key` stays the default. Decorrelation is opt-in.
 - `uns[f"{key}_params"]` contains `correction_rank`. `grouped_design` records its fields, including
   `batch_confounding`. P1.12 has already updated the `max_batch_frac` semantics.
@@ -56,21 +56,11 @@
   - diffusion 16 / 4.3 s;
   - PCA 23 / 5.4 s.
 
-## P0 finding: truncation loss in corrected reductions (D14, deferred until P4/P7 start; see P4.9)
+## P0 finding: truncation loss in corrected reductions (D14): fixed in P4.9
 
-The orthogonalization's low-rank update works in the k-dimensional basis it is given. Each removed
-batch direction costs tail components.
-- On `scale_25k` with 26 samples at k=30, 9 of 30 corrected components are more than 5% off, and 4
-  directions are nearly orthogonal to a k=56 reference.
-- Computing k=40 and keeping 30 fixes it.
-
-If D14 is approved, P7.1's core must:
-- use the headroom components that P4.9 stores;
-- truncate to `k` after the update;
-- warn when the removed rank exceeds the headroom;
-- offer `exact=True` (a re-SVD of the projected operator through the P4.5 driver).
-
-These outputs are T3.
+Decided 2026-12-24. Corrections solve the corrected matrix directly (P4.9), so P7.1 needs no headroom and
+no `exact=` option. P7.1 is a T2 refactor of that solve: `orthogonalize(...)` also takes the solver
+settings `(svd_alg, max_it, seed)` and returns the solver diagnostics.
 
 ## P7.1 One orthogonalization core and one binding (T2)
 
@@ -215,9 +205,12 @@ These outputs are T3.
   - otherwise warn and use the old behavior.
 
 **Validation (required before landing):**
-- On the synthetic batch data in `tests/test_batch_correction_grouped.py`, smoothing a corrected
-  reduction keeps batch mixing. The batch-indicator R² of the smoothed components must stay within 10%
-  of the unsmoothed corrected value; today it reverts to the uncorrected value.
+- On the synthetic batch data in `tests/test_batch_correction_grouped.py`, the loadings of a smoothed
+  corrected reduction stay orthogonal to the removed directions: `||Z' u||` at most 5e-5 per component.
+  Today it is close to 1.
+- Do not gate on the batch-indicator R² of the smoothed components (the earlier criterion). Adding the
+  depth direction back and diffusing over the graph both raise it even when the reversal is correct
+  (P4.9, `astra.md`: 0.0002 to 0.003 after the reversal and 0.11 after diffusion). Report it only.
 - Uncorrected reductions are T0.
 
 **Docs:** a `DECISIONS.md` entry ("corrected-reduction smoothing semantics") and the

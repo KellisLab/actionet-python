@@ -230,6 +230,8 @@ counts (T0).
 - (Verified) `reduce_kernel.cpp:106-132`: the kernel perturbation terms add 2 more passes (row means
   and a projection).
 - (Reported) Total: 14 passes for `reduce_kernel` at the defaults.
+- (P4.9) Corrections are full solves too, 14 passes each. `RightFilteredOperator` forwards
+  `normal_matmat`, so a fused override serves both.
 
 **Change:**
 - Backed `normal_matmat(P, Y, Z)` in one pass per chunk:
@@ -241,7 +243,14 @@ counts (T0).
   projection of `[1, a1]`. Expose them through an optional `FirstPassExtras` on the driver call.
 - Driver (P4.5): `fused_power=true` for backed inputs by default **only after** the evidence below.
   In-memory inputs stay unfused.
-- Target: 14 passes down to 6 for `reduce_kernel` at the defaults.
+- Target: 14 passes down to 7 for `reduce_kernel` at the defaults: one pass for the column means, then
+  `iters + 1` fused passes. A correction is the same: one pass for `S' D`, then `iters + 1`. (Revised
+  2026-12-24.)
+  - `a1` needs the column means of the whole matrix, so `S a1` can't be a side output of the pass that
+    computes them. It rides on the first fused pass instead, as extra columns, and so does `S Z`.
+  - Six passes are possible by starting from a sketch of `S'` in the first pass, but that gives up half
+    a power iteration: the worst 25k kernel sigma error goes from 5-9% to 9-10%.
+  - Recover `T' Q = W R^-1` from `Y = Q R` (P4.5's `fused_power`), so that fused and unfused agree.
 
 **Evidence required before changing the default:**
 - `tests/benchmark_backed_svd_algorithm.py` sigma parity across tiers: sigma relative error at most
@@ -249,7 +258,7 @@ counts (T0).
 - downstream `run_action` on the P0 synthetic is T1, or record which decisions changed;
 - wall time recorded.
 
-**Docs:** update the `DECISIONS.md` wording to a "fixed `iters + 2` passes (fused)" I/O model, with
+**Docs:** update the `DECISIONS.md` wording to a "fixed `iters + 2` passes (fused, including the setup pass)" I/O model, with
 the evidence.
 
 ## P8.11 Prefetch ring and resident mode (T0)
@@ -353,7 +362,7 @@ python tests/core_cleanup/perf_baseline.py --steps reduce_kernel_backed,run_acti
 - Views and shape mismatches are rejected. Lock retries happen only on lock errors.
 - Closed operators free memory and reject calls.
 - HDF5 calls are serialized; the stress test passes.
-- Backed `reduce_kernel` pass count and wall time recorded (target 14 to 6 passes, with the default
+- Backed `reduce_kernel` pass count and wall time recorded (target 14 to 7 passes, with the default
   changed only after the P8.10 evidence).
 - Prefetch and resident speedups recorded. Peak RSS is within budget.
 - Goldens: T0, except the P8.1 transform (T3), P8.9 and P8.13 accumulation order (T2), and P8.10
