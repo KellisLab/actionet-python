@@ -82,7 +82,7 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | D2 | HDF5 file-locking policy | P2.8 | Never touch the environment at import; native read-only opens use `H5Pset_file_locking(true, ignore_when_disabled=true)`. **Decided 2026-12-07 (maintainer): native read-only opens use HDF5's default locking flags (like h5py) and retry once with locking disabled; writers use strict locking; actionet never sets `HDF5_USE_FILE_LOCKING`. Landed in P2 (`DECISIONS.md` "HDF5 version floor and file-locking policy")** | Document only |
 | D3 | HDF5 serialization against h5py on a shared libhdf5 | P8.4 | Hold `h5py._objects.phil` around native HDF5 sections | Keep the GIL during HDF5 calls |
 | D4 | Vendor the LZF filter natively | P9.4 | Only if P0.4 shows LZF inputs are common | Document the single-libhdf5 setup |
-| D5 | Sparse in-memory SVD default after the P3 kernels | P4.6 | Propose only if Halko beats IRLB by 10% or more | Keep IRLB; refresh the evidence |
+| D5 | Sparse in-memory SVD default after the P3 kernels | P4.6 | **Decided 2026-12-24 (user): keep IRLB, for accuracy.** Halko at its defaults is 1.4-2.6x faster but 5.5-7.5% off in its worst component; at comparable accuracy it is slower from 100k cells | Switch to Halko |
 | D6 | Halko oversampling default (2 vs 5-10) | P4.5 | Separate proposal with accuracy and time data | Keep 2 |
 | D7 | ACTION inner threads for the tail, and whenever there are more threads than k levels (19 of 48 threads idle at k = 2..30; P1 Linux check) | P5.B3 | Changes "BLAS policy for ACTION"; needs explicit approval | Not implemented |
 | D8 | ACTION T2 algorithm changes (no stored residual, chunked `cor`) | P5.B2, P5.B5 | Evidence first | Not implemented |
@@ -120,7 +120,7 @@ commit.
 | P4.4 | Perturbed-SVD sign orientation affects R reductions | Behavior (T3) |
 | P4.5 | `reduceKernelFromSVD(svd, A, B)` removed, unless R uses it (check first) | Shim or removal |
 | P4.7 | Field-returning `reduceKernel<T>`, `runSVD<T>` kept as R shims | Shim |
-| P4.9 | R's field entry points (`reduceKernel<T>`, `orthogonalize*` on fields) keep the Brand update and its truncation loss. To opt in, call the typed `reduceKernel_InMemory` and `orthogonalize*_Operator` | Opportunity (T3 when adopted) |
+| P4.9 | R's field entry points (`reduceKernel<T>`, `orthogonalize*` on fields) keep the Brand update and its truncation loss. To opt in, call the typed `reduceKernel_Operator` and `orthogonalize*_Operator` / `_Labels` | Opportunity (T3 when adopted) |
 | P5.3 | `mergeArchetypes` takes `ExecutionPolicy` (int shim kept) | Shim |
 | P5.4 | `runACTION(cells x k)` kept as an R shim over `runACTION_internal` | Shim |
 | P6.1 | `UwotArgs` reference members become accessors (R code using `.alpha`/`.gamma` must switch) | **Breaking for R glue** |

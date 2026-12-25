@@ -83,10 +83,10 @@ def _select_svd_algorithm_inmemory(S: Any, algorithm: str, verbose: bool = True)
 
     Defaults:
 
-    - Sparse inputs -> IRLB. Empirically 3-6x faster than Halko on real
-      single-cell matrices at 25k-200k cells with sigma_corr >= 0.999998
-      relative to the reference solver. See
-      ``tests/benchmark_svd_inmemory_defaults.py`` and the report at
+    - Sparse inputs -> IRLB, for accuracy. Halko at its defaults is 1.4-2.6x
+      faster on real single-cell matrices at 25k-200k cells, but its worst
+      singular value is 5-8% off; run long enough to be within 1%, it is
+      slower than IRLB from 100k cells. See
       ``docs/svd_algorithm_benchmark.md``.
     - Dense inputs -> Halko. Halko is roughly 2x faster than IRLB on dense
       input at every tier benchmarked. Same benchmark reference as above.

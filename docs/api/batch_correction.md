@@ -3,8 +3,8 @@
 Batch-effect correction and basal-expression correction routines.
 
 `correct_batch_effect` removes the gene-space directions spanned by `S' D`
-(`S` the cells x genes matrix, `D` the design) from a `reduce_kernel`
-reduction with a rank-k SVD update. With only `batch_key`, `D` is the batch
+(`S` the cells x genes matrix, `D` the design) from the matrix behind a
+`reduce_kernel` reduction and computes its SVD again. With only `batch_key`, `D` is the batch
 one-hot matrix and each batch's mean deviation from the overall mean is
 removed. That deviation contains:
 
@@ -126,6 +126,25 @@ floor is provisional.
 
 All corrections record the number of removed directions as
 `uns[f"{corrected_key}_params"]["correction_rank"]`.
+
+## Solver, cost and requirements
+
+- A correction runs a full truncated SVD and takes about as long as
+  `reduce_kernel`: 12-13 s in memory and about 50 s backed for 200,000 cells
+  on a 14-core laptop.
+- `svd_algorithm`, `max_iter` and `seed` work as in `reduce_kernel`. IRLB, the
+  default for sparse in-memory data, is exact to about `1e-8`. Halko, the
+  default for dense and backed data, can be 5-12% off in its weakest
+  components; pass `svd_algorithm="irlb"` when that matters.
+- Use the same data, `layer` and `lazy_transform` as the reduction. Anything
+  else raises a `ValueError`. Storing the same values as float32, or lazily
+  instead of eagerly transformed, is fine.
+- Compressed backed data is decompressed to a temporary file first. Pass
+  `allow_compressed=True` to stream it directly.
+- Corrections can be chained, and their order does not matter with IRLB.
+- Results differ from versions before this change, which updated the existing
+  reduction. That left removed batch directions in the last components, about
+  one per batch.
 
 ::: actionet.tools.batch_correction
     options:

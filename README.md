@@ -286,7 +286,9 @@ Compute reduced kernel matrix using SVD. **Automatically selects the optimal SVD
 New in OOM v1:
 - Backed sparse AnnData `.X` is executed through an out-of-memory operator path (Halko by default; IRLB also supported).
 - You can reuse an external SVD via `precomputed_svd`:
-  `an.reduce_kernel(adata, precomputed_svd=an.run_svd(adata.X, n_components=50))`
+  `an.reduce_kernel(adata, precomputed_svd=an.run_svd(adata.X, n_components=50))`.
+  The last component is then unreliable, and a warning says so; `reduce_kernel`
+  without it is exact.
 - Explicit helper for this workflow: `an.reduce_kernel_from_svd(...)`.
 - Backed SVD/reduction paths expose `backed_n_threads`:
   `an.run_svd(adata_backed, n_components=50, backed_n_threads=8)`
@@ -354,7 +356,9 @@ an.correct_batch_effect(adata, batch_key='batch',
                         reduction_key='action',
                         corrected_suffix='corrected')
 ```
-Remove batch effects from reduced representation using orthogonalization.
+Remove batch effects from reduced representation using orthogonalization. This
+runs a new SVD and takes about as long as `reduce_kernel`. Use the same data,
+`layer` and `lazy_transform` as for the reduction.
 With only `batch_key`, each batch's mean deviation is removed. This is the
 right default for strong technical batches with similar cell-type composition.
 

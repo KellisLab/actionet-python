@@ -215,7 +215,7 @@ This document records **deliberate architectural and operational decisions** for
 
 **Rationale:**
 
-- **Sparse:** IRLB is 3-6x faster than Halko or Feng across the 25k-200k cell tier range on real single-cell matrices. Sparse `nnz` is already 64-bit clean under `ARMA_64BIT_WORD`, so IRLB carries no residual size limitation vs the randomized methods.
+- **Sparse:** IRLB is kept for accuracy, not speed (re-benchmarked and confirmed by the user on 2026-12-24). Since the sparse products became multithreaded, Halko at its defaults is 1.4-2.6x faster than IRLB on 25k-200k cells, but its worst singular value is 5.5-7.5% off and 3-5 of 30 components are more than 1% off. With 10 iterations Halko is within 0.6-2.4%, and from 100k cells it is then slower than IRLB (11.1 s against 8.5 s at 200k). Sparse `nnz` is already 64-bit clean under `ARMA_64BIT_WORD`, so IRLB carries no residual size limitation vs the randomized methods.
 - **Dense:** Halko narrowly beats Feng (~5% median wall time) and beats IRLB by roughly 2x at every tier. Feng never dislodged Halko as a default; retirement follows.
 - All three algorithms produced correctness-equivalent results (`sigma_corr >= 0.999998`) across the in-memory benchmark set at the time of Feng's retirement.
 
@@ -224,7 +224,7 @@ This document records **deliberate architectural and operational decisions** for
 - `tests/benchmark_svd_inmemory_defaults.py` — sparse and dense IRLB-vs-Halko benchmark across `{25k, 50k, 100k, 150k, 200k}` (dense capped at 100k to fit typical single-node RAM).
 - Full results, ratio tables, and reproduction commands: `docs/svd_algorithm_benchmark.md`.
 
-**Status:** Confirmed. The auto-selection heuristics in `_select_svd_algorithm_inmemory` match the benchmark winners with no further changes required.
+**Status:** Confirmed; the sparse default was reviewed on 2026-12-24 (D5 in `plans/core_cleanup/X_decisions_docs_r_coordination.md`).
 
 ---
 
@@ -414,9 +414,9 @@ This document records **deliberate architectural and operational decisions** for
 - `Z` and the perturbed-SVD residuals `P`, `Q` are orthonormalized with rank
   detection (relative tolerance `1e-10`). Dependent design columns drop only
   their own direction. Designs may be rank deficient.
-- Every correction applies the full Brand (2006) rank-k update. The previous
-  behavior, where a near-zero column made `gram_schmidt` discard the cell-side
-  residual for `<= 16` correction columns, is gone.
+- Every correction solves for the SVD of the corrected matrix (see "Kernel
+  reductions and corrections are direct solves" below). This replaces the
+  full Brand (2006) rank-k update used until 2026-12-24.
 - Within-group batch correction is part of the Python API:
   `estimate_batch_groups`, `build_batch_design`, and `correct_batch_effect`
   parameters `groups`, `strata_key`, `depth`, `max_batch_frac`,
@@ -534,6 +534,66 @@ This document records **deliberate architectural and operational decisions** for
   the user guidance behind `docs/api/batch_correction.md`)
 - `docs/api/batch_correction.md`
 - R front-end follow-up tracked in `src/libactionet/TODO.md`
+
+### Kernel reductions and corrections are direct solves (2026-12-24)
+
+**Decision:**
+
+- `reduce_kernel`, `correct_batch_effect` and `correct_basal_expression`
+  return the truncated SVD of the matrix they describe, `S + B A'`, for
+  in-memory and backed input. They no longer update a truncated SVD of `S`.
+- `B = S C`, with `C` derived from the stored history `A` (`historyFilter`),
+  so the solver works on `S (I + C A')` through `RightFilteredOperator` and
+  never forms the dense matrix.
+- Corrections take `svd_algorithm`, `max_iter`, `seed` and
+  `allow_compressed`, with the same `auto` rule as `reduce_kernel`. IRLB asks
+  for two extra components and drops them. The solver, its diagnostics and
+  the layer are recorded in `uns[f"{key}_params"]`.
+- A correction must be given the matrix its reduction was computed from.
+  The stored `B` is checked against it during the `S Z` pass, with relative
+  tolerance `1e-3`; a mismatch raises `ValueError`.
+- `precomputed_svd` keeps the low-rank update and its width, and warns that
+  the last component is unreliable. R's field entry points also keep it and
+  are bitwise unchanged.
+
+**Rationale:**
+
+- The part of `S` that a rank-k SVD discards is missing from the update. The
+  removed directions come back through it, about one bad trailing component
+  per direction removed.
+- On 25k cells (26 batches, k = 30), the worst singular value was 72% off in
+  the kernel and 30% off after batch correction. Batch explained 42% of the
+  variance of the worst corrected component. Now: 5e-9, 3e-13 and 0.2%.
+- Batch-then-basal and basal-then-batch corrections now agree (5e-15 in
+  sigma); before, they did not.
+- Storing extra components instead was rejected: at 26 batches, 30 extra
+  components still left 11 of 30 singular values more than 1% off (3% at
+  worst), and the need grows with the number of batches.
+- The tolerance separates legitimate differences on 25k cells (float32
+  storage 4e-8, lazy against eager log transform 1.2e-4) from wrong data (one
+  zeroed cell 5e-3; another log base, target sum or raw counts at least 0.15).
+
+**Cost:** a correction costs about as much as `reduce_kernel`. At 200k cells:
+12-13 s in memory (the kernel takes 9-10 s) and 47-51 s backed (49 s). IRLB
+needs at most 1.3x the kernel's matrix products.
+
+**Limits:**
+
+- Halko's own error remains: with seed 0 on 25k cells, the worst singular
+  value is 5.6-5.8% off in the kernel and 9-12% off after batch correction.
+  Halko is the default for dense and backed data. Pass
+  `svd_algorithm="irlb"` for exact results.
+- Halko's oversampling and iteration count are a separate decision (D6).
+
+**Effect:** T3 for every reduction and everything computed from it. Results
+from earlier versions cannot be reproduced exactly.
+
+**Related:**
+
+- `plans/core_cleanup/P4_kernel_reduction_svd.md` (P4.9)
+- `src/libactionet/include/decomposition/right_filtered_operator.hpp`
+- `src/libactionet/tests/test_kernel_correction.cpp`,
+  `tests/test_direct_reduction.py`
 
 ---
 

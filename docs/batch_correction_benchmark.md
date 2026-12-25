@@ -1,5 +1,10 @@
 # Batch correction benchmark
 
+> **Historical.** These timings are for the low-rank update that
+> `correct_batch_effect()` used until 2026-12-24. Corrections now run a full
+> SVD, and their time depends little on the number of batches. Current
+> numbers: `plans/core_cleanup/RESULTS.md` (P4).
+
 Empirical comparison of `correct_batch_effect()` before and after the
 optimization pass tracked in `tests/benchmark_batch_correction.py`.
 

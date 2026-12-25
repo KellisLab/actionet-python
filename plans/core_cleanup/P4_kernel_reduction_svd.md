@@ -344,7 +344,7 @@ IRLB products on 25k: `S` 144, kernel 158, batch-corrected 396-620 at k and 218-
 - New `include/decomposition/right_filtered_operator.hpp`: `RightFilteredOperator`, `S (I + C A')` on
   the `MatrixOperator` interface. It wraps dense, sparse and backed operators and composes with a fused
   `normal_matmat`.
-- `reduceKernel_Operator` and `reduceKernel_InMemory` solve it. `reduceKernel<T>` (R) keeps Brand.
+- `reduceKernel_Operator` solves it. `reduceKernel<T>` (R) keeps Brand.
 - `orthogonalize_core_` keeps the construction of `Z`, appends it to `A` and solves once with the full
   history. New typed entry points take `(svd_alg, max_it, seed)`. The field entry points (R) keep Brand.
 - Python corrections gain `svd_algorithm`, `max_iter`, `seed` and `allow_compressed`, record the solver
@@ -461,7 +461,7 @@ python tests/core_cleanup/perf_baseline.py --steps reduce_kernel --datasets scal
 
 ## Results
 
-In progress on `core-cleanup/p4-svd` in both repos, from parent `a84c2d0` and libactionet `4aab3ee`.
+Complete on `core-cleanup/p4-svd` in both repos, from parent `a84c2d0` and libactionet `4aab3ee`.
 Ledger entry: [RESULTS.md](RESULTS.md) ("P4 - Kernel reduction and SVD").
 
 ### Slice A (P4.1, P4.3, P4.4), 2026-12-15
@@ -554,3 +554,63 @@ Findings, not changed:
   isn't reachable at the default. The tolerance isn't exposed.
 - IRLB's breakdown thresholds are absolute (`eps = 3e-13`), so input with entries below about 1e-12
   can trigger spurious breakdowns.
+
+### Slice C (P4.5, `RightFilteredOperator`), 2026-12-24
+
+Commits: libactionet `a0480eb`; parent `faa18f2`. Goldens T0.
+
+- `halko(be, opt)` in `halko_driver.hpp` replaces the dense, sparse and operator copies. `fused_power` is
+  implemented and tested (`iters + 1` passes) but off by default.
+- `RightFilteredOperator` is tested against dense matrices: tall, wide, empty and nested.
+
+Deviation: the driver takes no `ExecutionPolicy`; each operator carries its own.
+
+### Slice D (P4.6-P4.8), 2026-12-24
+
+Commits: libactionet `b47eda8`; parent `b5722dc`. Goldens T0/T1, except that the batch-correction `A` and `B`
+rotated within the same removed subspace (`B A'` equal to 8e-16).
+
+- In-memory input goes through the operators without a copy, with a cached transpose for IRLB. IRLB on 25k
+  cells: 3.67 s to 0.95 s. `runSVD_InMemory` stays; `reduceKernel_InMemory` is gone.
+- D5: IRLB stays the sparse default (user, 2026-12-24). Table: `docs/svd_algorithm_benchmark.md`.
+
+Deviation: result arrays stay C-order. The C-to-F candidates in P4.7 were not flipped.
+
+### P4.9, 2026-12-24
+
+Commits: libactionet `b751e8f` (kernel) and `673964a` (corrections); parent `e729d3b`.
+
+| Check (25k cells, k = 30, 26 batches) | Threshold | Result |
+|---|---|---|
+| Kernel sigma, IRLB, against ARPACK | 1e-6 | 5e-9 |
+| Corrected sigma, IRLB (vanilla, 130 batches, grouped, basal, chained) | 1e-6 | at most 3e-13 |
+| Removed directions left in the corrected loadings | 5e-5 | at most 7e-8 |
+| Batch R², vanilla, worst component | 0.01 | 0.0021 |
+| Halko sigma, seed 0: kernel / vanilla correction | 7% / 11% | 5.8% / 9.5% |
+| Batch then basal against basal then batch | 1e-6 | 5e-15 |
+| IRLB products: kernel / vanilla correction | 200 / 300 | 158 / 204-232 |
+| R field entry points | unchanged | 70 arrays bitwise equal to `b47eda8` |
+
+The Halko threshold was set for the vanilla correction. With `groups="auto"` Halko is 11.6% off.
+
+Stop rule at 200k cells: not triggered.
+
+| 200k cells, 14 threads | Kernel | Vanilla | Grouped | Basal | Chained |
+|---|---|---|---|---|---|
+| In memory, IRLB (s) | 9.6 | 12.8 | 13.0 | 12.6 | 11.8 |
+| IRLB products | 158 | 204 | 190 | 204 | 190 |
+| Backed, Halko (s) | 48.8 | 50.9 | 51.0 | 46.9 | |
+
+Goldens: T3 for `reduce_kernel`, `reduce_kernel_backed`, `batch_correction` and every step fed from them;
+`subset_backed` T0. Re-captured. On `synthetic_small` the worst IRLB sigma error falls from 67-70% to 2e-8.
+Cell-type purity of a 30-nearest-neighbor graph hardly moves (kernel 0.423 to 0.422, vanilla correction 0.436
+to 0.429), and batch purity after correction falls from 0.368 to 0.354. The gain is correctness, not a
+clearer cell-type separation on this dataset.
+
+Tests: full suite 972 passed, 1 skipped; ctest 10/10. New: `tests/test_direct_reduction.py`,
+`test_kernel_correction.cpp`. The tests that pinned Brand output through Python now use a dense SVD.
+
+Also fixed (parent `bc8d8ec`): on backed data, `normalize_anndata(layer=...)` updated only one of the layer's
+two copies (the file for sparse, memory for dense). For sparse layers the next write put the raw values back,
+so `correct_batch_effect` silently used raw counts. The new history check exposed it.
+

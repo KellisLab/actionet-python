@@ -685,10 +685,11 @@ Details: [P3_shared_cpp_seams.md](P3_shared_cpp_seams.md) ("Results").
 
 ---
 
-## P4 - Kernel reduction and SVD (in progress)
+## P4 - Kernel reduction and SVD (complete; Linux check pending)
 
 - Parent: `core-cleanup/p4-svd` (from `a84c2d0`); libactionet: `core-cleanup/p4-svd` (from `4aab3ee`).
-  Slice A: libactionet `1dc47da`. Slice B: libactionet `ba12578`.
+  Slice A: libactionet `1dc47da`. Slice B: `ba12578`. Slice C: `a0480eb`. Slice D: `b47eda8`.
+  P4.9: `b751e8f`, `673964a`.
 - Build: AppleClang 21, Accelerate, Homebrew libomp, Release `-O3`; pybind11 3.1.0, scikit-build-core
   1.2.0 (editable).
 
@@ -700,6 +701,9 @@ Details: [P3_shared_cpp_seams.md](P3_shared_cpp_seams.md) ("Results").
 | P4.2 IRLB at the iteration limit | T3 non-converged; T0 converged | Breaks before restarting on the last iteration: `max_iter` 1 and 3 give orthonormal U, V and `U' A V = diag(d)` to 1e-15 (the old restart left 0.5-0.7 orthonormality error) and a `RuntimeWarning` |
 | P4.2 Basis width | T3 small inputs | `min(dim + 7, min(m, n))`: 10 x 8 with k = 5 is exact (it was off by about 7e11) |
 | P4.2 Diagnostics | T0, new keys | `svd_converged`, `svd_n_restarts`, `svd_n_matvec` in the `_core` dicts, `run_svd(return_operator_compatible=False)` and `uns["action_params"]` |
+| P4.5 Unified Halko driver | T0 | One driver for dense, sparse and backed input; `fused_power` available, off by default |
+| P4.6-P4.8 In-memory path, metadata | T0/T1 | No input copies; IRLB on 25k cells 3.67 s to 0.95 s. IRLB stays the sparse default for accuracy (D5) |
+| P4.9 Direct solves | T3 | Worst sigma error on 25k cells: kernel 72% to 5e-9, corrected 30% to 3e-13 (IRLB). R bitwise unchanged |
 | P4.2 `k > dim` clamp | Kept | Without it: 6-15% faster on 25k/50k cells but up to 70x less accurate, and about 20% slower on a flat spectrum |
 
 Goldens re-captured for slice A: T0 on every step except `reduce_kernel` Halko and
@@ -710,7 +714,22 @@ Goldens re-captured for slice A: T0 on every step except `reduce_kernel` Halko a
 Decisions: `DECISIONS.md` "Portable Halko sketch, block orthonormalization and oriented perturbed
 SVD" and "IRLB diagnostics and the non-convergence warning" (libactionet: "IRLB iteration limit,
 basis width and SVD diagnostics").
+P4.9: "Kernel reductions and corrections are direct solves". Goldens re-captured; full suite 972 passed,
+1 skipped; ctest 10/10.
+
+Performance after P4.9 (`perf_baseline.py`, 4 / 14 threads, wall s; P0 baseline in parentheses):
+
+| Step | 25k | 200k |
+|---|---|---|
+| `reduce_kernel` IRLB | 2.5 / 1.0 (5.1 / 4.5) | 20.5 / 8.8 (48 / 42) |
+| `reduce_kernel` Halko | 0.8 / 0.4 (17.5 / 17.6) | 11.3 / 6.5 (219 / 210) |
+| `reduce_kernel_backed` Halko | 8.7 / 6.1 (8.6 / 6.2) | 67.0 / 46.8 |
+| `batch_correction` vanilla | 3.3 / 1.3 (1.8 / 1.8) | 27.3 / 12.4 (23-34) |
+| `batch_correction` grouped | 3.1 / 1.3 (2.6 / 2.6) | 27.9 / 12.2 (23-34) |
+
+Backed corrections now take as long as the backed reduction (about 50 s at 200k); P8.10 covers both.
+
 Pending: a Linux capture to confirm cross-platform Halko agreement before tightening `reduce_kernel`
-in `tolerances.yaml`; slices C and D.
+in `tolerances.yaml`; the R rebuild.
 
 Details: [P4_kernel_reduction_svd.md](P4_kernel_reduction_svd.md) ("Results").
