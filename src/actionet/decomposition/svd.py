@@ -5,6 +5,7 @@ compression handling helpers used by both :func:`run_svd` and the kernel
 routines in :mod:`.kernel`.
 """
 
+import logging
 import os
 import shutil
 import tempfile
@@ -33,6 +34,8 @@ from ..io.lazy_transform import (
 )
 from ..io.matrix_source import MatrixSource
 from ..io.operator import open_backed_operator_for
+
+_logger = logging.getLogger("actionet")
 
 _SVD_ALGORITHM_TO_ID = {
     "irlb": 0,
@@ -101,12 +104,12 @@ def _select_svd_algorithm_inmemory(S: Any, algorithm: str, verbose: bool = True)
         total_elements = S.nnz
         sparsity = 1.0 - (total_elements / np.prod(S.shape))
         if verbose:
-            print(f"Auto-selected IRLB for sparse matrix ({sparsity:.1%} sparse)")
+            _logger.info("Auto-selected IRLB for sparse matrix (%.1f%% sparse)", 100 * sparsity)
         return _SVD_ALGORITHM_TO_ID["irlb"]
 
     total_elements = np.prod(S.shape)
     if verbose:
-        print(f"Auto-selected Halko for dense matrix ({total_elements:,} elements)")
+        _logger.info("Auto-selected Halko for dense matrix (%d elements)", total_elements)
     return _SVD_ALGORITHM_TO_ID["halko"]
 
 
@@ -130,7 +133,7 @@ def _select_svd_algorithm_backed(algorithm: str, verbose: bool = True) -> int:
     """
     if algorithm == "auto":
         if verbose:
-            print("Detected backed matrix: selecting Halko operator path")
+            _logger.info("Detected backed matrix: selecting Halko operator path")
         return _SVD_ALGORITHM_TO_ID["halko"]
 
     if algorithm not in {"halko", "irlb"}:

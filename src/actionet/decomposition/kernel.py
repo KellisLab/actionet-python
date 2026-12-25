@@ -116,7 +116,10 @@ def reduce_kernel(
     ``adata.uns[f"{key_added}_params"]`` contains:
 
     - ``sigma``: singular values used to build the kernel.
-    - ``n_components``: number of components retained.
+    - ``n_components``: number of components requested.
+    - ``n_components_resolved``: number of components returned (smaller when the
+      request exceeds what the matrix or the precomputed SVD allows).
+    - ``layer``: the layer reduced (None for ``.X``).
     - ``svd_algorithm``: integer id of the SVD algorithm actually used
       (``0`` = IRLB, ``1`` = Halko). ``None`` when ``precomputed_svd`` was
       supplied and no in-house SVD was run.
@@ -148,12 +151,18 @@ def reduce_kernel(
         raise ValueError("`backed_n_threads` must be >= 0")
 
     if not inplace:
+        if adata.isbacked:
+            raise ValueError(
+                "`inplace=False` is not supported for backed AnnData. Use `inplace=True`, "
+                "or load the data first with `adata.to_memory()`."
+            )
         adata = adata.copy()
 
     source = MatrixSource(adata, layer=layer)
 
     _validate_lazy_transform(lazy_transform, layer=layer, source=source)
 
+    used_precomputed_svd = precomputed_svd is not None
     use_operator = source.is_backed
     algorithm_name = _normalize_algorithm(svd_algorithm, context="svd_algorithm")
     row_scale_factors: Optional[np.ndarray] = None
@@ -166,7 +175,9 @@ def reduce_kernel(
             lazy_transform=lazy_transform,
             backed_chunk_size=backed_chunk_size,
         )
-        svd_algorithm_id = _select_svd_algorithm_backed(algorithm_name, verbose)
+        svd_algorithm_id = (
+            None if used_precomputed_svd else _select_svd_algorithm_backed(algorithm_name, verbose)
+        )
         io_target_chunk_bytes = _chunk_target_bytes(backed_target_chunk_mb)
         temp_path: Optional[str] = None
         file_path = str(adata.filename)
@@ -211,7 +222,9 @@ def reduce_kernel(
                 os.remove(temp_path)
     else:
         S = anndata_to_matrix(adata, layer=layer)
-        svd_algorithm_id = _select_svd_algorithm_inmemory(S, algorithm_name, verbose)
+        svd_algorithm_id = (
+            None if used_precomputed_svd else _select_svd_algorithm_inmemory(S, algorithm_name, verbose)
+        )
 
         if precomputed_svd is None:
             if sp.issparse(S):
@@ -240,25 +253,17 @@ def reduce_kernel(
                     verbose,
                 )
 
-    used_precomputed_svd = precomputed_svd is not None
-    if used_precomputed_svd:
-        # A precomputed SVD short-circuits the C++ solver, so there is no
-        # in-house algorithm to attribute in the metadata. Emit ``None`` /
-        # ``"none"`` instead of the resolved-but-unused id to keep the
-        # persisted params honest.
-        params_svd_algorithm: Optional[int] = None
-        params_svd_algorithm_name = "none"
-    else:
-        params_svd_algorithm = svd_algorithm_id
-        params_svd_algorithm_name = _SVD_ID_TO_ALGORITHM.get(
-            svd_algorithm_id, f"unknown({svd_algorithm_id})"
-        )
-
+    sigma = np.asarray(result["sigma"]).ravel()
     params = {
-        "sigma": np.asarray(result["sigma"]).ravel(),
+        "sigma": sigma,
         "n_components": n_components,
-        "svd_algorithm": params_svd_algorithm,
-        "svd_algorithm_name": params_svd_algorithm_name,
+        "n_components_resolved": int(sigma.size),
+        "layer": layer,
+        # No in-house solver ran for a precomputed SVD: None / "none".
+        "svd_algorithm": svd_algorithm_id,
+        "svd_algorithm_name": (
+            "none" if used_precomputed_svd else _SVD_ID_TO_ALGORITHM[svd_algorithm_id]
+        ),
         "svd_backend_requested": _SVD_BACKEND_CPU,
         "svd_backend_resolved": _SVD_BACKEND_CPU,
         "used_precomputed_svd": used_precomputed_svd,

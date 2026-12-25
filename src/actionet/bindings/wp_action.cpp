@@ -143,59 +143,44 @@ py::dict merge_archetypes(py::array_t<double> S_r, py::array_t<double> C_stacked
 py::dict reduce_kernel_sparse(py::object S, int k = 50, int svd_alg = 0,
                                int max_it = 0, int seed = 0, bool verbose = true) {
     validate_python_svd_algorithm(svd_alg, "reduce_kernel_sparse");
-    arma::sp_mat S_sp = scipy_to_arma_sparse(S);
-    actionet::KernelReductionResult res;
-    {
-        py::gil_scoped_release release;
-        res = actionet::reduceKernel_InMemory(S_sp, k, svd_alg, max_it, seed, verbose);
-    }
-    return kernel_reduction_with_svd_to_dict(std::move(res));
+    return kernel_reduction_with_svd_to_dict(with_sparse_operator(S, true, [&](const actionet::MatrixOperator& op) {
+        return actionet::reduceKernel_Operator(op, k, svd_alg, max_it, seed, verbose);
+    }));
 }
 
-py::dict reduce_kernel_dense(py::array_t<double> S, int k = 50, int svd_alg = 0,
+py::dict reduce_kernel_dense(py::object S, int k = 50, int svd_alg = 0,
                               int max_it = 0, int seed = 0, bool verbose = true) {
     validate_python_svd_algorithm(svd_alg, "reduce_kernel_dense");
-    arma::mat S_mat = numpy_to_arma_mat(S);
-    actionet::KernelReductionResult res;
-    {
-        py::gil_scoped_release release;
-        res = actionet::reduceKernel_InMemory(S_mat, k, svd_alg, max_it, seed, verbose);
-    }
-    return kernel_reduction_with_svd_to_dict(std::move(res));
+    return kernel_reduction_with_svd_to_dict(with_dense_operator(S, [&](const actionet::MatrixOperator& op) {
+        return actionet::reduceKernel_Operator(op, k, svd_alg, max_it, seed, verbose);
+    }));
 }
+
+namespace {
+    actionet::SVDResult svd_from_python(const py::array_t<double>& u, const py::object& d,
+                                        const py::array_t<double>& v) {
+        actionet::SVDResult svd;
+        svd.U     = numpy_to_arma_mat(u);
+        svd.V     = numpy_to_arma_mat(v);
+        svd.sigma = parse_sigma(d);
+        return svd;
+    }
+} // namespace
 
 py::dict reduce_kernel_from_svd_sparse(py::object S, py::array_t<double> u, py::object d,
                                        py::array_t<double> v, bool verbose = true) {
-    arma::sp_mat S_sp = scipy_to_arma_sparse(S);
-
-    actionet::SVDResult svd;
-    svd.U     = numpy_to_arma_mat(u);
-    svd.V     = numpy_to_arma_mat(v);
-    svd.sigma = parse_sigma(d);
-
-    actionet::KernelReductionResult res;
-    {
-        py::gil_scoped_release release;
-        res = actionet::reduceKernelFromSVD_InMemory(S_sp, svd, verbose);
-    }
-    return kernel_reduction_to_dict(std::move(res));
+    const actionet::SVDResult svd = svd_from_python(u, d, v);
+    return kernel_reduction_to_dict(with_sparse_operator(S, false, [&](const actionet::MatrixOperator& op) {
+        return actionet::reduceKernelFromSVD_Operator(op, svd, verbose);
+    }));
 }
 
-py::dict reduce_kernel_from_svd_dense(py::array_t<double> S, py::array_t<double> u, py::object d,
+py::dict reduce_kernel_from_svd_dense(py::object S, py::array_t<double> u, py::object d,
                                       py::array_t<double> v, bool verbose = true) {
-    arma::mat S_mat = numpy_to_arma_mat(S);
-
-    actionet::SVDResult svd;
-    svd.U     = numpy_to_arma_mat(u);
-    svd.V     = numpy_to_arma_mat(v);
-    svd.sigma = parse_sigma(d);
-
-    actionet::KernelReductionResult res;
-    {
-        py::gil_scoped_release release;
-        res = actionet::reduceKernelFromSVD_InMemory(S_mat, svd, verbose);
-    }
-    return kernel_reduction_to_dict(std::move(res));
+    const actionet::SVDResult svd = svd_from_python(u, d, v);
+    return kernel_reduction_to_dict(with_dense_operator(S, [&](const actionet::MatrixOperator& op) {
+        return actionet::reduceKernelFromSVD_Operator(op, svd, verbose);
+    }));
 }
 
 // simplex_regression ==================================================================================================

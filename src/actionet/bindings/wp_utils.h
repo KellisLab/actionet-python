@@ -136,6 +136,27 @@ auto interruptible(F&& f) -> decltype(f()) {
     }
 }
 
+/// @brief Run ``f(op)`` on a zero-copy operator over a dense array or scipy sparse matrix.
+///
+/// The GIL is released during the call.  For sparse input, ``iterative`` first builds the
+/// operator's cached copy in the other format, which repays its cost in a solver.
+template <class F>
+auto with_dense_operator(py::handle S, F&& f) {
+    const Held<actionet::DenseView> held = held_dense(S, "S");
+    const actionet::OrientedDense oriented = actionet::alias_oriented(held.view);
+    py::gil_scoped_release release;
+    return f(actionet::DenseMatrixOperator(oriented));
+}
+
+template <class F>
+auto with_sparse_operator(py::handle S, bool iterative, F&& f) {
+    const Held<actionet::SparseView> held = held_sparse(S);
+    py::gil_scoped_release release;
+    actionet::SparseMatrixOperator op(held.view);
+    if (iterative) op.cache_transpose();
+    return f(op);
+}
+
 /// @brief Validate SVD algorithm IDs accepted by the Python extension.
 ///
 /// The Python API exposes only IRLB and Halko. Keep this guard in pybind
