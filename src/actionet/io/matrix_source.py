@@ -617,3 +617,31 @@ class MatrixSource:
         for chunk in self.iter_row_chunks(chunk_size=chunk_size):
             updated = fn(chunk.block, chunk.start, chunk.end)
             self.set_rows(chunk.start, chunk.end, updated)
+        if self.is_backed and self.layer is not None:
+            self._sync_layer_copies()
+
+    def _sync_layer_copies(self) -> None:
+        """Make the file and in-memory copies of a rewritten layer agree.
+
+        A backed AnnData normally holds its layers in memory, and
+        :meth:`set_rows` writes only one copy: the file for sparse layers, the
+        array for dense ones. Left different, functions that stream the file
+        and functions that use ``adata.layers`` would see different data, and
+        the next ``persist_updates`` would write the in-memory copy over the
+        file.
+        """
+        from anndata.io import read_elem
+
+        from .anndata_io import is_live_backed_wrapper
+        from .backed_adapter import BackedAnnDataAdapter
+
+        layer = self.adata.layers[self.layer]
+        if is_live_backed_wrapper(layer):
+            return
+        h5file = BackedAnnDataAdapter(self.adata).file_handle
+        node = h5file["layers"][self.layer]
+        if self.is_sparse:
+            self.adata.layers[self.layer] = read_elem(node)
+        else:
+            node[...] = np.asarray(layer)
+            h5file.flush()

@@ -10,6 +10,7 @@ import pandas as pd
 import anndata as ad
 import pytest
 
+import actionet as an
 from actionet.io.persist import persist_updates, is_backed_adata
 from .conftest import make_test_adata, open_backed
 
@@ -218,3 +219,32 @@ class TestPersistPreservesInmemoryState:
         actual_layer = np.asarray(reloaded.layers["logcounts"][...].todense())
         np.testing.assert_allclose(actual_layer, expected_layer)
         reloaded.file.close()
+
+
+def _file_layer(adata, name):
+    layer = ad.io.read_elem(adata.file._file["layers"][name])
+    return np.asarray(layer.toarray() if hasattr(layer, "toarray") else layer)
+
+
+@pytest.mark.native_gap(
+    "backed layer normalization (AnnData backed mode loads layers into memory, "
+    "so /layers/<key> is not file-backed; P9.3 lazy non-X open)"
+)
+@pytest.mark.parametrize("storage", ["csr", "csc", "dense"])
+def test_normalized_layer_survives_persist(tmp_path, storage):
+    """The in-memory copy of a layer must not undo its normalization in the file."""
+    mem = make_test_adata(n_cells=48, n_genes=36, seed=42)
+    raw = np.asarray(mem.layers["logcounts"].toarray(), dtype=np.float64)
+    mem.layers["logcounts"] = raw if storage == "dense" else mem.layers["logcounts"].asformat(storage)
+    adata = open_backed(tmp_path, mem)
+    an.normalize_anndata(adata, layer="logcounts", backed_chunk_size=16)
+
+    sums = raw.sum(axis=1, keepdims=True)
+    expected = np.log1p(raw * np.divide(1e4, sums, out=np.zeros_like(sums), where=sums > 0))
+    held = adata.layers["logcounts"]
+    np.testing.assert_allclose(held.toarray() if hasattr(held, "toarray") else held, expected, rtol=1e-5)
+    np.testing.assert_allclose(_file_layer(adata, "logcounts"), expected, rtol=1e-5)
+
+    persist_updates(adata, obsm={"embedding": np.ones((adata.n_obs, 2))})
+    np.testing.assert_allclose(_file_layer(adata, "logcounts"), expected, rtol=1e-5)
+    adata.file.close()
