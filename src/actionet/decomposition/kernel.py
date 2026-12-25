@@ -4,7 +4,6 @@ Wraps the C++ reduce_kernel primitive for both in-memory and backed
 inputs, with optional lazy transforms and precomputed SVDs.
 """
 
-import os
 import warnings
 from typing import Literal, Optional, Union
 
@@ -15,25 +14,21 @@ from anndata import AnnData
 from .. import _core
 from ..io.lazy_transform import (
     LazyTransform,
-    _lazy_params_for_metadata,
-    _resolve_lazy_backed_transform,
     _validate_lazy_transform,
 )
 from ..io.chunking import (
     DEFAULT_BACKED_READ_CHUNK_SIZE,
-    DEFAULT_BACKED_WRITE_CHUNK_SIZE,
     resolve_backed_write_chunk_size,
 )
 from ..io.matrix_source import MatrixSource
-from ..io.operator import open_backed_operator_for
 from ..io.persist import persist_updates
 from ..tools.anndata import anndata_to_matrix
 from .svd import (
     _SVD_BACKEND_CPU,
     _SVD_ID_TO_ALGORITHM,
-    _chunk_target_bytes,
-    _maybe_decompress_backed_path,
+    _lazy_solver_params,
     _normalize_algorithm,
+    _open_solver_operator,
     _select_svd_algorithm_backed,
     _select_svd_algorithm_inmemory,
     _svd_diagnostics,
@@ -187,61 +182,35 @@ def reduce_kernel(
         )
     use_operator = source.is_backed
     algorithm_name = _normalize_algorithm(svd_algorithm, context="svd_algorithm")
-    row_scale_factors: Optional[np.ndarray] = None
-    apply_log1p = False
-    log_scale = 1.0
 
     if use_operator:
-        row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
-            source,
-            lazy_transform=lazy_transform,
-            backed_chunk_size=backed_chunk_size,
-        )
         svd_algorithm_id = (
             None if used_precomputed_svd else _select_svd_algorithm_backed(algorithm_name, verbose)
         )
-        io_target_chunk_bytes = _chunk_target_bytes(backed_target_chunk_mb)
-        temp_path: Optional[str] = None
-        file_path = str(adata.filename)
-        try:
-            temp_path = _maybe_decompress_backed_path(
-                adata,
-                layer=layer,
-                allow_compressed=allow_compressed,
-                write_chunk_size=backed_write_chunk_size,
-                verbose=verbose,
-                context="reduce_kernel",
-            )
-            if temp_path is not None:
-                file_path = temp_path
-
-            with open_backed_operator_for(
-                adata,
-                layer=layer,
-                context="reduce_kernel",
-                chunk_size=backed_chunk_size,
-                row_scale_factors=row_scale_factors,
-                apply_log1p=apply_log1p,
-                log_scale=log_scale,
-                file_path=file_path,
-                io_target_chunk_bytes=io_target_chunk_bytes,
-                n_threads=backed_n_threads,
-            ) as op:
-                if precomputed_svd is None:
-                    result = _core.reduce_kernel_backed_operator(
-                        op, n_components, svd_algorithm_id, max_iter, seed, verbose
-                    )
-                else:
-                    result = _core.reduce_kernel_from_svd_backed_operator(
-                        op,
-                        precomputed_svd["u"],
-                        precomputed_svd["d"],
-                        precomputed_svd["v"],
-                        verbose,
-                    )
-        finally:
-            if temp_path is not None and os.path.exists(temp_path):
-                os.remove(temp_path)
+        with _open_solver_operator(
+            adata,
+            source,
+            context="reduce_kernel",
+            lazy_transform=lazy_transform,
+            chunk_size=backed_chunk_size,
+            write_chunk_size=backed_write_chunk_size,
+            allow_compressed=allow_compressed,
+            target_chunk_mb=backed_target_chunk_mb,
+            n_threads=backed_n_threads,
+            verbose=verbose,
+        ) as op:
+            if precomputed_svd is None:
+                result = _core.reduce_kernel_backed_operator(
+                    op, n_components, svd_algorithm_id, max_iter, seed, verbose
+                )
+            else:
+                result = _core.reduce_kernel_from_svd_backed_operator(
+                    op,
+                    precomputed_svd["u"],
+                    precomputed_svd["d"],
+                    precomputed_svd["v"],
+                    verbose,
+                )
     else:
         S = anndata_to_matrix(adata, layer=layer)
         svd_algorithm_id = (
@@ -295,7 +264,7 @@ def reduce_kernel(
         diagnostics = _svd_diagnostics(result)
         _warn_if_not_converged(diagnostics, context="reduce_kernel")
         params.update({"max_iter": int(max_iter), "seed": int(seed), **diagnostics})
-    params.update(_lazy_params_for_metadata(lazy_transform if apply_log1p else None))
+    params.update(_lazy_solver_params(lazy_transform))
     persist_updates(
         adata,
         obsm={

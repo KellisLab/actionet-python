@@ -5,12 +5,13 @@ compression handling helpers used by both :func:`run_svd` and the kernel
 routines in :mod:`.kernel`.
 """
 
+import contextlib
 import logging
 import os
 import shutil
 import tempfile
 import warnings
-from typing import Any, Optional, Union
+from typing import Any, Iterator, Optional, Union
 
 import numpy as np
 import scipy.sparse as sp
@@ -24,11 +25,11 @@ from ..io.compression import (
 )
 from ..io.chunking import (
     DEFAULT_BACKED_READ_CHUNK_SIZE,
-    DEFAULT_BACKED_WRITE_CHUNK_SIZE,
     resolve_backed_write_chunk_size,
 )
 from ..io.lazy_transform import (
     LazyTransform,
+    _lazy_params_for_metadata,
     _resolve_lazy_backed_transform,
     _validate_lazy_transform,
 )
@@ -52,6 +53,12 @@ def _svd_diagnostics(result: dict) -> dict:
         "svd_n_restarts": int(result["svd_n_restarts"]),
         "svd_n_matvec": int(result["svd_n_matvec"]),
     }
+
+
+def _lazy_solver_params(lazy_transform: Optional[LazyTransform]) -> dict:
+    """Lazy-transform provenance of a solve, for ``uns``; only log transforms are recorded."""
+    logged = lazy_transform is not None and lazy_transform._apply_log1p
+    return _lazy_params_for_metadata(lazy_transform if logged else None)
 
 
 def _warn_if_not_converged(diagnostics: dict, *, context: str) -> None:
@@ -83,10 +90,10 @@ def _select_svd_algorithm_inmemory(S: Any, algorithm: str, verbose: bool = True)
 
     Defaults:
 
-    - Sparse inputs -> IRLB, for accuracy. At its defaults Halko is about as
-      fast on real single-cell matrices at 25k-200k cells, but its worst
-      singular value is 2-5% off; run long enough to be within 1%, it is
-      slower. See ``docs/svd_algorithm_benchmark.md``.
+    - Sparse inputs -> IRLB, for accuracy. At its defaults Halko can be up to
+      1.7x faster on real single-cell matrices, but its worst singular value
+      is 2-5% off; run long enough to be within 1%, it is no faster. See
+      ``docs/svd_algorithm_benchmark.md``.
     - Dense inputs -> Halko. Halko is 2-3.6x faster than IRLB on dense
       input at every tier benchmarked. Same benchmark reference as above.
 
@@ -178,7 +185,7 @@ def _maybe_decompress_backed_path(
                 f"Continuing with compressed matrix ({codecs})."
             ),
             UserWarning,
-            stacklevel=3,
+            stacklevel=5,  # the caller of the function that enters _open_solver_operator
         )
         return None
 
@@ -199,6 +206,61 @@ def _maybe_decompress_backed_path(
     if decompressed is not None and getattr(decompressed, "file", None) is not None:
         decompressed.file.close()
     return tmp_path
+
+
+@contextlib.contextmanager
+def _open_solver_operator(
+    adata: AnnData,
+    source: MatrixSource,
+    *,
+    context: str,
+    lazy_transform: Optional[LazyTransform],
+    chunk_size: int,
+    write_chunk_size: int,
+    allow_compressed: bool,
+    target_chunk_mb: Optional[float] = None,
+    n_threads: int = 0,
+    verbose: bool = False,
+) -> Iterator[Any]:
+    """Operator over the backed matrix of ``source``, set up for a solve.
+
+    A solve streams the matrix many times, so compressed storage is first
+    decompressed to a temporary file (unless ``allow_compressed``), which is
+    removed on exit.
+    """
+    row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
+        source,
+        lazy_transform=lazy_transform,
+        backed_chunk_size=chunk_size,
+    )
+    io_target_chunk_bytes = _chunk_target_bytes(target_chunk_mb)
+
+    temp_path: Optional[str] = None
+    try:
+        temp_path = _maybe_decompress_backed_path(
+            adata,
+            layer=source.layer,
+            allow_compressed=allow_compressed,
+            write_chunk_size=write_chunk_size,
+            verbose=verbose,
+            context=context,
+        )
+        with open_backed_operator_for(
+            adata,
+            layer=source.layer,
+            context=context,
+            chunk_size=chunk_size,
+            row_scale_factors=row_scale_factors,
+            apply_log1p=apply_log1p,
+            log_scale=log_scale,
+            file_path=temp_path if temp_path is not None else str(adata.filename),
+            io_target_chunk_bytes=io_target_chunk_bytes,
+            n_threads=n_threads,
+        ) as op:
+            yield op
+    finally:
+        if temp_path is not None and os.path.exists(temp_path):
+            os.remove(temp_path)
 
 
 def run_svd(
@@ -314,45 +376,20 @@ def run_svd(
         _validate_lazy_transform(lazy_transform, layer=layer, source=source_ctx)
 
     if is_backed_anndata:
-        adata_ctx: AnnData = X  # type: ignore[assignment]
-        row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
-            source_ctx,
-            lazy_transform=lazy_transform,
-            backed_chunk_size=backed_chunk_size,
-        )
         algorithm_id = _select_svd_algorithm_backed(algorithm_name, verbose)
-        io_target_chunk_bytes = _chunk_target_bytes(backed_target_chunk_mb)
-
-        temp_path: Optional[str] = None
-        try:
-            temp_path = _maybe_decompress_backed_path(
-                adata_ctx,
-                layer=layer,
-                allow_compressed=allow_compressed,
-                write_chunk_size=backed_write_chunk_size,
-                verbose=verbose,
-                context="run_svd",
-            )
-            file_path = temp_path if temp_path is not None else str(adata_ctx.filename)
-
-            with open_backed_operator_for(
-                adata_ctx,
-                layer=layer,
-                context="run_svd",
-                chunk_size=backed_chunk_size,
-                row_scale_factors=row_scale_factors,
-                apply_log1p=apply_log1p,
-                log_scale=log_scale,
-                file_path=file_path,
-                io_target_chunk_bytes=io_target_chunk_bytes,
-                n_threads=backed_n_threads,
-            ) as op:
-                result = _core.run_svd_backed_operator(
-                    op, n_components, max_iter, seed, algorithm_id, verbose
-                )
-        finally:
-            if temp_path is not None and os.path.exists(temp_path):
-                os.remove(temp_path)
+        with _open_solver_operator(
+            X,
+            source_ctx,
+            context="run_svd",
+            lazy_transform=lazy_transform,
+            chunk_size=backed_chunk_size,
+            write_chunk_size=backed_write_chunk_size,
+            allow_compressed=allow_compressed,
+            target_chunk_mb=backed_target_chunk_mb,
+            n_threads=backed_n_threads,
+            verbose=verbose,
+        ) as op:
+            result = _core.run_svd_backed_operator(op, n_components, max_iter, seed, algorithm_id, verbose)
     elif sp.issparse(matrix):
         algorithm_id = _select_svd_algorithm_inmemory(matrix, algorithm_name, verbose)
         result = _core.run_svd_sparse(matrix, n_components, max_iter, seed, algorithm_id, verbose)

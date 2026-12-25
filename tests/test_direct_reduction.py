@@ -201,7 +201,7 @@ def test_compressed_backed_data(adata, tmp_path, monkeypatch, allow_compressed):
     backed = ad.read_h5ad(path, backed="r+")
     an.reduce_kernel(backed, n_components=K, svd_algorithm="irlb", verbose=False)
 
-    from actionet.tools import batch_correction as module
+    from actionet.decomposition import svd as module
 
     temporary = []
     original = module._maybe_decompress_backed_path
@@ -212,6 +212,30 @@ def test_compressed_backed_data(adata, tmp_path, monkeypatch, allow_compressed):
     assert len(temporary) == 1 and (temporary[0] is None) is allow_compressed
     assert sorted(p.name for p in tmp_path.iterdir()) == ["x.h5ad"]
     backed.file.close()
+
+
+@pytest.mark.parametrize("allow_compressed", [False, True])
+def test_backed_threads_reach_the_operator(adata, tmp_path, monkeypatch, allow_compressed):
+    from actionet.decomposition import svd as module
+
+    a = _store(adata, "backed", tmp_path)
+    an.reduce_kernel(a, n_components=K, verbose=False)
+    threads = []
+    original = module.open_backed_operator_for
+    monkeypatch.setattr(module, "open_backed_operator_for",
+                        lambda *args, **kw: threads.append(kw["n_threads"]) or original(*args, **kw))
+    for n in (0, 1, 3):
+        kwargs = dict(backed_n_threads=n, allow_compressed=allow_compressed)
+        an.correct_batch_effect(a, batch_key="batch", corrected_suffix=f"b{n}", **kwargs)
+        an.correct_basal_expression(a, BASAL, corrected_key=f"basal{n}", **kwargs)
+    assert threads == [0, 0, 1, 1, 3, 3]
+    np.testing.assert_allclose(_sigma(a, "action_b1"), _sigma(a, "action_b3"), rtol=1e-10)
+    np.testing.assert_allclose(_sigma(a, "basal1"), _sigma(a, "basal3"), rtol=1e-10)
+    for correct in (lambda: an.correct_batch_effect(a, batch_key="batch", backed_n_threads=-1),
+                    lambda: an.correct_basal_expression(a, BASAL, backed_n_threads=-1)):
+        with pytest.raises(ValueError, match="backed_n_threads"):
+            correct()
+    a.file.close()
 
 
 def test_smoothing_a_correction_with_zero_singular_values():

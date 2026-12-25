@@ -745,7 +745,12 @@ Backed corrections now take as long as the backed reduction (about 50 s at 200k)
   5.5-9.9% -> 1.8-6.6%, about 22% more time in memory and 4-5% backed. The Halko timings above are from before it.
   `DECISIONS.md` "Halko oversampling is 10".
 
-Deferred: Halko's iteration count (P8.10); the macOS run against the re-captured Halko goldens; the R rebuild;
+- **Audit follow-ups (2026-12-25, `core-cleanup/p4-audit`):** interruptible solves, input checks, scale-aware IRLB
+  breakdown bound, one IRLB path, a smaller transposed copy built for IRLB only (Halko at 200k cells: 9.3 -> 5.2 s;
+  float32 IRLB peak: 2.05-2.10x -> 1.05-1.10x the input). T0 on every golden. The macOS run against the re-captured
+  Halko goldens passes at T1. Details in the P4 Results.
+
+Deferred: Halko's iteration count (P8.10); a Linux run of the audit follow-ups; the R rebuild;
 the arbitrary basis in the stored `A` and `B` (P7.1); block widths that are not multiples of 8 (P8.9).
 
 Details: [P4_kernel_reduction_svd.md](P4_kernel_reduction_svd.md) ("Results").

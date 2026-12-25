@@ -31,7 +31,7 @@ py::dict orthogonalize_batch_effect_sparse(py::object S, py::array_t<double> old
     validate_python_svd_algorithm(svd_alg, "orthogonalize_batch_effect_sparse");
     const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
     const arma::mat design_mat = numpy_to_arma_mat(design);
-    return kernel_reduction_with_svd_to_dict(with_sparse_operator(S, true, [&](const actionet::MatrixOperator& op) {
+    return kernel_reduction_with_svd_to_dict(with_sparse_operator(S, caches_transpose(svd_alg), [&](const actionet::MatrixOperator& op) {
         return actionet::orthogonalizeBatchEffect_Operator(op, reduction, design_mat, svd_alg, max_it, seed);
     }));
 }
@@ -62,7 +62,7 @@ py::dict orthogonalize_batch_effect_sparse_labels(
 
     const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
     return kernel_reduction_with_svd_to_dict(
-        with_sparse_operator(S, true, [&](const actionet::SparseMatrixOperator& op) {
+        with_sparse_operator(S, caches_transpose(svd_alg), [&](const actionet::SparseMatrixOperator& op) {
             return actionet::orthogonalizeBatchEffect_Labels(
                 op, reduction, labels, static_cast<arma::uword>(n_batches), svd_alg, max_it, seed);
         }));
@@ -89,7 +89,7 @@ py::dict orthogonalize_basal_sparse(py::object S, py::array_t<double> old_S_r,
     validate_python_svd_algorithm(svd_alg, "orthogonalize_basal_sparse");
     const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
     const arma::mat basal_mat = numpy_to_arma_mat(basal);
-    return kernel_reduction_with_svd_to_dict(with_sparse_operator(S, true, [&](const actionet::MatrixOperator& op) {
+    return kernel_reduction_with_svd_to_dict(with_sparse_operator(S, caches_transpose(svd_alg), [&](const actionet::MatrixOperator& op) {
         return actionet::orthogonalizeBasal_Operator(op, reduction, basal_mat, svd_alg, max_it, seed);
     }));
 }
@@ -174,7 +174,7 @@ py::dict perturbed_svd(py::array_t<double> u, py::array_t<double> d, py::array_t
 py::dict run_svd_sparse(py::object A, int k = 30, int max_it = 0, int seed = 0,
                         int algorithm = 0, bool verbose = true) {
     validate_python_svd_algorithm(algorithm, "run_svd_sparse");
-    return svd_to_dict(with_sparse_operator(A, true, [&](const actionet::MatrixOperator& op) {
+    return svd_to_dict(with_sparse_operator(A, caches_transpose(algorithm), [&](const actionet::MatrixOperator& op) {
         return actionet::runSVD_Operator(op, k, max_it, seed, algorithm, verbose);
     }));
 }

@@ -689,7 +689,8 @@ libactionet `82f3f1e`. T3 for Halko results, approved by the user.
   components from small inputs, so the limit stays `min(m, n) - 2` and the sketch narrows instead.
 - **Output:** in the synthetic goldens only the Halko items change. `reduce_kernel`'s `halko/*` items and
   `reduce_kernel_backed` were re-captured on Linux; the IRLB items, which feed every other golden, are the macOS
-  capture, unchanged. Every other step is T0. The macOS run against them is pending.
+  capture, unchanged. Every other step is T0. The macOS run against them passes at T1
+  (audit follow-ups, below).
 - **Accuracy:** the shipped default reproduces the sweep's errors exactly at 10 (0 difference per component).
 - **Cost** (width 40 against 32, 16 threads, interleaved): sparse 1.17 -> 1.42 s at 25k and 11.9 -> 14.7 s at 200k;
   dense 0.56 -> 0.67 s at 25k and 2.13 -> 2.59 s at 100k; backed 21.5 -> 22.3 s and 168 -> 177 s.
@@ -702,3 +703,30 @@ Also fixed (parent `bc8d8ec`): on backed data, `normalize_anndata(layer=...)` up
 two copies (the file for sparse, memory for dense). For sparse layers the next write put the raw values back,
 so `correct_batch_effect` silently used raw counts. The new history check exposed it.
 
+### Audit follow-ups, 2026-12-25
+
+Branch `core-cleanup/p4-audit` in both repos, from parent `e800769` and libactionet `a8918f7`. macOS only.
+
+- **macOS check of the Linux-captured goldens:** 1000 tests passed, ctest 10/10. The Halko items match at T1, every
+  other step at T0.
+- **Interrupts:** Ctrl-C stops every SVD, reduction and correction within 1 s in the tests. Before, an in-memory
+  IRLB run returned 11 s after the signal and backed solves ran to the end. Backed solves stop after their current
+  pass; stopping within a pass is P8.9.
+- **Input checks:** `k < 1` or a dimension below 2 raises `ValueError` for both algorithms.
+- **IRLB on small-scale input:** the breakdown bound was absolute. At a scale of 1e-14, IRLB was 100% off and
+  reported convergence; it now matches a dense SVD to 1e-6 down to 1e-20.
+- **`smooth_kernel`** works on a corrected reduction with zero singular values, and `perturbedSVD` reports a failed
+  inner SVD.
+- **Metadata:** `reduce_kernel` records `max_iter` and `seed`; corrections record `n_components_resolved`. Halko
+  reports its QR fallback count under `verbose` (promised in P4.3).
+- **One IRLB path:** the dense and sparse overloads use the operators. The field functions R calls give 96 bitwise
+  identical results, and sparse IRLB is 2.9x faster there (30,000 x 5,000, 7.5M nonzeros).
+- **Transposed copy:** built for IRLB only, in the input's value type with 32-bit indices when they fit. In-memory
+  `reduce_kernel` with IRLB peaks at 1.03-1.10x the input for float64 and float32 (float32 was 2.05-2.10x, over the
+  1.5x target). Halko peaks at 0.04-0.12x, and at 200k cells takes 5.2 s instead of 9.3 s. Tables:
+  `docs/svd_algorithm_benchmark.md`.
+- **Backed setup:** `run_svd`, `reduce_kernel` and the corrections share `_open_solver_operator`. The corrections
+  gain `backed_n_threads`.
+
+Goldens are T0 against the pre-change build after every slice, so none were re-captured. Not run: Linux and the R
+rebuild.

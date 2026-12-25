@@ -122,6 +122,11 @@ settings `(svd_alg, max_it, seed)` and returns the solver diagnostics.
   orthogonalization-result converter in `wp_to_dict.hpp` (P3.5). The seven
   old names stay as Python-side aliases for one release, implemented on top of it. Delete the C++
   duplicates.
+- (P4 audit, 2026-12-25) Keep these when rewriting the bindings:
+  - calls run through `interruptible()`, directly or through `with_sparse_operator` / `with_dense_operator`;
+  - the sparse operator builds its transposed copy only for IRLB (`caches_transpose`);
+  - the Python side opens backed input through `_open_solver_operator` (`decomposition/svd.py`), shared with `run_svd`
+    and `reduce_kernel`. Both corrections already take `backed_n_threads`.
 
 **Expected:** 5-15x on the in-memory sparse path (multithreaded `S^T D`, no `tocsc`), and no dense
 `n x q` design.

@@ -118,6 +118,25 @@ relative to IRLB over seeds 0-2, followed by how many of the 30 components are m
   at 25k, and 11-15 s against 11 s at 200k. On dense data it is still 3.3-3.6x faster: 0.67 s against
   2.20 s at 25k, and 2.59 s against 9.36 s at 100k.
 
+**Update, later on 2026-12-25: Halko no longer copies sparse input.** Both solvers used to build a copy of
+the matrix in the other sparse format. IRLB's 150 or more single-vector products repay it; Halko's 12
+block products don't. Median seconds (macOS, 14 cores, `k = 30`, seed 0; error relative to IRLB):
+
+| tier | IRLB | Halko, 5 iterations (default) | Halko, 10 iterations |
+|-----:|-----:|------------------------------:|---------------------:|
+|  25k | 0.94 |                  0.65 s, 1.7% |        1.13 s, 0.08% |
+| 200k | 7.98 |                  4.60 s, 1.2% |        8.40 s, 0.03% |
+
+The copy itself is smaller too: it keeps the value type and uses 32-bit indices when they fit. Peak
+memory of an in-memory `reduce_kernel` above the input, as a multiple of the input:
+
+| solver | float64 input | float32 input |
+|---|---:|---:|
+| IRLB | 1.03-1.06x (was 1.37-1.40x) | 1.05-1.10x (was 2.05-2.10x) |
+| Halko | 0.04-0.08x (was 1.40x) | 0.06-0.12x (was 2.10x) |
+
+IRLB stays the sparse default, for accuracy. The Linux timings above predate this change.
+
 A matrix with fewer than `k + 10` rows or columns gets a narrower sketch, not fewer components. For
 exact results use IRLB. The number of iterations is revisited with the fused backed passes (P8.10 in
 `plans/core_cleanup/P8_backed_compute_operators.md`).
@@ -169,7 +188,7 @@ wall-time threshold we require for switching a documented default.
 
 | storage form | matrix form | auto-selected algorithm | benchmark evidence                                                          |
 |:-------------|:------------|:------------------------|:----------------------------------------------------------------------------|
-| in-memory    | sparse      | **IRLB**                | Accurate; Halko is up to 4.5% off and no faster (2026-12-25 update)         |
+| in-memory    | sparse      | **IRLB**                | Accurate; Halko is up to 1.7x faster but up to 4.5% off (2026-12-25 update) |
 | in-memory    | dense       | **Halko**               | 2-3.6x faster than IRLB at 25k-100k cells                                   |
 | backed       | any         | **Halko**               | ~5% faster than Feng at <=150k cells; 6.5x faster than IRLB at every tier   |
 

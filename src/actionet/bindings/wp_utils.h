@@ -139,8 +139,9 @@ auto interruptible(F&& f) -> decltype(f()) {
 /// @brief Run ``f(op)`` on a zero-copy operator over a dense array or scipy sparse matrix.
 ///
 /// Runs through ``interruptible``: the GIL is released and Ctrl-C stops the solve at its next
-/// cancellation point.  For sparse input, ``iterative`` first builds the
-/// operator's cached copy in the other format, which repays its cost in a solver.
+/// cancellation point.  For sparse input, ``cache_transpose`` first builds the
+/// operator's copy in the other format, which repays its cost in IRLB
+/// (``caches_transpose``).
 template <class F>
 auto with_dense_operator(py::handle S, F&& f) {
     const Held<actionet::DenseView> held = held_dense(S, "S");
@@ -148,12 +149,19 @@ auto with_dense_operator(py::handle S, F&& f) {
     return interruptible([&] { return f(actionet::DenseMatrixOperator(oriented)); });
 }
 
+/// @brief Whether a solve repays the operator's copy in the other format.
+///
+/// IRLB does, with 150 or more single-vector products (1.7x faster at 25k and 200k cells). Halko
+/// multiplies 12 blocks: the copy saves 0.1 s at 25k cells, but costs 4 s and the size of the
+/// input at 200k.
+inline bool caches_transpose(int svd_algorithm) { return svd_algorithm == actionet::ALG_IRLB; }
+
 template <class F>
-auto with_sparse_operator(py::handle S, bool iterative, F&& f) {
+auto with_sparse_operator(py::handle S, bool cache_transpose, F&& f) {
     const Held<actionet::SparseView> held = held_sparse(S);
     return interruptible([&] {
         actionet::SparseMatrixOperator op(held.view);
-        if (iterative) op.cache_transpose();
+        if (cache_transpose) op.cache_transpose();
         return f(op);
     });
 }

@@ -1,6 +1,5 @@
 """Batch correction and normalization utilities."""
 
-import os
 import warnings
 from typing import Any, Callable, Literal, Optional, Sequence, Union
 import numpy as np
@@ -14,8 +13,9 @@ from .anndata import anndata_to_matrix
 from ..decomposition.svd import (
     _SVD_BACKEND_CPU,
     _SVD_ID_TO_ALGORITHM,
-    _maybe_decompress_backed_path,
+    _lazy_solver_params,
     _normalize_algorithm,
+    _open_solver_operator,
     _select_svd_algorithm_backed,
     _select_svd_algorithm_inmemory,
     _svd_diagnostics,
@@ -24,11 +24,8 @@ from ..decomposition.svd import (
 from ..io.chunking import DEFAULT_BACKED_WRITE_CHUNK_SIZE
 from ..io.persist import persist_updates
 from ..io.matrix_source import MatrixSource
-from ..io.operator import open_backed_operator_for
 from ..io.lazy_transform import (
     LazyTransform,
-    _lazy_params_for_metadata,
-    _resolve_lazy_backed_transform,
     _validate_lazy_transform,
 )
 
@@ -69,46 +66,29 @@ def _solve_correction(
     max_iter: int,
     seed: int,
     allow_compressed: bool,
+    backed_n_threads: int,
 ) -> tuple[dict, dict[str, Any]]:
     """Run ``solve(S_or_operator, algorithm_id)`` on the current storage.
 
     Returns the ``_core`` result and the solver and transform provenance for
     ``uns``.
     """
+    if backed_n_threads < 0:
+        raise ValueError("`backed_n_threads` must be >= 0")
     algorithm_name = _normalize_algorithm(svd_algorithm, context="svd_algorithm")
-    apply_log1p = False
     if source.is_backed:
-        row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
-            source,
-            lazy_transform=lazy_transform,
-            backed_chunk_size=backed_chunk_size,
-        )
         algorithm_id = _select_svd_algorithm_backed(algorithm_name, verbose=False)
-        temp_path: Optional[str] = None
-        try:
-            # The solve streams the matrix many times, so decompress once up front.
-            temp_path = _maybe_decompress_backed_path(
-                adata,
-                layer=layer,
-                allow_compressed=allow_compressed,
-                write_chunk_size=DEFAULT_BACKED_WRITE_CHUNK_SIZE,
-                verbose=False,
-                context=context,
-            )
-            with open_backed_operator_for(
-                adata,
-                layer=layer,
-                context=context,
-                chunk_size=backed_chunk_size,
-                row_scale_factors=row_scale_factors,
-                apply_log1p=apply_log1p,
-                log_scale=log_scale,
-                file_path=temp_path if temp_path is not None else str(adata.filename),
-            ) as op:
-                result = solve(op, algorithm_id)
-        finally:
-            if temp_path is not None and os.path.exists(temp_path):
-                os.remove(temp_path)
+        with _open_solver_operator(
+            adata,
+            source,
+            context=context,
+            lazy_transform=lazy_transform,
+            chunk_size=backed_chunk_size,
+            write_chunk_size=DEFAULT_BACKED_WRITE_CHUNK_SIZE,
+            allow_compressed=allow_compressed,
+            n_threads=backed_n_threads,
+        ) as op:
+            result = solve(op, algorithm_id)
     else:
         S = anndata_to_matrix(adata, layer=layer)  # cells x genes, native
         if not sp.issparse(S):
@@ -127,7 +107,7 @@ def _solve_correction(
         "operator_mode": source.is_backed,
         **_svd_diagnostics(result),
     }
-    params.update(_lazy_params_for_metadata(lazy_transform if apply_log1p else None))
+    params.update(_lazy_solver_params(lazy_transform))
     return result, params
 
 
@@ -570,6 +550,7 @@ def correct_batch_effect(
     max_iter: int = 0,
     seed: int = 0,
     allow_compressed: bool = False,
+    backed_n_threads: int = 0,
 ) -> Optional[AnnData]:
     """Correct batch effects using orthogonalization.
 
@@ -644,6 +625,9 @@ def correct_batch_effect(
     allow_compressed : bool
         If False (default), compressed backed storage is first decompressed to
         a temporary file, because the SVD reads the matrix many times.
+    backed_n_threads : int
+        Thread count for backed operator compute loops (0 = auto). Ignored for
+        in-memory objects.
 
     Returns
     -------
@@ -757,6 +741,7 @@ def correct_batch_effect(
         max_iter=max_iter,
         seed=seed,
         allow_compressed=allow_compressed,
+        backed_n_threads=backed_n_threads,
     )
     _warn_if_not_converged(solver_params, context="correct_batch_effect")
 
@@ -817,6 +802,7 @@ def correct_basal_expression(
     max_iter: int = 0,
     seed: int = 0,
     allow_compressed: bool = False,
+    backed_n_threads: int = 0,
 ) -> Optional[AnnData]:
     """Correct for basal expression levels by orthogonalizing their effects.
 
@@ -856,6 +842,9 @@ def correct_basal_expression(
     allow_compressed : bool
         If False (default), compressed backed storage is first decompressed to
         a temporary file, because the SVD reads the matrix many times.
+    backed_n_threads : int
+        Thread count for backed operator compute loops (0 = auto). Ignored for
+        in-memory objects.
 
     Returns
     -------
@@ -919,6 +908,7 @@ def correct_basal_expression(
         max_iter=max_iter,
         seed=seed,
         allow_compressed=allow_compressed,
+        backed_n_threads=backed_n_threads,
     )
     _warn_if_not_converged(solver_params, context="correct_basal_expression")
 

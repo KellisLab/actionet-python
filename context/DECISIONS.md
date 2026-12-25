@@ -263,9 +263,15 @@ Halko items of `reduce_kernel` and `reduce_kernel_backed` changed.
 
 **Rationale:**
 
-- **Sparse:** IRLB is kept for accuracy, not speed (re-benchmarked and confirmed by the user on 2026-12-24). Since the sparse products became multithreaded, Halko with its former oversampling of 2 is 1.4-2.6x faster than IRLB on 25k-200k cells, but its worst singular value is 5.5-7.5% off and 3-5 of 30 components are more than 1% off. With the current oversampling of 10 it is 1.8-4.5% off and no faster than IRLB (Linux, 16 threads: 11-15 s against 11 s at 200k). Sparse `nnz` is already 64-bit clean under `ARMA_64BIT_WORD`, so IRLB carries no residual size limitation vs the randomized methods.
+- **Sparse:** IRLB is kept for accuracy, not speed (re-benchmarked and confirmed by the user on 2026-12-24). Since the sparse products became multithreaded, Halko with its former oversampling of 2 is 1.4-2.6x faster than IRLB on 25k-200k cells, but its worst singular value is 5.5-7.5% off and 3-5 of 30 components are more than 1% off. With the current oversampling of 10 it is 1.8-4.5% off and no faster than IRLB (Linux, 16 threads: 11-15 s against 11 s at 200k). Without the transposed copy, which Halko no longer builds (below), it is 1.4-1.7x faster at 5 iterations and ties IRLB at 10 (macOS, 25k and 200k). Sparse `nnz` is already 64-bit clean under `ARMA_64BIT_WORD`, so IRLB carries no residual size limitation vs the randomized methods.
 - **Dense:** Halko narrowly beats Feng (~5% median wall time) and beats IRLB by roughly 2x at every tier (3.3-3.6x on Linux with oversampling 10, 2026-12-25). Feng never dislodged Halko as a default; retirement follows.
 - All three algorithms produced correctness-equivalent results (`sigma_corr >= 0.999998`) across the in-memory benchmark set at the time of Feng's retirement.
+
+**Transposed copy of sparse input (2026-12-25):** IRLB on in-memory sparse input builds a copy in the other
+sparse format, which makes it 1.7x faster (200k cells: 8.2 s against 14.0 s). The copy keeps the value type and uses
+32-bit indices when they fit, so it is about the size of the input. Halko doesn't build it: it would save 0.1 s at
+25k cells, but cost 4 s (9.3 s against 5.2 s) and 6.2 GB at 200k. Measured on macOS only. Results are bitwise the
+same with or without the copy.
 
 **Benchmark reference:**
 

@@ -143,7 +143,7 @@ py::dict merge_archetypes(py::array_t<double> S_r, py::array_t<double> C_stacked
 py::dict reduce_kernel_sparse(py::object S, int k = 50, int svd_alg = 0,
                                int max_it = 0, int seed = 0, bool verbose = true) {
     validate_python_svd_algorithm(svd_alg, "reduce_kernel_sparse");
-    return kernel_reduction_with_svd_to_dict(with_sparse_operator(S, true, [&](const actionet::MatrixOperator& op) {
+    return kernel_reduction_with_svd_to_dict(with_sparse_operator(S, caches_transpose(svd_alg), [&](const actionet::MatrixOperator& op) {
         return actionet::reduceKernel_Operator(op, k, svd_alg, max_it, seed, verbose);
     }));
 }
