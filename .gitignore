@@ -35,8 +35,18 @@ venv_*/
 *.swo
 *~
 
+# clangd index and compilation database
+.cache/
+compile_commands.json
+
+# Leftovers from patches and one-off edits
+*.bak
+*.orig
+*.rej
+
 # Testing
 .pytest_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 .tox/

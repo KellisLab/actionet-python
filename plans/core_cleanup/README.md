@@ -4,7 +4,8 @@ Date: 2026-11-30
 Status: in progress. P0 (except the atlas subset profile), P1, P2 and P3 are complete and on `dev` in
 both repos; `dev-core-cleanup` was last fast-forwarded into `dev` on 2026-12-09, after P3. GitHub CI is
 green except the 3 known D13 failures in the two `python`-engine legs (P9.9). Results are in
-[RESULTS.md](RESULTS.md).
+[RESULTS.md](RESULTS.md). PL (UMAP layout rewrite) was added on 2026-12-13. It runs after P3,
+alongside P4 and P5, and took over P6's layout slice.
 
 This directory holds the phased plan for a cleanup, bug-fix, speed/memory, and GPU-seam pass over the
 `run_actionet()` core path and the routines around it:
@@ -14,9 +15,13 @@ This directory holds the phased plan for a cleanup, bug-fix, speed/memory, and G
 - batch correction and imputation;
 - backed compute operators;
 - backed subset, read, and persist;
-- the Python/C++ boundary and build.
+- the Python/C++ boundary and build;
+- the network layout (UMAP).
 
-The vendored UMAP/uwot port is out of scope. Only its glue code (`uwot_actionet.cpp`, `layout_network.cpp`) is touched.
+The whole uwot repository is GPL-3, so every uwot-derived file in libactionet is treated as GPL-3,
+whatever its header says (maintainer decision, 2026-12-10). PL removes all of it and replaces it with
+an independent UMAP layout, under a provenance protocol: a cited spec, a fresh implementer, and an
+independence scan.
 
 Each phase file is self-contained so it can be delegated on its own. Each one lists scope, file ownership,
 evidence, work items, tests, validation commands, acceptance criteria, and the `DECISIONS.md` and doc
@@ -49,7 +54,8 @@ Both branches are pushed to `origin`. Rules:
 | P3 | [P3_shared_cpp_seams.md](P3_shared_cpp_seams.md) | both | `ExecutionPolicy`, safe OpenMP loops, zero-copy views, parallel sparse kernels, marshalling |
 | P4 | [P4_kernel_reduction_svd.md](P4_kernel_reduction_svd.md) | both | Portable RNG, IRLB robustness, block QR, unified Halko driver, zero-copy sparse SVD |
 | P5 | [P5_action.md](P5_action.md) | both | ACTION robustness, zero-copy I/O, AA/active-set hygiene, GPU kernel seam |
-| P6 | [P6_network_downstream.md](P6_network_downstream.md) | both | Graph view, diffusion SpMM, coreness, JSD, edge assembly, float32 graph, pipeline glue |
+| P6 | [P6_network_downstream.md](P6_network_downstream.md) | both | Graph view, diffusion SpMM, coreness, JSD, edge assembly, float32 graph, pipeline glue (layout moved to PL) |
+| PL | [PL_umap_layout.md](PL_umap_layout.md) | both (+ `actionet-r` glue) | Remove all uwot-derived code; independent UMAP layout on the P3 seams; zero-copy, cancellable, deterministic across thread counts |
 | P7 | [P7_batch_correction_imputation.md](P7_batch_correction_imputation.md) | both | Single orthogonalization core, label products, semantics fixes, imputation caching |
 | P8 | [P8_backed_compute_operators.md](P8_backed_compute_operators.md) | both | Exact log1p, decode rewrite, row-parallel kernels, fused Halko, prefetch, selective reads |
 | P9 | [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md) | parent (+ native I/O) | Fix slow subsetting: validation, lazy non-X, persist, filter reads, raw-chunk copies |
@@ -66,6 +72,7 @@ flowchart TD
     P3 --> P6["P6 Network and downstream"]
     P3 --> P7["P7 Batch correction and imputation"]
     P3 --> P8["P8 Backed compute operators"]
+    P3 --> PL["PL UMAP layout rewrite"]
     P4 --> P8
     P6 --> P7
     P1 --> P9["P9 Backed subset, read, persist"]
@@ -78,6 +85,9 @@ Notes on dependencies:
 - P4, P5, P6, P7 and P8 each depend on P3. Each also has a "pre-P3" slice that can land earlier (marked in each file).
 - P7 reuses the prepared-graph cache from P6 for imputation. P8's fused Halko uses the unified Halko driver from P4.
 - P9 is mostly Python I/O. It depends only on P0 (profiling evidence) and P1 (deferred-persist fix).
+- PL depends only on P3. It shares only a few function regions with P6: the layout steps of
+  `pipeline.py`, the `layout_network` regions of `wp_visualization.cpp` and `layout.py`, and the
+  `colors` goldens, which both P6.12 and PL regenerate. See the ownership notes in both files.
 
 ## Parity tiers
 
@@ -88,7 +98,7 @@ Every work item declares one tier. Tests must enforce it.
 | T0 | Bitwise-identical outputs | `np.array_equal` / exact compare against the P0 goldens |
 | T1 | Identical discrete decisions (SPA picks, archetype assignment, graph edge set); C/H numerically equal | ACTION contract: `rtol=1e-8, atol=1e-10` |
 | T2 | Tolerance-level change (summation order, parallel reduction, QR variant) | Per-item tolerance stated in the phase file; singular value correlation >= 0.999999 for SVD |
-| T3 | Intentional output change | Needs a `DECISIONS.md` entry, regenerated references, and a changelog note. All T3 items in this program were approved on 2026-11-30 |
+| T3 | Intentional output change | Needs a `DECISIONS.md` entry, regenerated references, and a changelog note. Items 1-9 below were approved on 2026-11-30, item 10 on 2026-12-10 |
 
 T3 items approved for this program, each landing in its own phase:
 
@@ -101,6 +111,8 @@ T3 items approved for this program, each landing in its own phase:
 7. `max_batch_frac` validation and diagnostic semantics (P1).
 8. Smoothing and PCA imputation on corrected reductions undo only the centering columns (P7).
 9. Sign orientation after `perturbedSVD` (P4).
+10. New UMAP layout, which changes the `layout` and `colors` outputs (PL). Approved in principle on
+    2026-12-10; the final sign-off is at the PL.5 quality gate.
 11. Direct solves for the kernel reduction and every correction, in place of the truncated Brand update
     (P4.9). Approved on 2026-12-24.
 
@@ -134,6 +146,9 @@ Each finding is tagged with how firm its evidence is:
   typed or struct APIs sit alongside them. Each shim kept for R is logged in `src/libactionet/TODO.md`.
 - ACTION reproducibility contract: identical discrete decisions under a controlled input, and C/H
   compared at `rtol=1e-8, atol=1e-10` (DECISIONS "ACTION numerical decision stability").
+- No uwot-derived code, in any phase (maintainer decision, 2026-12-10). Layout work follows PL's
+  provenance protocol: the implementer works from PL's spec and its cited sources, never from uwot
+  or umappp.
 
 ## Common build and test commands
 

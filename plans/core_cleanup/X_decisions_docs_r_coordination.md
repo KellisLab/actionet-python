@@ -36,6 +36,7 @@ as the change.
 | 7 | `max_batch_frac` semantics | P1.12 | "Batch correction" (the confounding-threshold bullet) | 2/3-batch cases; the three-regime check, or "provisional" |
 | 8 | Smoothing and PCA imputation of corrected reductions undo only the kernel columns | P7.4 | New: "Corrected-reduction smoothing semantics" | Batch-mixing retention test |
 | 9 | Sign orientation after `perturbedSVD` | P4.4 | "Public SVD surface" | Sign stability across BLAS and thread counts; ACTION T1 |
+| 10 | New UMAP layout (`layout` and `colors` outputs); approved in principle 2026-12-10, final sign-off at the PL.5 gate | PL.5, PL.6 | New: "UMAP layout implemented in libactionet" | PL.5 quality metrics against uwot's seed-to-seed spread; wall time and RSS; bitwise equality across thread counts; independence scan; maintainer sign-off |
 
 Item 11 (approved 2026-12-24): direct solves for the kernel reduction and every correction, P4.9.
 Sections "Batch correction" and "Public SVD surface". Evidence: sigma against an exact reference,
@@ -55,6 +56,7 @@ removed directions absent from the loadings, batch R², products and passes, wal
 | Optional deterministic network build | P6.10 | New: "Network determinism note" |
 | Single orthogonalization core, `CorrectionSpec`, history columns, layer check | P7.1, P7.2 | "Batch correction" |
 | Metadata-only validation; replace-not-merge persist; visible fallback; identity copies; fsync pacing | P9 | "Native H5AD backed-I/O boundary" |
+| uwot-derived code treated as GPL-3 and removed; provenance protocol; `THIRD_PARTY_NOTICES.md`; `leopold`/`leopold2`/`ai`/`aj` removed; `pcg_rand`/`rng_type`/`grain_size` deprecated | PL.0, PL.2, PL.4 | New: "UMAP layout implemented in libactionet" (with item 10) |
 
 ### X.1.3 Output-changing bug fixes (changelog note only; no decision entry)
 
@@ -86,7 +88,7 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | D6 | Halko oversampling default (2 vs 5-10) | P4.5 | Separate proposal with accuracy and time data | Keep 2 |
 | D7 | ACTION inner threads for the tail, and whenever there are more threads than k levels (19 of 48 threads idle at k = 2..30; P1 Linux check) | P5.B3 | Changes "BLAS policy for ACTION"; needs explicit approval | Not implemented |
 | D8 | ACTION T2 algorithm changes (no stored residual, chunked `cor`) | P5.B2, P5.B5 | Evidence first | Not implemented |
-| D9 | 3D layout z-jitter when the init has fewer than 3 columns | P6.1 | Seeded 1e-4 jitter (changes output only in that case) | Leave as is; document the flat z |
+| D9 | 3D layout z-jitter when the init has fewer than 3 columns | PL.4 (moved from P6.1 on 2026-12-13) | Seeded 1e-4 jitter (changes output only in that case) | Leave as is; document the flat z |
 | D10 | `max_batch_frac` diagnostic constant (1.5 / n_batches) | P1.12 | Confirm against the three-regime evaluation | Ship as provisional. **Shipped provisional in P1 (2026-11-30).** The evaluation (25-129 batches) can't test it. On 2-4-batch MSN/Scn4b subsets, well-mixed label groups (entropy ratio 0.94-0.99) still warn in 4-81% of subsets and every group counts as dominated in up to 27%, because batch sizes are unequal. Candidate replacement: threshold relative to each batch's overall share (`1.5 x share`, clipped to `[0.3, 0.95]`), which kept the median dominated share at 3% or less; not yet checked on batch-driven clusters. **Decided 2026-12-01 (user): keep 1.5 as provisional; evaluate the share-relative threshold in P7 (P7.8)** |
 | D11 | Approximate vs exact diffusion output scale | P7.5 | Document the difference | Align (T3) |
 | D12 | Delete `new_batch_corr.qmd` | P7.7 | Delete, or move to `docs/drafts/` | Keep |
@@ -94,7 +96,7 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | D14 | Truncation loss in the low-rank updates: the kernel reduction's last component is degenerate, and batch correction loses about `n_batches - 1` more tail components (9/30 more than 5% off with 26 samples). Inherited from the original ACTIONet (added after P0; investigated 2026-11-30, see P4.9) | P4.9, P7.1 | **Decided 2026-12-24 (user): solve the centered or corrected matrix directly for `reduce_kernel` and every correction, backed input included; no stored headroom and no `exact=` flag. Both land in P4. T3 for every reduction; R and `precomputed_svd` keep the Brand update** | Document that the last `1 + (n_batches - 1)` columns are unreliable; recommend a larger `k` |
 | D15 | CI h5py source: conda (one shared HDF5 1.14) or pip (bundled second copy, like local dev) (added after P0) | P0.3 / P2.8 | Conda for the main matrix; add one pip-h5py leg after P2.8/P8.4 land | Conda only |
 | D16 | Forced `native` engine still uses the Python writer for non-X content that anndata loads into memory (`layers`, `obsp`, `varp`) (added after P0) | P9.3 / P9.4 | Keep until P9.3; count and log it under P9.4's fallback visibility | Raise in native mode (breaks current native-leg passes) |
-| D17 | Orient the SVD in `compute_node_colors` (signs are arbitrary today; `colors_fixed` is T3 between Linux and macOS from a sign flip) (added after the P1 Linux check) | P6.12 | Apply `orient_SVD`; T3 for colors on platforms whose sign differs; R follow-up, since the core is shared | Keep `colors` at `report` in `tolerances.yaml` |
+| D17 | Orient the SVD in `compute_node_colors` (signs are arbitrary today; `colors_fixed` is T3 between Linux and macOS from a sign flip) (added after the P1 Linux check) | P6.12 | Apply `orient_SVD`; T3 for colors on platforms whose sign differs; R follow-up, since the core is shared. If approved before PL.6, land it with PL.6 so the colors goldens are regenerated once | Keep `colors` at `report` in `tolerances.yaml` |
 
 Record each answer here (date, decision, by whom) and then in `DECISIONS.md` if it lands.
 
@@ -123,7 +125,10 @@ commit.
 | P4.9 | R's field entry points (`reduceKernel<T>`, `orthogonalize*` on fields) keep the Brand update and its truncation loss. To opt in, call the typed `reduceKernel_Operator` and `orthogonalize*_Operator` / `_Labels` | Opportunity (T3 when adopted) |
 | P5.3 | `mergeArchetypes` takes `ExecutionPolicy` (int shim kept) | Shim |
 | P5.4 | `runACTION(cells x k)` kept as an R shim over `runACTION_internal` | Shim |
-| P6.1 | `UwotArgs` reference members become accessors (R code using `.alpha`/`.gamma` must switch) | **Breaking for R glue** |
+| P6.1 | ~~`UwotArgs` reference members become accessors~~. Superseded by PL: `UwotArgs` is deleted | n/a |
+| PL.4 | `UwotArgs`, `OptimizerArgs` and both `layoutNetwork` overloads are replaced by `layoutNetwork(G, init, UmapLayoutParams, ExecutionPolicy)`. `wr_visualization.cpp` must switch, and `RcppExports` must be regenerated, in the same change as the submodule bump | **Breaking for R glue** |
+| PL.4 | `leopold`, `leopold2`, `ai` and `aj` removed from `r_visualization.R`; `rng_type`, `pcg_rand` and `grain_size` deprecated | **Breaking for the R API** |
+| PL.6 | New layout outputs in R too (same core) | Behavior (T3) |
 | P6.4 | Centrality takes a thread count | Opportunity |
 | P6.7 | float32 graph weights (if R reads obsp from h5ad) | Behavior (storage) |
 | P7.1 | Seven orthogonalization entry points become shims over `orthogonalize(...)` | Shim |
@@ -150,6 +155,8 @@ Each phase PR updates, where applicable:
 - `plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md`: mark 4.1/4.2/4.3/4.4/4.10 as addressed (P8,
   P9), plus the Python-engine retirement note (P9.10);
 - `README.md`: install (P2.8, P2.11, P2.12);
+- `THIRD_PARTY_NOTICES.md` in both repos (PL.0; umap-learn added in PL.6 if its source was consulted),
+  and the `layout_network` docstring rendered by `docs/api/visualization.md` (PL.4, PL.6);
 - `plans/core_cleanup/RESULTS.md` (P0.5): every phase appends its tiers, deltas and perf numbers;
 - the phase file's own **Results** section: decisions taken, deviations, follow-ups.
 

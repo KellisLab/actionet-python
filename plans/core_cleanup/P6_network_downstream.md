@@ -1,4 +1,4 @@
-# P6 - Network construction and downstream (centrality, diffusion, layout glue, pipeline)
+# P6 - Network construction and downstream (centrality, diffusion, pipeline)
 
 **Repos:** both.
 **Depends on:**
@@ -11,16 +11,19 @@
 
 ## Goal
 
-Make the graph phase of `run_actionet` robust (no process aborts, no data races, no dangling
-references, no 32-bit overflows). Make it memory-lean: convert the graph at most once, free the HNSW
-index early, avoid graph copies in the layout glue. Make it fast: blocked diffusion SpMM, parallel
-local coreness, sort-free edge assembly, cached JSD entropies. Tidy the pipeline glue. Add a
-neighbor-backend seam.
+Make the graph phase of `run_actionet` robust (no process aborts, no data races, no 32-bit overflows).
+Make it memory-lean: convert the graph at most once, free the HNSW index early. Make it fast: blocked
+diffusion SpMM, parallel local coreness, sort-free edge assembly, cached JSD entropies. Tidy the
+pipeline glue. Add a neighbor-backend seam.
 
-**Out of scope:** vendored uwot internals, except the glue in `uwot_actionet.cpp` and
-`layout_network.cpp`. The only changes to vendored hnswlib are a 2-line race fix (P6.1) and the
-optional portable level generator (P6.10). The runtime SIMD dispatch (P6.13) lives in libactionet code,
-outside the vendored copy.
+**Out of scope:**
+- **Layout.** PL ([PL_umap_layout.md](PL_umap_layout.md), added 2026-12-13) removes all uwot-derived
+  code and replaces the layout. It took over the former slice D: P6.1 items 3-5, P6.2's layout
+  consumer, all of P6.8, and the layout part of P6.9. Those items are kept below as stubs so existing
+  references still resolve.
+- **Vendored hnswlib.** The only changes are a 2-line race fix (P6.1) and the optional portable level
+  generator (P6.10). The runtime SIMD dispatch (P6.13) lives in libactionet code, outside the vendored
+  copy.
 
 ## Constraints
 
@@ -37,10 +40,12 @@ outside the vendored copy.
 | A (build) | `src/libactionet/src/network/build_network.cpp`, `src/libactionet/src/network/_hnsw_imp.hpp`, `src/libactionet/src/network/_hnsw_jensen_shannon.hpp`, `src/libactionet/include/extern/hnswlib/hnswalg.h` (2-line patch), new `src/libactionet/include/network/neighbor_backend.hpp`, new `src/libactionet/src/network/_hnsw_simd_space.hpp` (P6.13), `src/actionet/network/build.py`, `src/actionet/bindings/wp_network.cpp` (`build_network` entry only), `src/actionet/bindings/wp_build_info.cpp` (`hnswlib_simd_level` only) |
 | B (diffusion) | `src/libactionet/src/network/network_diffusion.cpp`, `src/libactionet/include/network/network_diffusion.hpp`, `src/libactionet/src/utils_internal/utils_matrix.cpp`, `src/libactionet/src/tools/matrix_transform.cpp` and `src/libactionet/include/tools/matrix_transform.hpp` (view-based normalization and `normalizedGraph` only), `src/actionet/network/diffusion.py`, `src/actionet/bindings/wp_network.cpp` (diffusion entries only) |
 | C (centrality) | `src/libactionet/src/network/network_measures.cpp`, `src/libactionet/include/network/network_measures.hpp`, `src/actionet/network/centrality.py`, `src/actionet/bindings/wp_network.cpp` (centrality entries only) |
-| D (layout glue) | `src/libactionet/src/visualization/uwot_actionet.cpp`, `src/libactionet/include/visualization/UwotArgs.hpp`, `src/libactionet/src/visualization/layout_network.cpp`, `src/libactionet/src/visualization/color_map.cpp`, `src/actionet/bindings/wp_visualization.cpp`, `src/actionet/visualization/layout.py` |
-| E (pipeline + storage dtype) | `src/actionet/pipeline.py`, `src/actionet/tools/anndata.py` (`resolve_network`), `src/actionet/bindings/wp_utils.cpp` (`csr_graph_to_scipy` default only), docs |
+| D (colors only; layout moved to PL) | `src/libactionet/src/visualization/color_map.cpp`, `src/actionet/bindings/wp_visualization.cpp` (`compute_node_colors` only), `src/actionet/visualization/layout.py` (`compute_node_colors` only) |
+| E (pipeline + storage dtype) | `src/actionet/pipeline.py` (except the layout steps 5-6, which PL owns), `src/actionet/tools/anndata.py` (`resolve_network`), `src/actionet/bindings/wp_utils.cpp` (`csr_graph_to_scipy` default only), docs |
 
-Slices A, B and C each edit only their own function regions in `wp_network.cpp`.
+Slices A, B and C each edit only their own function regions in `wp_network.cpp`. PL edits only the
+`layout_network` regions of `wp_visualization.cpp` and `layout.py`, and only the layout steps of
+`pipeline.py`.
 
 ---
 
@@ -54,15 +59,15 @@ Wall time in seconds at threads 1 / 4 / 14; dRSS is peak RSS above baseline.
 | `build_network` knn k=30 | 9.8 / 3.0 / 1.2 | 154 / 53 / 23 | 0.9 GB |
 | `compute_network_diffusion` | 1.1 / 0.6 / 0.5 | 24 / 13 / 10 | 11.6 GB |
 | `compute_network_centrality` | 0.23 at any thread count | 4.3 at any thread count | 6.0 GB |
-| `layout_network` 2D | 15 / 5.2 / 2.8 | 261 / 101 / 41 | 12.0 GB |
+| `layout_network` 2D (PL's baseline) | 15 / 5.2 / 2.8 | 261 / 101 / 41 | 12.0 GB |
 
 - k*nn grows about 30x for 8x the cells, against about 15x for knn. Profile k*nn at 200k (HNSW
   query, JSD, mutual-edge assembly) before choosing between P6.5 and P6.6.
 - The diffusion and centrality RSS supports P6.2/P6.3 (graph copies, `Gn_unscaled`) and P6.4.
-- The layout RSS matches the P6.8 estimate.
+- The layout RSS matches the P6.8 estimate. P6.8 moved to PL, which quotes this row.
 - Acceptance for P6 should quote these cells.
 
-## P6.1 Robustness bundle (T0, except the 3D z-init, which is T3 when it applies)
+## P6.1 Robustness bundle (T0)
 
 **Evidence:**
 1. **The HNSW index lives through finalization (Verified).**
@@ -74,19 +79,10 @@ Wall time in seconds at threads 1 / 4 / 14; dRSS is peak RSS above baseline.
 2. **hnswlib RNG data race (Verified).** `hnswalg.h:1186`: `getRandomLevel(mult_)` uses the shared
    `level_generator_` and is called under a *per-element* lock (`lock_el`) from parallel `addPoint`. That
    is a data race and undefined behavior.
-3. **uwot glue uses 32-bit counters (Verified).**
-   - `uwot_actionet.cpp:133-167`: `unsigned int nV`, `unsigned int nE = H.n_nonzero`, `int i`, and
-     `std::vector<unsigned int>` heads, tails and pointers.
-   - At 2^31 edges or more, `int i` overflows. At 2^32 or more, `nE` wraps.
-4. **`UwotArgs` reference members (Verified).**
-   - `UwotArgs.hpp:48-49`: `float& alpha = learning_rate; float& gamma = repulsion_strength;`.
-   - The implicit copy constructor copies the *references*, so a copy's `alpha`/`gamma` still point at
-     the **source** object's fields.
-   - `layoutNetwork(..., UwotArgs uwot_args)` takes it by value (`layout_network.hpp:54`). Any copy that
-     outlives its source dangles.
-5. **3D layout z-init (Verified).** `pipeline.py:269-272` uses `np.zeros(adata.n_obs)` when the init
-   matrix has fewer than 3 columns, then `scale(...)`. The z column is constant, and scaling makes it 0
-   or NaN.
+3. **Moved to PL.** The uwot glue's 32-bit counters. The new layout uses 64-bit offsets
+   (`PL_umap_layout.md`, evidence 2).
+4. **Moved to PL.** The `UwotArgs` reference members. `UwotArgs` is deleted in PL.2.
+5. **Moved to PL.** The 3D layout z-init (decision D9), done in PL.4 if D9 is approved.
 6. **Silent empty result (Verified).** `utils_matrix.cpp:12-15` `spmat_mat_product_parallel` prints and
    returns an empty matrix on a dimension mismatch.
 7. **(Reported)** `inplace=False` on backed input raises an obscure anndata error inside network steps.
@@ -97,26 +93,19 @@ Wall time in seconds at threads 1 / 4 / 14; dRSS is peak RSS above baseline.
 2. Vendored patch: add `std::mutex level_generator_lock_;` and lock it inside `getRandomLevel`.
    Record the patch in `src/libactionet/include/extern/hnswlib/VENDORED_PATCHES.md` (new), with the
    upstream version.
-3. Throw if `H.n_nonzero > UINT32_MAX` or `n_rows > UINT32_MAX`; vendored uwot uses `uint32`. Use
-   `size_t` for loop indices.
-4. Replace the reference members with `float alpha() const { return learning_rate; }` and
-   `float gamma() const { return repulsion_strength; }`. Update the `UmapFactory` call sites.
-5. When there are fewer than 3 columns, z = `np.random.default_rng(seed).normal(0, 1e-4, n_obs)` before
-   scaling. This changes output only in that case. It is **pending decision D9**
-   (`X_decisions_docs_r_coordination.md`), so implement it only after approval. Otherwise document the
-   flat z.
+3. Moved to PL.
+4. Moved to PL.
+5. Moved to PL.
 6. Throw `std::invalid_argument` on a dimension mismatch. P6.3 replaces the function anyway.
 7. One helper, `_require_inplace_or_memory(adata, inplace, context)`, used by `build_network`,
    `layout_network`, `compute_network_diffusion`, `compute_archetype_centrality` and `run_actionet`.
    For backed input with `inplace=False` it raises early, with a clear message. P1.11 added this for
-   `run_actionet` only.
+   `run_actionet` only. The call in `layout_network` is a one-line edit inside PL's region; whichever of
+   P6 and PL lands second adds it.
 
 **Tests (`tests/test_network_robustness.py`, new, plus C++ tests):**
 - the index is freed before finalization (RSS probe on a synthetic 200k x 30 input; record it rather
   than assert it);
-- C++: a copied `UwotArgs` outlives its source with the right `alpha()`;
-- C++: the edge-count guard throws above `UINT32_MAX` (test the guard helper directly);
-- a 3D layout from a 2-column init has non-constant z;
 - backed `inplace=False` raises `ValueError` in every network entry point.
 
 ## P6.2 One graph conversion, shared by all consumers (T0)
@@ -131,8 +120,9 @@ Wall time in seconds at threads 1 / 4 / 14; dRSS is peak RSS above baseline.
 - After P3, every consumer gets `held_sparse` (no copy).
 - Graph consumers in this phase take a `SparseView` directly, instead of converting to `arma::sp_mat`:
   - `compute_induced_core_number` and centrality (P6.4);
-  - `PreparedGraph` construction in diffusion (P6.3);
-  - `buildEdgeVectors` in layout (P6.8).
+  - `PreparedGraph` construction in diffusion (P6.3).
+- The layout consumer moved to PL. The new layout reads CSR rows as heads, so it needs neither the
+  symmetric flag nor a transpose.
 - **Symmetric graphs:** CSR of G equals CSC of G^T, which equals CSC of G.
   - `build_network` writes `uns[f"{network_key}_params"]["symmetric"] = True`. Check the key exists or
     add it.
@@ -250,36 +240,14 @@ distance call.
 **Docs:** a `DECISIONS.md` entry ("float32 graph weights"); R coordination note.
 
 **Tests:** `obsp` dtype is float32; downstream goldens (centrality, diffusion, layout) are T0 when
-computed from the same graph.
+computed from the same graph. If PL has landed, the layout check uses PL's goldens; PL reads f32 and
+f64 weights the same way.
 
-## P6.8 Layout glue without graph copies (T0)
+## P6.8 Moved to PL
 
-**Evidence:**
-- (Verified) `uwot_actionet.cpp:133-138`: `arma::sp_mat H = G;` (copy), `H.clean(w_max / n_epochs)`,
-  `arma::sp_mat Ht = arma::trans(H).eval();` (a second copy and a transpose).
-- (Reported) Measured layout RSS is 69-91 GB at 1.15M cells. Contributors: binding conversions (P3/P6.2)
-  and these copies.
-- (P3.7 audit) `Ht` is built even in non-batch mode, where it is unused. `getCoords`
-  (`uwot_actionet.cpp:121-131`) makes three intermediate copies of the init coordinates (transposed
-  slice, `fmat` conversion, `std::vector`).
-
-**Change:**
-- Iterate the symmetric CSR view directly with the threshold predicate applied inline.
-- For a symmetric matrix, CSR row traversal with `(head=col, tail=row)` gives exactly the CSC
-  column-major sequence that the current non-batch path produces, so the output is T0.
-- The batch path's `positive_ptr` comes from the filtered CSR row counts (one counting pass).
-- Non-symmetric input (user-supplied graphs without the flag) falls back to the current code.
-- `wp_visualization.cpp`: build `initial_coordinates` with `held_dense` (a 3-column copy at most).
-- Slice the init columns *before* `scale` in `pipeline.py` (Reported: it currently scales the full
-  init matrix).
-
-**Target:** layout peak RSS at 1.15M cells from 69-91 GB down to about 13 GB. Measure on `scale_200k`
-and extrapolate; confirm on the atlas if available.
-
-**Tests:**
-- C++: old vs new `buildEdgeVectors` on random symmetric graphs are identical (heads, tails, pointers,
-  epochs);
-- P0 layout golden T0 with `layout_parallel=False`.
+Layout without graph copies is done by PL.3 and PL.4 (`PL_umap_layout.md`), which carry over this
+item's evidence and its target of about 13 GB peak RSS at 1.15M cells (down from 69-91 GB). That
+includes init columns sliced before `scale` in `pipeline.py`.
 
 ## P6.9 Pipeline glue, logging, docs (T0)
 
@@ -293,7 +261,8 @@ and extrapolate; confirm on the atlas if available.
 
 **Change:**
 - `logging.getLogger("actionet")` with a `verbose` argument on `run_actionet` and the step functions.
-  Pass `verbose` through to the C++ calls that support it.
+  Pass `verbose` through to the C++ calls that support it. The layout's own C++ progress is PL's: it
+  already honors `verbose` and writes to stderr.
 - Remove duplicate validations. Keep them in the step functions.
 - Fix the docstrings. State plainly: "the HNSW network build is nondeterministic under parallel
   insertion even with a fixed seed; use `deterministic=True` (P6.10) for reproducible graphs."
@@ -350,8 +319,11 @@ and extrapolate; confirm on the atlas if available.
   (`utils_decomp.cpp:154`), the sign rule the Halko and IRLB paths already use.
 - It's T3: colors change on every platform whose current sign differs from the rule. It is **pending
   decision D17** (`X_decisions_docs_r_coordination.md`), so implement it only after approval.
--   `computeNodeColors` is shared with `actionet-r`, so record the change in `DECISIONS.md` and in
+- `computeNodeColors` is shared with `actionet-r`, so record the change in `DECISIONS.md` and in
   `src/libactionet/TODO.md` (R follow-ups).
+- PL changes the 3D layout, so it regenerates the `colors` goldens (PL.6) anyway. If D17 is approved
+  before PL.6, land this item with PL.6 so the colors change once. Otherwise, the second of the two to
+  land regenerates the goldens.
 
 **Tests:**
 - C++: the orientation gives the same factors for `(U, s, V)` and `(-U, s, -V)`.
@@ -405,25 +377,24 @@ a portable build with dispatch, against the generic and `--native` builds. Targe
 pip install -e ".[dev]" -v
 pytest tests -q -m "not benchmark"
 pytest tests/test_build_network_invariants.py tests/test_build_network_params.py tests/test_diffusion_nonmutation.py \
-       tests/test_normalize_graph_fused.py tests/test_layout_network_uwot_options.py tests/test_network_robustness.py \
-       tests/test_build_info.py -q
-pytest tests/core_cleanup -q -k "network or centrality or diffusion or layout"
+       tests/test_normalize_graph_fused.py tests/test_network_robustness.py tests/test_build_info.py -q
+pytest tests/core_cleanup -q -k "network or centrality or diffusion"
 (cd src/libactionet && cmake -B build -DLIBACTIONET_BUILD_TESTS=ON && cmake --build build -j && ctest --test-dir build --output-on-failure)
 python tests/benchmark_build_network.py
-python tests/core_cleanup/perf_baseline.py --steps build_network,centrality,diffusion,layout --datasets scale_200k --threads 1,16
+python tests/core_cleanup/perf_baseline.py --steps build_network,centrality,diffusion --datasets scale_200k --threads 1,16
 ```
 
 ## Acceptance
 
 - No process abort from a network region; the hnswlib race is gone (TSan run on a small input,
   optional).
-- No 32-bit overflow path. `UwotArgs` copies are safe.
+- No 32-bit overflow path in the network code. (The layout's limits are PL's.)
 - Zero graph conversions per consumer with the symmetric flag.
-- Diffusion and centrality speedups recorded. Layout and build peak RSS recorded against targets.
+- Diffusion and centrality speedups recorded. Build peak RSS recorded against its target.
 - Portable-build `build_network` speedup from runtime SIMD dispatch recorded against the generic and
   `--native` builds (P6.13).
-- Goldens: T0, except diffusion (T2), the 3D z-init case (T3), the float32 `obsp` dtype (T3,
-  storage only), and the color sign (T3, P6.12, if D17 is approved).
+- Goldens: T0, except diffusion (T2), the float32 `obsp` dtype (T3, storage only), and the color sign
+  (T3, P6.12, if D17 is approved).
 
 ## Docs and `DECISIONS.md`
 
@@ -432,8 +403,8 @@ python tests/core_cleanup/perf_baseline.py --steps build_network,centrality,diff
 - `README.md` build section: portable builds get the hnswlib SIMD kernels without `--native` (P6.13).
 - `docs/`: `run_actionet` steps (including centrality), required keys, the backed caveat, logging and
   `verbose`.
-- `src/libactionet/TODO.md`: R follow-ups (`UwotArgs` accessors, the float32 graph, centrality
-  threads).
+- `src/libactionet/TODO.md`: R follow-ups (the float32 graph, centrality threads). The layout API
+  change is PL's.
 
 ## Risks
 

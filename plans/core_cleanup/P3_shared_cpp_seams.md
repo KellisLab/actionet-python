@@ -683,7 +683,8 @@ Candidates left for the module phases:
 - `collectArchetypes`: inputs are read-only but not const (P5).
 - `mergeArchetypes`: normalizes `H_stacked` in place, undocumented (P5).
 - `computeNetworkDiffusion`: `X0` is read-only but not const (P6).
-- `getCoords`: makes three intermediate copies, and computes an unused `Ht` in non-batch mode (P6.8).
+- `getCoords`: makes three intermediate copies, and computes an unused `Ht` in non-batch mode (P6.8,
+  now PL, which deletes the file).
 - `normalizeMatrix` and `scaleMatrix` overwrite `X` in place and return it, undocumented (`scaleMatrix`'s
   `v` is read-only). `zscore`, `robust_zscore` and `tzscoret` work in place, undocumented. No phase is
   assigned yet.
@@ -723,7 +724,8 @@ Candidates left for the module phases:
   - `collectArchetypes` const inputs, `mergeArchetypes`' in-place `H_stacked`;
   - the `run_action` C-to-F candidates; `move_to_numpy_transposed` for H (P5.4).
 - P6:
-  - `computeNetworkDiffusion` `X0` const; `getCoords` copies (P6.8);
+  - `computeNetworkDiffusion` `X0` const; `getCoords` copies (P6.8, now PL: `getCoords` is deleted
+    in PL.2);
   - `build_network` is interruptible only in the HNSW build and query loops, not in the sort and
     symmetrize steps;
   - the `compute_network_diffusion` C-to-F candidate; `csr_graph_to_scipy` float32 (P6.7).
