@@ -221,7 +221,8 @@ method as `scipy.sparse.csr_matrix.sum_duplicates()`.
 
 - (P4 Linux check, 2026-12-25) The kernels run fastest when the block width is a multiple of 8. In-memory Halko
   costs 25-35% less per column at 25k cells and up to 20% less at 200k (`docs/svd_algorithm_benchmark.md`).
-  Look at the remainder columns here, or round Halko's sketch width up to a multiple of 8 (T3, with D6).
+  Look at the remainder columns here, or round Halko's sketch width up to a multiple of 8 (T3). At the
+  defaults the width is already 40 (`k = 30`, oversampling 10).
 
 **Test:** parity at T2 against the current backed products. Results bitwise identical across thread
 counts (T0).
@@ -253,8 +254,12 @@ counts (T0).
   - `a1` needs the column means of the whole matrix, so `S a1` can't be a side output of the pass that
     computes them. It rides on the first fused pass instead, as extra columns, and so does `S Z`.
   - Six passes are possible by starting from a sketch of `S'` in the first pass, but that gives up half
-    a power iteration: the worst 25k kernel sigma error goes from 5-9% to 9-10%.
+    a power iteration: the worst 25k kernel sigma error goes from 5-9% to 9-10% (measured at oversampling 2).
   - Recover `T' Q = W R^-1` from `Y = Q R` (P4.5's `fused_power`), so that fused and unfused agree.
+
+**Iteration count (from D6, 2026-12-25).** Oversampling is 10, with 5 iterations. 10 iterations bring every component
+within 1% (`docs/svd_algorithm_benchmark.md`). Fused, that is 12 passes for `reduce_kernel` (`iters + 2`), fewer than
+today's 14. Measure it here and propose the default to the user (T3).
 
 **Evidence required before changing the default:**
 - `tests/benchmark_backed_svd_algorithm.py` sigma parity across tiers: sigma relative error at most

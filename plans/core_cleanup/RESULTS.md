@@ -741,8 +741,11 @@ Backed corrections now take as long as the backed reduction (about 50 s at 200k)
 - **`run_action` baseline for P5** at the merged tip (`b08aefb` / `8202e04`), Linux, 200k cells: 386.6 / 206.6 /
   190.8 s at 8 / 16 / 48 threads, peak 3.7 / 4.4 / 5.6 GB. Full table: `P5_action.md`, "Baseline".
 
-Open: D6 (Halko oversampling and iterations; data in `docs/svd_algorithm_benchmark.md`).
-Deferred: the R rebuild; the arbitrary basis in the stored `A` and `B` (P7.1); block widths that are not multiples
-of 8 (P8.9).
+- **Halko oversampling 10 (D6, 2026-12-25; libactionet `82f3f1e`).** T3 for Halko results only: worst sigma error
+  5.5-9.9% -> 1.8-6.6%, about 22% more time in memory and 4-5% backed. The Halko timings above are from before it.
+  `DECISIONS.md` "Halko oversampling is 10".
+
+Deferred: Halko's iteration count (P8.10); the macOS run against the re-captured Halko goldens; the R rebuild;
+the arbitrary basis in the stored `A` and `B` (P7.1); block widths that are not multiples of 8 (P8.9).
 
 Details: [P4_kernel_reduction_svd.md](P4_kernel_reduction_svd.md) ("Results").

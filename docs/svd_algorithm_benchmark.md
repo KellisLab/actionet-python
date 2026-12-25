@@ -69,10 +69,11 @@ by 3-6x across the full tier range. **Default: IRLB.**
 ### Update, 2026-12-24: multithreaded sparse products
 
 The sparse products are now multithreaded and the input is no longer copied,
-which helps Halko most. Same tiers and `k = 30`, seed 0, 14 cores. Error is
-the worst singular value relative to IRLB.
+which helps Halko most. Same tiers and `k = 30`, seed 0, 14 cores. Halko used an
+oversampling of 2, the default until 2026-12-25 (next section). Error is the worst
+singular value relative to IRLB.
 
-| tier | IRLB (s) | Halko, 5 iterations (default) | Halko, 10 iterations | Halko, 20 iterations |
+| tier | IRLB (s) |  Halko, 5 iterations (default) | Halko, 10 iterations | Halko, 20 iterations |
 |-----:|---------:|------------------------------:|---------------------:|---------------------:|
 |  25k |     0.92 |                  0.35 s, 7.5% |         0.60 s, 2.4% |        1.12 s, 0.25% |
 |  50k |     1.89 |                  0.80 s, 7.5% |         1.40 s, 0.6% |        2.60 s, 0.03% |
@@ -87,15 +88,15 @@ for accuracy.**
 
 ### Halko oversampling and power iterations, 2026-12-25
 
-Halko uses 5 power iterations and an oversampling of 2. This sweep measures what more of
-either buys (`k = 30`, 16 threads, Linux with OpenBLAS). Error is the worst singular value
+**The default oversampling is 10 since 2026-12-25; it was 2.** The number of power iterations
+stays 5. This sweep compares the settings (`k = 30`, 16 threads, Linux with OpenBLAS). Error is the worst singular value
 relative to IRLB over seeds 0-2, followed by how many of the 30 components are more than 1% off.
 
 | iterations | oversampling | 25k matrix | 25k kernel | 25k batch-corrected | 200k matrix | 200k kernel | 200k batch-corrected |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 5 (default) | 2 (default) | 7.5%, 5 | 8.4%, 6 | 9.9%, 10 | 5.5%, 4 | 5.5%, 5 | 8.5%, 8 |
+| 5 | 2 (old default) | 7.5%, 5 | 8.4%, 6 | 9.9%, 10 | 5.5%, 4 | 5.5%, 5 | 8.5%, 8 |
 | 5 | 5 | 5.6%, 5 | 5.6%, 6 | 7.9%, 9 | 4.6%, 4 | 4.2%, 5 | 5.9%, 8 |
-| 5 | 10 | 4.5%, 3 | 4.1%, 4 | 6.6%, 8 | 1.8%, 1 | 2.5%, 3 | 3.7%, 8 |
+| **5** | **10 (default)** | 4.5%, 3 | 4.1%, 4 | 6.6%, 8 | 1.8%, 1 | 2.5%, 3 | 3.7%, 8 |
 | 5 | 20 | 1.6%, 2 | 1.7%, 2 | 4.7%, 7 | 0.4%, 0 | 0.8%, 0 | 2.7%, 4 |
 | 10 | 2 | 2.8%, 2 | 2.8%, 2 | 3.1%, 5 | 2.9%, 2 | 2.8%, 3 | 1.4%, 2 |
 | 10 | 5 | 1.6%, 1 | 1.3%, 2 | 1.6%, 2 | 0.7%, 0 | 1.6%, 1 | 0.8%, 0 |
@@ -109,12 +110,17 @@ relative to IRLB over seeds 0-2, followed by how many of the 30 components are m
   iterations, interleaved rounds: width 32 / 35 / 40 / 50 takes 1.17 / 1.95 / 1.42 / 2.61 at 25k
   and 11.9 / 15.7 / 14.7 / 20.7 at 200k. Widths that are multiples of 8 cost 25-35% less
   per column than the others at 25k, and up to 20% less at 200k.
-- Oversampling 10 therefore costs about 22% more time than the default. 10 iterations cost 1.6-2x
-  the default, and both together 1.9-2.5x. On backed data the iterations add passes over the file and oversampling
-  does not. Backed runs were not measured.
+- Going from 2 to 10 costs about 22% more time in memory, sparse or dense. On backed data it costs
+  4-5% (25k: 21.5 to 22.3 s; 200k: 168 to 177 s), because the number of passes over the file is the same.
+- 10 iterations at the old oversampling cost 1.6-2x the old default, and both together 1.9-2.5x. On
+  backed data they also raise the passes from 12 to 22.
+- On sparse in-memory data Halko is now no faster than IRLB on this machine: 1.4-2.1 s against 1.4 s
+  at 25k, and 11-15 s against 11 s at 200k. On dense data it is still 3.3-3.6x faster: 0.67 s against
+  2.20 s at 25k, and 2.59 s against 9.36 s at 100k.
 
-The defaults are unchanged; changing them is an open decision (D6 in
-`plans/core_cleanup/X_decisions_docs_r_coordination.md`). For exact results use IRLB.
+A matrix with fewer than `k + 10` rows or columns gets a narrower sketch, not fewer components. For
+exact results use IRLB. The number of iterations is revisited with the fused backed passes (P8.10 in
+`plans/core_cleanup/P8_backed_compute_operators.md`).
 
 ## Results — in-memory (dense)
 
@@ -163,8 +169,8 @@ wall-time threshold we require for switching a documented default.
 
 | storage form | matrix form | auto-selected algorithm | benchmark evidence                                                          |
 |:-------------|:------------|:------------------------|:----------------------------------------------------------------------------|
-| in-memory    | sparse      | **IRLB**                | Accurate; Halko is faster at its defaults but 5-8% off (2026-12-24 update)  |
-| in-memory    | dense       | **Halko**               | ~5% faster than Feng, ~2x faster than IRLB at 25k-100k cells                |
+| in-memory    | sparse      | **IRLB**                | Accurate; Halko is up to 4.5% off and no faster (2026-12-25 update)         |
+| in-memory    | dense       | **Halko**               | 2-3.6x faster than IRLB at 25k-100k cells                                   |
 | backed       | any         | **Halko**               | ~5% faster than Feng at <=150k cells; 6.5x faster than IRLB at every tier   |
 
 ## Reproducing
@@ -206,6 +212,9 @@ python tests/benchmark_halko_oversampling.py \
     --datasets synthetic_small scale_25k scale_200k \
     --out tests/benchmark_results/halko_oversampling
 ```
+
+It can only test an oversampling of 10 or more. The rows for 2 and 5 were measured at `b08aefb`,
+where the default was 2.
 
 The first two scripts write `raw_results.jsonl`, a CSV summary, and a markdown
 report with an automated recommendation block into the output directory.

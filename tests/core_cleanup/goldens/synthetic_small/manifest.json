@@ -335,12 +335,20 @@
       "file": "reduce_kernel.npz",
       "seconds": 0.859,
       "n_items": 14,
-      "bytes": 689921,
+      "bytes": 689611,
       "warnings": [],
       "fingerprint_id": "1af204d7f40cf263",
       "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
       "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
-      "threads": 1
+      "threads": 1,
+      "updated_items": {
+        "halko/*": {
+          "reason": "Halko oversampling 10",
+          "platform": "Linux-7.0.0-1021-gcp-x86_64-with-glibc2.39",
+          "libactionet_sha": "82f3f1e5d35c7daa6f33b63213b3198087d06d16",
+          "date": "2026-12-25"
+        }
+      }
     },
     "run_action": {
       "file": "run_action.npz",

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Halko oversampling and power iterations: singular-value error and wall time (P4.5, D6).
 
-The library fixes the oversampling at 2. Halko returns the leading columns of one SVD of a
-(k + oversampling)-wide sketch, so oversampling ``p`` at rank ``k`` is measured exactly by
-asking for ``k + p - 2`` components and keeping the first ``k``.
+The library fixes the oversampling at 10. Halko returns the leading columns of one SVD of a
+(k + oversampling)-wide sketch, so oversampling ``p >= 10`` at rank ``k`` is measured exactly by
+asking for ``k + p - 10`` components and keeping the first ``k``. The 2026-12-25 sweep, which
+includes 2 and 5, ran at b08aefb, where the library's value was 2.
 
 Targets, each with IRLB at rank ``k`` as the reference:
   svd        run_svd on the normalized matrix
@@ -35,7 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "core_cleanup"))
 import actionet as an  # noqa: E402
 import harness  # noqa: E402
 
-LIBRARY_OVERSAMPLE = 2
+LIBRARY_OVERSAMPLE = 10
 TARGETS = ("svd", "kernel", "corrected")
 
 
@@ -86,7 +87,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--datasets", nargs="+", default=["synthetic_small", "scale_25k"])
     p.add_argument("--targets", nargs="+", default=list(TARGETS), choices=TARGETS)
-    p.add_argument("--oversample", nargs="+", type=int, default=[2, 5, 10, 20])
+    p.add_argument("--oversample", nargs="+", type=int, default=[10, 20])
     p.add_argument("--iters", nargs="+", type=int, default=[5, 10])
     p.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     p.add_argument("-k", type=int, default=30)

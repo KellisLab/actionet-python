@@ -134,7 +134,7 @@ All corrections record the number of removed directions as
   on a 14-core laptop.
 - `svd_algorithm`, `max_iter` and `seed` work as in `reduce_kernel`. IRLB, the
   default for sparse in-memory data, is exact to about `1e-8`. Halko, the
-  default for dense and backed data, can be 5-12% off in its weakest
+  default for dense and backed data, can be 4-7% off in its weakest
   components; pass `svd_algorithm="irlb"` when that matters.
 - Use the same data, `layer` and `lazy_transform` as the reduction. Anything
   else raises a `ValueError`. Storing the same values as float32, or lazily

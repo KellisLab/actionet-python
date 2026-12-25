@@ -142,6 +142,33 @@ Linux (GCC 13 and 15, OpenBLAS; singular values within 3e-15 relative). Before, 
 - `plans/core_cleanup/P4_kernel_reduction_svd.md` (P4.1, P4.3, P4.4); output changes 1, 3 and 9 in `plans/core_cleanup/X_decisions_docs_r_coordination.md`.
 - `src/libactionet/tests/test_decomp_utils.cpp`, `tests/test_svd_robustness.py`.
 
+### Halko oversampling is 10 (2026-12-25)
+
+**Decision:**
+
+- Halko's sketch has `k + 10` columns (`HalkoOptions::oversample`), up to the smaller matrix dimension. It had
+  `k + 2`. The default number of power iterations stays 5.
+- A matrix too small for the full sketch gets a narrower sketch, not fewer components: `k` is still limited to
+  `min(n_obs, n_vars) - 2`.
+- Decided by the user (D6). The number of iterations is revisited with P8.10.
+
+**Rationale** (`k = 30`, 25k and 200k cells, seeds 0-2; `docs/svd_algorithm_benchmark.md`):
+
+- The worst singular value's error falls from 5.5-7.5% to 1.8-4.5% on the matrix, from 5.5-8.4% to 2.5-4.1% in the
+  kernel, and from 8.5-9.9% to 3.7-6.6% after batch correction.
+- It costs about 22% more time in memory and 4-5% on backed data, where the number of passes is unchanged.
+- Getting every component within 1% also takes 10 iterations: 1.9-2.5x the old time in memory, and 22 passes
+  instead of 12 on backed data. P8.10 halves the passes, so that choice waits for it.
+
+**Effect:** T3 for every Halko result: dense in-memory and backed input by default, and explicit
+`algorithm="halko"`. R's Halko results change too. IRLB is bitwise unchanged. In the synthetic goldens only the
+Halko items of `reduce_kernel` and `reduce_kernel_backed` changed.
+
+**Related:**
+
+- `src/libactionet/include/decomposition/halko_driver.hpp`, `tests/benchmark_halko_oversampling.py`,
+  `tests/test_svd_robustness.py`.
+
 ### IRLB diagnostics and the non-convergence warning (2026-12-15)
 
 **Decision:**
@@ -219,8 +246,8 @@ Linux (GCC 13 and 15, OpenBLAS; singular values within 3e-15 relative). Before, 
 
 **Rationale:**
 
-- **Sparse:** IRLB is kept for accuracy, not speed (re-benchmarked and confirmed by the user on 2026-12-24). Since the sparse products became multithreaded, Halko at its defaults is 1.4-2.6x faster than IRLB on 25k-200k cells, but its worst singular value is 5.5-7.5% off and 3-5 of 30 components are more than 1% off. With 10 iterations Halko is within 0.6-2.4%, and from 100k cells it is then slower than IRLB (11.1 s against 8.5 s at 200k). Sparse `nnz` is already 64-bit clean under `ARMA_64BIT_WORD`, so IRLB carries no residual size limitation vs the randomized methods.
-- **Dense:** Halko narrowly beats Feng (~5% median wall time) and beats IRLB by roughly 2x at every tier. Feng never dislodged Halko as a default; retirement follows.
+- **Sparse:** IRLB is kept for accuracy, not speed (re-benchmarked and confirmed by the user on 2026-12-24). Since the sparse products became multithreaded, Halko with its former oversampling of 2 is 1.4-2.6x faster than IRLB on 25k-200k cells, but its worst singular value is 5.5-7.5% off and 3-5 of 30 components are more than 1% off. With the current oversampling of 10 it is 1.8-4.5% off and no faster than IRLB (Linux, 16 threads: 11-15 s against 11 s at 200k). Sparse `nnz` is already 64-bit clean under `ARMA_64BIT_WORD`, so IRLB carries no residual size limitation vs the randomized methods.
+- **Dense:** Halko narrowly beats Feng (~5% median wall time) and beats IRLB by roughly 2x at every tier (3.3-3.6x on Linux with oversampling 10, 2026-12-25). Feng never dislodged Halko as a default; retirement follows.
 - All three algorithms produced correctness-equivalent results (`sigma_corr >= 0.999998`) across the in-memory benchmark set at the time of Feng's retirement.
 
 **Benchmark reference:**
@@ -583,11 +610,12 @@ needs at most 1.3x the kernel's matrix products.
 
 **Limits:**
 
-- Halko's own error remains: with seed 0 on 25k cells, the worst singular
-  value is 5.6-5.8% off in the kernel and 9-12% off after batch correction.
+- Halko's own error remains: over seeds 0-2 on 25k cells, the worst singular
+  value is up to 4.1% off in the kernel and 6.6% off after batch correction
+  (with oversampling 10; "Halko oversampling is 10" above).
   Halko is the default for dense and backed data. Pass
   `svd_algorithm="irlb"` for exact results.
-- Halko's oversampling and iteration count are a separate decision (D6).
+- Halko's iteration count is revisited with P8.10.
 
 **Effect:** T3 for every reduction and everything computed from it. Results
 from earlier versions cannot be reproduced exactly.

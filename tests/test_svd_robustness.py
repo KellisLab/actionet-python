@@ -89,6 +89,20 @@ def test_halko_rank_deficient_input(fmt, shape):
         np.testing.assert_allclose(M.T @ M, np.eye(10), atol=1e-10)
 
 
+@pytest.mark.parametrize("fmt", ["dense", "sparse"])
+@pytest.mark.parametrize("shape", [(60, 40), (40, 60)])
+@pytest.mark.parametrize("k, expected", [(35, 35), (38, 38), (100, 38)])
+def test_halko_small_input_keeps_the_requested_components(fmt, shape, k, expected):
+    """Near min(shape) the sketch is narrower than k + 10; the result is not."""
+    A = np.random.default_rng(8).standard_normal(shape)
+
+    res = _halko(_as_format(A, fmt), k=k)
+
+    # The sketch spans the whole smaller side, so the result is exact.
+    np.testing.assert_allclose(np.asarray(res["d"]).ravel(), np.linalg.svd(A, compute_uv=False)[:expected],
+                               rtol=1e-10)
+
+
 def test_halko_seed_changes_sketch():
     X = _sparse_test_matrix(200, 150, seed=5)
     r0 = _halko(X, k=10, seed=0)
@@ -156,7 +170,7 @@ def test_svd_diagnostics_in_results_and_uns():
     halko = an.run_svd(X, n_components=8, algorithm="halko", verbose=False,
                        return_operator_compatible=False)
     assert halko["svd_converged"] is True and halko["svd_n_restarts"] == 0
-    assert halko["svd_n_matvec"] == (2 * 5 + 2) * (8 + 2)
+    assert halko["svd_n_matvec"] == (2 * 5 + 2) * (8 + 10)
 
     adata = ad.AnnData(X=X)
     an.reduce_kernel(adata, n_components=8, svd_algorithm="irlb", verbose=False)

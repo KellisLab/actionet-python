@@ -216,7 +216,8 @@ arma::mat download(const Block& Y);            // CPU: move
 - `fused_power=true` orthonormalizes once per `A^T A` application. That halves the passes but is less
   stable for ill-conditioned inputs. It's implemented here, off by default, and P8 evaluates it for
   backed defaults.
-- Oversampling stays at 2 in P4. Evaluate `oversample ∈ {2, 5, 10}` in the benchmark and record
+- (Superseded 2026-12-25: the default is now 10, see D6.)
+  Oversampling stays at 2 in P4. Evaluate `oversample ∈ {2, 5, 10}` in the benchmark and record
   accuracy and time. Changing the default is a separate T3 proposal.
   - Measure accuracy as the per-index relative sigma error against a converged IRLB reference, on
     `synthetic_small` and `scale_25k`. Today it reaches 5.5% in the synthetic tail (P4.1 evidence).
@@ -337,7 +338,8 @@ IRLB products on 25k: `S` 144, kernel 158, batch-corrected 396-620 at k and 218-
 - `exact=True` as an option: the default would stay wrong.
 - Documenting the unreliable columns: they carry batch effect.
 
-**Not fixed here:** Halko's own tail error, 5-10% worst case at oversampling 2 on 25k (D6).
+**Not fixed here:** Halko's own tail error, 5-10% worst case at oversampling 2 on 25k (D6). Reduced to 4-7% on
+2026-12-25 with oversampling 10.
 
 ### Change
 
@@ -628,9 +630,9 @@ OpenBLAS, and conda-forge GCC 15 (CI's toolchain). Raw results: `/data/actionet_
   in-memory sparse reduction read their input in place; only the results are copied, once, to C order.
 - **Memory (P4.6):** in-memory `reduce_kernel` peaks at 1.35-1.38x the normalized matrix (target 1.5x).
 - **Oversampling (P4.5, D6):** measured with `tests/benchmark_halko_oversampling.py`; table in
-  `docs/svd_algorithm_benchmark.md`. The defaults are unchanged.
+  `docs/svd_algorithm_benchmark.md`. The default is now 10 (D6, below).
 
-P3 against P4, wall time. 25k: median of 2 alternating rounds; 200k: 1 run. Memory is the child's peak above the
+P3 against P4 (`ce49698`, Halko oversampling 2), wall time. 25k: median of 2 alternating rounds; 200k: 1 run. Memory is the child's peak above the
 RSS before the call, by the parent's poll:
 
 | dataset | step | variant | threads | P3 s | P4 s | P4/P3 | P3 child dRSS MB | P4 child dRSS MB |
@@ -678,6 +680,23 @@ RSS before the call, by the parent's poll:
 - At 25k, IRLB and the corrections are slower on 48 threads than on 16.
 
 Not done: the R rebuild (deferred by the user, 2026-12-25).
+
+### Halko oversampling 10 (D6), 2026-12-25
+
+libactionet `82f3f1e`. T3 for Halko results, approved by the user.
+
+- `HalkoOptions::oversample` is 10 (was 2). `k` was limited to `min(m, n) - oversample`, which would have cut
+  components from small inputs, so the limit stays `min(m, n) - 2` and the sketch narrows instead.
+- **Output:** in the synthetic goldens only the Halko items change. `reduce_kernel`'s `halko/*` items and
+  `reduce_kernel_backed` were re-captured on Linux; the IRLB items, which feed every other golden, are the macOS
+  capture, unchanged. Every other step is T0. The macOS run against them is pending.
+- **Accuracy:** the shipped default reproduces the sweep's errors exactly at 10 (0 difference per component).
+- **Cost** (width 40 against 32, 16 threads, interleaved): sparse 1.17 -> 1.42 s at 25k and 11.9 -> 14.7 s at 200k;
+  dense 0.56 -> 0.67 s at 25k and 2.13 -> 2.59 s at 100k; backed 21.5 -> 22.3 s and 168 -> 177 s.
+- **Defaults:** `auto` is unchanged. Dense Halko is 3.3-3.6x faster than IRLB; sparse Halko is no longer faster.
+- **Tests:** 998 passed on GCC 13 and conda-forge GCC 15; the `python` engine has its 3 D13 failures. ctest 10/10.
+  New: small inputs keep the requested components (C++ and Python).
+- P5's `run_action` baseline is unaffected: its reduction uses IRLB.
 
 Also fixed (parent `bc8d8ec`): on backed data, `normalize_anndata(layer=...)` updated only one of the layer's
 two copies (the file for sparse, memory for dense). For sparse layers the next write put the raw values back,
