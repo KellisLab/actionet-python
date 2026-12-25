@@ -803,16 +803,3 @@ arma::uvec index_array(py::handle obj, const char* name, std::uint64_t bound, In
     check_index_order(out, name, bound, opts);
     return out;
 }
-
-// reductions ==========================================================================================================
-
-arma::field<arma::mat> pack_reduction_field(arma::mat S_r, arma::vec sigma, arma::mat U, arma::mat A,
-                                            arma::mat B) {
-    arma::field<arma::mat> out(5);
-    out(0) = std::move(S_r);
-    out(1) = std::move(sigma);
-    out(2) = std::move(U);
-    out(3) = std::move(A);
-    out(4) = std::move(B);
-    return out;
-}

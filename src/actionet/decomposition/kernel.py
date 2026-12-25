@@ -5,6 +5,7 @@ inputs, with optional lazy transforms and precomputed SVDs.
 """
 
 import os
+import warnings
 from typing import Literal, Optional, Union
 
 import numpy as np
@@ -60,6 +61,10 @@ def reduce_kernel(
 ) -> Optional[AnnData]:
     """Compute low-rank kernel reduction and persist outputs to AnnData.
 
+    The reduction is the truncated SVD of the expression matrix after the
+    gene-mean direction and each cell's mean are removed, with the left
+    singular vectors rounded to a fine grid and scaled by the singular values.
+
     Parameters
     ----------
     adata : AnnData
@@ -85,7 +90,11 @@ def reduce_kernel(
     verbose : bool
         Print progress messages.
     precomputed_svd : dict or None
-        Pre-computed SVD with keys ``"u"``, ``"d"``, ``"v"``.
+        Pre-computed SVD of the uncentered matrix with keys ``"u"``, ``"d"``,
+        ``"v"``. The kernel is then a low-rank update of that truncated SVD
+        instead of a solve of the centered matrix, and its last component is
+        unreliable: it misses the part of the matrix the SVD discarded. The
+        output keeps the width of the supplied SVD; *n_components* is ignored.
     backed_chunk_size : int
         Row/element chunk size for backed **read/compute** streaming
         (default ``8192``).
@@ -141,6 +150,8 @@ def reduce_kernel(
     -----
     RuntimeWarning
         If IRLB does not converge within ``max_iter`` iterations.
+    UserWarning
+        If ``precomputed_svd`` is supplied.
     """
     backed_chunk_size, backed_write_chunk_size = resolve_backed_write_chunk_size(
         backed_chunk_size,
@@ -163,6 +174,13 @@ def reduce_kernel(
     _validate_lazy_transform(lazy_transform, layer=layer, source=source)
 
     used_precomputed_svd = precomputed_svd is not None
+    if used_precomputed_svd:
+        warnings.warn(
+            "reduce_kernel: with `precomputed_svd` the kernel is a low-rank update of a truncated "
+            "SVD, and its last component is unreliable. Omit `precomputed_svd` for an exact solve.",
+            UserWarning,
+            stacklevel=2,
+        )
     use_operator = source.is_backed
     algorithm_name = _normalize_algorithm(svd_algorithm, context="svd_algorithm")
     row_scale_factors: Optional[np.ndarray] = None
@@ -306,6 +324,9 @@ def reduce_kernel_from_svd(
     backed_write_chunk_size: Optional[int] = None,
 ) -> Optional[AnnData]:
     """Compute reduced kernel using a precomputed SVD result.
+
+    The last component is unreliable; see ``precomputed_svd`` in
+    :func:`reduce_kernel`.
 
     Thin wrapper around :func:`reduce_kernel` that infers ``n_components``
     from the SVD result and passes it as ``precomputed_svd``. Its

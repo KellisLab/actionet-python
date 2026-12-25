@@ -9,29 +9,31 @@ namespace py = pybind11;
 
 // orthogonalization ===================================================================================================
 
+namespace {
+    // Reduction in the Plan 02 public layout: {S_r (cells x k), sigma, U (genes x k), A, B}.
+    actionet::KernelReductionResult reduction_from_python(const py::array& S_r, const py::array& U, const py::array& A,
+                                                          const py::array& B, py::array_t<double> sigma) {
+        actionet::KernelReductionResult reduction;
+        reduction.S_r   = numpy_to_arma_mat(S_r);
+        reduction.sigma = numpy_to_arma_vec(sigma);
+        reduction.U     = numpy_to_arma_mat(U);
+        reduction.A     = numpy_to_arma_mat(A);
+        reduction.B     = numpy_to_arma_mat(B);
+        return reduction;
+    }
+} // namespace
+
 py::dict orthogonalize_batch_effect_sparse(py::object S, py::array_t<double> old_S_r,
                                              py::array_t<double> old_U, py::array_t<double> old_A,
                                              py::array_t<double> old_B, py::array_t<double> old_sigma,
-                                             py::array_t<double> design) {
-    arma::sp_mat S_sp = scipy_to_arma_sparse(S);
-    arma::mat S_r_mat = numpy_to_arma_mat(old_S_r);
-    arma::mat U_mat = numpy_to_arma_mat(old_U);
-    arma::mat A_mat = numpy_to_arma_mat(old_A);
-    arma::mat B_mat = numpy_to_arma_mat(old_B);
-    arma::vec sigma_vec = numpy_to_arma_vec(old_sigma);
-    arma::mat design_mat = numpy_to_arma_mat(design);
-
-    // Plan 02 public layout: {S_r (cells x k), sigma, U (genes x k), A, B}
-    arma::field<arma::mat> SVD_results = pack_reduction_field(std::move(S_r_mat), std::move(sigma_vec), std::move(U_mat),
-                                                              std::move(A_mat), std::move(B_mat));
-
-    arma::field<arma::mat> orth_reduction;
-    {
-        py::gil_scoped_release release;
-        orth_reduction = actionet::orthogonalizeBatchEffect(S_sp, SVD_results, design_mat);
-    }
-
-    return reduction_field_to_dict(std::move(orth_reduction));
+                                             py::array_t<double> design,
+                                             int svd_alg, int max_it, int seed) {
+    validate_python_svd_algorithm(svd_alg, "orthogonalize_batch_effect_sparse");
+    const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
+    const arma::mat design_mat = numpy_to_arma_mat(design);
+    return kernel_reduction_with_svd_to_dict(with_sparse_operator(S, true, [&](const actionet::MatrixOperator& op) {
+        return actionet::orthogonalizeBatchEffect_Operator(op, reduction, design_mat, svd_alg, max_it, seed);
+    }));
 }
 
 py::dict orthogonalize_batch_effect_sparse_labels(
@@ -40,118 +42,69 @@ py::dict orthogonalize_batch_effect_sparse_labels(
     py::array_t<double> old_U, py::array_t<double> old_A,
     py::array_t<double> old_B, py::array_t<double> old_sigma,
     py::array_t<long long, py::array::c_style | py::array::forcecast> batch_labels,
-    long long n_batches) {
+    long long n_batches,
+    int svd_alg, int max_it, int seed) {
 
+    validate_python_svd_algorithm(svd_alg, "orthogonalize_batch_effect_sparse_labels");
     if (n_batches <= 0) {
         throw std::runtime_error(
             "orthogonalize_batch_effect_sparse_labels: n_batches must be positive");
     }
-
-    arma::sp_mat S_sp = scipy_to_arma_sparse(S);
-    arma::mat S_r_mat = numpy_to_arma_mat(old_S_r);
-    arma::mat U_mat = numpy_to_arma_mat(old_U);
-    arma::mat A_mat = numpy_to_arma_mat(old_A);
-    arma::mat B_mat = numpy_to_arma_mat(old_B);
-    arma::vec sigma_vec = numpy_to_arma_vec(old_sigma);
-
-    py::buffer_info buf = batch_labels.request();
-    if (buf.ndim != 1) {
+    if (batch_labels.ndim() != 1) {
         throw std::runtime_error(
             "orthogonalize_batch_effect_sparse_labels: batch_labels must be 1D");
     }
-    const auto* lbl_ptr = static_cast<const long long*>(buf.ptr);
-    const arma::uword n_cells = static_cast<arma::uword>(buf.shape[0]);
-    arma::Col<arma::sword> labels(n_cells);
-    for (arma::uword i = 0; i < n_cells; ++i) {
-        labels(i) = static_cast<arma::sword>(lbl_ptr[i]);
+    const auto label_view = batch_labels.unchecked<1>();
+    arma::Col<arma::sword> labels(static_cast<arma::uword>(label_view.shape(0)));
+    for (arma::uword i = 0; i < labels.n_elem; ++i) {
+        labels(i) = static_cast<arma::sword>(label_view(static_cast<py::ssize_t>(i)));
     }
 
-    arma::field<arma::mat> SVD_results = pack_reduction_field(std::move(S_r_mat), std::move(sigma_vec), std::move(U_mat),
-                                                              std::move(A_mat), std::move(B_mat));
-
-    arma::field<arma::mat> orth_reduction;
-    {
-        py::gil_scoped_release release;
-        orth_reduction = actionet::orthogonalizeBatchEffect_sparse_labels(
-            S_sp, SVD_results, labels, static_cast<arma::uword>(n_batches));
-    }
-
-    return reduction_field_to_dict(std::move(orth_reduction));
+    const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
+    return kernel_reduction_with_svd_to_dict(
+        with_sparse_operator(S, true, [&](const actionet::SparseMatrixOperator& op) {
+            return actionet::orthogonalizeBatchEffect_Labels(
+                op, reduction, labels, static_cast<arma::uword>(n_batches), svd_alg, max_it, seed);
+        }));
 }
 
-py::dict orthogonalize_batch_effect_dense(py::array_t<double> S, py::array_t<double> old_S_r,
+py::dict orthogonalize_batch_effect_dense(py::object S, py::array_t<double> old_S_r,
                                             py::array_t<double> old_U, py::array_t<double> old_A,
                                             py::array_t<double> old_B, py::array_t<double> old_sigma,
-                                            py::array_t<double> design) {
-    arma::mat S_mat = numpy_to_arma_mat(S);
-    arma::mat S_r_mat = numpy_to_arma_mat(old_S_r);
-    arma::mat U_mat = numpy_to_arma_mat(old_U);
-    arma::mat A_mat = numpy_to_arma_mat(old_A);
-    arma::mat B_mat = numpy_to_arma_mat(old_B);
-    arma::vec sigma_vec = numpy_to_arma_vec(old_sigma);
-    arma::mat design_mat = numpy_to_arma_mat(design);
-
-    // Plan 02 public layout: {S_r (cells x k), sigma, U (genes x k), A, B}
-    arma::field<arma::mat> SVD_results = pack_reduction_field(std::move(S_r_mat), std::move(sigma_vec), std::move(U_mat),
-                                                              std::move(A_mat), std::move(B_mat));
-
-    arma::field<arma::mat> orth_reduction;
-    {
-        py::gil_scoped_release release;
-        orth_reduction = actionet::orthogonalizeBatchEffect(S_mat, SVD_results, design_mat);
-    }
-
-    return reduction_field_to_dict(std::move(orth_reduction));
+                                            py::array_t<double> design,
+                                            int svd_alg, int max_it, int seed) {
+    validate_python_svd_algorithm(svd_alg, "orthogonalize_batch_effect_dense");
+    const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
+    const arma::mat design_mat = numpy_to_arma_mat(design);
+    return kernel_reduction_with_svd_to_dict(with_dense_operator(S, [&](const actionet::MatrixOperator& op) {
+        return actionet::orthogonalizeBatchEffect_Operator(op, reduction, design_mat, svd_alg, max_it, seed);
+    }));
 }
 
 py::dict orthogonalize_basal_sparse(py::object S, py::array_t<double> old_S_r,
                                       py::array_t<double> old_U, py::array_t<double> old_A,
                                       py::array_t<double> old_B, py::array_t<double> old_sigma,
-                                      py::array_t<double> basal) {
-    arma::sp_mat S_sp = scipy_to_arma_sparse(S);
-    arma::mat S_r_mat = numpy_to_arma_mat(old_S_r);
-    arma::mat U_mat = numpy_to_arma_mat(old_U);
-    arma::mat A_mat = numpy_to_arma_mat(old_A);
-    arma::mat B_mat = numpy_to_arma_mat(old_B);
-    arma::vec sigma_vec = numpy_to_arma_vec(old_sigma);
-    arma::mat basal_mat = numpy_to_arma_mat(basal);
-
-    // Plan 02 public layout: {S_r (cells x k), sigma, U (genes x k), A, B}
-    arma::field<arma::mat> SVD_results = pack_reduction_field(std::move(S_r_mat), std::move(sigma_vec), std::move(U_mat),
-                                                              std::move(A_mat), std::move(B_mat));
-
-    arma::field<arma::mat> orth_reduction;
-    {
-        py::gil_scoped_release release;
-        orth_reduction = actionet::orthogonalizeBasal(S_sp, SVD_results, basal_mat);
-    }
-
-    return reduction_field_to_dict(std::move(orth_reduction));
+                                      py::array_t<double> basal,
+                                      int svd_alg, int max_it, int seed) {
+    validate_python_svd_algorithm(svd_alg, "orthogonalize_basal_sparse");
+    const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
+    const arma::mat basal_mat = numpy_to_arma_mat(basal);
+    return kernel_reduction_with_svd_to_dict(with_sparse_operator(S, true, [&](const actionet::MatrixOperator& op) {
+        return actionet::orthogonalizeBasal_Operator(op, reduction, basal_mat, svd_alg, max_it, seed);
+    }));
 }
 
-py::dict orthogonalize_basal_dense(py::array_t<double> S, py::array_t<double> old_S_r,
+py::dict orthogonalize_basal_dense(py::object S, py::array_t<double> old_S_r,
                                      py::array_t<double> old_U, py::array_t<double> old_A,
                                      py::array_t<double> old_B, py::array_t<double> old_sigma,
-                                     py::array_t<double> basal) {
-    arma::mat S_mat = numpy_to_arma_mat(S);
-    arma::mat S_r_mat = numpy_to_arma_mat(old_S_r);
-    arma::mat U_mat = numpy_to_arma_mat(old_U);
-    arma::mat A_mat = numpy_to_arma_mat(old_A);
-    arma::mat B_mat = numpy_to_arma_mat(old_B);
-    arma::vec sigma_vec = numpy_to_arma_vec(old_sigma);
-    arma::mat basal_mat = numpy_to_arma_mat(basal);
-
-    // Plan 02 public layout: {S_r (cells x k), sigma, U (genes x k), A, B}
-    arma::field<arma::mat> SVD_results = pack_reduction_field(std::move(S_r_mat), std::move(sigma_vec), std::move(U_mat),
-                                                              std::move(A_mat), std::move(B_mat));
-
-    arma::field<arma::mat> orth_reduction;
-    {
-        py::gil_scoped_release release;
-        orth_reduction = actionet::orthogonalizeBasal(S_mat, SVD_results, basal_mat);
-    }
-
-    return reduction_field_to_dict(std::move(orth_reduction));
+                                     py::array_t<double> basal,
+                                     int svd_alg, int max_it, int seed) {
+    validate_python_svd_algorithm(svd_alg, "orthogonalize_basal_dense");
+    const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
+    const arma::mat basal_mat = numpy_to_arma_mat(basal);
+    return kernel_reduction_with_svd_to_dict(with_dense_operator(S, [&](const actionet::MatrixOperator& op) {
+        return actionet::orthogonalizeBasal_Operator(op, reduction, basal_mat, svd_alg, max_it, seed);
+    }));
 }
 
 py::dict orthogonalize_batch_effect_operator(
@@ -159,34 +112,22 @@ py::dict orthogonalize_batch_effect_operator(
     py::array_t<double> old_S_r,
     py::array_t<double> old_U, py::array_t<double> old_A,
     py::array_t<double> old_B, py::array_t<double> old_sigma,
-    py::array_t<double> design) {
+    py::array_t<double> design,
+    int svd_alg, int max_it, int seed) {
 
     if (!op) {
         throw std::runtime_error("orthogonalize_batch_effect_operator: operator is null");
     }
-
-    arma::mat S_r_mat = numpy_to_arma_mat(old_S_r);
-    arma::mat U_mat = numpy_to_arma_mat(old_U);
-    arma::mat A_mat = numpy_to_arma_mat(old_A);
-    arma::mat B_mat = numpy_to_arma_mat(old_B);
-    arma::vec sigma_vec = numpy_to_arma_vec(old_sigma);
-    arma::mat design_mat = numpy_to_arma_mat(design);
-
-    actionet::KernelReductionResult reduction;
-    reduction.S_r   = std::move(S_r_mat);
-    reduction.sigma = std::move(sigma_vec);
-    reduction.U     = std::move(U_mat);
-    reduction.A     = std::move(A_mat);
-    reduction.B     = std::move(B_mat);
+    validate_python_svd_algorithm(svd_alg, "orthogonalize_batch_effect_operator");
+    const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
+    const arma::mat design_mat = numpy_to_arma_mat(design);
 
     actionet::KernelReductionResult result;
     {
         py::gil_scoped_release release;
-        result = actionet::orthogonalizeBatchEffect_Operator(
-            *op, reduction, design_mat);
+        result = actionet::orthogonalizeBatchEffect_Operator(*op, reduction, design_mat, svd_alg, max_it, seed);
     }
-
-    return kernel_reduction_to_dict(std::move(result));
+    return kernel_reduction_with_svd_to_dict(std::move(result));
 }
 
 py::dict orthogonalize_basal_operator(
@@ -194,34 +135,22 @@ py::dict orthogonalize_basal_operator(
     py::array_t<double> old_S_r,
     py::array_t<double> old_U, py::array_t<double> old_A,
     py::array_t<double> old_B, py::array_t<double> old_sigma,
-    py::array_t<double> basal) {
+    py::array_t<double> basal,
+    int svd_alg, int max_it, int seed) {
 
     if (!op) {
         throw std::runtime_error("orthogonalize_basal_operator: operator is null");
     }
-
-    arma::mat S_r_mat = numpy_to_arma_mat(old_S_r);
-    arma::mat U_mat = numpy_to_arma_mat(old_U);
-    arma::mat A_mat = numpy_to_arma_mat(old_A);
-    arma::mat B_mat = numpy_to_arma_mat(old_B);
-    arma::vec sigma_vec = numpy_to_arma_vec(old_sigma);
-    arma::mat basal_mat = numpy_to_arma_mat(basal);
-
-    actionet::KernelReductionResult reduction;
-    reduction.S_r   = std::move(S_r_mat);
-    reduction.sigma = std::move(sigma_vec);
-    reduction.U     = std::move(U_mat);
-    reduction.A     = std::move(A_mat);
-    reduction.B     = std::move(B_mat);
+    validate_python_svd_algorithm(svd_alg, "orthogonalize_basal_operator");
+    const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
+    const arma::mat basal_mat = numpy_to_arma_mat(basal);
 
     actionet::KernelReductionResult result;
     {
         py::gil_scoped_release release;
-        result = actionet::orthogonalizeBasal_Operator(
-            *op, reduction, basal_mat);
+        result = actionet::orthogonalizeBasal_Operator(*op, reduction, basal_mat, svd_alg, max_it, seed);
     }
-
-    return kernel_reduction_to_dict(std::move(result));
+    return kernel_reduction_with_svd_to_dict(std::move(result));
 }
 
 // perturbed_svd ============================================================================================================
@@ -269,38 +198,45 @@ void init_decomposition(py::module_ &m) {
     m.def("orthogonalize_batch_effect_sparse", &orthogonalize_batch_effect_sparse,
           "Orthogonalize batch effects (sparse)",
           py::arg("S"), py::arg("old_S_r"), py::arg("old_U"), py::arg("old_A"),
-          py::arg("old_B"), py::arg("old_sigma"), py::arg("design"));
+          py::arg("old_B"), py::arg("old_sigma"), py::arg("design"),
+          py::arg("svd_alg") = 0, py::arg("max_it") = 0, py::arg("seed") = 0);
 
     m.def("orthogonalize_batch_effect_sparse_labels", &orthogonalize_batch_effect_sparse_labels,
           "Orthogonalize batch effects (sparse, one-hot labels fast path)",
           py::arg("S"), py::arg("old_S_r"), py::arg("old_U"), py::arg("old_A"),
           py::arg("old_B"), py::arg("old_sigma"),
-          py::arg("batch_labels"), py::arg("n_batches"));
+          py::arg("batch_labels"), py::arg("n_batches"),
+          py::arg("svd_alg") = 0, py::arg("max_it") = 0, py::arg("seed") = 0);
 
     m.def("orthogonalize_batch_effect_dense", &orthogonalize_batch_effect_dense,
           "Orthogonalize batch effects (dense)",
           py::arg("S"), py::arg("old_S_r"), py::arg("old_U"), py::arg("old_A"),
-          py::arg("old_B"), py::arg("old_sigma"), py::arg("design"));
+          py::arg("old_B"), py::arg("old_sigma"), py::arg("design"),
+          py::arg("svd_alg") = 1, py::arg("max_it") = 0, py::arg("seed") = 0);
 
     m.def("orthogonalize_basal_sparse", &orthogonalize_basal_sparse,
           "Orthogonalize basal expression (sparse)",
           py::arg("S"), py::arg("old_S_r"), py::arg("old_U"), py::arg("old_A"),
-          py::arg("old_B"), py::arg("old_sigma"), py::arg("basal"));
+          py::arg("old_B"), py::arg("old_sigma"), py::arg("basal"),
+          py::arg("svd_alg") = 0, py::arg("max_it") = 0, py::arg("seed") = 0);
 
     m.def("orthogonalize_basal_dense", &orthogonalize_basal_dense,
           "Orthogonalize basal expression (dense)",
           py::arg("S"), py::arg("old_S_r"), py::arg("old_U"), py::arg("old_A"),
-          py::arg("old_B"), py::arg("old_sigma"), py::arg("basal"));
+          py::arg("old_B"), py::arg("old_sigma"), py::arg("basal"),
+          py::arg("svd_alg") = 1, py::arg("max_it") = 0, py::arg("seed") = 0);
 
     m.def("orthogonalize_batch_effect_operator", &orthogonalize_batch_effect_operator,
           "Orthogonalize batch effects (operator-backed)",
           py::arg("op"), py::arg("old_S_r"), py::arg("old_U"), py::arg("old_A"),
-          py::arg("old_B"), py::arg("old_sigma"), py::arg("design"));
+          py::arg("old_B"), py::arg("old_sigma"), py::arg("design"),
+          py::arg("svd_alg") = 1, py::arg("max_it") = 0, py::arg("seed") = 0);
 
     m.def("orthogonalize_basal_operator", &orthogonalize_basal_operator,
           "Orthogonalize basal expression (operator-backed)",
           py::arg("op"), py::arg("old_S_r"), py::arg("old_U"), py::arg("old_A"),
-          py::arg("old_B"), py::arg("old_sigma"), py::arg("basal"));
+          py::arg("old_B"), py::arg("old_sigma"), py::arg("basal"),
+          py::arg("svd_alg") = 1, py::arg("max_it") = 0, py::arg("seed") = 0);
 
     // svd_main
     m.def("perturbed_svd", &perturbed_svd, "Compute perturbed SVD",

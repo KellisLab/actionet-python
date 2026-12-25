@@ -15,19 +15,7 @@
 #include <cstddef>
 #include <utility>
 
-/// Plan-02 reduction field {S_r, sigma, U, A, B} -> {"S_r", "sigma", "U", "A", "B"}:
-/// S_r, U, A, B C-order, sigma 1-D.
-inline py::dict reduction_field_to_dict(arma::field<arma::mat>&& reduction) {
-    py::dict out;
-    out["S_r"]   = arma_mat_to_numpy_c(reduction(0));
-    out["sigma"] = move_to_numpy_1d(std::move(reduction(1)));
-    out["U"]     = arma_mat_to_numpy_c(reduction(2));
-    out["A"]     = arma_mat_to_numpy_c(reduction(3));
-    out["B"]     = arma_mat_to_numpy_c(reduction(4));
-    return out;
-}
-
-/// KernelReductionResult -> the keys and layouts of reduction_field_to_dict.
+/// KernelReductionResult -> {"S_r", "sigma", "U", "A", "B"}: S_r, U, A, B C-order, sigma 1-D.
 inline py::dict kernel_reduction_to_dict(actionet::KernelReductionResult&& res) {
     py::dict out;
     out["S_r"]   = arma_mat_to_numpy_c(res.S_r);

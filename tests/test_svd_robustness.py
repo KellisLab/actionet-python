@@ -9,6 +9,7 @@ import pytest
 import scipy.sparse as sp
 
 import actionet as an
+from actionet import _core
 
 
 def _matrix_with_spectrum(n_rows: int, n_cols: int, sigma, seed: int) -> np.ndarray:
@@ -161,8 +162,9 @@ def test_svd_diagnostics_in_results_and_uns():
     an.reduce_kernel(adata, n_components=8, svd_algorithm="irlb", verbose=False)
     params = adata.uns["action_params"]
     assert params["svd_converged"] is True
-    assert params["svd_n_restarts"] == irlb["svd_n_restarts"]
-    assert params["svd_n_matvec"] == irlb["svd_n_matvec"]
+    kernel = _core.reduce_kernel_sparse(X, 8, 0, 0, 0, False)  # solves the centered matrix, not X
+    assert params["svd_n_restarts"] == kernel["svd_n_restarts"]
+    assert params["svd_n_matvec"] == kernel["svd_n_matvec"] > 0
 
     with pytest.warns(RuntimeWarning, match="reduce_kernel: IRLB did not converge"):
         an.reduce_kernel(adata, n_components=8, svd_algorithm="irlb", max_iter=1, verbose=False)

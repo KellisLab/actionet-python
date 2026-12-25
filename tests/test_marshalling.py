@@ -354,10 +354,10 @@ def test_reduction_layouts(counts):
 
     old = [sparse_out[k] for k in ("S_r", "U", "A", "B", "sigma")]
     design = np.column_stack([np.ones(40), np.arange(40) % 2]).astype(np.float64)
-    _assert_dict_layout(_core.orthogonalize_batch_effect_sparse(S, *old, design), REDUCTION)
-    _assert_dict_layout(_core.orthogonalize_batch_effect_dense(dense, *old, design), REDUCTION)
+    _assert_dict_layout(_core.orthogonalize_batch_effect_sparse(S, *old, design), REDUCTION_WITH_SVD)
+    _assert_dict_layout(_core.orthogonalize_batch_effect_dense(dense, *old, design), REDUCTION_WITH_SVD)
     basal = rng.random((30, 2))
-    _assert_dict_layout(_core.orthogonalize_basal_sparse(S, *old, basal), REDUCTION)
+    _assert_dict_layout(_core.orthogonalize_basal_sparse(S, *old, basal), REDUCTION_WITH_SVD)
 
 
 def test_backed_operator_layouts(counts, tmp_path):
@@ -373,7 +373,7 @@ def test_backed_operator_layouts(counts, tmp_path):
         _assert_dict_layout(reduction, REDUCTION)
         old = [reduction[k] for k in ("S_r", "U", "A", "B", "sigma")]
         design = np.column_stack([np.ones(40), np.arange(40) % 2]).astype(np.float64)
-        _assert_dict_layout(_core.orthogonalize_batch_effect_operator(op, *old, design), REDUCTION)
+        _assert_dict_layout(_core.orthogonalize_batch_effect_operator(op, *old, design), REDUCTION_WITH_SVD)
     finally:
         _core.close_backed_operator(op)
 

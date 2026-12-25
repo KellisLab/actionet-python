@@ -104,23 +104,15 @@ def test_sparse_labels_dense_path_parity():
     adata = _make_synthetic_adata(n_cells=400, n_genes=200, n_batches=6, seed=2)
     actionet.reduce_kernel(adata, n_components=12, key_added="action", inplace=True)
 
-    snap = {
-        "S_r": adata.obsm["action"].copy(),
-        "B": adata.obsm["action_B"].copy(),
-        "U": adata.varm["action_U"].copy(),
-        "A": adata.varm["action_A"].copy(),
-        "params": dict(adata.uns["action_params"]),
-    }
-
     # Dense X path: convert X to a dense ndarray.
     adata_dense = adata.copy()
     adata_dense.X = adata_dense.X.toarray()
-    actionet.correct_batch_effect(adata_dense, batch_key="batch", reduction_key="action")
+    actionet.correct_batch_effect(adata_dense, batch_key="batch", reduction_key="action", svd_algorithm="irlb")
     sigma_dense = np.asarray(adata_dense.uns["action_corrected_params"]["sigma"])
     S_r_dense = adata_dense.obsm["action_corrected"]
 
     # Sparse-labels path on the original sparse adata.
-    actionet.correct_batch_effect(adata, batch_key="batch", reduction_key="action")
+    actionet.correct_batch_effect(adata, batch_key="batch", reduction_key="action", svd_algorithm="irlb")
     sigma_sparse = np.asarray(adata.uns["action_corrected_params"]["sigma"])
     S_r_sparse = adata.obsm["action_corrected"]
 

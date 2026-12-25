@@ -24,17 +24,17 @@
       "seed": 0
     }
   },
-  "created_utc": "2026-12-15T06:52:29Z",
+  "created_utc": "2026-12-25T02:51:43Z",
   "feed_from": null,
   "git": {
     "actionet-python": {
-      "sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
+      "sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
       "dirty": true,
       "branch": "core-cleanup/p4-svd"
     },
     "libactionet": {
-      "sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
-      "dirty": false,
+      "sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
+      "dirty": true,
       "branch": "core-cleanup/p4-svd"
     }
   },
@@ -130,9 +130,9 @@
     {
       "user_api": "openmp",
       "internal_api": "openmp",
-      "num_threads": 2,
+      "num_threads": 10,
       "prefix": "libomp",
-      "filepath": "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib",
+      "filepath": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
       "version": null
     }
   ],
@@ -150,17 +150,17 @@
     "version": "0.5.0",
     "git": {
       "actionet_python": {
-        "sha": "a84c2d0",
+        "sha": "bc8d8ec",
         "dirty": true
       },
       "libactionet": {
-        "sha": "1dc47da",
-        "dirty": false
+        "sha": "b47eda8",
+        "dirty": true
       }
     },
     "compiler": {
       "id": "AppleClang",
-      "version": "21.0.0.21000401",
+      "version": "21.0.0.21000503",
       "build_type": "Release",
       "cxx_flags": "-O3 -DNDEBUG",
       "march": "default",
@@ -189,10 +189,10 @@
       "runtime": "LLVM",
       "library": "/opt/homebrew/opt/libomp/lib/libomp.dylib",
       "version": 202011,
-      "max_threads": 2,
-      "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib",
+      "max_threads": 10,
+      "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
       "loaded_runtimes": [
-        "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib"
+        "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib"
       ]
     },
     "armadillo": {
@@ -226,11 +226,11 @@
   },
   "threads": 1,
   "cpu_count": 14,
-  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
   "machine": "arm64",
   "system": "Darwin",
   "env": {
-    "OMP_NUM_THREADS": null,
+    "OMP_NUM_THREADS": "10",
     "OPENBLAS_NUM_THREADS": null,
     "MKL_NUM_THREADS": null,
     "VECLIB_MAXIMUM_THREADS": null,
@@ -240,7 +240,7 @@
   "fingerprint": {
     "system": "Darwin",
     "machine": "arm64",
-    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
     "numpy": "2.5.4",
     "scipy": "1.18.1",
     "numpy_blas": "accelerate unknown",
@@ -252,17 +252,17 @@
       "version": "0.5.0",
       "git": {
         "actionet_python": {
-          "sha": "a84c2d0",
+          "sha": "bc8d8ec",
           "dirty": true
         },
         "libactionet": {
-          "sha": "1dc47da",
-          "dirty": false
+          "sha": "b47eda8",
+          "dirty": true
         }
       },
       "compiler": {
         "id": "AppleClang",
-        "version": "21.0.0.21000401",
+        "version": "21.0.0.21000503",
         "build_type": "Release",
         "cxx_flags": "-O3 -DNDEBUG",
         "march": "default",
@@ -291,10 +291,10 @@
         "runtime": "LLVM",
         "library": "/opt/homebrew/opt/libomp/lib/libomp.dylib",
         "version": 202011,
-        "max_threads": 2,
-        "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib",
+        "max_threads": 10,
+        "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
         "loaded_runtimes": [
-          "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib"
+          "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib"
         ]
       },
       "armadillo": {
@@ -329,30 +329,30 @@
     "backed_io_engine": "auto",
     "threads": 1
   },
-  "fingerprint_id": "f331421dfaec1c7f",
+  "fingerprint_id": "1af204d7f40cf263",
   "steps": {
     "reduce_kernel_backed": {
       "file": "reduce_kernel_backed.npz",
-      "seconds": 0.307,
+      "seconds": 0.281,
       "n_items": 15,
-      "bytes": 688685,
+      "bytes": 689509,
       "warnings": [
         "HDF5RuntimeWarning: More than one HDF5 library is in use: actionet._core uses HDF5 2.3.0 (/opt/homebrew/Cellar/hdf5/2.3.0/lib/libhdf5.320.3.0.dylib), h5py uses HDF5 2.0.0; loaded libhdf5 copies: /Users/sebastian/Documents/git_projects/actionet-python/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib"
       ],
-      "fingerprint_id": "f331421dfaec1c7f",
-      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
-      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
+      "fingerprint_id": "1af204d7f40cf263",
+      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
+      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
       "threads": 1
     },
     "subset_backed": {
       "file": "subset_backed.npz",
-      "seconds": 0.283,
+      "seconds": 0.266,
       "n_items": 88,
       "bytes": 31191,
       "warnings": [],
-      "fingerprint_id": "f331421dfaec1c7f",
-      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
-      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
+      "fingerprint_id": "1af204d7f40cf263",
+      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
+      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
       "threads": 1
     }
   }

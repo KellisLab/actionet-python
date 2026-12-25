@@ -1,10 +1,10 @@
-"""Within-group batch correction: design construction, golden parity, invariants.
+"""Within-group batch correction: design construction, dense SVD oracle, invariants.
 
-The golden file ``tests/fixtures/batch_correction_grouped_reference.npz`` was
+The reference file ``tests/fixtures/batch_correction_grouped_reference.npz`` was
 written by ``tests/fixtures/capture_batch_correction_reference.py`` on the build
-that produced the validated prototype results (libactionet 92c0e2e). The
-reduction is loaded from the file so the checks do not depend on BLAS roundoff
-in ``reduce_kernel``.
+that produced the validated prototype results (libactionet 92c0e2e). Only its
+data and starting reduction are used: its corrected outputs come from a low-rank
+update of the truncated reduction, which the corrections no longer use (P4.9).
 """
 
 from __future__ import annotations
@@ -84,22 +84,12 @@ def _correction_basis(S, A_prior, D):
     return _orth(Z, ref_norm=np.linalg.norm(S.T @ D, axis=0).max())
 
 
-def _brand_oracle(S_r, sigma, V, A_pert, B_pert):
-    """Full Brand (2006) rank-k update of ``(S_r / sigma) diag(sigma) V'`` by ``A_pert B_pert'``.
-
-    Uses the same, slightly non-orthonormal, ``U = S_r / sigma`` basis as the C++ path.
-    """
-    k = sigma.size
-    U = S_r / sigma
-    M = U.T @ A_pert
-    P = _orth(A_pert - U @ M)
-    N = V.T @ B_pert
-    Q = _orth(B_pert - V @ N)
-    R_P = P.T @ (A_pert - U @ M)
-    R_Q = Q.T @ (B_pert - V @ N)
-    K = np.block([[np.diag(sigma) + M @ N.T, M @ R_Q.T], [R_P @ N.T, R_P @ R_Q.T]])
-    u, s, _ = np.linalg.svd(K)
-    return s[:k], np.column_stack([U, P]) @ u[:, :k] * s[:k]
+def _corrected_svd(reference, S, design, k):
+    """Top-k dense SVD of the centered matrix with the design's gene directions removed."""
+    Z = _correction_basis(S, reference["red_A"], design)
+    T = S + reference["red_B"] @ reference["red_A"].T
+    u, s, vt = np.linalg.svd(T - (T @ Z) @ Z.T, full_matrices=False)
+    return s[:k], u[:, :k] * s[:k], vt[:k].T
 
 
 # ---------------------------------------------------------------------------
@@ -302,27 +292,32 @@ def test_design_validation_errors(adata):
 
 
 # ---------------------------------------------------------------------------
-# Golden parity and the full-Brand update
+# Corrected output against a dense SVD
 # ---------------------------------------------------------------------------
 
 
-def test_notebook_design_reproduces_golden(adata, reference):
-    """The validated configuration (20 donors, QR path) is unchanged by the C++ rewrite."""
-    design = notebook_make_batch_design(adata, cluster_key="cluster", batch_key="donor", strata_key="region")
-    assert design.shape[1] == int(reference["b20_n_design_cols"])
+def _assert_exact(adata, reference, design):
+    sigma, S_r, U = _corrected_svd(reference, adata.X.toarray(), design, reference["red_sigma"].size)
+    np.testing.assert_allclose(_sigma(adata), sigma, rtol=1e-8)
+    assert _signed_frob_diff(S_r, adata.obsm["action_corrected"]) < 1e-5
+    assert _signed_frob_diff(U, adata.varm["action_corrected_U"]) < 1e-5
+
+
+@pytest.mark.parametrize("batch_key", ["donor", "donor8"])
+def test_notebook_design_gives_the_exact_correction(adata, reference, batch_key):
+    design = notebook_make_batch_design(adata, cluster_key="cluster", batch_key=batch_key, strata_key="region")
     an.correct_batch_effect(adata, design=design)
-    np.testing.assert_allclose(_sigma(adata), reference["b20_sigma"], rtol=1e-8)
-    assert _signed_frob_diff(reference["b20_S_r"], adata.obsm["action_corrected"]) < 1e-8
-    assert _signed_frob_diff(reference["b20_U"], adata.varm["action_corrected_U"]) < 1e-8
+    _assert_exact(adata, reference, design)
 
 
-def test_grouped_correction_reproduces_golden(adata, reference):
+def test_grouped_correction_matches_notebook_design(adata, reference):
     an.correct_batch_effect(
         adata, batch_key="donor", groups="cluster", strata_key="region",
         decorrelate_from_reduction=True,
     )
-    np.testing.assert_allclose(_sigma(adata), reference["b20_sigma"], rtol=1e-8)
-    assert _signed_frob_diff(reference["b20_S_r"], adata.obsm["action_corrected"]) < 1e-8
+    design = notebook_make_batch_design(adata, cluster_key="cluster", batch_key="donor", strata_key="region")
+    assert design.shape[1] == int(reference["b20_n_design_cols"])
+    _assert_exact(adata, reference, design)
 
     params = adata.uns["action_corrected_params"]
     assert params["correction_rank"] == 19
@@ -337,24 +332,6 @@ def test_grouped_correction_reproduces_golden(adata, reference):
         adata.obs["action_corrected_groups"].astype(str).to_numpy(),
         adata.obs["cluster"].astype(str).to_numpy(),
     )
-
-
-@pytest.mark.parametrize("tag,batch_key", [("b20", "donor"), ("b8", "donor8")])
-def test_correction_is_full_brand_update(adata, reference, tag, batch_key):
-    """Few batches used to discard the cell-side residual; both regimes now apply the full update."""
-    design = an.build_batch_design(
-        adata, batch_key, groups="cluster", strata_key="region", decorrelate_from_reduction=True,
-    )
-    S = adata.X.toarray()
-    Z = _correction_basis(S, reference["red_A"], design)
-    sigma_o, S_r_o = _brand_oracle(reference["red_S_r"], reference["red_sigma"], reference["red_U"], -S @ Z, Z)
-
-    an.correct_batch_effect(adata, design=design)
-    np.testing.assert_allclose(_sigma(adata), sigma_o, rtol=1e-8)
-    assert _signed_frob_diff(S_r_o, adata.obsm["action_corrected"]) < 1e-6
-
-    if tag == "b8":
-        assert np.abs(reference["b8_sigma"] - sigma_o).max() > 1.0
 
 
 def test_history_columns_avoid_prior_directions(adata, reference):
@@ -459,14 +436,18 @@ def test_default_design_is_not_decorrelated(adata):
         an.correct_batch_effect(adata, design=design, decorrelate_from_reduction=True)
 
 
-def test_auto_groups_in_correct_batch_effect(adata, reference):
+def test_auto_groups_in_correct_batch_effect(adata):
+    known = adata.copy()
+    an.correct_batch_effect(
+        known, batch_key="donor", groups="cluster", strata_key="region", decorrelate_from_reduction=True,
+    )
     an.correct_batch_effect(
         adata, batch_key="donor", groups="auto", strata_key="region",
         group_kwargs={"k": 20, "random_state": 1}, decorrelate_from_reduction=True,
     )
     assert len(adata.obsp) == 0
     assert adata.uns["action_corrected_params"]["grouped_design"]["groups"] == "auto"
-    np.testing.assert_allclose(_sigma(adata), reference["b20_sigma"], rtol=1e-8)
+    np.testing.assert_allclose(_sigma(adata), _sigma(known), rtol=1e-8)
 
 
 def test_inplace_false_returns_copy(adata):
@@ -488,7 +469,7 @@ def test_backed_grouped_matches_in_memory(tmp_path):
     try:
         an.correct_batch_effect(
             backed, batch_key="donor", groups="auto", strata_key="region", depth="log_counts",
-            backed_chunk_size=64,
+            backed_chunk_size=64, svd_algorithm="irlb",
         )
         np.testing.assert_allclose(_sigma(backed), _sigma(adata), rtol=1e-8)
         assert _signed_frob_diff(adata.obsm["action_corrected"], np.asarray(backed.obsm["action_corrected"])) < 1e-6

@@ -55,6 +55,7 @@ def test_minimal_lazy_workflow_matches_eager_layer_reference(tmp_path):
         batch_key="batch",
         reduction_key="action",
         layer="logcounts",
+        svd_algorithm="halko",  # the backed run's default
         backed_chunk_size=24,
         inplace=True,
     )

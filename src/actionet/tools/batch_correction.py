@@ -1,7 +1,8 @@
 """Batch correction and normalization utilities."""
 
+import os
 import warnings
-from typing import Any, Literal, Optional, Sequence, Union
+from typing import Any, Callable, Literal, Optional, Sequence, Union
 import numpy as np
 import scipy.linalg
 import scipy.sparse as sp
@@ -10,6 +11,17 @@ import pandas as pd
 
 from .. import _core
 from .anndata import anndata_to_matrix
+from ..decomposition.svd import (
+    _SVD_BACKEND_CPU,
+    _SVD_ID_TO_ALGORITHM,
+    _maybe_decompress_backed_path,
+    _normalize_algorithm,
+    _select_svd_algorithm_backed,
+    _select_svd_algorithm_inmemory,
+    _svd_diagnostics,
+    _warn_if_not_converged,
+)
+from ..io.chunking import DEFAULT_BACKED_WRITE_CHUNK_SIZE
 from ..io.persist import persist_updates
 from ..io.matrix_source import MatrixSource
 from ..io.operator import open_backed_operator_for
@@ -42,6 +54,81 @@ def _load_reduction_state(adata: AnnData, reduction_key: str) -> tuple[np.ndarra
         raise ValueError("Size of 'sigma' does not match number of components in reduction.")
 
     return old_S_r, old_U, old_A, old_B, old_sigma
+
+
+def _solve_correction(
+    adata: AnnData,
+    source: MatrixSource,
+    solve: Callable[..., dict],
+    *,
+    layer: Optional[str],
+    context: str,
+    lazy_transform: Optional[LazyTransform],
+    backed_chunk_size: int,
+    svd_algorithm: Optional[str],
+    max_iter: int,
+    seed: int,
+    allow_compressed: bool,
+) -> tuple[dict, dict[str, Any]]:
+    """Run ``solve(S_or_operator, algorithm_id)`` on the current storage.
+
+    Returns the ``_core`` result and the solver and transform provenance for
+    ``uns``.
+    """
+    algorithm_name = _normalize_algorithm(svd_algorithm, context="svd_algorithm")
+    apply_log1p = False
+    if source.is_backed:
+        row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
+            source,
+            lazy_transform=lazy_transform,
+            backed_chunk_size=backed_chunk_size,
+        )
+        algorithm_id = _select_svd_algorithm_backed(algorithm_name, verbose=False)
+        temp_path: Optional[str] = None
+        try:
+            # The solve streams the matrix many times, so decompress once up front.
+            temp_path = _maybe_decompress_backed_path(
+                adata,
+                layer=layer,
+                allow_compressed=allow_compressed,
+                write_chunk_size=DEFAULT_BACKED_WRITE_CHUNK_SIZE,
+                verbose=False,
+                context=context,
+            )
+            with open_backed_operator_for(
+                adata,
+                layer=layer,
+                context=context,
+                chunk_size=backed_chunk_size,
+                row_scale_factors=row_scale_factors,
+                apply_log1p=apply_log1p,
+                log_scale=log_scale,
+                file_path=temp_path if temp_path is not None else str(adata.filename),
+            ) as op:
+                result = solve(op, algorithm_id)
+        finally:
+            if temp_path is not None and os.path.exists(temp_path):
+                os.remove(temp_path)
+    else:
+        S = anndata_to_matrix(adata, layer=layer)  # cells x genes, native
+        if not sp.issparse(S):
+            S = np.asarray(S)
+        algorithm_id = _select_svd_algorithm_inmemory(S, algorithm_name, verbose=False)
+        result = solve(S, algorithm_id)
+
+    params: dict[str, Any] = {
+        "layer": layer,
+        "svd_algorithm": algorithm_id,
+        "svd_algorithm_name": _SVD_ID_TO_ALGORITHM[algorithm_id],
+        "svd_backend_requested": _SVD_BACKEND_CPU,
+        "svd_backend_resolved": _SVD_BACKEND_CPU,
+        "max_iter": int(max_iter),
+        "seed": int(seed),
+        "operator_mode": source.is_backed,
+        **_svd_diagnostics(result),
+    }
+    params.update(_lazy_params_for_metadata(lazy_transform if apply_log1p else None))
+    return result, params
 
 
 # Matches kRankRelTol in libactionet utils_decomp.hpp.
@@ -479,15 +566,22 @@ def correct_batch_effect(
     max_batch_frac: Optional[float] = 0.3,
     group_kwargs: Optional[dict] = None,
     decorrelate_from_reduction: bool = False,
+    svd_algorithm: Optional[str] = "auto",
+    max_iter: int = 0,
+    seed: int = 0,
+    allow_compressed: bool = False,
 ) -> Optional[AnnData]:
     """Correct batch effects using orthogonalization.
 
     The gene-space directions spanned by ``S' D`` (``S`` the cells x genes
-    matrix, ``D`` the design) are removed from the reduction. Setting any of
+    matrix, ``D`` the design) are removed from the matrix the reduction
+    describes, and its truncated SVD is computed again. Setting any of
     *groups*, *strata_key*, *depth* or *decorrelate_from_reduction* switches
     to within-group correction: the design is built by
     :func:`build_batch_design` from *batch_key*, so batches are only compared
     between cells of the same group (cluster x stratum).
+
+    The cost is that of a full SVD, similar to :func:`reduce_kernel`.
 
     Parameters
     ----------
@@ -539,6 +633,17 @@ def correct_batch_effect(
         Make the design orthogonal to the reduction's cell-side centring
         terms, as in the original prototype. See :func:`build_batch_design`.
         Requires *batch_key*.
+    svd_algorithm : str or None
+        ``"auto"``, ``"irlb"`` or ``"halko"``, resolved from the current
+        storage as in :func:`reduce_kernel` (IRLB for in-memory sparse data,
+        Halko for dense and backed data).
+    max_iter : int
+        Maximum SVD iterations (0 = solver default).
+    seed : int
+        Random seed of the SVD.
+    allow_compressed : bool
+        If False (default), compressed backed storage is first decompressed to
+        a temporary file, because the SVD reads the matrix many times.
 
     Returns
     -------
@@ -547,6 +652,17 @@ def correct_batch_effect(
         If ``inplace=False``, returns a new AnnData with corrected results.
         Within-group correction also stores the cluster labels after merging
         in ``adata.obs[f"{reduction_key}_{corrected_suffix}_groups"]``.
+
+    Raises
+    ------
+    ValueError
+        If the stored reduction was not computed from this matrix (for example
+        another layer, or data changed since ``reduce_kernel``).
+
+    Warns
+    -----
+    RuntimeWarning
+        If IRLB does not converge within ``max_iter`` iterations.
     """
     corrected_key = f"{reduction_key}_{corrected_suffix}"
 
@@ -609,62 +725,48 @@ def correct_batch_effect(
             raise ValueError("Design matrix does not match number of observations.")
         design = np.ascontiguousarray(design)
 
-    apply_log1p = False
+    state = (old_S_r, old_U, old_A, old_B, old_sigma)
 
-    if source.is_backed:
-        # Backed/operator path: still requires a dense design matrix.
+    def solve(S, algorithm_id: int) -> dict:
+        nonlocal design
+        solver = (algorithm_id, max_iter, seed)
+        if batch_labels is not None and sp.issparse(S):
+            # One-hot design: C++ sums Z = S' D over the nonzeros, no dense design.
+            codes = batch_labels.cat.codes.to_numpy(dtype=np.int64, copy=True)
+            n_batches = int(len(batch_labels.cat.categories))
+            return _core.orthogonalize_batch_effect_sparse_labels(S, *state, codes, n_batches, *solver)
         if design is None:
-            design = pd.get_dummies(batch_labels, drop_first=False).to_numpy(dtype=float)
-            design = np.ascontiguousarray(design)
-        row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
-            source,
-            lazy_transform=lazy_transform,
-            backed_chunk_size=backed_chunk_size,
-        )
-        with open_backed_operator_for(
-            adata,
-            layer=layer,
-            context="correct_batch_effect",
-            chunk_size=backed_chunk_size,
-            row_scale_factors=row_scale_factors,
-            apply_log1p=apply_log1p,
-            log_scale=log_scale,
-        ) as op:
-            result = _core.orthogonalize_batch_effect_operator(
-                op, old_S_r, old_U, old_A, old_B, old_sigma, design,
+            design = np.ascontiguousarray(
+                pd.get_dummies(batch_labels, drop_first=False).to_numpy(dtype=float)
             )
-    else:
-        S = anndata_to_matrix(adata, layer=layer)  # cells x genes, native
+        if source.is_backed:
+            return _core.orthogonalize_batch_effect_operator(S, *state, design, *solver)
         if sp.issparse(S):
-            if batch_labels is not None:
-                # Sparse one-hot fast path: pass integer labels directly.
-                # C++ accumulates Z = S' * D in O(nnz + g*b) without ever
-                # materialising the dense design matrix.
-                codes = batch_labels.cat.codes.to_numpy(dtype=np.int64, copy=True)
-                n_batches = int(len(batch_labels.cat.categories))
-                result = _core.orthogonalize_batch_effect_sparse_labels(
-                    S, old_S_r, old_U, old_A, old_B, old_sigma, codes, n_batches,
-                )
-            else:
-                result = _core.orthogonalize_batch_effect_sparse(
-                    S, old_S_r, old_U, old_A, old_B, old_sigma, design
-                )
-        else:
-            S = np.asarray(S, dtype=float, order="C")
-            if design is None:
-                design = pd.get_dummies(batch_labels, drop_first=False).to_numpy(dtype=float)
-                design = np.ascontiguousarray(design)
-            result = _core.orthogonalize_batch_effect_dense(
-                S, old_S_r, old_U, old_A, old_B, old_sigma, design
-            )
+            return _core.orthogonalize_batch_effect_sparse(S, *state, design, *solver)
+        return _core.orthogonalize_batch_effect_dense(S, *state, design, *solver)
+
+    result, solver_params = _solve_correction(
+        adata,
+        source,
+        solve,
+        layer=layer,
+        context="correct_batch_effect",
+        lazy_transform=lazy_transform,
+        backed_chunk_size=backed_chunk_size,
+        svd_algorithm=svd_algorithm,
+        max_iter=max_iter,
+        seed=seed,
+        allow_compressed=allow_compressed,
+    )
+    _warn_if_not_converged(solver_params, context="correct_batch_effect")
 
     corrected_params = {
         "sigma": result["sigma"],
         "batch_key": batch_key,
         "original_reduction": reduction_key,
         "correction_rank": int(result["A"].shape[1] - old_A.shape[1]),
+        **solver_params,
     }
-    corrected_params.update(_lazy_params_for_metadata(lazy_transform if apply_log1p else None))
 
     obs_updates = {}
     if design_info is not None:
@@ -710,8 +812,16 @@ def correct_basal_expression(
     inplace: bool = True,
     backed_chunk_size: int = 8192,
     lazy_transform: Optional[LazyTransform] = None,
+    svd_algorithm: Optional[str] = "auto",
+    max_iter: int = 0,
+    seed: int = 0,
+    allow_compressed: bool = False,
 ) -> Optional[AnnData]:
     """Correct for basal expression levels by orthogonalizing their effects.
+
+    Removes the basal gene direction from the matrix the reduction describes
+    and computes its truncated SVD again, at a cost similar to
+    :func:`reduce_kernel`.
 
     Parameters
     ----------
@@ -734,12 +844,34 @@ def correct_basal_expression(
     lazy_transform : LazyTransform or None
         Pre-computed lazy transform for backed inputs on ``.X`` only.
         ``None`` means no transformation is applied.
+    svd_algorithm : str or None
+        ``"auto"``, ``"irlb"`` or ``"halko"``, resolved from the current
+        storage as in :func:`reduce_kernel` (IRLB for in-memory sparse data,
+        Halko for dense and backed data).
+    max_iter : int
+        Maximum SVD iterations (0 = solver default).
+    seed : int
+        Random seed of the SVD.
+    allow_compressed : bool
+        If False (default), compressed backed storage is first decompressed to
+        a temporary file, because the SVD reads the matrix many times.
 
     Returns
     -------
     None or AnnData
         If ``inplace=True``, returns ``None`` and modifies *adata* in place.
         If ``inplace=False``, returns a new AnnData with corrected results.
+
+    Raises
+    ------
+    ValueError
+        If the stored reduction was not computed from this matrix (for example
+        another layer, or data changed since ``reduce_kernel``).
+
+    Warns
+    -----
+    RuntimeWarning
+        If IRLB does not converge within ``max_iter`` iterations.
     """
     if not inplace:
         adata = adata.copy()
@@ -763,46 +895,39 @@ def correct_basal_expression(
     basal[resolved.matched_indices, 0] = 1.0
     basal = np.ascontiguousarray(basal)
 
-    row_scale_factors: Optional[np.ndarray] = None
-    apply_log1p = False
-    log_scale = 1.0
+    state = (old_S_r, old_U, old_A, old_B, old_sigma)
 
-    if source.is_backed:
-        row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
-            source,
-            lazy_transform=lazy_transform,
-            backed_chunk_size=backed_chunk_size,
-        )
-        with open_backed_operator_for(
-            adata,
-            layer=layer,
-            context="correct_basal_expression",
-            chunk_size=backed_chunk_size,
-            row_scale_factors=row_scale_factors,
-            apply_log1p=apply_log1p,
-            log_scale=log_scale,
-        ) as op:
-            result = _core.orthogonalize_basal_operator(
-                op, old_S_r, old_U, old_A, old_B, old_sigma, basal,
-            )
-    else:
-        S = anndata_to_matrix(adata, layer=layer)  # cells x genes, native
-        if sp.issparse(S):
-            result = _core.orthogonalize_basal_sparse(
-                S, old_S_r, old_U, old_A, old_B, old_sigma, basal
-            )
+    def solve(S, algorithm_id: int) -> dict:
+        if source.is_backed:
+            fn = _core.orthogonalize_basal_operator
+        elif sp.issparse(S):
+            fn = _core.orthogonalize_basal_sparse
         else:
-            S = np.asarray(S, dtype=float, order="C")
-            result = _core.orthogonalize_basal_dense(
-                S, old_S_r, old_U, old_A, old_B, old_sigma, basal
-            )
+            fn = _core.orthogonalize_basal_dense
+        return fn(S, *state, basal, algorithm_id, max_iter, seed)
+
+    result, solver_params = _solve_correction(
+        adata,
+        source,
+        solve,
+        layer=layer,
+        context="correct_basal_expression",
+        lazy_transform=lazy_transform,
+        backed_chunk_size=backed_chunk_size,
+        svd_algorithm=svd_algorithm,
+        max_iter=max_iter,
+        seed=seed,
+        allow_compressed=allow_compressed,
+    )
+    _warn_if_not_converged(solver_params, context="correct_basal_expression")
 
     corrected_params = {
         "sigma": result["sigma"],
         "basal_genes": np.asarray(basal_genes)[np.isin(basal_genes, adata.var_names)].tolist(),
         "original_reduction": reduction_key,
+        "correction_rank": int(result["A"].shape[1] - old_A.shape[1]),
+        **solver_params,
     }
-    corrected_params.update(_lazy_params_for_metadata(lazy_transform if apply_log1p else None))
 
     persist_updates(
         adata,

@@ -24,17 +24,17 @@
       "seed": 0
     }
   },
-  "created_utc": "2026-12-15T06:52:28Z",
+  "created_utc": "2026-12-25T02:51:42Z",
   "feed_from": null,
   "git": {
     "actionet-python": {
-      "sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
+      "sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
       "dirty": true,
       "branch": "core-cleanup/p4-svd"
     },
     "libactionet": {
-      "sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
-      "dirty": false,
+      "sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
+      "dirty": true,
       "branch": "core-cleanup/p4-svd"
     }
   },
@@ -130,9 +130,9 @@
     {
       "user_api": "openmp",
       "internal_api": "openmp",
-      "num_threads": 2,
+      "num_threads": 10,
       "prefix": "libomp",
-      "filepath": "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib",
+      "filepath": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
       "version": null
     }
   ],
@@ -150,17 +150,17 @@
     "version": "0.5.0",
     "git": {
       "actionet_python": {
-        "sha": "a84c2d0",
+        "sha": "bc8d8ec",
         "dirty": true
       },
       "libactionet": {
-        "sha": "1dc47da",
-        "dirty": false
+        "sha": "b47eda8",
+        "dirty": true
       }
     },
     "compiler": {
       "id": "AppleClang",
-      "version": "21.0.0.21000401",
+      "version": "21.0.0.21000503",
       "build_type": "Release",
       "cxx_flags": "-O3 -DNDEBUG",
       "march": "default",
@@ -189,10 +189,10 @@
       "runtime": "LLVM",
       "library": "/opt/homebrew/opt/libomp/lib/libomp.dylib",
       "version": 202011,
-      "max_threads": 2,
-      "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib",
+      "max_threads": 10,
+      "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
       "loaded_runtimes": [
-        "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib"
+        "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib"
       ]
     },
     "armadillo": {
@@ -226,11 +226,11 @@
   },
   "threads": 1,
   "cpu_count": 14,
-  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
   "machine": "arm64",
   "system": "Darwin",
   "env": {
-    "OMP_NUM_THREADS": null,
+    "OMP_NUM_THREADS": "10",
     "OPENBLAS_NUM_THREADS": null,
     "MKL_NUM_THREADS": null,
     "VECLIB_MAXIMUM_THREADS": null,
@@ -240,7 +240,7 @@
   "fingerprint": {
     "system": "Darwin",
     "machine": "arm64",
-    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
     "numpy": "2.5.4",
     "scipy": "1.18.1",
     "numpy_blas": "accelerate unknown",
@@ -252,17 +252,17 @@
       "version": "0.5.0",
       "git": {
         "actionet_python": {
-          "sha": "a84c2d0",
+          "sha": "bc8d8ec",
           "dirty": true
         },
         "libactionet": {
-          "sha": "1dc47da",
-          "dirty": false
+          "sha": "b47eda8",
+          "dirty": true
         }
       },
       "compiler": {
         "id": "AppleClang",
-        "version": "21.0.0.21000401",
+        "version": "21.0.0.21000503",
         "build_type": "Release",
         "cxx_flags": "-O3 -DNDEBUG",
         "march": "default",
@@ -291,10 +291,10 @@
         "runtime": "LLVM",
         "library": "/opt/homebrew/opt/libomp/lib/libomp.dylib",
         "version": 202011,
-        "max_threads": 2,
-        "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib",
+        "max_threads": 10,
+        "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
         "loaded_runtimes": [
-          "/opt/homebrew/Cellar/libomp/23.1.7/lib/libomp.dylib"
+          "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib"
         ]
       },
       "armadillo": {
@@ -329,107 +329,107 @@
     "backed_io_engine": "auto",
     "threads": 1
   },
-  "fingerprint_id": "f331421dfaec1c7f",
+  "fingerprint_id": "1af204d7f40cf263",
   "steps": {
     "reduce_kernel": {
       "file": "reduce_kernel.npz",
-      "seconds": 0.713,
+      "seconds": 0.859,
       "n_items": 14,
-      "bytes": 689166,
+      "bytes": 689921,
       "warnings": [],
-      "fingerprint_id": "f331421dfaec1c7f",
-      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
-      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
+      "fingerprint_id": "1af204d7f40cf263",
+      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
+      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
       "threads": 1
     },
     "run_action": {
       "file": "run_action.npz",
-      "seconds": 9.64,
+      "seconds": 10.162,
       "n_items": 9,
-      "bytes": 1027474,
+      "bytes": 1090802,
       "warnings": [],
-      "fingerprint_id": "f331421dfaec1c7f",
-      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
-      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
+      "fingerprint_id": "1af204d7f40cf263",
+      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
+      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
       "threads": 1
     },
     "build_network": {
       "file": "build_network.npz",
-      "seconds": 0.484,
+      "seconds": 0.544,
       "n_items": 3,
-      "bytes": 330028,
+      "bytes": 343788,
       "warnings": [],
-      "fingerprint_id": "f331421dfaec1c7f",
-      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
-      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
+      "fingerprint_id": "1af204d7f40cf263",
+      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
+      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
       "threads": 1
     },
     "centrality": {
       "file": "centrality.npz",
       "seconds": 0.005,
       "n_items": 2,
-      "bytes": 3209,
+      "bytes": 3189,
       "warnings": [],
-      "fingerprint_id": "f331421dfaec1c7f",
-      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
-      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
+      "fingerprint_id": "1af204d7f40cf263",
+      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
+      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
       "threads": 1
     },
     "diffusion": {
       "file": "diffusion.npz",
-      "seconds": 0.01,
+      "seconds": 0.011,
       "n_items": 2,
-      "bytes": 150337,
+      "bytes": 158759,
       "warnings": [],
-      "fingerprint_id": "f331421dfaec1c7f",
-      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
-      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
+      "fingerprint_id": "1af204d7f40cf263",
+      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
+      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
       "threads": 1
     },
     "layout": {
       "file": "layout.npz",
-      "seconds": 0.369,
+      "seconds": 0.372,
       "n_items": 3,
-      "bytes": 24307,
+      "bytes": 24140,
       "warnings": [],
-      "fingerprint_id": "f331421dfaec1c7f",
-      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
-      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
+      "fingerprint_id": "1af204d7f40cf263",
+      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
+      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
       "threads": 1
     },
     "colors": {
       "file": "colors.npz",
       "seconds": 0.001,
       "n_items": 3,
-      "bytes": 35860,
+      "bytes": 35447,
       "warnings": [],
-      "fingerprint_id": "f331421dfaec1c7f",
-      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
-      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
+      "fingerprint_id": "1af204d7f40cf263",
+      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
+      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
       "threads": 1
     },
     "batch_correction": {
       "file": "batch_correction.npz",
-      "seconds": 0.009,
+      "seconds": 0.081,
       "n_items": 19,
-      "bytes": 1127063,
+      "bytes": 1125734,
       "warnings": [
         "UserWarning: The cell groups follow batches: 22% of cells are in groups dominated by one batch, and the within-group batch entropy is 1.00 of the overall batch entropy. Within-group correction then removes little of the batch effect. Pass coarse cell-class labels as 'groups', or correct with 'batch_key' alone."
       ],
-      "fingerprint_id": "f331421dfaec1c7f",
-      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
-      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
+      "fingerprint_id": "1af204d7f40cf263",
+      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
+      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
       "threads": 1
     },
     "imputation": {
       "file": "imputation.npz",
-      "seconds": 0.035,
+      "seconds": 0.037,
       "n_items": 6,
-      "bytes": 513375,
+      "bytes": 511949,
       "warnings": [],
-      "fingerprint_id": "f331421dfaec1c7f",
-      "actionet_python_sha": "a84c2d0faf2f0506e1cbd875bd527a4a94c2114e",
-      "libactionet_sha": "1dc47da72e15050ff9a6bacdb58d1786e320a0bb",
+      "fingerprint_id": "1af204d7f40cf263",
+      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
+      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
       "threads": 1
     }
   }

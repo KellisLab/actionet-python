@@ -283,12 +283,6 @@ py::array_t<T> arma_ivec_to_numpy(const arma::ivec& vec) {
     return arr;
 }
 
-/// @brief Pack (S_r, sigma, U, A, B) into an arma::field<arma::mat> in Plan-02
-/// public layout: {S_r (cells x k), sigma, U (genes x k), A, B}.  Moves its
-/// arguments; pass them with std::move to avoid copies.
-arma::field<arma::mat> pack_reduction_field(arma::mat S_r, arma::vec sigma, arma::mat U, arma::mat A,
-                                            arma::mat B);
-
 /// @brief Parse a flexible singular-value argument (1D, Nx1, or 1xN) into arma::vec.
 inline arma::vec parse_sigma(py::object d) {
     using sigma_array = py::array_t<double, py::array::c_style | py::array::forcecast>;
