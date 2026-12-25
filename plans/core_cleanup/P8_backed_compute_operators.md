@@ -224,7 +224,12 @@ method as `scipy.sparse.csr_matrix.sum_duplicates()`.
   Look at the remainder columns here, or round Halko's sketch width up to a multiple of 8 (T3). At the
   defaults the width is already 40 (`k = 30`, oversampling 10).
 
-**Test:** parity at T2 against the current backed products. Results bitwise identical across thread
+- (P4 audit, 2026-12-25) SVD, reduction and correction bindings run through `interruptible()`, and the solvers
+  check for cancellation before every product. A backed solve therefore stops only after its current pass, which
+  takes seconds on large files. Call `cancellation_point()` once per chunk in the block loop, outside any OpenMP
+  region, to stop within a pass.
+
+**Test:** Ctrl-C during a pass stops the solve within one chunk. Parity at T2 against the current backed products. Results bitwise identical across thread
 counts (T0).
 
 ## P8.10 Fused backed Halko: fewer passes (T3, approved)

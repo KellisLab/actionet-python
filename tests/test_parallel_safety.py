@@ -13,9 +13,12 @@ import textwrap
 import threading
 import time
 
+import anndata as ad
 import numpy as np
 import pytest
+import scipy.sparse as sp
 
+import actionet as an
 from actionet import _core
 
 INTERRUPT_AFTER = 0.3
@@ -129,3 +132,62 @@ def test_build_network_interrupt(algorithm, n):
     X = np.random.default_rng(1).random((n, 30), dtype=np.float32)
     latency = _interrupt_latency(_core.build_network, X, algorithm=algorithm, k=10, thread_no=2)
     assert latency < MAX_LATENCY
+
+
+# ---------------------------------------------------------------------------
+# SVD, kernel reduction and corrections
+# ---------------------------------------------------------------------------
+
+# Uninterrupted, every solve below takes about 4-15 s (Apple M-series), so a call that
+# ignores the interrupt fails the latency check instead of hanging.
+HALKO_ITERS = 300
+BACKED_HALKO_ITERS = 3000
+
+
+def _solver_args(fn_name, algorithm, max_it):
+    """(max_it, seed, algorithm) for run_svd_*, (algorithm, max_it, seed) for reduce_kernel_*."""
+    return (max_it, 0, algorithm, False) if fn_name.startswith("run_svd") else (algorithm, max_it, 0, False)
+
+
+@pytest.fixture(scope="module")
+def svd_input():
+    return sp.random(20000, 4000, 0.05, format="csr", random_state=0)
+
+
+@pytest.mark.parametrize("algorithm", [0, 1])
+@pytest.mark.parametrize("fn_name", ["run_svd_sparse", "reduce_kernel_sparse"])
+def test_sparse_solve_interrupt(fn_name, algorithm, svd_input):
+    fn = getattr(_core, fn_name)
+    latency = _interrupt_latency(fn, svd_input, 300, *_solver_args(fn_name, algorithm, HALKO_ITERS * algorithm))
+    assert latency < MAX_LATENCY
+
+    small = fn(svd_input[:200, :100], 5, *_solver_args(fn_name, algorithm, 0))
+    assert small["svd_converged"]
+
+
+@pytest.mark.parametrize("algorithm", [0, 1])
+def test_dense_solve_interrupt(algorithm):
+    X = np.random.default_rng(0).standard_normal((3000, 2000))
+    k, max_it = (300, 5 * HALKO_ITERS) if algorithm else (600, 0)
+    assert _interrupt_latency(_core.run_svd_dense, X, k, max_it, 0, algorithm, False) < MAX_LATENCY
+
+
+@pytest.mark.parametrize("call", ["run_svd", "reduce_kernel", "correct_batch_effect"])
+def test_backed_solve_interrupt(call, svd_input, tmp_path):
+    path = tmp_path / "x.h5ad"
+    a = ad.AnnData(svd_input[:4000])
+    a.obs["batch"] = [f"b{i % 3}" for i in range(a.n_obs)]
+    a.write_h5ad(path)
+    backed = ad.read_h5ad(path, backed="r+")
+    kwargs = {"max_iter": BACKED_HALKO_ITERS}
+    if call == "correct_batch_effect":
+        an.reduce_kernel(backed, n_components=10, verbose=False)
+        kwargs["batch_key"] = "batch"
+    else:
+        kwargs.update(n_components=10, verbose=False)
+    # The solve stops after the pass it is in; a pass here takes a few milliseconds.
+    assert _interrupt_latency(getattr(an, call), backed, **kwargs) < MAX_LATENCY
+    assert "action_corrected" not in backed.obsm
+
+    an.run_svd(backed, n_components=5, verbose=False)  # the file is still usable
+    backed.file.close()

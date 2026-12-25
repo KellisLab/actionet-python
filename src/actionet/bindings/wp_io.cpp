@@ -217,11 +217,9 @@ py::dict run_svd_backed_operator(std::shared_ptr<actionet::MatrixOperator> op,
         throw std::runtime_error("run_svd_backed_operator: operator is null");
     }
     validate_python_svd_algorithm(algorithm, "run_svd_backed_operator");
-    actionet::SVDResult res;
-    {
-        py::gil_scoped_release release;
-        res = actionet::runSVD_Operator(*op, k, max_it, seed, algorithm, verbose);
-    }
+    actionet::SVDResult res = interruptible([&] {
+        return actionet::runSVD_Operator(*op, k, max_it, seed, algorithm, verbose);
+    });
     return svd_to_dict(std::move(res));
 }
 
@@ -232,11 +230,9 @@ py::dict reduce_kernel_backed_operator(std::shared_ptr<actionet::MatrixOperator>
         throw std::runtime_error("reduce_kernel_backed_operator: operator is null");
     }
     validate_python_svd_algorithm(svd_alg, "reduce_kernel_backed_operator");
-    actionet::KernelReductionResult res;
-    {
-        py::gil_scoped_release release;
-        res = actionet::reduceKernel_Operator(*op, k, svd_alg, max_it, seed, verbose);
-    }
+    actionet::KernelReductionResult res = interruptible([&] {
+        return actionet::reduceKernel_Operator(*op, k, svd_alg, max_it, seed, verbose);
+    });
     return kernel_reduction_with_svd_to_dict(std::move(res));
 }
 
@@ -251,11 +247,9 @@ py::dict reduce_kernel_from_svd_backed_operator(std::shared_ptr<actionet::Matrix
     svd.U = numpy_to_arma_mat(u);
     svd.sigma = parse_sigma(d);
     svd.V = numpy_to_arma_mat(v);
-    actionet::KernelReductionResult res;
-    {
-        py::gil_scoped_release release;
-        res = actionet::reduceKernelFromSVD_Operator(*op, svd, verbose);
-    }
+    actionet::KernelReductionResult res = interruptible([&] {
+        return actionet::reduceKernelFromSVD_Operator(*op, svd, verbose);
+    });
     return kernel_reduction_to_dict(std::move(res));
 }
 

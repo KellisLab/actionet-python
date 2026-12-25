@@ -287,8 +287,8 @@ New in OOM v1:
 - Backed sparse AnnData `.X` is executed through an out-of-memory operator path (Halko by default; IRLB also supported).
 - You can reuse an external SVD via `precomputed_svd`:
   `an.reduce_kernel(adata, precomputed_svd=an.run_svd(adata.X, n_components=50))`.
-  The last component is then unreliable, and a warning says so; `reduce_kernel`
-  without it is exact.
+  The last component is then unreliable, and a warning says so. Without it,
+  `reduce_kernel` solves for the kernel directly, to the accuracy of the algorithm below.
 - Explicit helper for this workflow: `an.reduce_kernel_from_svd(...)`.
 - Backed SVD/reduction paths expose `backed_n_threads`:
   `an.run_svd(adata_backed, n_components=50, backed_n_threads=8)`
@@ -303,8 +303,8 @@ New in OOM v1:
   [backed I/O guide](docs/api/io.md#readcompute-versus-write-chunks).
 
 Available algorithms:
-- **IRLB** (default for in-memory sparse): Implicitly Restarted Lanczos Bidiagonalization. Supports sparse `nnz > 2^31 - 1` directly (64-bit clean via Armadillo's `ARMA_64BIT_WORD`).
-- **Halko** (default for dense and backed): Randomized SVD (fastest for dense; predictable `2*(iters+1)` matvec count gives NNZ-proportional I/O cost for backed inputs).
+- **IRLB** (default for in-memory sparse): Implicitly Restarted Lanczos Bidiagonalization, accurate to about 1e-6. Supports sparse `nnz > 2^31 - 1` directly (64-bit clean via Armadillo's `ARMA_64BIT_WORD`).
+- **Halko** (default for dense and backed): Randomized SVD (fastest for dense; predictable `2*(iters+1)` matvec count gives NNZ-proportional I/O cost for backed inputs). Its weakest components can be a few percent off; pass `svd_algorithm='irlb'` when that matters.
 
 Per-axis row/column counts must fit in `INT_MAX` (~2.1B) for all algorithms; requests exceeding this raise a clear error from the SVD entry point.
 

@@ -187,3 +187,56 @@ def test_svd_diagnostics_in_results_and_uns():
     an.reduce_kernel(adata, n_components=8, verbose=False,
                      precomputed_svd={"u": irlb["u"], "d": irlb["d"], "v": irlb["v"]})
     assert "svd_converged" not in adata.uns["action_params"]
+
+
+@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("fmt", ["dense", "sparse"])
+def test_requests_without_a_result_are_rejected(algorithm, fmt):
+    X = _as_format(_sparse_test_matrix(60, 40, seed=7), fmt)
+    for k in (0, -1):
+        with pytest.raises(ValueError, match="at least 1"):
+            an.run_svd(X, n_components=k, algorithm=algorithm, verbose=False)
+        with pytest.raises(ValueError, match="at least 1"):
+            an.reduce_kernel(ad.AnnData(X), n_components=k, svd_algorithm=algorithm, verbose=False)
+    for shape in ((1, 20), (20, 1)):
+        with pytest.raises(ValueError, match="at least 2"):
+            an.run_svd(_as_format(np.ones(shape), fmt), n_components=1, algorithm=algorithm, verbose=False)
+
+
+@pytest.mark.parametrize("fmt", ["dense", "sparse"])
+@pytest.mark.parametrize("scale", [1e-12, 1e-14, 1e-20, 1e6])
+def test_irlb_does_not_depend_on_scale(fmt, scale):
+    """The breakdown bound was absolute: at 1e-14 IRLB was 100% off and reported convergence."""
+    A = _sparse_test_matrix(300, 200, seed=2).toarray()
+
+    res = _irlb(_as_format(A * scale, fmt), k=8)
+
+    assert res["svd_converged"] is True
+    np.testing.assert_allclose(np.asarray(res["d"]).ravel() / scale, np.linalg.svd(A, compute_uv=False)[:8],
+                               rtol=1e-6)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-14])
+def test_irlb_small_scale_rank_deficient_input(scale):
+    sigma = np.array([10.0, 5.0, 2.0])
+    res = _irlb(_matrix_with_spectrum(200, 80, sigma, seed=3) * scale, k=10)
+    d = np.asarray(res["d"]).ravel() / scale
+    np.testing.assert_allclose(d[:3], sigma, rtol=1e-10)
+    assert np.all(np.abs(d[3:]) < 1e-10 * d[0])
+
+
+def test_perturbed_svd_reports_a_failed_solve():
+    rng = np.random.default_rng(0)
+    U, V = (np.linalg.qr(rng.random((n, 4)))[0] for n in (30, 20))
+    A = rng.random((30, 2))
+    A[0, 0] = np.nan
+    with pytest.raises(RuntimeError, match="perturbedSVD: SVD of the update matrix failed"):
+        _core.perturbed_svd(U, np.array([4.0, 3.0, 2.0, 1.0]), V, A, rng.random((20, 2)))
+
+
+def test_halko_reports_qr_fallbacks_when_verbose(capfd):
+    X = _matrix_with_spectrum(200, 80, np.array([10.0, 5.0, 2.0]), seed=3)
+    an.run_svd(X, n_components=10, algorithm="halko", verbose=True)
+    out = capfd.readouterr()
+    text = out.out + out.err
+    assert "Householder QR fallbacks:" in text and "fallbacks: 0" not in text

@@ -23,6 +23,7 @@ def test_params_record_resolved_components_and_layer(adata):
     assert (params["n_components"], params["n_components_resolved"]) == (5, 5)
     assert params["layer"] is None
     assert params["svd_backend_requested"] == params["svd_backend_resolved"] == "cpu"
+    assert (params["max_iter"], params["seed"]) == (0, 0)
 
     an.reduce_kernel(adata, n_components=5, layer="scaled", key_added="s", verbose=False)
     assert adata.uns["s_params"]["layer"] == "scaled"
@@ -58,6 +59,7 @@ def test_no_algorithm_message_for_a_precomputed_svd(adata, caplog):
     params = adata.uns["action_params"]
     assert params["svd_algorithm"] is None and params["svd_algorithm_name"] == "none"
     assert params["n_components_resolved"] == 5
+    assert "seed" not in params and "max_iter" not in params
 
 
 def test_backed_copy_is_rejected_before_any_work(adata, tmp_path):

@@ -71,7 +71,7 @@ def reduce_kernel(
         Annotated data matrix (cells x features). Supports both in-memory and
         backed (HDF5-streamed) AnnData objects.
     n_components : int
-        Number of SVD components to retain.
+        Number of SVD components to retain (at least 1).
     layer : str or None
         Layer to use (None uses ``.X``).
     key_added : str
@@ -83,6 +83,9 @@ def reduce_kernel(
         (sparse in-memory → IRLB; dense in-memory and all backed inputs →
         Halko). Sparse inputs with ``nnz > 2^31 - 1`` are supported directly
         by IRLB; per-axis row/column counts must fit in ``INT_MAX``.
+        IRLB is accurate to about 1e-6. Halko's weakest components can be a
+        few percent off at its defaults (up to 4% at 30 components on real
+        data); pass ``"irlb"`` when that matters.
     max_iter : int
         Maximum iterations for iterative SVD solvers (0 = solver default).
     seed : int
@@ -140,8 +143,9 @@ def reduce_kernel(
       ``precomputed_svd``.
     - ``operator_mode``: True when the kernel ran over a backed HDF5
       operator (streaming path) instead of an in-memory matrix.
-    - ``svd_converged``, ``svd_n_restarts``, ``svd_n_matvec``: solver
-      diagnostics (see :func:`.svd.run_svd`); absent when
+    - ``max_iter``, ``seed``: the solver settings requested, and
+      ``svd_converged``, ``svd_n_restarts``, ``svd_n_matvec``: its
+      diagnostics (see :func:`.svd.run_svd`). All absent when
       ``precomputed_svd`` was supplied.
     - Lazy-transform provenance (``lazy_row_scale`` etc.) when
       ``lazy_transform`` is supplied.
@@ -177,7 +181,7 @@ def reduce_kernel(
     if used_precomputed_svd:
         warnings.warn(
             "reduce_kernel: with `precomputed_svd` the kernel is a low-rank update of a truncated "
-            "SVD, and its last component is unreliable. Omit `precomputed_svd` for an exact solve.",
+            "SVD, and its last component is unreliable. Omit `precomputed_svd` to solve for the kernel directly.",
             UserWarning,
             stacklevel=2,
         )
@@ -290,7 +294,7 @@ def reduce_kernel(
     if not used_precomputed_svd:
         diagnostics = _svd_diagnostics(result)
         _warn_if_not_converged(diagnostics, context="reduce_kernel")
-        params.update(diagnostics)
+        params.update({"max_iter": int(max_iter), "seed": int(seed), **diagnostics})
     params.update(_lazy_params_for_metadata(lazy_transform if apply_log1p else None))
     persist_updates(
         adata,
@@ -420,7 +424,9 @@ def smooth_kernel(
     if sigma.shape[0] != S_r.shape[1]:
         raise ValueError("Size of 'sigma' does not match number of components in reduction.")
 
-    V_right = S_r / sigma[np.newaxis, :]
+    # A corrected reduction can have fewer nonzero singular values than components.
+    nonzero = np.abs(sigma) > np.finfo(float).eps
+    V_right = np.divide(S_r, sigma, out=np.zeros_like(S_r), where=nonzero)
     svd_out = _core.perturbed_svd(U_left, sigma, V_right, -A, B)
 
     V_smooth = _core.compute_network_diffusion(

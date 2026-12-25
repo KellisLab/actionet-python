@@ -762,6 +762,7 @@ def correct_batch_effect(
 
     corrected_params = {
         "sigma": result["sigma"],
+        "n_components_resolved": int(np.size(result["sigma"])),
         "batch_key": batch_key,
         "original_reduction": reduction_key,
         "correction_rank": int(result["A"].shape[1] - old_A.shape[1]),
@@ -923,6 +924,7 @@ def correct_basal_expression(
 
     corrected_params = {
         "sigma": result["sigma"],
+        "n_components_resolved": int(np.size(result["sigma"])),
         "basal_genes": np.asarray(basal_genes)[np.isin(basal_genes, adata.var_names)].tolist(),
         "original_reduction": reduction_key,
         "correction_rank": int(result["A"].shape[1] - old_A.shape[1]),

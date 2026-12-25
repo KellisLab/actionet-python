@@ -122,11 +122,9 @@ py::dict orthogonalize_batch_effect_operator(
     const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
     const arma::mat design_mat = numpy_to_arma_mat(design);
 
-    actionet::KernelReductionResult result;
-    {
-        py::gil_scoped_release release;
-        result = actionet::orthogonalizeBatchEffect_Operator(*op, reduction, design_mat, svd_alg, max_it, seed);
-    }
+    actionet::KernelReductionResult result = interruptible([&] {
+        return actionet::orthogonalizeBatchEffect_Operator(*op, reduction, design_mat, svd_alg, max_it, seed);
+    });
     return kernel_reduction_with_svd_to_dict(std::move(result));
 }
 
@@ -145,11 +143,9 @@ py::dict orthogonalize_basal_operator(
     const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
     const arma::mat basal_mat = numpy_to_arma_mat(basal);
 
-    actionet::KernelReductionResult result;
-    {
-        py::gil_scoped_release release;
-        result = actionet::orthogonalizeBasal_Operator(*op, reduction, basal_mat, svd_alg, max_it, seed);
-    }
+    actionet::KernelReductionResult result = interruptible([&] {
+        return actionet::orthogonalizeBasal_Operator(*op, reduction, basal_mat, svd_alg, max_it, seed);
+    });
     return kernel_reduction_with_svd_to_dict(std::move(result));
 }
 

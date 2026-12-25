@@ -204,6 +204,23 @@ Halko items of `reduce_kernel` and `reduce_kernel_backed` changed.
 - `plans/core_cleanup/P4_kernel_reduction_svd.md` (P4.2); `src/libactionet/context/DECISIONS.md` "IRLB iteration limit, basis width and SVD diagnostics".
 - `tests/test_svd_robustness.py`, `tests/test_marshalling.py`.
 
+### Invalid SVD requests and interrupts (2026-12-25)
+
+**Decision:**
+
+- `run_svd` and `reduce_kernel` raise `ValueError` when `n_components < 1` or a matrix dimension is below 2, for
+  both algorithms. A request above what the matrix allows is still clamped, and `reduce_kernel` records the result
+  as `n_components_resolved`.
+- Ctrl-C stops `run_svd`, `reduce_kernel`, `correct_batch_effect` and `correct_basal_expression`. In-memory solves
+  stop within the 0.2 s poll interval plus one product; backed solves stop after the pass over the file they are in.
+- IRLB's breakdown bound follows the scale of the matrix when its singular values are below 1, so small-scale input
+  is solved correctly. Before, it could be 100% off and report convergence.
+
+**Effect:** T0 for valid input at ordinary scale: every synthetic golden is unchanged.
+
+**Related:** `src/libactionet/context/DECISIONS.md` "SVD requests, breakdowns and cancellation";
+`tests/test_svd_robustness.py`, `tests/test_parallel_safety.py`.
+
 ---
 
 ## Backed SVD algorithm default

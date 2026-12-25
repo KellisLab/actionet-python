@@ -120,8 +120,8 @@ def _select_svd_algorithm_backed(algorithm: str, verbose: bool = True) -> int:
 
     - IRLB is 6.5-7.3x slower than Halko on backed data at every tier
       (``tests/benchmark_backed_svd_algorithm.py``).
-    - Both algorithms produce singular values with correlation >= 0.999998
-      relative to Halko.
+    - At its defaults, Halko's worst of 30 singular values is 2-5% off and up
+      to 4 components are more than 1% off; IRLB is accurate to about 1e-6.
 
     Halko is preferred as the default because its fixed matvec count
     (``2*(iters+1)`` passes) gives a predictable NNZ-proportional I/O cost
@@ -225,7 +225,7 @@ def run_svd(
         Input data. Backed (HDF5-streamed) inputs must be a backed AnnData;
         raw h5py-backed matrix handles are not supported.
     n_components : int
-        Number of singular values/vectors to compute.
+        Number of singular values/vectors to compute (at least 1).
     algorithm : str or None
         SVD algorithm: ``"auto"``, ``"irlb"``, or ``"halko"``.
         ``"auto"`` selects based on matrix properties and storage mode.

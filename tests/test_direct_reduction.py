@@ -126,6 +126,7 @@ def test_solver_defaults_and_provenance(adata, storage, tmp_path):
         params = a.uns[f"{key}_params"]
         assert params["svd_algorithm_name"] == name == a.uns["action_params"]["svd_algorithm_name"]
         assert params["seed"] == 3 and params["layer"] is None
+        assert params["n_components_resolved"] == K
         assert params["operator_mode"] is (storage == "backed")
         assert params["svd_converged"] is True and params["svd_n_matvec"] > 0
     assert a.uns["basal_params"]["correction_rank"] == 1
@@ -211,6 +212,20 @@ def test_compressed_backed_data(adata, tmp_path, monkeypatch, allow_compressed):
     assert len(temporary) == 1 and (temporary[0] is None) is allow_compressed
     assert sorted(p.name for p in tmp_path.iterdir()) == ["x.h5ad"]
     backed.file.close()
+
+
+def test_smoothing_a_correction_with_zero_singular_values():
+    """Fewer genes than components plus removed directions: the trailing singular values are 0."""
+    a = _counts(n_cells=60, n_genes=20, n_batches=14)
+    an.normalize_anndata(a, target_sum=1e3)
+    an.reduce_kernel(a, n_components=15, verbose=False)
+    an.correct_batch_effect(a, batch_key="batch")
+    assert (_sigma(a, "action_corrected") == 0.0).any()
+
+    G = sp.random(a.n_obs, a.n_obs, 0.2, format="csr", random_state=0)
+    a.obsp["actionet"] = sp.csr_matrix(G + G.T + sp.identity(a.n_obs))
+    an.smooth_kernel(a, reduction_key="action_corrected")
+    assert np.isfinite(a.obsm["action_smoothed"]).all()
 
 
 def test_precomputed_svd_warns_and_keeps_its_width(adata):
