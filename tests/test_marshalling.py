@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
+import actionet
 from actionet import _core
 
 debug = _core._debug
@@ -293,6 +294,39 @@ def test_grouped_sums_copy_budget():
     expected = S.nnz * 16 + (S.shape[1] + 1) * 8 + groups.nbytes
     assert _stats() == {"bytes_copied": expected, "passes": 2}
     assert out.flags.f_contiguous and out.flags.writeable
+
+
+def _assert_only_results_copied(results):
+    """The input is read in place; each result matrix is copied once, to C order."""
+    assert _stats() == {"bytes_copied": sum(r.nbytes for r in results), "passes": len(results)}
+
+
+@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_run_svd_does_not_copy_sparse_input(fmt, dtype, algorithm):
+    m = _random_sparse(fmt, value_dtype=dtype, shape=(120, 60), seed=5)
+    _stats()
+    out = actionet.run_svd(m, n_components=5, algorithm=algorithm, verbose=False)
+    _assert_only_results_copied([out["u"], out["v"]])
+
+
+@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("order", ["F", "C"])
+def test_run_svd_does_not_copy_dense_input(order, algorithm):
+    m = np.asarray(np.random.default_rng(6).normal(size=(120, 60)), order=order)
+    _stats()
+    out = actionet.run_svd(m, n_components=5, algorithm=algorithm, verbose=False)
+    _assert_only_results_copied([out["u"], out["v"]])
+
+
+@pytest.mark.parametrize("algorithm", [0, 1], ids=["irlb", "halko"])
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_reduce_kernel_does_not_copy_sparse_input(fmt, algorithm):
+    m = _random_sparse(fmt, shape=(120, 60), seed=7)
+    _stats()
+    out = _core.reduce_kernel_sparse(m, 5, algorithm, 0, 0, False)
+    _assert_only_results_copied([out["S_r"], out["U"], out["A"], out["B"]])
 
 
 # ---------------------------------------------------------------------------
