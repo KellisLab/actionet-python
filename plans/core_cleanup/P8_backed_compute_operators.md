@@ -219,6 +219,10 @@ method as `scipy.sparse.csr_matrix.sum_duplicates()`.
 - Every kernel is deterministic for every thread count. Chunk contributions are added in chunk order,
   so backed products don't depend on the thread count either.
 
+- (P4 Linux check, 2026-12-25) The kernels run fastest when the block width is a multiple of 8. In-memory Halko
+  costs 25-35% less per column at 25k cells and up to 20% less at 200k (`docs/svd_algorithm_benchmark.md`).
+  Look at the remainder columns here, or round Halko's sketch width up to a multiple of 8 (T3, with D6).
+
 **Test:** parity at T2 against the current backed products. Results bitwise identical across thread
 counts (T0).
 

@@ -76,6 +76,12 @@ settings `(svd_alg, max_it, seed)` and returns the solver diagnostics.
   `_sparse_labels` `Z` loop above is still serial. Even so, vanilla correction
   is 3.7-4.7x faster than P2 at `scale_25k`, about 8x at `scale_200k`, with about a third of the peak
   memory at 25k (RESULTS.md, P3 gate).
+- (Verified 2026-12-25) The removed directions `Z`, stored as the new columns of `A` and `B`, are an arbitrary
+  basis. `correction_basis_` ends with an SVD of a matrix that is already orthonormal, so all its singular
+  values are 1 and rounding picks the basis: dense and sparse input, or Linux and macOS, give rotated columns
+  (up to 0.6 in `A`). `B A'`, sigma, `S_r` and `U` agree to 1e-13. The basis before that SVD is stable (8e-16).
+  Re-orthonormalizing with `orthonormalize` (CholeskyQR2) instead would keep it and let the `batch_correction`
+  goldens be hard on every platform. It changes the stored `A` and `B` (T3 for those columns only), in R too.
 - (Verified) The basal path builds a dense `n_vars x 1` indicator (`batch_correction.py:743-745`).
 - (Reported) The grouped design is a dense `n x q` matrix: one-hot columns centered within groups, plus
   an optional depth column. That's about 4 GB at 1M cells and q=500.

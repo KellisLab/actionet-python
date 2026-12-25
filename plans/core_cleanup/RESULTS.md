@@ -685,7 +685,7 @@ Details: [P3_shared_cpp_seams.md](P3_shared_cpp_seams.md) ("Results").
 
 ---
 
-## P4 - Kernel reduction and SVD (complete; Linux check pending)
+## P4 - Kernel reduction and SVD (2026-12-25)
 
 - Parent: `core-cleanup/p4-svd` (from `a84c2d0`); libactionet: `core-cleanup/p4-svd` (from `4aab3ee`).
   Slice A: libactionet `1dc47da`. Slice B: `ba12578`. Slice C: `a0480eb`. Slice D: `b47eda8`.
@@ -729,7 +729,17 @@ Performance after P4.9 (`perf_baseline.py`, 4 / 14 threads, wall s; P0 baseline 
 
 Backed corrections now take as long as the backed reduction (about 50 s at 200k); P8.10 covers both.
 
-Pending: a Linux capture to confirm cross-platform Halko agreement before tightening `reduce_kernel`
-in `tolerances.yaml`; the R rebuild.
+- **Linux check (2026-12-25):** passes on GCC 13 and conda-forge GCC 15; details in the P4 Results.
+  - Halko matches the macOS goldens at T1, so `reduce_kernel` and `reduce_kernel_backed` are a hard T2.
+  - A C++ test that failed on Linux compared an arbitrary basis; fixed (libactionet `a936fbb`).
+  - P3 to P4 at 200k cells and 16 threads: IRLB 88.7 -> 12.6 s, Halko 282 -> 11.9 s, vanilla correction
+    4.7 -> 15.8 s, grouped 23.2 -> 16.3 s, backed Halko 211 -> 210 s.
+  - In-memory `reduce_kernel` peaks at 1.35-1.38x the normalized matrix.
+- **CI** at `7a196e9`: every job passes except the two `python`-engine legs (the 3 D13 failures; matched by a local run
+  on the same toolchain, not by the CI log).
+
+Open: D6 (Halko oversampling and iterations; data in `docs/svd_algorithm_benchmark.md`).
+Deferred: the R rebuild; the arbitrary basis in the stored `A` and `B` (P7.1); block widths that are not multiples
+of 8 (P8.9).
 
 Details: [P4_kernel_reduction_svd.md](P4_kernel_reduction_svd.md) ("Results").

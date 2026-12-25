@@ -85,6 +85,37 @@ at the default, 3-5 of 30 Halko components are more than 1% off. At
 comparable accuracy Halko is slower from 100k cells. **IRLB stays the default,
 for accuracy.**
 
+### Halko oversampling and power iterations, 2026-12-25
+
+Halko uses 5 power iterations and an oversampling of 2. This sweep measures what more of
+either buys (`k = 30`, 16 threads, Linux with OpenBLAS). Error is the worst singular value
+relative to IRLB over seeds 0-2, followed by how many of the 30 components are more than 1% off.
+
+| iterations | oversampling | 25k matrix | 25k kernel | 25k batch-corrected | 200k matrix | 200k kernel | 200k batch-corrected |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 5 (default) | 2 (default) | 7.5%, 5 | 8.4%, 6 | 9.9%, 10 | 5.5%, 4 | 5.5%, 5 | 8.5%, 8 |
+| 5 | 5 | 5.6%, 5 | 5.6%, 6 | 7.9%, 9 | 4.6%, 4 | 4.2%, 5 | 5.9%, 8 |
+| 5 | 10 | 4.5%, 3 | 4.1%, 4 | 6.6%, 8 | 1.8%, 1 | 2.5%, 3 | 3.7%, 8 |
+| 5 | 20 | 1.6%, 2 | 1.7%, 2 | 4.7%, 7 | 0.4%, 0 | 0.8%, 0 | 2.7%, 4 |
+| 10 | 2 | 2.8%, 2 | 2.8%, 2 | 3.1%, 5 | 2.9%, 2 | 2.8%, 3 | 1.4%, 2 |
+| 10 | 5 | 1.6%, 1 | 1.3%, 2 | 1.6%, 2 | 0.7%, 0 | 1.6%, 1 | 0.8%, 0 |
+| 10 | 10 | 0.2%, 0 | 0.3%, 0 | 0.7%, 0 | 0.04%, 0 | 0.1%, 0 | 0.4%, 0 |
+| 10 | 20 | 0.03%, 0 | 0.07%, 0 | 0.4%, 0 | 0.00%, 0 | 0.01%, 0 | 0.1%, 0 |
+
+- Oversampling 10 alone lowers the error by a third to two thirds, but does not reach 1%.
+  Of the settings tested, 10 iterations with oversampling 10 is the cheapest that keeps every
+  component within 1% on all targets.
+- Time also depends on the sketch width, `k` plus the oversampling. Median seconds at 5
+  iterations, interleaved rounds: width 32 / 35 / 40 / 50 takes 1.17 / 1.95 / 1.42 / 2.61 at 25k
+  and 11.9 / 15.7 / 14.7 / 20.7 at 200k. Widths that are multiples of 8 cost 25-35% less
+  per column than the others at 25k, and up to 20% less at 200k.
+- Oversampling 10 therefore costs about 22% more time than the default. 10 iterations cost 1.6-2x
+  the default, and both together 1.9-2.5x. On backed data the iterations add passes over the file and oversampling
+  does not. Backed runs were not measured.
+
+The defaults are unchanged; changing them is an open decision (D6 in
+`plans/core_cleanup/X_decisions_docs_r_coordination.md`). For exact results use IRLB.
+
 ## Results — in-memory (dense)
 
 Wall time (mean of 2 trials, seconds). Ratios are relative to IRLB.
@@ -168,5 +199,13 @@ python tests/benchmark_svd_inmemory_defaults.py \
     --output-dir tests/benchmark_results/svd_inmem_full
 ```
 
-Both scripts write `raw_results.jsonl`, a CSV summary, and a markdown
+Halko oversampling and power iterations:
+
+```bash
+python tests/benchmark_halko_oversampling.py \
+    --datasets synthetic_small scale_25k scale_200k \
+    --out tests/benchmark_results/halko_oversampling
+```
+
+The first two scripts write `raw_results.jsonl`, a CSV summary, and a markdown
 report with an automated recommendation block into the output directory.

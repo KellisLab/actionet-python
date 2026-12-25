@@ -2,7 +2,7 @@
 
 Date: 2026-11-30
 Status: in progress. P0 (except the atlas subset profile), P1, P2 and P3 are complete and on `dev` in
-both repos; `dev-core-cleanup` was last fast-forwarded into `dev` on 2026-12-09, after P3. GitHub CI is
+both repos. P4 is complete and on `dev-core-cleanup` (2026-12-25), not yet on `dev`. GitHub CI is
 green except the 3 known D13 failures in the two `python`-engine legs (P9.9). Results are in
 [RESULTS.md](RESULTS.md). PL (UMAP layout rewrite) was added on 2026-12-13. It runs after P3,
 alongside P4 and P5, and took over P6's layout slice.

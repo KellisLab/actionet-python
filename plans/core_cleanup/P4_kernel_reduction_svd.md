@@ -610,6 +610,75 @@ clearer cell-type separation on this dataset.
 Tests: full suite 972 passed, 1 skipped; ctest 10/10. New: `tests/test_direct_reduction.py`,
 `test_kernel_correction.cpp`. The tests that pinned Brand output through Python now use a dense SVD.
 
+### Linux check and outstanding items, 2026-12-25
+
+Machine and method as in `linux_mkl/P3_LINUX_RESULTS.md`: Xeon 8581C, 24 cores / 48 threads; GCC 13 with
+OpenBLAS, and conda-forge GCC 15 (CI's toolchain). Raw results: `/data/actionet_p4_linux_check/results/`.
+
+- **C++ test fixed (libactionet `a936fbb`).** `test_kernel_correction` failed on Linux ("batch: dense equals
+  sparse", 13.4 against 1e-6), here and on CI. It compared the new columns of `A` and `B`, which are an arbitrary
+  basis of the removed directions (cause and follow-up: P7.1). It now compares their projector and `B A'`, at
+  1e-10. ctest 10/10 (9/9 without HDF5) on both toolchains.
+- **Halko is portable.** `reduce_kernel` and `reduce_kernel_backed` match the macOS goldens at T1, so both are
+  now a hard T2 in `tolerances.yaml`. `batch_correction` is T1 except `A` and `B` (above). `layout` is T3 between
+  the platforms; the P3 and P4 builds give bitwise equal results on the same inputs, so that is not P4.
+- **Tests:** on both toolchains the only failures are the 3 D13 cases of the `python` engine. On CI (`7a196e9`)
+  every job passes except the two `python`-engine legs.
+- **Zero-copy input (P4.6):** new tests in `tests/test_marshalling.py`. `run_svd` (sparse and dense) and the
+  in-memory sparse reduction read their input in place; only the results are copied, once, to C order.
+- **Memory (P4.6):** in-memory `reduce_kernel` peaks at 1.35-1.38x the normalized matrix (target 1.5x).
+- **Oversampling (P4.5, D6):** measured with `tests/benchmark_halko_oversampling.py`; table in
+  `docs/svd_algorithm_benchmark.md`. The defaults are unchanged.
+
+P3 against P4, wall time. 25k: median of 2 alternating rounds; 200k: 1 run. Memory is the child's peak above the
+RSS before the call, by the parent's poll:
+
+| dataset | step | variant | threads | P3 s | P4 s | P4/P3 | P3 child dRSS MB | P4 child dRSS MB |
+|---|---|---|---|---|---|---|---|---|
+| scale_200k | batch_correction | grouped | 16 | 23.23 | 16.34 | 0.70 | 8759 | 8673 |
+| scale_200k | batch_correction | grouped | all | 22.40 | 12.43 | 0.55 | 8819 | 8735 |
+| scale_200k | batch_correction | vanilla | 16 | 4.74 | 15.75 | 3.32 | 8698 | 8686 |
+| scale_200k | batch_correction | vanilla | all | 4.65 | 12.29 | 2.64 | 8703 | 8629 |
+| scale_200k | reduce_kernel | halko | 16 | 282.20 | 11.90 | 0.04 | 9082 | 8419 |
+| scale_200k | reduce_kernel | halko | all | 274.82 | 7.35 | 0.03 | 10126 | 8421 |
+| scale_200k | reduce_kernel | irlb | 16 | 88.73 | 12.62 | 0.14 | 8521 | 8435 |
+| scale_200k | reduce_kernel | irlb | all | 91.92 | 10.16 | 0.11 | 8531 | 8438 |
+| scale_200k | reduce_kernel | normalize | 16 | 4.95 | 4.88 | 0.99 | 10389 | 10389 |
+| scale_200k | reduce_kernel | normalize | all | 4.89 | 4.73 | 0.97 | 10389 | 10389 |
+| scale_200k | reduce_kernel_backed | normalize | 16 | 26.23 | 24.70 | 0.94 | 798 | 873 |
+| scale_200k | reduce_kernel_backed | normalize | all | 25.16 | 26.38 | 1.05 | 787 | 749 |
+| scale_200k | reduce_kernel_backed | reduce_auto | 16 | 211.19 | 210.03 | 0.99 | 738 | 812 |
+| scale_200k | reduce_kernel_backed | reduce_auto | all | 205.02 | 204.38 | 1.00 | 728 | 688 |
+| scale_25k | batch_correction | grouped | 4 | 2.87 | 6.10 | 2.12 | 1120 | 1158 |
+| scale_25k | batch_correction | grouped | 16 | 2.62 | 2.10 | 0.80 | 1122 | 1159 |
+| scale_25k | batch_correction | grouped | all | 2.67 | 4.73 | 1.77 | 1139 | 1162 |
+| scale_25k | batch_correction | vanilla | 4 | 1.10 | 6.18 | 5.62 | 1118 | 1154 |
+| scale_25k | batch_correction | vanilla | 16 | 0.61 | 2.08 | 3.40 | 1122 | 1159 |
+| scale_25k | batch_correction | vanilla | all | 0.65 | 5.39 | 8.34 | 1130 | 1172 |
+| scale_25k | reduce_kernel | halko | 4 | 32.86 | 5.55 | 0.17 | 1085 | 1079 |
+| scale_25k | reduce_kernel | halko | 16 | 32.32 | 1.30 | 0.04 | 1086 | 1076 |
+| scale_25k | reduce_kernel | halko | all | 32.96 | 1.51 | 0.05 | 1088 | 1081 |
+| scale_25k | reduce_kernel | irlb | 4 | 12.19 | 4.59 | 0.38 | 1090 | 1078 |
+| scale_25k | reduce_kernel | irlb | 16 | 10.22 | 1.57 | 0.15 | 1095 | 1079 |
+| scale_25k | reduce_kernel | irlb | all | 13.62 | 3.68 | 0.27 | 1093 | 1081 |
+| scale_25k | reduce_kernel | normalize | 4 | 0.61 | 0.61 | 1.00 | 1300 | 1224 |
+| scale_25k | reduce_kernel | normalize | 16 | 0.58 | 0.61 | 1.05 | 1300 | 1300 |
+| scale_25k | reduce_kernel | normalize | all | 0.57 | 0.57 | 0.98 | 1300 | 1215 |
+| scale_25k | reduce_kernel_backed | normalize | 4 | 3.44 | 3.66 | 1.06 | 721 | 636 |
+| scale_25k | reduce_kernel_backed | normalize | 16 | 3.54 | 3.46 | 0.98 | 681 | 785 |
+| scale_25k | reduce_kernel_backed | normalize | all | 3.46 | 3.64 | 1.05 | 684 | 694 |
+| scale_25k | reduce_kernel_backed | reduce_auto | 4 | 30.07 | 30.41 | 1.01 | 681 | 596 |
+| scale_25k | reduce_kernel_backed | reduce_auto | 16 | 26.19 | 26.20 | 1.00 | 641 | 746 |
+| scale_25k | reduce_kernel_backed | reduce_auto | all | 25.77 | 25.85 | 1.00 | 645 | 654 |
+
+- Reductions: IRLB is 2.7-9x faster and Halko 6-37x.
+- Vanilla correction takes 2.6-8.3x as long as at P3, because it is now a full solve (P4.9). Grouped correction is
+  faster at 200k and at 25k with 16 threads, and slower at 25k with 4 and 48.
+- Backed reductions are unchanged (P8).
+- At 25k, IRLB and the corrections are slower on 48 threads than on 16.
+
+Not done: the R rebuild (deferred by the user, 2026-12-25).
+
 Also fixed (parent `bc8d8ec`): on backed data, `normalize_anndata(layer=...)` updated only one of the layer's
 two copies (the file for sparse, memory for dense). For sparse layers the next write put the raw values back,
 so `correct_batch_effect` silently used raw counts. The new history check exposed it.

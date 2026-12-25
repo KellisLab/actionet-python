@@ -133,6 +133,10 @@ This document records **deliberate architectural and operational decisions** for
 
 **Effect:** on the synthetic goldens, IRLB paths and every step fed from them are bitwise unchanged. Halko (dense in-memory and all backed input) is T3 from the new sketch, with the same accuracy: the mean relative error of its 30 singular values against IRLB is 1.46% before and 1.47% after. Batch correction flips the sign of 17-18 of 30 columns and is otherwise bitwise equal. R follow-ups are in `src/libactionet/TODO.md`.
 
+**Cross-platform check (2026-12-25):** Halko, in memory and backed, matches the macOS goldens at T1 on
+Linux (GCC 13 and 15, OpenBLAS; singular values within 3e-15 relative). Before, it was T3 (up to 3.3%). The
+`reduce_kernel` goldens are now a hard T2 on every platform.
+
 **Related:**
 
 - `plans/core_cleanup/P4_kernel_reduction_svd.md` (P4.1, P4.3, P4.4); output changes 1, 3 and 9 in `plans/core_cleanup/X_decisions_docs_r_coordination.md`.
