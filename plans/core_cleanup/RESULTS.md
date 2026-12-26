@@ -754,3 +754,42 @@ Deferred: Halko's iteration count (P8.10); a Linux run of the audit follow-ups; 
 the arbitrary basis in the stored `A` and `B` (P7.1); block widths that are not multiples of 8 (P8.9).
 
 Details: [P4_kernel_reduction_svd.md](P4_kernel_reduction_svd.md) ("Results").
+
+---
+
+## P5 - ACTION (2026-12-25; Linux check open)
+
+- Parent and libactionet: `core-cleanup/p5-action`, from `2fff250` / `6361427`
+- Build: Apple Clang 21, Accelerate, libomp, `-O3`
+
+| Item | Tier |
+|---|---|
+| P5.0, P5.2, P5.3, P5.5-P5.9, zero-copy I/O in P5.4 | T0 |
+| P5.1 `k_max` clamp | T3 above the number of components, T0 otherwise |
+| P5.4 L1 normalization in C++ | T1 (C and H within 3.2e-11; same archetypes and assignments up to 200k cells) |
+
+| Step | Dataset | Threads | Wall before -> after | Peak dRSS before -> after |
+|---|---|---|---|---|
+| `run_action` | `scale_200k` | 4 | 341 -> 302 s | 3828 -> 2602 MB |
+| `run_action` | `scale_200k` | 8 | 225 -> 201 s | 3778 -> 2963 MB |
+| `run_action` | `scale_200k` | 14 | 219 -> 195 s | 4241 -> 3122 MB |
+
+The peaks include blocks macOS's allocator keeps after they are freed. Without them, the peak falls 27-29% at every
+thread count (8 threads: 3053 -> 2207 MB). At 1M cells, buffer sizes give about 11 GiB up to 8 threads.
+
+Changelog:
+
+- Reduction parameters move from `uns["<key>_params"]` to `uns["<key>_reduction_params"]`. Old files still work.
+  `uns["action_params"]` now holds `run_action`'s parameters. **R cannot find `sigma` in new Python files until it
+  adopts the new name.**
+- `k_max` above the number of components is lowered to it, with a warning.
+- `run_action` raises `ValueError` for `k_min < 2`, NaN or infinite reductions, and when every archetype is pruned.
+- `run_action(return_c_matrices=False)` removes the `C` matrices of an earlier run (in memory only).
+- A constant archetype no longer switches specificity pruning off.
+- Misaligned numpy arrays are read correctly instead of as empty matrices.
+
+Decisions: `DECISIONS.md` "Parameter records in `uns`", "`k_max` limit, pruning and input normalization", and the
+"BLAS policy for ACTION" update.
+Deferred: P5.B1-P5.B5; the Linux check; the R rebuild; deleting stale `C` keys on backed objects (P9.5).
+
+Details: [P5_action.md](P5_action.md) ("Results").

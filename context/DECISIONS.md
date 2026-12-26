@@ -315,9 +315,16 @@ same with or without the copy.
 **Deferred:**
 
 - Near-MKL-parity redesign may evaluate batched active-set solves,
-  blocked/fused AA updates, workspace reuse, and convergence policy. Those
-  changes require separate numerical and performance evidence because they
-  reorganize the algorithm or alter semantics.
+  blocked/fused AA updates, and convergence policy. Those changes require
+  separate numerical and performance evidence because they reorganize the
+  algorithm or alter semantics.
+
+**Landed since (2026-12-25): workspace reuse.** AA and the active-set solvers
+keep their buffers for a whole level, and write C and H straight into the
+stacked matrices. The order of operations is unchanged, so results are bitwise
+identical: on the synthetic goldens at 1, 4 and 8 threads, and on 25k real cells.
+Each level runs as an `AAJob`, the unit a batched or device implementation would
+replace.
 
 **Related:**
 
@@ -368,6 +375,49 @@ same with or without the copy.
 
 - `plans/openblas_threading_fix_handoff.md`
 - `tests/test_action_small_dense_kernels.py`
+
+### `k_max` limit, pruning and input normalization (2026-12-25)
+
+**Decision:**
+
+- `k_max` is lowered to the number of components of the reduction (or of cells,
+  if there are fewer), and to the rank SPA finds. `k_max=-1` asks for that
+  maximum. Python warns when it lowers an explicit value, and records the value
+  used as `uns["action_params"]["k_max_effective"]`. Decided by the user.
+- SPA runs once, at `k_max`. Its picks at k are the first k of them.
+- An archetype with a constant H row counts as uncorrelated with the others in
+  the specificity test. Without any spread in transitivity, no archetype is
+  non-specific.
+- A run in which every archetype is pruned raises `ValueError`, as do NaN or
+  infinite reductions and `k_min < 2`.
+- The active-set solvers raise `ValueError` when their active set is full.
+- `run_action` normalizes cells in C++ (`l1NormalizeCells`): `|x|` is summed in
+  component order in a plain loop, and the values are divided by the sum.
+
+**Rationale:**
+
+- Past the rank of the reduction, SPA picks from residuals around 1e-16. Those
+  levels started from arbitrary cells and differed between platforms.
+- One constant H row made every transitivity 0, which silently switched
+  specificity pruning off for the whole run.
+- The solvers used to write past their buffers in that case. It needs entries of
+  about 100 or more, so normalized input is safe.
+- A fixed summation order gives the same bits on every platform and thread
+  count, and one implementation for Python and R. The core reads any layout, so
+  this is also the only copy of the input.
+
+**Effect:**
+
+- T3 for `k_max` above the number of components; bitwise unchanged otherwise.
+- T1 for the normalization: numpy summed pairwise. On the synthetic data and on
+  25k and 200k real cells, archetypes and assignments are identical, and C and H
+  differ by about 3e-11 at most.
+
+**Related:**
+
+- `plans/core_cleanup/P5_action.md` (P5.1-P5.4)
+- `tests/test_action_contract.py`; `src/libactionet/tests/test_action_decomp.cpp`,
+  `test_action_post.cpp`, `test_active_set.cpp`
 
 ---
 
@@ -888,7 +938,8 @@ from earlier versions cannot be reproduced exactly.
 - Long loops released the GIL and never checked signals, so Ctrl-C did
   nothing. Ctrl-C now stops `build_network` about 0.05-0.2 s after the
   signal, and `decomp_action` and `run_action` 0.2-0.7 s, bounded by
-  `ProgressMonitor`'s 500 ms tick; all within the 1 s acceptance.
+  `ProgressMonitor`'s 500 ms tick; all within the 1 s acceptance. (P5 removed
+  that tick, and with it a 0.5 s minimum for every ACTION call.)
 - Explicit policy passing is the target, but it needs a new overload at every
   entry point. The bridge gives the pilot bindings cancellation now and
   shrinks as the module phases add overloads.
@@ -928,7 +979,8 @@ from earlier versions cannot be reproduced exactly.
   pays exactly one conversion (`to_sp_mat`). Consumers should move to sparse
   views or `MatrixOperator`.
 - In P3 the production bindings still pass owned copies. Each module phase
-  switches its consumers to aliases.
+  switches its consumers to aliases. The SVD and reduction bindings (P4) and the
+  ACTION bindings (P5) have switched.
 
 **Rationale:**
 

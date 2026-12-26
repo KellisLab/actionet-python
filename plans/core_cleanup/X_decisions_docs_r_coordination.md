@@ -79,6 +79,8 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | `k_max` above the reduction rank, when SPA's residual is exactly exhausted | P3.2 (exception), P5.1 (clamp) | Process abort. Since P3 it raises `RuntimeError`; P5.1 clamps `k_max`. For ordinary input with `k_max > d`, which ran before, the clamp is item 13 (T3) |
 | `run_action` with `k_min < 2` | P5.3 | Raised to 2 silently; now `ValueError`, as in `decompose_action` |
 | Constant H row in pruning | P5.3 | Pruning silently disabled |
+| Active-set solver on entries of about 100 or more | P5.2 | Wrote past its buffers; now `ValueError` |
+| Misaligned numpy input to any dense binding | P5.4 (bug since P3) | Read as a 0 x 0 matrix |
 | Non-converged IRLB assembly | P4.2 | Invalid partial SVD |
 | Small-scale Halko rank collapse | P4.3 | Zeroed sketch |
 | `annotate_cells(method="actionet")` with `lazy_transform` on backed input | P8.2 | Ran on raw counts |

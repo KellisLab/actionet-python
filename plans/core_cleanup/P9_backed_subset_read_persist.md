@@ -220,6 +220,9 @@ records the reason; `native` still raises `NativeCapabilityError`.
    - deleted mapping keys are deleted on disk.
 
    This lets P5.8 and P7.2 remove stale keys on backed objects.
+   - From P5.8: `run_action(return_c_matrices=False)` on a backed object leaves the `C_stacked` and `C_merged` of an
+     earlier run in the file, because the writer cannot delete keys. Delete them once it can, and update the
+     `run_action` notes and `docs/api/action.md`.
 5. **No `_flush_pending` before subsets.** Pending in-memory annotations are written straight into the
    subset output (they're in memory and already subset by the same selectors), not flushed to the
    source first.

@@ -516,3 +516,69 @@ python tests/core_cleanup/perf_baseline.py --steps run_action --datasets scale_2
   mutating path.
 - In-place SR output and workspace reuse must keep the exact operation order, or T0 fails. Land P5.5 and
   P5.6 as separate commits so a failure can be bisected.
+
+---
+
+## Results (2026-12-25)
+
+Branch `core-cleanup/p5-action` in both repos, from parent `2fff250` and libactionet `6361427`. P5.0-P5.9 are
+implemented. P5.B is not started: each item needs its own evidence and approval. macOS only (M-series, 14 cores,
+Accelerate); **the Linux check is still to do.**
+
+| Item | Tier | Evidence |
+|---|---|---|
+| P5.0 Parameter slot | T0 | Reduce, ACTION, correct and smooth work in memory and backed, also on files with only the old key, before and after `run_action` |
+| P5.1 SPA once, `k_max` clamp | T0; T3 above the number of components | Picks equal the SPA prefixes at 1, 4 and 8 threads; `k_max = d + 20` equals `k_max = d` bitwise |
+| P5.2 Exceptions, capacity, monitor | T0 | Solver failures reach Python at 1 and 4 threads, from the regression and from the k-loop |
+| P5.3 Validation, NaN safety | T0 on valid input | The constant-row case keeps the outlier on the old build and prunes it now |
+| P5.4 Zero-copy I/O | T0 | `marshal_stats`: 0 copies for C-order float64, 1 for other layouts |
+| P5.4 L1 normalization in C++ | T1 | Same archetypes and assignments on `synthetic_small`, 25k and 200k cells; C and H within 3.2e-11; same bits at 1, 4 and 8 threads |
+| P5.5, P5.6, P5.9 Workspaces, job seam | T0 | Goldens at 1, 4 and 8 threads; bitwise equal on 25k cells; NaN-filled workspaces change nothing |
+| P5.7 One pruning pass | T0 | As above |
+| P5.8 Parameter record, stale C | T0 | `tests/test_action_contract.py` |
+
+Suites: 1090 passed, 1 skipped; ctest 12/12; native-engine backed suite 383 passed, 9 xfailed (known layer gap).
+Goldens for `run_action`, `diffusion` and `imputation` were re-captured (T1, at most 5e-13); the graph, layout,
+colors and centrality did not change. R's entry points (`runACTION`, `mergeArchetypes`, `runAA`) give 384 bitwise
+identical outputs on the old and new core, and R's wrappers pass a syntax check. R itself was not rebuilt.
+
+**Time and peak memory**, `run_action`, 200k cells, k = 2..30, C returned, one run each:
+
+| Threads | Wall s | Peak dRSS MB | Peak, allocator cache off |
+|---|---|---|---|
+| 1 | | | 2975 -> 2174 (-27%) |
+| 4 | 341.0 -> 302.0 (-11%) | 3828 -> 2602 (-32%) | 3009 -> 2188 (-27%) |
+| 8 | 224.8 -> 200.5 (-11%) | 3778 -> 2963 (-22%) | 3053 -> 2207 (-28%) |
+| 14 | 219.0 -> 194.9 (-11%) | 4241 -> 3122 (-26%) | 3593 -> 2541 (-29%) |
+
+- macOS's allocator keeps freed large blocks resident, so the AA buffers (about 100 MB per thread) still count during
+  pruning. The last column repeats the runs with `MallocLargeCache=0` and `max_iter=2`.
+- **The 30% target is met only at 4 threads here.** It was set against the Linux baseline, where the old build peaks
+  higher (3.4-4.4 GB at 4-16 threads) and glibc returns blocks this large at once. Without the cache, the new peak
+  matches the estimate of 2.2 GB, which would be 35-40% below that baseline at 4 and 8 threads. To be measured.
+- 1M cells, from buffer sizes: pruning needs 3 stacked matrices, about 10.6 GiB, and decomposition 2 plus about
+  0.5 GiB per thread, about 11 GiB at 8 threads and 14-15 GiB at 16.
+- 25k cells, 8 threads: 22.9 -> 18.3 s (median of 3), 570 -> 367 MB.
+- Ctrl-C stops ACTION 0.10 s after the signal (was 0.20 s). A call on 60 cells takes 1 ms (was 0.51 s).
+
+**Findings and deviations**
+
+- **Active-set overflow is reachable.** Entries of about 100 or more fill the active set, and the old build then wrote
+  past its buffers. Normalized input is safe, and so was a raw 25k-cell reduction (entries up to 34). It now raises
+  `ValueError` with advice to rescale.
+- **Misaligned numpy arrays were read as 0 x 0 matrices** by every dense binding since P3. pybind11 does not ask numpy
+  for alignment. Fixed in `wp_utils.cpp`, with tests for dense and sparse input.
+- `runACTION_internal` takes a `DenseView` (cells x d, any layout) instead of a d x cells `arma::mat`. One entry point
+  then covers aliasing, the single copy and the normalization.
+- C is returned F-order for backed data too: writing it takes 0.66-0.70 s against 0.70-0.75 s, with the same peak.
+- Big-endian and misaligned input takes two copies with `prenormalize=True`, because a view cannot describe it.
+- `cRed` was as dead as the buffers the plan lists, and went with them.
+- Allocation counts were not recorded.
+
+**Open**
+
+- Linux: the peak and time against the Baseline table, the goldens, and `benchmark_action_blas_backends.py` (it needs
+  ELF tools). Promote `run_action` from `soft:T1` in `tolerances.yaml` if they agree.
+- Backed objects keep stale `C_stacked` / `C_merged` after a run without them (P9.5).
+- R: rebuild and adopt the new parameter slot (`src/libactionet/TODO.md`).
+- P5.B1-P5.B5.
