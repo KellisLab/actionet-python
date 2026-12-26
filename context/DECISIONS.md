@@ -289,7 +289,8 @@ same with or without the copy.
 **Decision:**
 
 - ACTION's outer OpenMP decomposition across archetype count `k` owns
-  parallelism for the default AA workload.
+  parallelism for the default AA workload. Since 2026-12-26, threads without a
+  level of their own help with the running ones (below).
 - Private column-major kernels handle copy, dot, scale, axpy, symmetric
   matvec, gemv, rank-one update, Gram, residual-product, norm, and
   normalization operations when the smaller matrix dimension is at most 128.
@@ -338,6 +339,15 @@ replace.
   75 s at 48), for 2-4% more peak memory.
 - T1: on 25k and 200k real cells, assignments are identical and C and H agree within
   1e-12, with OpenBLAS and MKL, at 1 to 48 threads.
+- The residual matrix is gone. Each iteration forms `R H'` and `H H'` once, over fixed
+  blocks of 4096 cells, with the residual of one cell at a time. The archetype updates
+  need only these small matrices.
+- Threads without a level run blocks of the running levels as OpenMP tasks
+  (`share_blocks`): from the start when there are more threads than levels, and otherwise
+  once the levels run out. There are no nested teams, and results are bitwise identical at
+  every thread count. Inputs below 4096 cells don't share. Approved by the user (D7).
+- With these two, 200k cells take 131 / 67 / 36 s at 8 / 16 / 48 threads, still at T1.
+  Approved by the user (D8).
 - A warm start from the previous iteration was measured and rejected. It is about as
   fast, but the solver stops within a tolerance of 1e-5, so another starting point ends
   at another solution: 2-6 of 25k cells changed archetype per level.
@@ -409,6 +419,11 @@ replace.
 - The active-set solvers raise `ValueError` when their active set is full.
 - `run_action` normalizes cells in C++ (`l1NormalizeCells`): `|x|` is summed in
   component order in a plain loop, and the values are divided by the sum.
+- A tolerance below machine epsilon means "run `max_iter` iterations". AA then ends early
+  only if no archetype moved, when every later iteration would be the same. Decided by the
+  user on 2026-12-26 (D18). It used to stop when two rounded residual norms were equal,
+  which any change in rounding moved, and C with it by about 3e-8. Tolerances of machine
+  epsilon and above work as before.
 
 **Rationale:**
 
@@ -425,6 +440,8 @@ replace.
 **Effect:**
 
 - T3 for `k_max` above the number of components; bitwise unchanged otherwise.
+- The correlations of the specificity test are summed over blocks of cells, without a
+  centered copy of H (2026-12-26, D8, T1).
 - T1 for the normalization: numpy summed pairwise. On the synthetic data and on
   25k and 200k real cells, archetypes and assignments are identical, and C and H
   differ by about 3e-11 at most.
