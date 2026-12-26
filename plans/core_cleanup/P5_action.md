@@ -699,7 +699,7 @@ M4 Pro (14 cores), Accelerate, libomp, at `c852166` / `9a0d9f6`. Scripts and log
 - **Parity with the pre-P5 build:** same assignments on 25k and 200k cells, C and H within 3.2e-11, at 4, 8 and 14 threads.
 - **Goldens re-captured:** `run_action` (T1, C and H within 1.8e-12), and `diffusion` and `imputation`, which are fed from it
   (T1, within 4e-14). `build_network`, `centrality`, `layout` and `colors` did not change. `run_action` gives the same bits at
-  1, 4 and 8 threads, and a second capture is identical. Linux has not run against the new goldens yet; CI will.
+  1, 4 and 8 threads, and a second capture is identical. The golden step passes on Linux too (CI at `ba0b363`).
 
 `run_action`, 200k cells, k = 2..30, C returned. Wall s / peak dRSS MB; the last row is the median of 3 runs, the others are
 one run each, from the P5 table above:
@@ -717,4 +717,31 @@ one run each, from the P5 table above:
 - 25k cells at 8 threads: 22.9 s before P5, 18.3 s with P5, 8.0 s now (median of 3); peak 570, 367 and 241 MB.
 
 **Finding (tests only):** the Ctrl-C tests never end when SIGINT is ignored at launch, as for a script started with `nohup ... &`.
-Python then installs no handler, so `_thread.interrupt_main()` does nothing, and the call runs its 100,000 iterations.
+Python then installs no handler, so `_thread.interrupt_main()` does nothing, and the call runs its 100,000 iterations. Fixed in
+the audit below.
+
+### Audit (2026-12-26)
+
+Branch `core-cleanup/p5-audit` in both repos, from `ba0b363` / `9a0d9f6`; checked at `6834bc3` / `a876abc` on macOS. T0 for valid
+input.
+
+| Finding | Change |
+|---|---|
+| `decompose_action`, `run_archetypal_analysis`, `collect_archetypes`, `merge_archetypes` and `run_spa` accepted NaN silently | `ValueError` that names the argument. `run_simplex_regression` stays unchecked: a bad column affects only itself |
+| `max_iter < 1` gave all-zero matrices or advice about pruning; a NaN `tolerance` was accepted | `ValueError`, in the core too, so also for `_core` and R |
+| Ctrl-C tests could hang | They install Python's SIGINT handler (`sigint_handler` in `tests/conftest.py`) |
+| The `specificity_threshold`, `tolerance` and `compute_XtX` docs were wrong or outdated | Corrected, also in the C++ headers |
+| `collect_archetypes` had no thread setting and ignored Ctrl-C | `n_threads`, `interruptible`, and the token reaches the correlations |
+| The H update repeated the loop of `runSimplexRegression` | One loop, in blocks (`for_each_block` in `core/parallel.hpp`) |
+| Unused code | `residual_product` and `ProgressMonitor::get_count` removed |
+
+- **Tests:** 1103 passed, 1 skipped; native-engine backed suite 374 passed, 9 xfailed; ctest 12/12. `run_action` goldens are T0 at
+  1, 4 and 8 threads.
+- **Parity:** bitwise equal to the previous build on 25k cells (1, 8 and 14 threads) and 200k cells (8 and 14 threads), and for 24
+  regressions and 5 AA runs of other shapes.
+- **Time**, 200k cells, 5 pairs with the previous build in both orders: ratio 1.02 at 8 threads (slower in every pair) and 1.00 at
+  14. Both builds were up to 18% slower than in the table above, because of other load on the machine. Peak memory is unchanged.
+- `runAA` called on its own is up to 2x faster on 300 to 3000 cells, since small inputs now use every thread. At 48 cells it takes
+  1.7 ms instead of 0.9 ms.
+
+**Open:** Linux (CI after the push) and a rebuild of `actionet-r`.

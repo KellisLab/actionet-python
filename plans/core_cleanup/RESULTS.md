@@ -806,6 +806,13 @@ Decisions: `DECISIONS.md` "Parameter records in `uns`", "`k_max` limit, pruning 
   200k cells. `run_action`, 200k cells, before P5 -> now: 341 -> 137 s, 225 -> 82 s and 219 -> 63 s at 4, 8 and 14 threads;
   peak 3.8 -> 1.5, 3.8 -> 1.7 and 4.2 -> 1.9 GB. Goldens re-captured for `run_action`, `diffusion` and `imputation` (all T1).
 
+- **P5 audit (2026-12-26; `core-cleanup/p5-audit`, macOS):** T0 for valid input; 1103 tests pass, ctest 12/12. Time and peak memory
+  of `run_action` are within 2% of the previous build. Changelog:
+  - `max_iter < 1` and a NaN `tolerance` raise `ValueError` (an R error in `actionet-r`).
+  - `decompose_action`, `run_archetypal_analysis`, `collect_archetypes`, `merge_archetypes` and `run_spa` raise `ValueError` for NaN
+    or infinite input.
+  - `collect_archetypes` takes `n_threads` and stops on Ctrl-C.
+
 Deferred: deleting stale `C` keys on backed objects (P9.5).
 
 Details: [P5_action.md](P5_action.md) ("Results").
