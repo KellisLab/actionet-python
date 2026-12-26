@@ -58,8 +58,11 @@ def build_info(print_: bool = False) -> dict:
         - ``armadillo``: ``version``, ``arma_64bit_word``,
           ``openmp_threads`` (``ARMA_OPENMP_THREADS``), ``no_debug``,
           ``use_openmp``, ``blas_long_long``.
-        - ``simd``: ``hnswlib`` (``avx512``, ``avx``, ``sse`` or ``none``) and
-          the compile-time ``macros``.
+        - ``simd``: ``jsd``, the version of the ``jsd`` network distance chosen
+          for this CPU at runtime (``avx512``, ``avx2``, ``sse2``, ``neon`` or
+          ``generic``); ``hnswlib``, the compile-time level of the ``l2`` and
+          ``ip`` distances (``avx512``, ``avx``, ``sse`` or ``none``); and the
+          compile-time ``macros``.
         - ``hdf5``: ``compile_version``, ``runtime_version``,
           ``resolved_library`` (image providing ``H5get_libversion``),
           ``loaded_libraries`` (core libhdf5 copies in the process).

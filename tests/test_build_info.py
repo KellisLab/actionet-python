@@ -24,7 +24,7 @@ REQUIRED_KEYS = {
     },
     "openmp": {"runtime", "library", "version", "max_threads", "loaded_runtimes"},
     "armadillo": {"version", "arma_64bit_word", "openmp_threads", "no_debug", "use_openmp"},
-    "simd": {"hnswlib"},
+    "simd": {"hnswlib", "jsd"},
     "hdf5": {"compile_version", "runtime_version", "loaded_libraries"},
 }
 
@@ -53,6 +53,11 @@ def test_armadillo(info):
     assert armadillo["openmp_threads"] == 256
     assert armadillo["arma_64bit_word"] is True
     assert armadillo["use_openmp"] is True
+
+
+def test_simd_levels(info):
+    assert info["simd"]["jsd"] in {"avx512", "avx2", "sse2", "neon", "generic"}
+    assert info["simd"]["hnswlib"] in {"avx512", "avx", "sse", "none"}
 
 
 def test_cuda_disabled(info):

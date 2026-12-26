@@ -10,6 +10,7 @@
 #include <pybind11/stl.h>
 
 #include "libactionet_config.hpp"
+#include "network/build_network_core.hpp"
 #include "wp_build_info_config.h"
 
 #include <omp.h>
@@ -298,7 +299,7 @@ std::string hdf5_runtime_version() {
 #endif
 }
 
-/// Distance-kernel level hnswlib selects at compile time; mirrors the
+/// Level of hnswlib's l2 and ip kernels, selected at compile time; mirrors the
 /// USE_SSE / USE_AVX / USE_AVX512 logic in extern/hnswlib/hnswlib.h.
 const char* hnswlib_simd_level() {
 #if !defined(NO_MANUAL_VECTORIZATION) && \
@@ -418,6 +419,7 @@ py::dict build_info() {
 #endif
     py::dict simd;
     simd["hnswlib"] = hnswlib_simd_level();
+    simd["jsd"] = actionet::jsdSimdLevel();
     simd["macros"] = macros;
     info["simd"] = simd;
 
