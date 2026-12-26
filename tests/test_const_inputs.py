@@ -176,6 +176,22 @@ def test_orthogonalization(fmt, order):
     _call_and_check(_core.orthogonalize_batch_effect_sparse_labels, S, *prior, labels, 2)
 
 
+def test_action(order):
+    rng = np.random.default_rng(6)
+    S_r = _dense(rng.dirichlet(np.ones(5), size=N_CELLS), order)
+    A = _dense(rng.standard_normal((6, 9)), order)
+    B = _dense(rng.standard_normal((6, 4)), order)
+
+    _call_and_check(_core.run_spa, A, 3)
+    _call_and_check(_core.run_simplex_regression, A, B)
+    _call_and_check(_core.run_aa, A, _dense(A[:, :3], order), 5)
+    trace = _call_and_check(_core.decomp_action, S_r, 2, 4, 10, 1e-16, 2)
+    C, H = _dense(trace["C_stacked"], order), _dense(trace["H_stacked"], order)
+    _call_and_check(_core.collect_archetypes, C, H, -3.0, 1)
+    _call_and_check(_core.merge_archetypes, S_r, C, H, 2)
+    _call_and_check(_core.run_action, S_r, 2, 4, 10, 1e-16, -3.0, 1, 2)
+
+
 def test_mwm_hungarian(order):
     rng = np.random.default_rng(5)
     W = _dense(rng.random((6, 5)) * (rng.random((6, 5)) < 0.7), order)

@@ -186,3 +186,85 @@ def test_empty_k_range_after_the_clamp_raises():
 def test_decompose_action_warns_when_k_max_is_lowered():
     with pytest.warns(UserWarning, match="k_max=9 was lowered to 8"):
         assert an.action.decompose_action(_reduction(50, d=8), k_max=9, max_iter=5, n_threads=1)["k_max"] == 8
+
+
+# ---------------------------------------------------------------------------
+# Input layouts and copies (P5.4)
+# ---------------------------------------------------------------------------
+
+
+def _strided(S):
+    wide = np.full((2 * S.shape[0], 3 * S.shape[1]), np.nan)
+    wide[::2, ::3] = S
+    return wide[::2, ::3]
+
+
+def _unaligned(S):
+    buffer = np.zeros(S.nbytes + 1, dtype=np.uint8)
+    out = buffer[1:].view(np.float64).reshape(S.shape)
+    out[...] = S
+    return out
+
+
+# Layout -> (conversion of a C-order float64 array, copies into cells-major float64)
+LAYOUTS = {
+    "c": (np.ascontiguousarray, 0),
+    "f": (np.asfortranarray, 1),
+    "strided": (_strided, 1),
+    "negative": (lambda S: S[::-1].copy()[::-1], 1),
+    "unaligned": (_unaligned, 1),
+    "big_endian": (lambda S: S.astype(">f8"), 1),
+    "float32": (lambda S: S.astype(np.float32), 1),
+}
+
+
+def _copies(fn, *args):
+    _core._debug.marshal_stats(reset=True)
+    out = fn(*args)
+    return out, _core._debug.marshal_stats(reset=True)["passes"]
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_action_input_layouts(layout):
+    # float32-representable values, so every layout holds the same numbers.
+    S = np.ascontiguousarray(_reduction(90, seed=5).astype(np.float32).astype(np.float64))
+    convert, expected_copies = LAYOUTS[layout]
+    X = convert(S)
+    before = X.tobytes()
+
+    reference = _core.run_action(S, 2, 6, 10, 1e-16, -3.0, 1, 2)
+    out, copies = _copies(_core.run_action, X, 2, 6, 10, 1e-16, -3.0, 1, 2)
+    assert copies == expected_copies
+    trace, copies = _copies(_core.decomp_action, X, 2, 6, 10, 1e-16, 2)
+    assert copies == expected_copies
+    assert X.tobytes() == before
+
+    assert out.keys() == reference.keys()
+    for key in reference:
+        np.testing.assert_array_equal(out[key], reference[key], err_msg=key)
+    np.testing.assert_array_equal(trace["C_stacked"], _core.decomp_action(S, 2, 6, 10, 1e-16, 2)["C_stacked"])
+
+
+def test_action_outputs_do_not_copy_or_alias_the_input():
+    S = np.ascontiguousarray(_reduction(90))
+    out, copies = _copies(_core.run_action, S, 2, 6, 10, 1e-16, -3.0, 1, 2)
+    assert copies == 0
+    for key in ("H_stacked", "H_merged"):
+        assert out[key].flags.c_contiguous and out[key].shape[0] == 90
+    for key in ("C_stacked", "C_merged"):
+        assert out[key].flags.f_contiguous and out[key].shape[0] == 90
+    assert not any(np.shares_memory(S, v) for v in out.values() if isinstance(v, np.ndarray))
+
+
+@pytest.mark.parametrize("order", ["F", "C"])
+def test_post_processing_copies(order):
+    S = np.ascontiguousarray(_reduction(90))
+    trace = _core.decomp_action(S, 2, 6, 10, 1e-16, 1)
+    C, H = (np.array(trace[k], order=order) for k in ("C_stacked", "H_stacked"))
+    kept, copies = _copies(_core.collect_archetypes, C, H, -3.0, 1)
+    assert copies == (0 if order == "F" else 2)
+    C, H = (np.array(kept[k], order=order) for k in ("C_stacked", "H_stacked"))
+    before = H.copy()
+    _, copies = _copies(_core.merge_archetypes, S, C, H, 1)
+    assert copies == (1 if order == "F" else 2)  # H is always copied: the core normalizes it in place
+    np.testing.assert_array_equal(H, before)

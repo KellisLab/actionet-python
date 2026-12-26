@@ -209,11 +209,44 @@ bool dense_view_of(const py::array& arr, actionet::DenseView& out) {
     return true;
 }
 
+// NPY_ARRAY_ALIGNED. Without it, numpy hands a misaligned array of the right dtype back
+// as it is.
+constexpr int kAligned = 0x0100;
+
 // arr as float64 (one numpy conversion), for dtypes and strides views do not cover.
+// Order: 0 keeps arr's, or py::array::c_style / f_style.
+template <int Order = 0>
 py::array as_float64(const py::array& arr) {
-    py::array out = py::array_t<double, py::array::forcecast>(arr);
+    py::array out = py::array_t<double, Order | kAligned | py::array::forcecast>(arr);
     record_marshal_copy(static_cast<std::size_t>(out.nbytes()));
     return out;
+}
+
+// obj as a 2-D array; converted is set if it was not a numpy array.
+py::array as_array_2d(py::handle obj, const char* name, bool& converted) {
+    py::array arr;
+    if (py::isinstance<py::array>(obj)) {
+        arr = py::reinterpret_borrow<py::array>(obj);
+    } else {
+        arr = py::array::ensure(obj);
+        if (!arr) {
+            throw std::runtime_error(std::string(name) + ": expected an array");
+        }
+        record_marshal_copy(static_cast<std::size_t>(arr.nbytes()));
+        converted = true;
+    }
+    if (arr.ndim() != 2) {
+        throw std::runtime_error(std::string(name) + ": expected a 2D array, got " + std::to_string(arr.ndim()) + "D");
+    }
+    return arr;
+}
+
+Held<actionet::DenseView> hold_view(const actionet::DenseView& v, py::array arr, bool aliased) {
+    Held<actionet::DenseView> held;
+    held.view = v;
+    held.owners.push_back(std::move(arr));
+    held.aliased = aliased;
+    return held;
 }
 
 // materialize() with the GIL released, counted as one pass.
@@ -224,6 +257,14 @@ arma::mat materialize_counted(const actionet::DenseView& v) {
     }();
     record_marshal_copy(out.n_elem * sizeof(double));
     return out;
+}
+
+Held<actionet::DenseView> hold_materialized(const actionet::DenseView& v) {
+    Held<actionet::DenseView> held;
+    auto owned = std::make_shared<arma::mat>(materialize_counted(v));
+    held.view = actionet::view_of(*owned);
+    held.owned = std::move(owned);
+    return held;
 }
 
 // scipy -> views ======================================================================================================
@@ -248,7 +289,7 @@ py::array as_contiguous(const py::array& arr, bool& converted) {
     if (py::isinstance<py::array_t<T>>(arr) && (arr.flags() & py::array::c_style) && elements_aligned(arr)) {
         return arr;
     }
-    py::array out = py::array_t<T, py::array::c_style | py::array::forcecast>(arr);
+    py::array out = py::array_t<T, py::array::c_style | kAligned | py::array::forcecast>(arr);
     record_marshal_copy(static_cast<std::size_t>(out.nbytes()));
     converted = true;
     return out;
@@ -450,39 +491,38 @@ MarshalCounts marshal_counts(bool reset) {
 
 // views ===============================================================================================================
 
-Held<actionet::DenseView> held_dense(py::handle obj, const char* name) {
-    Held<actionet::DenseView> held;
-    py::array arr;
+Held<actionet::DenseView> held_dense_any(py::handle obj, const char* name) {
     bool converted = false;
-    if (py::isinstance<py::array>(obj)) {
-        arr = py::reinterpret_borrow<py::array>(obj);
-    } else {
-        arr = py::array::ensure(obj);
-        if (!arr) {
-            throw std::runtime_error(std::string(name) + ": expected an array");
-        }
-        record_marshal_copy(static_cast<std::size_t>(arr.nbytes()));
-        converted = true;
-    }
-    if (arr.ndim() != 2) {
-        throw std::runtime_error(std::string(name) + ": expected a 2D array, got " + std::to_string(arr.ndim()) + "D");
-    }
+    py::array arr = as_array_2d(obj, name, converted);
     actionet::DenseView v;
     if (!dense_view_of(arr, v)) {
         arr = as_float64(arr);
         converted = true;
         dense_view_of(arr, v);
     }
-    if (v.dtype == actionet::DType::F64 && (v.f_contiguous() || v.c_contiguous())) {
-        held.view = v;
-        held.owners.push_back(std::move(arr));
-        held.aliased = !converted;
-        return held;
+    return hold_view(v, std::move(arr), !converted);
+}
+
+Held<actionet::DenseView> held_dense(py::handle obj, const char* name) {
+    Held<actionet::DenseView> held = held_dense_any(obj, name);
+    const actionet::DenseView& v = held.view;
+    if (v.dtype == actionet::DType::F64 && (v.f_contiguous() || v.c_contiguous())) return held;
+    return hold_materialized(v);
+}
+
+Held<actionet::DenseView> held_dense_f(py::handle obj, const char* name, bool transposed) {
+    bool converted = false;
+    py::array arr = as_array_2d(obj, name, converted);
+    actionet::DenseView v;
+    if (!dense_view_of(arr, v)) {
+        // Straight into the wanted order, so this is the only copy.
+        arr = transposed ? as_float64<py::array::c_style>(arr) : as_float64<py::array::f_style>(arr);
+        converted = true;
+        dense_view_of(arr, v);
     }
-    auto owned = std::make_shared<arma::mat>(materialize_counted(v));
-    held.view = actionet::view_of(*owned);
-    held.owned = std::move(owned);
-    return held;
+    if (transposed) v = v.t();
+    if (v.dtype == actionet::DType::F64 && v.f_contiguous()) return hold_view(v, std::move(arr), !converted);
+    return hold_materialized(v);
 }
 
 Held<actionet::SparseView> held_sparse(py::handle obj, const char* name) {

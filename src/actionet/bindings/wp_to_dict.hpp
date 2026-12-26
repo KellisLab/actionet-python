@@ -92,7 +92,8 @@ inline py::dict action_trace_to_dict(actionet::ResACTION&& trace) {
 
 /// ACTIONResult -> {"k_min", "k_max", "H_stacked", "H_merged", "assigned_archetypes"} plus
 /// {"C_stacked", "C_merged"} if with_c.  k_min and k_max are the range that was run; matrices
-/// are cells x archetypes, C-order; assignments are int, 0-based.
+/// are cells x archetypes, H C-order and C F-order (the core's buffers, no copy); assignments
+/// are int, 0-based.
 inline py::dict action_result_to_dict(actionet::ACTIONResult&& res, bool with_c) {
     py::dict out;
     out["k_min"] = res.k_min;
@@ -100,10 +101,8 @@ inline py::dict action_result_to_dict(actionet::ACTIONResult&& res, bool with_c)
     out["H_stacked"] = move_to_numpy_transposed(std::move(res.H_stacked));
     out["H_merged"] = move_to_numpy_transposed(std::move(res.H_merged));
     if (with_c) {
-        out["C_stacked"] = arma_mat_to_numpy_c(res.C_stacked);
-        res.C_stacked.reset();
-        out["C_merged"] = arma_mat_to_numpy_c(res.C_merged);
-        res.C_merged.reset();
+        out["C_stacked"] = move_to_numpy(std::move(res.C_stacked));
+        out["C_merged"] = move_to_numpy(std::move(res.C_merged));
     }
     out["assigned_archetypes"] = arma_uvec_to_numpy<int>(res.assigned_archetypes);
     return out;

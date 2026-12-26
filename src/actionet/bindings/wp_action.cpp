@@ -9,17 +9,19 @@ namespace py = pybind11;
 
 // aa ==================================================================================================================
 
-py::dict run_aa(py::array_t<double> A, py::array_t<double> W0, int max_it = 100, double tol = 1e-6) {
-    arma::mat A_mat = numpy_to_arma_mat(A);
-    arma::mat W0_mat = numpy_to_arma_mat(W0);
+py::dict run_aa(py::object A, py::object W0, int max_it = 100, double tol = 1e-6) {
+    const auto A_held = held_dense_f(A, "A");
+    const auto W0_held = held_dense_f(W0, "W0");
+    const arma::mat A_mat = actionet::alias_const(A_held.view);
+    const arma::mat W0_mat = actionet::alias_const(W0_held.view);
 
-    arma::field<arma::mat> res;
-    {
-        py::gil_scoped_release release;
-        res = actionet::runAA(A_mat, W0_mat, max_it, tol);
-    }
+    arma::mat W;
+    arma::field<arma::mat> res = interruptible([&] {
+        arma::field<arma::mat> aa = actionet::runAA(A_mat, W0_mat, max_it, tol);
+        W = A_mat * aa(0);
+        return aa;
+    });
 
-    arma::mat W = A_mat * res(0);
     py::dict out;
     out["C"] = move_to_numpy(std::move(res(0)));
     out["H"] = move_to_numpy(std::move(res(1)));
@@ -42,23 +44,23 @@ py::dict run_aa(py::array_t<double> A, py::array_t<double> W0, int max_it = 100,
 // pybind default here is effectively used only by ``actionet._core`` power
 // users who bypass the Python wrapper.  See also ``context/DECISIONS.md``.
 
-py::dict decomp_action(py::array_t<double> S_r, int k_min = 2, int k_max = 30,
+py::dict decomp_action(py::object S_r, int k_min = 2, int k_max = 30,
                        int max_it = 100, double tol = 1e-16, int thread_no = 0) {
-    arma::mat S_r_mat = numpy_to_arma_mat(S_r);
-    arma::mat S_r_internal = S_r_mat.t();  // cells x k -> k x cells for internal API
+    const auto held = held_dense_f(S_r, "S_r", /*transposed=*/true);  // cells x d -> d x cells
+    const arma::mat S_r_dxn = actionet::alias_const(held.view);
 
-    actionet::ResACTION trace = interruptible([&] {
-        return actionet::decompACTION(S_r_internal, k_min, k_max, max_it, tol, thread_no);
+    actionet::ResACTION trace = interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+        return actionet::decompACTION(S_r_dxn, k_min, k_max, max_it, tol, pol);
     });
 
     return action_trace_to_dict(std::move(trace));
 }
 
-py::dict run_action(py::array_t<double> S_r, int k_min = 2, int k_max = 30,
+py::dict run_action(py::object S_r, int k_min = 2, int k_max = 30,
                     int max_it = 100, double tol = 1e-16,
                     double spec_th = -3.0, int min_obs = 3, int thread_no = 0,
                     bool return_c_matrices = true) {
-    const arma::mat S_r_internal = numpy_to_arma_mat(S_r).t();  // cells x d -> d x cells
+    const auto held = held_dense_f(S_r, "S_r", /*transposed=*/true);
 
     actionet::ACTIONOptions opt;
     opt.k_min = k_min;
@@ -69,18 +71,20 @@ py::dict run_action(py::array_t<double> S_r, int k_min = 2, int k_max = 30,
     opt.min_obs = min_obs;
     opt.return_c_matrices = return_c_matrices;
 
-    actionet::ACTIONResult res = interruptible([&] {
-        return actionet::runACTION_internal(S_r_internal, opt, actionet::policy_from_thread_no(thread_no));
+    actionet::ACTIONResult res = interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+        return actionet::runACTION_internal(held.view.t(), opt, pol);
     });
     return action_result_to_dict(std::move(res), return_c_matrices);
 }
 
 // action_post =========================================================================================================
 
-py::dict collect_archetypes(py::array_t<double> C_stacked, py::array_t<double> H_stacked,
+py::dict collect_archetypes(py::object C_stacked, py::object H_stacked,
                             double spec_th = -3.0, int min_obs = 3) {
-    arma::mat C_mat = numpy_to_arma_mat(C_stacked);
-    arma::mat H_mat = numpy_to_arma_mat(H_stacked);
+    const auto C_held = held_dense_f(C_stacked, "C_stacked");
+    const auto H_held = held_dense_f(H_stacked, "H_stacked");
+    const arma::mat C_mat = actionet::alias_const(C_held.view);
+    const arma::mat H_mat = actionet::alias_const(H_held.view);
 
     actionet::ResCollectArch results;
     {
@@ -101,18 +105,17 @@ py::dict collect_archetypes(py::array_t<double> C_stacked, py::array_t<double> H
     return out;
 }
 
-py::dict merge_archetypes(py::array_t<double> S_r, py::array_t<double> C_stacked,
+py::dict merge_archetypes(py::object S_r, py::object C_stacked,
                           py::array_t<double> H_stacked, int thread_no = 0) {
-    arma::mat S_r_mat = numpy_to_arma_mat(S_r);
-    arma::mat S_r_internal = S_r_mat.t();  // cells x k -> k x cells for internal API
-    arma::mat C_stacked_mat = numpy_to_arma_mat(C_stacked);
-    arma::mat H_stacked_mat = numpy_to_arma_mat(H_stacked);
+    const auto S_r_held = held_dense_f(S_r, "S_r", /*transposed=*/true);  // cells x d -> d x cells
+    const auto C_held = held_dense_f(C_stacked, "C_stacked");
+    const arma::mat S_r_dxn = actionet::alias_const(S_r_held.view);
+    const arma::mat C_mat = actionet::alias_const(C_held.view);
+    arma::mat H_mat = numpy_to_arma_mat(H_stacked);  // normalized in place, so an owned copy
 
-    actionet::ResMergeArch results;
-    {
-        py::gil_scoped_release release;
-        results = actionet::mergeArchetypes(S_r_internal, C_stacked_mat, H_stacked_mat, thread_no);
-    }
+    actionet::ResMergeArch results = interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+        return actionet::mergeArchetypes(S_r_dxn, C_mat, H_mat, pol);
+    });
 
     py::dict out;
     // Return 0-indexed for Python
@@ -173,23 +176,22 @@ py::dict reduce_kernel_from_svd_dense(py::object S, py::array_t<double> u, py::o
 
 // simplex_regression ==================================================================================================
 
-py::array_t<double> run_simplex_regression(py::array_t<double> A, py::array_t<double> B, bool computeXtX = false) {
-    arma::mat A_mat = numpy_to_arma_mat(A);
-    arma::mat B_mat = numpy_to_arma_mat(B);
+py::array_t<double> run_simplex_regression(py::object A, py::object B, bool computeXtX = false) {
+    const auto A_held = held_dense_f(A, "A");
+    const auto B_held = held_dense_f(B, "B");
+    const arma::mat A_mat = actionet::alias_const(A_held.view);
+    const arma::mat B_mat = actionet::alias_const(B_held.view);
 
-    arma::mat X;
-    {
-        py::gil_scoped_release release;
-        X = actionet::runSimplexRegression(A_mat, B_mat, computeXtX);
-    }
-
-    return move_to_numpy(std::move(X));
+    return move_to_numpy(interruptible(0, [&](const actionet::ExecutionPolicy& pol) {
+        return actionet::runSimplexRegression(A_mat, B_mat, computeXtX, pol);
+    }));
 }
 
 // spa =================================================================================================================
 
-py::dict run_spa(py::array_t<double> A, int k) {
-    arma::mat A_mat = numpy_to_arma_mat(A);
+py::dict run_spa(py::object A, int k) {
+    const auto held = held_dense_f(A, "A");
+    const arma::mat A_mat = actionet::alias_const(held.view);
 
     actionet::ResSPA res;
     {

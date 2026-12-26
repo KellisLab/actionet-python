@@ -102,21 +102,17 @@ def run_action(
         raise ValueError(f"specificity_threshold must be finite, got {specificity_threshold}.")
     if reduction_key not in adata.obsm:
         raise ValueError(f"Reduction '{reduction_key}' not found. Run reduce_kernel first.")
-    if not np.isfinite(np.asarray(adata.obsm[reduction_key])).all():
+    S_r = np.asarray(adata.obsm[reduction_key])  # cells x components
+    if not np.isfinite(S_r).all():
         raise ValueError(f"Reduction '{reduction_key}' has NaN or infinite values.")
 
     if not inplace:
         adata = adata.copy()
 
-    S_r = adata.obsm[reduction_key]  # cells x k, native orientation
-
     if prenormalize:
         # Match the shared AnnData contract and R wrapper: each cell is a row in
         # ``obsm[reduction_key]``, so prenormalization must scale rows, not columns.
         S_r = tools.l1_norm_scale(S_r, axis=1)
-
-    # Ensure C-contiguous memory layout for C++ compatibility
-    S_r = np.ascontiguousarray(S_r)
 
     result = _core.run_action(
         S_r, k_min, k_max, max_iter, tolerance,

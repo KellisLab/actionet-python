@@ -45,6 +45,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace py = pybind11;
@@ -84,6 +85,17 @@ struct Held {
 /// is materialized once into an owned F-order float64 matrix.
 Held<actionet::DenseView> held_dense(py::handle obj, const char* name);
 
+/// @brief View of a 2-D numpy array (or array-like) in its own dtype and strides.
+///
+/// Copies only what a view cannot describe (other dtypes, misaligned data), as float64.
+Held<actionet::DenseView> held_dense_any(py::handle obj, const char* name);
+
+/// @brief F-contiguous float64 view of ``obj``, or of its transpose, for ``alias_const``.
+///
+/// Aliases an array that already has that layout (F-order, or C-order for the
+/// transpose). Any other numpy array is copied once, straight into it.
+Held<actionet::DenseView> held_dense_f(py::handle obj, const char* name, bool transposed = false);
+
 /// @brief Canonical view of a scipy sparse matrix or array.
 ///
 /// CSR and CSC with float32/float64 values and int32/int64 indices are viewed
@@ -94,24 +106,16 @@ Held<actionet::DenseView> held_dense(py::handle obj, const char* name);
 /// owned buffers.
 Held<actionet::SparseView> held_sparse(py::handle obj, const char* name = "sparse matrix");
 
-/// @brief Run ``f()`` with the GIL released and Ctrl-C as cooperative cancellation.
-///
-/// Installs a ``CancellationScope`` whose token reacquires the GIL on the
-/// calling thread, at most every 200 ms, to run ``PyErr_CheckSignals``. Once a
-/// signal handler raises, the core stops at its next cancellation check, and
-/// the pending Python exception (normally ``KeyboardInterrupt``) is raised. A
-/// handler that raises after ``f()`` finished still discards the result.
-///
-/// Python runs signal handlers only on the main thread: called from any other
-/// Python thread, the poll is a no-op and the call cannot be interrupted.
-/// ``f`` must not touch Python objects.
+/// @brief Cancellation poll of ``interruptible``: true once a signal handler has raised.
+inline bool check_python_signals() {
+    py::gil_scoped_acquire gil;
+    return PyErr_CheckSignals() != 0;
+}
+
+/// @brief Run ``f()`` with the GIL released; raise the pending Python exception if ``token``
+/// was cancelled by it.
 template <class F>
-auto interruptible(F&& f) -> decltype(f()) {
-    actionet::CancellationToken token([] {
-        py::gil_scoped_acquire gil;
-        return PyErr_CheckSignals() != 0;
-    });
-    actionet::CancellationScope scope(&token);
+auto run_interruptible(const actionet::CancellationToken& token, F&& f) -> decltype(f()) {
     const auto raise_if_signalled = [&token] {
         if (token.requested() && PyErr_Occurred()) throw py::error_already_set();
     };
@@ -134,6 +138,36 @@ auto interruptible(F&& f) -> decltype(f()) {
         if (PyErr_Occurred()) throw py::error_already_set();
         throw;
     }
+}
+
+/// @brief Run ``f()`` with the GIL released and Ctrl-C as cooperative cancellation.
+///
+/// Installs a ``CancellationScope`` whose token reacquires the GIL on the
+/// calling thread, at most every 200 ms, to run ``PyErr_CheckSignals``. Once a
+/// signal handler raises, the core stops at its next cancellation check, and
+/// the pending Python exception (normally ``KeyboardInterrupt``) is raised. A
+/// handler that raises after ``f()`` finished still discards the result.
+///
+/// Python runs signal handlers only on the main thread: called from any other
+/// Python thread, the poll is a no-op and the call cannot be interrupted.
+/// ``f`` must not touch Python objects.
+template <class F>
+auto interruptible(F&& f) -> decltype(f()) {
+    actionet::CancellationToken token(check_python_signals);
+    actionet::CancellationScope scope(&token);
+    return run_interruptible(token, std::forward<F>(f));
+}
+
+/// @brief ``interruptible`` for entry points that take an ``ExecutionPolicy``.
+///
+/// Runs ``f(policy)`` with ``thread_no`` threads and the token in ``policy.cancel``, without
+/// the thread-local ``CancellationScope``.
+template <class F>
+auto interruptible(int thread_no, F&& f) -> decltype(f(std::declval<const actionet::ExecutionPolicy&>())) {
+    actionet::CancellationToken token(check_python_signals);
+    actionet::ExecutionPolicy policy = actionet::policy_from_thread_no(thread_no);
+    policy.cancel = &token;
+    return run_interruptible(token, [&] { return f(policy); });
 }
 
 /// @brief Run ``f(op)`` on a zero-copy operator over a dense array or scipy sparse matrix.

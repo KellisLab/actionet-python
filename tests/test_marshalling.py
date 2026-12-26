@@ -412,6 +412,31 @@ def test_backed_operator_layouts(counts, tmp_path):
         _core.close_backed_operator(op)
 
 
+def _misaligned(a):
+    """Copy of ``a`` whose data starts one byte off its alignment."""
+    buffer = np.zeros(a.nbytes + 1, dtype=np.uint8)
+    out = buffer[1:].view(a.dtype).reshape(a.shape)
+    out[...] = a
+    assert not out.flags.aligned
+    return out
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_misaligned_input_is_copied(dtype):
+    # numpy used to return such arrays unconverted, and the bindings then saw a 0 x 0 matrix.
+    dense = np.arange(1, 13, dtype=dtype).reshape(4, 3)
+    for owned in (False, True):
+        out, aliased = debug.echo_dense(_misaligned(dense), owned=owned)
+        np.testing.assert_array_equal(out, dense)
+        assert out.flags.aligned and not aliased
+
+    m = sp.csr_matrix(dense)
+    m.data, m.indices, m.indptr = (_misaligned(x) for x in (m.data, m.indices, m.indptr))
+    out = debug.echo_sparse(m)
+    np.testing.assert_array_equal(out.toarray(), dense)
+    assert all(x.flags.aligned for x in (out.data, out.indices, out.indptr))
+
+
 def test_action_trace_layout(counts):
     S, _ = counts
     S_r = _core.reduce_kernel_sparse(S, 6, 0, 0, 0, False)["S_r"]
