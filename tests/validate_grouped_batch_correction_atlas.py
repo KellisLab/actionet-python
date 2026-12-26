@@ -151,7 +151,7 @@ def reduction_state(adata, key: str) -> dict[str, np.ndarray]:
         "U": np.asarray(adata.varm[f"{key}_U"], dtype=float),
         "A": np.asarray(adata.varm[f"{key}_A"], dtype=float),
         "B": np.asarray(adata.obsm[f"{key}_B"], dtype=float),
-        "sigma": np.asarray(adata.uns[f"{key}_params"]["sigma"], dtype=float).ravel(),
+        "sigma": np.asarray(adata.uns[f"{key}_reduction_params"]["sigma"], dtype=float).ravel(),
     }
 
 
@@ -162,7 +162,7 @@ def pop_corrected(adata, key: str) -> tuple[dict[str, np.ndarray], dict]:
         "U": np.asarray(adata.varm.pop(f"{key}_U"), dtype=float),
         "A": np.asarray(adata.varm.pop(f"{key}_A"), dtype=float),
     }
-    params = dict(adata.uns.pop(f"{key}_params"))
+    params = dict(adata.uns.pop(f"{key}_reduction_params"))
     state["sigma"] = np.asarray(params["sigma"], dtype=float).ravel()
     adata.obsm.pop(f"{key}_B", None)
     return state, params
@@ -182,9 +182,9 @@ def install_reduction(adata, state: dict[str, np.ndarray], key: str = "action") 
     adata.obsm[f"{key}_B"] = state["B"]
     adata.varm[f"{key}_U"] = state["U"]
     adata.varm[f"{key}_A"] = state["A"]
-    params = dict(adata.uns.get(f"{key}_params", {}))
+    params = dict(adata.uns.get(f"{key}_reduction_params", {}))
     params["sigma"] = state["sigma"]
-    adata.uns[f"{key}_params"] = params
+    adata.uns[f"{key}_reduction_params"] = params
 
 
 def crude_groups(adata, k: int, resolution: float) -> np.ndarray:
@@ -343,7 +343,7 @@ def compare(args) -> None:
             "sigma_max_abs_diff": float(np.abs(fresh["sigma"] - red["sigma"]).max()),
             "max_angle_deg": float(principal_angles_deg(fresh["S_r"], red["S_r"]).max()),
         }
-        for slot, suffix in (("obsm", ""), ("obsm", "_B"), ("varm", "_U"), ("varm", "_A"), ("uns", "_params")):
+        for slot, suffix in (("obsm", ""), ("obsm", "_B"), ("varm", "_U"), ("varm", "_A"), ("uns", "_reduction_params")):
             getattr(adata, slot).pop(f"action_check{suffix}", None)
         del fresh
     else:

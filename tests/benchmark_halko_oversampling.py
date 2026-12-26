@@ -77,10 +77,10 @@ def solve(adata, batch_key: str, target: str, algorithm: str, k: int, max_iter: 
         t0 = time.perf_counter()
         an.reduce_kernel(adata, n_components=k, svd_algorithm=algorithm, key_added="r", verbose=False, **kw)
         if target == "kernel":
-            return np.asarray(adata.uns["r_params"]["sigma"]).ravel(), time.perf_counter() - t0
+            return np.asarray(adata.uns["r_reduction_params"]["sigma"]).ravel(), time.perf_counter() - t0
         t0 = time.perf_counter()
         an.correct_batch_effect(adata, batch_key=batch_key, reduction_key="r", svd_algorithm=algorithm, **kw)
-        return np.asarray(adata.uns["r_corrected_params"]["sigma"]).ravel(), time.perf_counter() - t0
+        return np.asarray(adata.uns["r_corrected_reduction_params"]["sigma"]).ravel(), time.perf_counter() - t0
 
 
 def main() -> None:

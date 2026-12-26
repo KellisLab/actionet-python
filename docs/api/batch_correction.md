@@ -109,7 +109,7 @@ an.correct_batch_effect(adata, design=design, lazy_transform=lzt)
 
 Within-group runs store the cluster labels after merging in
 `obs[f"{corrected_key}_groups"]` and the design provenance in
-`uns[f"{corrected_key}_params"]["grouped_design"]`. The provenance includes
+`uns[f"{corrected_key}_reduction_params"]["grouped_design"]`. The provenance includes
 `merged_groups` and `batch_confounding`, the diagnostic behind the warning:
 
 - `dominated_cell_frac`: the share of cells in batch-dominated groups.
@@ -125,7 +125,7 @@ their sizes can still exceed the threshold, because it is set relative to
 floor is provisional.
 
 All corrections record the number of removed directions as
-`uns[f"{corrected_key}_params"]["correction_rank"]`.
+`uns[f"{corrected_key}_reduction_params"]["correction_rank"]`.
 
 ## Solver, cost and requirements
 

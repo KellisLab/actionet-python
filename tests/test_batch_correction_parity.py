@@ -66,13 +66,13 @@ def test_sparse_labels_matches_dense_design(n_batches):
         "B": adata.obsm["action_B"].copy(),
         "U": adata.varm["action_U"].copy(),
         "A": adata.varm["action_A"].copy(),
-        "params": dict(adata.uns["action_params"]),
+        "params": dict(adata.uns["action_reduction_params"]),
     }
 
     # Path A: explicit dense design via the original sparse path.
     design = pd.get_dummies(adata.obs["batch"], drop_first=False).to_numpy(dtype=float)
     actionet.correct_batch_effect(adata, design=design, reduction_key="action")
-    sigma_design = np.asarray(adata.uns["action_corrected_params"]["sigma"])
+    sigma_design = np.asarray(adata.uns["action_corrected_reduction_params"]["sigma"])
     S_r_design = adata.obsm["action_corrected"].copy()
     U_design = adata.varm["action_corrected_U"].copy()
 
@@ -81,13 +81,13 @@ def test_sparse_labels_matches_dense_design(n_batches):
     adata.obsm["action_B"] = snap["B"]
     adata.varm["action_U"] = snap["U"]
     adata.varm["action_A"] = snap["A"]
-    adata.uns["action_params"] = snap["params"]
+    adata.uns["action_reduction_params"] = snap["params"]
     del adata.obsm["action_corrected"], adata.obsm["action_corrected_B"]
     del adata.varm["action_corrected_U"], adata.varm["action_corrected_A"]
-    del adata.uns["action_corrected_params"]
+    del adata.uns["action_corrected_reduction_params"]
 
     actionet.correct_batch_effect(adata, batch_key="batch", reduction_key="action")
-    sigma_labels = np.asarray(adata.uns["action_corrected_params"]["sigma"])
+    sigma_labels = np.asarray(adata.uns["action_corrected_reduction_params"]["sigma"])
     S_r_labels = adata.obsm["action_corrected"]
     U_labels = adata.varm["action_corrected_U"]
 
@@ -108,12 +108,12 @@ def test_sparse_labels_dense_path_parity():
     adata_dense = adata.copy()
     adata_dense.X = adata_dense.X.toarray()
     actionet.correct_batch_effect(adata_dense, batch_key="batch", reduction_key="action", svd_algorithm="irlb")
-    sigma_dense = np.asarray(adata_dense.uns["action_corrected_params"]["sigma"])
+    sigma_dense = np.asarray(adata_dense.uns["action_corrected_reduction_params"]["sigma"])
     S_r_dense = adata_dense.obsm["action_corrected"]
 
     # Sparse-labels path on the original sparse adata.
     actionet.correct_batch_effect(adata, batch_key="batch", reduction_key="action", svd_algorithm="irlb")
-    sigma_sparse = np.asarray(adata.uns["action_corrected_params"]["sigma"])
+    sigma_sparse = np.asarray(adata.uns["action_corrected_reduction_params"]["sigma"])
     S_r_sparse = adata.obsm["action_corrected"]
 
     np.testing.assert_allclose(sigma_dense, sigma_sparse, rtol=1e-8, atol=1e-10)

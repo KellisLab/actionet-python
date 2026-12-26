@@ -42,7 +42,7 @@ def _correct(adata, design):
     return {
         "S_r": np.asarray(work.obsm["action_corrected"]),
         "U": np.asarray(work.varm["action_corrected_U"]),
-        "sigma": np.asarray(work.uns["action_corrected_params"]["sigma"]).ravel(),
+        "sigma": np.asarray(work.uns["action_corrected_reduction_params"]["sigma"]).ravel(),
     }
 
 
@@ -72,7 +72,7 @@ def main() -> None:
         red_U=np.asarray(adata.varm["action_U"]),
         red_A=np.asarray(adata.varm["action_A"]),
         red_B=np.asarray(adata.obsm["action_B"]),
-        red_sigma=np.asarray(adata.uns["action_params"]["sigma"]).ravel(),
+        red_sigma=np.asarray(adata.uns["action_reduction_params"]["sigma"]).ravel(),
     )
 
     for tag, batch_key in (("b20", "donor"), ("b8", "donor8")):
@@ -86,7 +86,7 @@ def main() -> None:
 
     plain = adata.copy()
     actionet.correct_batch_effect(plain, batch_key="donor", reduction_key="action")
-    payload["plain_sigma"] = np.asarray(plain.uns["action_corrected_params"]["sigma"]).ravel()
+    payload["plain_sigma"] = np.asarray(plain.uns["action_corrected_reduction_params"]["sigma"]).ravel()
 
     np.savez_compressed(OUTPUT, **payload)
     print(f"wrote {OUTPUT} ({OUTPUT.stat().st_size / 1024:.1f} KiB)")

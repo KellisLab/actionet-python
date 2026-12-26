@@ -46,7 +46,7 @@ def _reference_adata(ref) -> ad.AnnData:
     adata.obsm["action_B"] = ref["red_B"].copy()
     adata.varm["action_U"] = ref["red_U"].copy()
     adata.varm["action_A"] = ref["red_A"].copy()
-    adata.uns["action_params"] = {"sigma": ref["red_sigma"].copy()}
+    adata.uns["action_reduction_params"] = {"sigma": ref["red_sigma"].copy()}
     return adata
 
 
@@ -56,7 +56,7 @@ def adata(reference):
 
 
 def _sigma(adata, key="action_corrected"):
-    return np.asarray(adata.uns[f"{key}_params"]["sigma"], dtype=float).ravel()
+    return np.asarray(adata.uns[f"{key}_reduction_params"]["sigma"], dtype=float).ravel()
 
 
 def _max_angle_deg(X, Y) -> float:
@@ -151,7 +151,7 @@ def test_strata_list_combines_columns(adata):
     np.testing.assert_allclose(single, by_name)
 
     an.correct_batch_effect(adata, batch_key="donor", groups="cluster", strata_key=["region", "sex"])
-    assert list(adata.uns["action_corrected_params"]["grouped_design"]["strata_key"]) == ["region", "sex"]
+    assert list(adata.uns["action_corrected_reduction_params"]["grouped_design"]["strata_key"]) == ["region", "sex"]
 
     for bad in ([], ["region", 3]):
         with pytest.raises(ValueError, match="non-empty list"):
@@ -164,7 +164,7 @@ def test_groups_that_follow_batches_warn(adata):
     donor_quads = (adata.obs["donor"].cat.codes // 4).to_numpy()
     with pytest.warns(UserWarning, match="follow batches"):
         an.correct_batch_effect(adata, batch_key="donor", groups=donor_quads)
-    confounding = adata.uns["action_corrected_params"]["grouped_design"]["batch_confounding"]
+    confounding = adata.uns["action_corrected_reduction_params"]["grouped_design"]["batch_confounding"]
     assert confounding["batch_entropy_ratio"] < 0.7
 
     # Batches nested in a stratum (sex per donor) must not count as confounding.
@@ -173,12 +173,12 @@ def test_groups_that_follow_batches_warn(adata):
         warnings.simplefilter("always")
         an.correct_batch_effect(adata, batch_key="donor", groups="cluster", strata_key=["region", "sex"])
     assert not [w for w in caught if "follow batches" in str(w.message)]
-    confounding = adata.uns["action_corrected_params"]["grouped_design"]["batch_confounding"]
+    confounding = adata.uns["action_corrected_reduction_params"]["grouped_design"]["batch_confounding"]
     assert confounding["dominated_cell_frac"] == 0.0
     assert confounding["batch_entropy_ratio"] > 0.95
 
     an.correct_batch_effect(adata, batch_key="donor", strata_key="region")
-    assert "batch_confounding" not in adata.uns["action_corrected_params"]["grouped_design"]
+    assert "batch_confounding" not in adata.uns["action_corrected_reduction_params"]["grouped_design"]
 
 
 @pytest.mark.filterwarnings("ignore:The cell groups")
@@ -260,13 +260,13 @@ def test_few_batches_use_default_max_batch_frac(adata, n_batches):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         an.correct_batch_effect(adata, batch_key="few", strata_key="region")
-        assert "batch_confounding" not in adata.uns["action_corrected_params"]["grouped_design"]
+        assert "batch_confounding" not in adata.uns["action_corrected_reduction_params"]["grouped_design"]
 
         an.correct_batch_effect(adata, batch_key="few", decorrelate_from_reduction=True)
 
         an.correct_batch_effect(adata, batch_key="few", groups="cluster", strata_key="region")
     assert not [w for w in caught if "follow batches" in str(w.message)]
-    grouped = adata.uns["action_corrected_params"]["grouped_design"]
+    grouped = adata.uns["action_corrected_reduction_params"]["grouped_design"]
     assert grouped["max_batch_frac"] == 0.3
     assert grouped["merged_groups"] == {}
     confounding = grouped["batch_confounding"]
@@ -319,7 +319,7 @@ def test_grouped_correction_matches_notebook_design(adata, reference):
     assert design.shape[1] == int(reference["b20_n_design_cols"])
     _assert_exact(adata, reference, design)
 
-    params = adata.uns["action_corrected_params"]
+    params = adata.uns["action_corrected_reduction_params"]
     assert params["correction_rank"] == 19
     grouped = params["grouped_design"]
     assert grouped["groups"] == "cluster"
@@ -358,7 +358,7 @@ def test_rank_deficient_design_keeps_depth_column(adata, reference):
 
     work = adata.copy()
     an.correct_batch_effect(work, design=with_depth)
-    assert work.uns["action_corrected_params"]["correction_rank"] == 8
+    assert work.uns["action_corrected_reduction_params"]["correction_rank"] == 8
 
     S = adata.X.toarray()
     z_depth = _correction_basis(S, reference["red_A"], with_depth[:, [-1]])
@@ -368,7 +368,7 @@ def test_rank_deficient_design_keeps_depth_column(adata, reference):
 
     base = adata.copy()
     an.correct_batch_effect(base, design=without)
-    assert base.uns["action_corrected_params"]["correction_rank"] == 7
+    assert base.uns["action_corrected_reduction_params"]["correction_rank"] == 7
 
 
 def test_plain_batch_key_matches_dense_design(adata):
@@ -377,7 +377,7 @@ def test_plain_batch_key_matches_dense_design(adata):
     dense = adata.copy()
     an.correct_batch_effect(dense, design=pd.get_dummies(adata.obs["donor"]).to_numpy(dtype=float))
     np.testing.assert_allclose(_sigma(labels), _sigma(dense), rtol=1e-10)
-    assert "grouped_design" not in labels.uns["action_corrected_params"]
+    assert "grouped_design" not in labels.uns["action_corrected_reduction_params"]
     assert "action_corrected_groups" not in labels.obs
 
 
@@ -385,7 +385,7 @@ def test_design_inside_prior_span_leaves_reduction_unchanged(adata):
     design = np.ones((adata.n_obs, 1))
     an.correct_batch_effect(adata, design=design)
     np.testing.assert_array_equal(adata.obsm["action_corrected"], adata.obsm["action"])
-    assert adata.uns["action_corrected_params"]["correction_rank"] == 0
+    assert adata.uns["action_corrected_reduction_params"]["correction_rank"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -421,14 +421,14 @@ def test_default_design_is_not_decorrelated(adata):
     explicit = adata.copy()
     an.correct_batch_effect(explicit, design=design)
     np.testing.assert_allclose(_sigma(grouped), _sigma(explicit), rtol=1e-10)
-    params = grouped.uns["action_corrected_params"]["grouped_design"]
+    params = grouped.uns["action_corrected_reduction_params"]["grouped_design"]
     assert params["decorrelate_from_reduction"] is False
 
     plain = adata.copy()
     an.correct_batch_effect(plain, batch_key="donor")
     decorrelated = adata.copy()
     an.correct_batch_effect(decorrelated, batch_key="donor", decorrelate_from_reduction=True)
-    params = decorrelated.uns["action_corrected_params"]["grouped_design"]
+    params = decorrelated.uns["action_corrected_reduction_params"]["grouped_design"]
     assert params["groups"] == "none" and params["decorrelate_from_reduction"] is True
     assert np.abs(_sigma(decorrelated) - _sigma(plain)).max() > 1e-6 * _sigma(plain)[0]
 
@@ -446,7 +446,7 @@ def test_auto_groups_in_correct_batch_effect(adata):
         group_kwargs={"k": 20, "random_state": 1}, decorrelate_from_reduction=True,
     )
     assert len(adata.obsp) == 0
-    assert adata.uns["action_corrected_params"]["grouped_design"]["groups"] == "auto"
+    assert adata.uns["action_corrected_reduction_params"]["grouped_design"]["groups"] == "auto"
     np.testing.assert_allclose(_sigma(adata), _sigma(known), rtol=1e-8)
 
 
@@ -479,6 +479,6 @@ def test_backed_grouped_matches_in_memory(tmp_path):
     reopened = ad.read_h5ad(path)
     assert len(reopened.obsp) == 0
     assert "action_corrected_groups" in reopened.obs
-    params = reopened.uns["action_corrected_params"]
+    params = reopened.uns["action_corrected_reduction_params"]
     assert params["grouped_design"]["depth"] == "log_counts"
     assert params["grouped_design"]["strata_key"] == "region"

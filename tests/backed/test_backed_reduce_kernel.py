@@ -77,7 +77,7 @@ def test_backed_reduce_kernel_from_svd_parity(tmp_path, sparse_fmt):
         inplace=True,
     )
     action_mem = np.asarray(adata_mem.obsm["action_mem"], dtype=float)
-    sigma_mem = np.asarray(adata_mem.uns["action_mem_params"]["sigma"], dtype=float).reshape(-1)
+    sigma_mem = np.asarray(adata_mem.uns["action_mem_reduction_params"]["sigma"], dtype=float).reshape(-1)
 
     adata_backed = open_backed(tmp_path / sparse_fmt, adata_mem)
     an.reduce_kernel(
@@ -90,7 +90,7 @@ def test_backed_reduce_kernel_from_svd_parity(tmp_path, sparse_fmt):
         inplace=True,
     )
     action_backed = np.asarray(adata_backed.obsm["action_backed"], dtype=float)
-    sigma_backed = np.asarray(adata_backed.uns["action_backed_params"]["sigma"], dtype=float).reshape(-1)
+    sigma_backed = np.asarray(adata_backed.uns["action_backed_reduction_params"]["sigma"], dtype=float).reshape(-1)
 
     if hasattr(adata_backed, "file") and adata_backed.file is not None:
         adata_backed.file.close()
@@ -133,7 +133,7 @@ def test_backed_reduce_kernel_first_pass_matches_second_pass_after_backed_normal
         inplace=True,
     )
     first = np.asarray(adata_backed.obsm["action_first"], dtype=float)
-    sigma_first = np.asarray(adata_backed.uns["action_first_params"]["sigma"], dtype=float).reshape(-1)
+    sigma_first = np.asarray(adata_backed.uns["action_first_reduction_params"]["sigma"], dtype=float).reshape(-1)
 
     an.reduce_kernel(
         adata_backed,
@@ -147,7 +147,7 @@ def test_backed_reduce_kernel_first_pass_matches_second_pass_after_backed_normal
         inplace=True,
     )
     second = np.asarray(adata_backed.obsm["action_second"], dtype=float)
-    sigma_second = np.asarray(adata_backed.uns["action_second_params"]["sigma"], dtype=float).reshape(-1)
+    sigma_second = np.asarray(adata_backed.uns["action_second_reduction_params"]["sigma"], dtype=float).reshape(-1)
 
     if hasattr(adata_backed, "file") and adata_backed.file is not None:
         adata_backed.file.close()
@@ -229,7 +229,7 @@ def test_reduce_kernel_backed_lazy_logcounts_matches_eager_normalized(tmp_path, 
         inplace=True,
     )
     action_ref = np.asarray(adata_ref.obsm["action_ref"], dtype=float)
-    sigma_ref = np.asarray(adata_ref.uns["action_ref_params"]["sigma"], dtype=float).reshape(-1)
+    sigma_ref = np.asarray(adata_ref.uns["action_ref_reduction_params"]["sigma"], dtype=float).reshape(-1)
 
     adata_backed = open_backed(
         tmp_path / f"lazy_reduce_{sparse_fmt}",
@@ -248,8 +248,8 @@ def test_reduce_kernel_backed_lazy_logcounts_matches_eager_normalized(tmp_path, 
         inplace=True,
     )
     action_lazy = np.asarray(adata_backed.obsm["action_lazy"], dtype=float)
-    sigma_lazy = np.asarray(adata_backed.uns["action_lazy_params"]["sigma"], dtype=float).reshape(-1)
-    params = adata_backed.uns["action_lazy_params"]
+    sigma_lazy = np.asarray(adata_backed.uns["action_lazy_reduction_params"]["sigma"], dtype=float).reshape(-1)
+    params = adata_backed.uns["action_lazy_reduction_params"]
 
     if hasattr(adata_backed, "file") and adata_backed.file is not None:
         adata_backed.file.close()
@@ -291,7 +291,7 @@ def test_reduce_kernel_from_svd_backed_lazy_logcounts_matches_eager(tmp_path):
         inplace=True,
     )
     action_ref = np.asarray(adata_ref.obsm["action_ref"], dtype=float)
-    sigma_ref = np.asarray(adata_ref.uns["action_ref_params"]["sigma"], dtype=float).reshape(-1)
+    sigma_ref = np.asarray(adata_ref.uns["action_ref_reduction_params"]["sigma"], dtype=float).reshape(-1)
 
     adata_backed = open_backed(
         tmp_path / "lazy_reduce_from_svd",
@@ -308,7 +308,7 @@ def test_reduce_kernel_from_svd_backed_lazy_logcounts_matches_eager(tmp_path):
         inplace=True,
     )
     action_lazy = np.asarray(adata_backed.obsm["action_lazy"], dtype=float)
-    sigma_lazy = np.asarray(adata_backed.uns["action_lazy_params"]["sigma"], dtype=float).reshape(-1)
+    sigma_lazy = np.asarray(adata_backed.uns["action_lazy_reduction_params"]["sigma"], dtype=float).reshape(-1)
 
     if hasattr(adata_backed, "file") and adata_backed.file is not None:
         adata_backed.file.close()

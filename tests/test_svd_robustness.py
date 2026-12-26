@@ -174,7 +174,7 @@ def test_svd_diagnostics_in_results_and_uns():
 
     adata = ad.AnnData(X=X)
     an.reduce_kernel(adata, n_components=8, svd_algorithm="irlb", verbose=False)
-    params = adata.uns["action_params"]
+    params = adata.uns["action_reduction_params"]
     assert params["svd_converged"] is True
     kernel = _core.reduce_kernel_sparse(X, 8, 0, 0, 0, False)  # solves the centered matrix, not X
     assert params["svd_n_restarts"] == kernel["svd_n_restarts"]
@@ -182,11 +182,11 @@ def test_svd_diagnostics_in_results_and_uns():
 
     with pytest.warns(RuntimeWarning, match="reduce_kernel: IRLB did not converge"):
         an.reduce_kernel(adata, n_components=8, svd_algorithm="irlb", max_iter=1, verbose=False)
-    assert adata.uns["action_params"]["svd_converged"] is False
+    assert adata.uns["action_reduction_params"]["svd_converged"] is False
 
     an.reduce_kernel(adata, n_components=8, verbose=False,
                      precomputed_svd={"u": irlb["u"], "d": irlb["d"], "v": irlb["v"]})
-    assert "svd_converged" not in adata.uns["action_params"]
+    assert "svd_converged" not in adata.uns["action_reduction_params"]
 
 
 @pytest.mark.parametrize("algorithm", ["irlb", "halko"])

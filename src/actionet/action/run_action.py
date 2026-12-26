@@ -5,6 +5,7 @@ import numpy as np
 from anndata import AnnData
 
 from .. import _core
+from .._reduction_params import migrated_reduction_params
 from ..io.persist import persist_updates
 from .. import tools
 
@@ -117,6 +118,7 @@ def run_action(
         adata,
         obsm=obsm_updates,
         obs={"assigned_archetype": result["assigned_archetypes"]},
+        uns=migrated_reduction_params(adata, "action"),
     )
     if not inplace:
         return adata

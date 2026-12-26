@@ -204,7 +204,7 @@ def test_backed_persistence_after_reopen(tmp_path):
     assert "action_corrected_A" in reopened.varm
 
     assert "actionet" in reopened.obsp
-    assert "action_corrected_params" in reopened.uns
+    assert "action_corrected_reduction_params" in reopened.uns
     assert "logcounts" in reopened.layers
 
 
@@ -882,7 +882,7 @@ def test_backed_correct_basal_expression(tmp_path):
 
     assert "action_basal_corrected" in adata.obsm
     assert "action_basal_corrected_U" in adata.varm
-    assert "action_basal_corrected_params" in adata.uns
+    assert "action_basal_corrected_reduction_params" in adata.uns
     sr = adata.obsm["action_basal_corrected"]
     assert sr.shape == (adata.n_obs, 12)
     assert not np.any(np.isnan(sr))

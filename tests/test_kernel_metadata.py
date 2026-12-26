@@ -19,19 +19,19 @@ def adata():
 
 def test_params_record_resolved_components_and_layer(adata):
     an.reduce_kernel(adata, n_components=5, verbose=False)
-    params = adata.uns["action_params"]
+    params = adata.uns["action_reduction_params"]
     assert (params["n_components"], params["n_components_resolved"]) == (5, 5)
     assert params["layer"] is None
     assert params["svd_backend_requested"] == params["svd_backend_resolved"] == "cpu"
     assert (params["max_iter"], params["seed"]) == (0, 0)
 
     an.reduce_kernel(adata, n_components=5, layer="scaled", key_added="s", verbose=False)
-    assert adata.uns["s_params"]["layer"] == "scaled"
+    assert adata.uns["s_reduction_params"]["layer"] == "scaled"
 
 
 def test_clamped_components_are_recorded(adata):
     an.reduce_kernel(adata, n_components=100, verbose=False)
-    params = adata.uns["action_params"]
+    params = adata.uns["action_reduction_params"]
     assert params["n_components"] == 100
     assert params["n_components_resolved"] == adata.obsm["action"].shape[1] < 40
 
@@ -56,7 +56,7 @@ def test_no_algorithm_message_for_a_precomputed_svd(adata, caplog):
     with caplog.at_level(logging.INFO, logger="actionet"):
         an.reduce_kernel(adata, precomputed_svd=svd, verbose=True)
     assert not caplog.records
-    params = adata.uns["action_params"]
+    params = adata.uns["action_reduction_params"]
     assert params["svd_algorithm"] is None and params["svd_algorithm_name"] == "none"
     assert params["n_components_resolved"] == 5
     assert "seed" not in params and "max_iter" not in params

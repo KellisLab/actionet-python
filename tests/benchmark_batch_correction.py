@@ -272,7 +272,7 @@ def run_sweep(
     snap_B = adata.obsm["action_B"].copy()
     snap_U = adata.varm["action_U"].copy()
     snap_A = adata.varm["action_A"].copy()
-    snap_params = dict(adata.uns["action_params"])
+    snap_params = dict(adata.uns["action_reduction_params"])
 
     for b in batch_counts:
         labels = synthesize_batches(adata, natural_batch_key, b, seed=seed)
@@ -284,7 +284,7 @@ def run_sweep(
             adata.obsm["action_B"] = snap_B.copy()
             adata.varm["action_U"] = snap_U.copy()
             adata.varm["action_A"] = snap_A.copy()
-            adata.uns["action_params"] = dict(snap_params)
+            adata.uns["action_reduction_params"] = dict(snap_params)
 
             gc.collect()
             stages: Dict[str, Dict[str, float]] = {}
@@ -319,7 +319,7 @@ def run_sweep(
                 wall_s = sum(p.elapsed for p in profs.values())
                 peak_rss_mb = max(p.peak_rss_mb for p in profs.values())
 
-            sigma = list(map(float, adata.uns["action_corrected_params"]["sigma"]))
+            sigma = list(map(float, adata.uns["action_corrected_reduction_params"]["sigma"]))
             tr = TrialResult(
                 n_batches=n_unique,
                 trial=trial,
@@ -340,8 +340,8 @@ def run_sweep(
             for key in ("action_corrected_U", "action_corrected_A"):
                 if key in adata.varm:
                     del adata.varm[key]
-            if "action_corrected_params" in adata.uns:
-                del adata.uns["action_corrected_params"]
+            if "action_corrected_reduction_params" in adata.uns:
+                del adata.uns["action_corrected_reduction_params"]
 
             stage_txt = " ".join(f"{name}={s['wall_s']:.3f}s" for name, s in stages.items())
             print(

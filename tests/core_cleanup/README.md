@@ -217,7 +217,7 @@ macOS), so read it before and after the call.
 ## Deviations from the P0 spec text
 
 - Reduction keys: S_r is `obsm["action"]` (with `action_B`, `varm["action_U"]`,
-  `varm["action_A"]`, `uns["action_params"]["sigma"]`). Batch correction writes
+  `varm["action_A"]`, `uns["action_reduction_params"]["sigma"]`). Batch correction writes
   `action_corrected` (vanilla) and `action_grouped` (grouped, `corrected_suffix="grouped"`).
 - `run_action` does not expose landmark indices; the C support patterns (entries
   above 1e-6) are captured instead. Its defaults already return C matrices, so the

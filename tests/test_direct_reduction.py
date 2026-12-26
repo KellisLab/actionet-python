@@ -45,7 +45,7 @@ def adata():
 
 
 def _sigma(a, key):
-    return np.asarray(a.uns[f"{key}_params"]["sigma"], dtype=float).ravel()
+    return np.asarray(a.uns[f"{key}_reduction_params"]["sigma"], dtype=float).ravel()
 
 
 def _dense_x(a):
@@ -123,13 +123,13 @@ def test_solver_defaults_and_provenance(adata, storage, tmp_path):
     an.correct_basal_expression(a, BASAL, corrected_key="basal", seed=3)
     name = "irlb" if storage == "sparse" else "halko"
     for key in ("action_corrected", "basal"):
-        params = a.uns[f"{key}_params"]
-        assert params["svd_algorithm_name"] == name == a.uns["action_params"]["svd_algorithm_name"]
+        params = a.uns[f"{key}_reduction_params"]
+        assert params["svd_algorithm_name"] == name == a.uns["action_reduction_params"]["svd_algorithm_name"]
         assert params["seed"] == 3 and params["layer"] is None
         assert params["n_components_resolved"] == K
         assert params["operator_mode"] is (storage == "backed")
         assert params["svd_converged"] is True and params["svd_n_matvec"] > 0
-    assert a.uns["basal_params"]["correction_rank"] == 1
+    assert a.uns["basal_reduction_params"]["correction_rank"] == 1
     if storage == "backed":
         a.file.close()
 
@@ -147,7 +147,7 @@ def test_corrections_warn_without_convergence(adata):
     assert any(w.filename == __file__ for w in caught)
     with pytest.warns(RuntimeWarning, match="correct_basal_expression: IRLB did not converge"):
         an.correct_basal_expression(adata, BASAL, max_iter=1)
-    assert adata.uns["action_corrected_params"]["svd_converged"] is False
+    assert adata.uns["action_corrected_reduction_params"]["svd_converged"] is False
 
 
 def test_correcting_another_matrix_is_an_error(adata):
@@ -176,7 +176,7 @@ def test_float32_and_lazy_data_pass_the_history_check(adata, tmp_path):
     for slot, names in keys.items():
         for name in names:
             getattr(adata, slot)[name] = np.asarray(getattr(backed, slot)[name])
-    adata.uns["action_params"] = dict(backed.uns["action_params"])
+    adata.uns["action_reduction_params"] = dict(backed.uns["action_reduction_params"])
 
     # Lazy reduction, then eager data (float64, then float32).
     an.correct_batch_effect(adata, batch_key="batch")
@@ -188,9 +188,9 @@ def test_float32_and_lazy_data_pass_the_history_check(adata, tmp_path):
     for slot, names in keys.items():
         for name in names:
             getattr(backed, slot)[name] = getattr(adata, slot)[name]
-    backed.uns["action_params"] = dict(adata.uns["action_params"])
+    backed.uns["action_reduction_params"] = dict(adata.uns["action_reduction_params"])
     an.correct_batch_effect(backed, batch_key="batch", lazy_transform=lazy)
-    assert backed.uns["action_corrected_params"]["lazy_logcounts"] is True
+    assert backed.uns["action_corrected_reduction_params"]["lazy_logcounts"] is True
     backed.file.close()
 
 

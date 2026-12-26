@@ -110,8 +110,8 @@ def test_minimal_lazy_workflow_matches_eager_layer_reference(tmp_path):
         inplace=True,
     )
 
-    sigma_ref = np.asarray(adata_ref.uns["action_corrected_params"]["sigma"], dtype=float).reshape(-1)
-    sigma_lazy = np.asarray(adata_lazy.uns["action_corrected_params"]["sigma"], dtype=float).reshape(-1)
+    sigma_ref = np.asarray(adata_ref.uns["action_corrected_reduction_params"]["sigma"], dtype=float).reshape(-1)
+    sigma_lazy = np.asarray(adata_lazy.uns["action_corrected_reduction_params"]["sigma"], dtype=float).reshape(-1)
     sr_ref = np.asarray(adata_ref.obsm["action_corrected"], dtype=float)
     sr_lazy = np.asarray(adata_lazy.obsm["action_corrected"], dtype=float)
 
@@ -134,7 +134,7 @@ def test_minimal_lazy_workflow_matches_eager_layer_reference(tmp_path):
     assert _relative_error(lower_ref, lower_lazy) < 1e-2
 
     # The params dict in .uns should record the transform key for reproducibility.
-    params = adata_lazy.uns["action_corrected_params"]
+    params = adata_lazy.uns["action_corrected_reduction_params"]
     assert params["lazy_logcounts"] is True
     assert params["lazy_transform_key"] == "workflow_log2"
 
@@ -233,7 +233,7 @@ def test_lazy_transform_cache_reused_after_reopen(tmp_path, monkeypatch):
     _close_backed(adata)
 
     adata_reopen = ad.read_h5ad(path, backed="r+")
-    params = adata_reopen.uns["action_params"]
+    params = adata_reopen.uns["action_reduction_params"]
     assert params["lazy_transform_key"] == "workflow_log2"
 
     call_count = {"row_sums": 0}

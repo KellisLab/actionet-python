@@ -48,8 +48,8 @@ def test_sparse_backed_reduce_kernel_thread_parity(tmp_path):
     an.reduce_kernel(adata_t1, n_components=k, backed_chunk_size=32, backed_n_threads=1, inplace=True)
     an.reduce_kernel(adata_t4, n_components=k, backed_chunk_size=32, backed_n_threads=4, inplace=True)
 
-    sigma_t1 = np.asarray(adata_t1.uns["action_params"]["sigma"]).reshape(-1)
-    sigma_t4 = np.asarray(adata_t4.uns["action_params"]["sigma"]).reshape(-1)
+    sigma_t1 = np.asarray(adata_t1.uns["action_reduction_params"]["sigma"]).reshape(-1)
+    sigma_t4 = np.asarray(adata_t4.uns["action_reduction_params"]["sigma"]).reshape(-1)
     np.testing.assert_allclose(
         np.sort(sigma_t4)[::-1],
         np.sort(sigma_t1)[::-1],
@@ -106,8 +106,8 @@ def test_sparse_backed_reduce_kernel_parity_vs_inmemory_csr(tmp_path):
         inplace=True,
     )
 
-    sigma_mem = np.asarray(adata_mem.uns["action_params"]["sigma"]).reshape(-1)
-    sigma_backed = np.asarray(adata_backed.uns["action_params"]["sigma"]).reshape(-1)
+    sigma_mem = np.asarray(adata_mem.uns["action_reduction_params"]["sigma"]).reshape(-1)
+    sigma_backed = np.asarray(adata_backed.uns["action_reduction_params"]["sigma"]).reshape(-1)
     np.testing.assert_allclose(
         np.sort(sigma_backed)[::-1],
         np.sort(sigma_mem)[::-1],

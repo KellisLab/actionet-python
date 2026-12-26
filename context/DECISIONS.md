@@ -174,7 +174,7 @@ Halko items of `reduce_kernel` and `reduce_kernel_backed` changed.
 **Decision:**
 
 - Every SVD binding (`_core.run_svd_*`) and every kernel reduction that runs its own SVD (`_core.reduce_kernel_*`) returns `svd_converged`, `svd_n_restarts` and `svd_n_matvec` (products with the matrix or its transpose, counted per vector). Halko reports `converged=True` and 0 restarts.
-- `run_svd(..., return_operator_compatible=False)` and `reduce_kernel`'s `uns[f"{key_added}_params"]` record these three keys. The operator-compatible `run_svd` result stays `{"u", "d", "v"}`, and `reduce_kernel` omits the keys when `precomputed_svd` is supplied.
+- `run_svd(..., return_operator_compatible=False)` and `reduce_kernel`'s `uns[f"{key_added}_reduction_params"]` record these three keys. The operator-compatible `run_svd` result stays `{"u", "d", "v"}`, and `reduce_kernel` omits the keys when `precomputed_svd` is supplied.
 - When IRLB stops at `max_iter` without converging, `run_svd` and `reduce_kernel` emit a `RuntimeWarning` that names `max_iter`. The C++ message prints only with `verbose=True`.
 - At the iteration limit, IRLB returns the approximation from its last Lanczos basis, which is a valid partial SVD (orthonormal `U` and `V`, `U' A V = diag(d)`).
 - The Lanczos basis is at most `min(n_obs, n_vars)` wide, so small inputs (for example 10 x 8 with `n_components=5`) are exact.
@@ -522,7 +522,7 @@ same with or without the copy.
   with more than 16 batches reproduces earlier outputs to `1e-13`.
   Default grouped corrections differ from the prototype design; pass
   `decorrelate_from_reduction=True` to reproduce it.
-  `uns[f"{key}_params"]` gains `correction_rank`, and
+  `uns[f"{key}_reduction_params"]` gains `correction_rank`, and
   `grouped_design` records `decorrelate_from_reduction`.
 
 **Rationale:**
@@ -602,7 +602,7 @@ same with or without the copy.
 - Corrections take `svd_algorithm`, `max_iter`, `seed` and
   `allow_compressed`, with the same `auto` rule as `reduce_kernel`. IRLB asks
   for two extra components and drops them. The solver, its diagnostics and
-  the layer are recorded in `uns[f"{key}_params"]`.
+  the layer are recorded in `uns[f"{key}_reduction_params"]`.
 - A correction must be given the matrix its reduction was computed from.
   The stored `B` is checked against it during the `S Z` pass, with relative
   tolerance `1e-3`; a mismatch raises `ValueError`.
@@ -989,6 +989,43 @@ from earlier versions cannot be reproduced exactly.
 
 - `plans/core_cleanup/P3_shared_cpp_seams.md` (P3.7, Results)
 - `tests/test_const_inputs.py`
+
+---
+
+## Parameter records in `uns`
+
+### `action_params` belongs to `run_action`; reductions use `<key>_reduction_params` (2026-12-25)
+
+**Decision:**
+
+- `reduce_kernel` and the corrections store their parameters, `sigma` included, in
+  `uns[f"{key}_reduction_params"]`, for example `action_reduction_params` and
+  `action_corrected_reduction_params`. The name was `uns[f"{key}_params"]`.
+- `uns["action_params"]` holds the parameters of `run_action`. The name is fixed, like
+  `H_stacked` and its other outputs, whatever `reduction_key` is.
+- `load_reduction_params` (`_reduction_params.py`) reads the new slot and falls back to
+  `uns[f"{key}_params"]` if that entry contains `sigma`. This covers files from earlier
+  versions and from `actionet-r`.
+- `run_action` moves an old reduction record from `action_params` to
+  `action_reduction_params` in the same write as its own results, in memory and on disk.
+- Decided by the user.
+
+**Rationale:**
+
+- `run_action` had no parameter record, and its natural name was the reduction's slot for the
+  default key. Writing there would have destroyed `sigma`, which corrections and
+  `smooth_kernel` read.
+
+**Limits:**
+
+- Until R adopts the new name, it cannot find `sigma` in files written by Python. If such a
+  file also has an old record, R reads that one, which is stale once Python has recomputed the
+  reduction.
+
+**Related:**
+
+- `src/actionet/_reduction_params.py`, `tests/test_reduction_params.py`
+- `plans/core_cleanup/P5_action.md` (P5.0, P5.8); R follow-up in `src/libactionet/TODO.md`
 
 ---
 

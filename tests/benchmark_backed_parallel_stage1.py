@@ -344,8 +344,8 @@ def _parity_run(
                 inplace=True,
             )
         io_r1, io_w1 = bs._io_counters_mb()
-        sigma_backed = np.asarray(adata_backed.uns["action_params"]["sigma"]).reshape(-1)
-        sigma_ref = np.asarray(ref_reduce.uns["action_params"]["sigma"]).reshape(-1)
+        sigma_backed = np.asarray(adata_backed.uns["action_reduction_params"]["sigma"]).reshape(-1)
+        sigma_ref = np.asarray(ref_reduce.uns["action_reduction_params"]["sigma"]).reshape(-1)
         _, sigma_rel = _svd_sigma_metrics(sigma_ref, sigma_backed)
         action_err = _procrustes_rel_error(ref_reduce.obsm["action"], adata_backed.obsm["action"])
         _append_jsonl(

@@ -12,6 +12,7 @@ import scipy.sparse as sp
 from anndata import AnnData
 
 from .. import _core
+from .._reduction_params import load_reduction_params, reduction_params_key
 from ..io.lazy_transform import (
     LazyTransform,
     _validate_lazy_transform,
@@ -120,7 +121,7 @@ def reduce_kernel(
 
     Notes
     -----
-    ``adata.uns[f"{key_added}_params"]`` contains:
+    ``adata.uns[f"{key_added}_reduction_params"]`` contains:
 
     - ``sigma``: singular values used to build the kernel.
     - ``n_components``: number of components requested.
@@ -275,7 +276,7 @@ def reduce_kernel(
             f"{key_added}_U": result["U"],
             f"{key_added}_A": result["A"],
         },
-        uns={f"{key_added}_params": params},
+        uns={reduction_params_key(key_added): params},
     )
 
     if not inplace:
@@ -378,13 +379,11 @@ def smooth_kernel(
     if reduction_key not in adata.obsm:
         raise ValueError(f"Reduction '{reduction_key}' not found.")
 
-    params_key = f"{reduction_key}_params"
-    if params_key not in adata.uns:
-        raise ValueError(f"Parameters '{params_key}' not found. Run reduce_kernel first.")
+    params = load_reduction_params(adata, reduction_key)
 
     G = adata.obsp[network_key]
     S_r = np.asarray(adata.obsm[reduction_key], dtype=float, order="C")
-    sigma = np.asarray(adata.uns[params_key]["sigma"], dtype=float).reshape(-1)
+    sigma = np.asarray(params["sigma"], dtype=float).reshape(-1)
 
     U_left = np.asarray(adata.varm[f"{reduction_key}_U"], dtype=float, order="C")
     A = np.asarray(adata.varm[f"{reduction_key}_A"], dtype=float, order="C")

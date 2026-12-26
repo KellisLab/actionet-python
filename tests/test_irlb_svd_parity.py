@@ -827,7 +827,7 @@ def test_reduce_kernel_persists_backend_metadata_inmemory():
     adata = ad.AnnData(X=X)
     an.reduce_kernel(adata, n_components=6, svd_algorithm="halko", seed=42, verbose=False)
 
-    params = adata.uns["action_params"]
+    params = adata.uns["action_reduction_params"]
     for key in _SVD_METADATA_KEYS:
         assert key in params, f"expected {key!r} in reduce_kernel params, got {sorted(params)}"
 
@@ -860,7 +860,7 @@ def test_reduce_kernel_precomputed_svd_marks_algorithm_none():
         verbose=False,
     )
 
-    params = adata.uns["action_params"]
+    params = adata.uns["action_reduction_params"]
     assert params["svd_algorithm"] is None
     assert params["svd_algorithm_name"] == "none"
     assert params["used_precomputed_svd"] is True
@@ -892,7 +892,7 @@ def test_reduce_kernel_persists_backend_metadata_backed(tmp_path):
             seed=42,
             verbose=False,
         )
-        params = dict(adata_backed.uns["action_params"])
+        params = dict(adata_backed.uns["action_reduction_params"])
     finally:
         if hasattr(adata_backed, "file") and adata_backed.file is not None:
             adata_backed.file.close()
@@ -936,7 +936,7 @@ def test_reduce_kernel_precomputed_svd_marks_algorithm_none_backed(tmp_path):
             precomputed_svd=svd,
             verbose=False,
         )
-        params = dict(adata_backed.uns["action_params"])
+        params = dict(adata_backed.uns["action_reduction_params"])
     finally:
         if hasattr(adata_backed, "file") and adata_backed.file is not None:
             adata_backed.file.close()

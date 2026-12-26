@@ -9,6 +9,7 @@ from anndata import AnnData
 import pandas as pd
 
 from .. import _core
+from .._reduction_params import load_reduction_params, reduction_params_key
 from .anndata import anndata_to_matrix
 from ..decomposition.svd import (
     _SVD_BACKEND_CPU,
@@ -34,11 +35,7 @@ def _load_reduction_state(adata: AnnData, reduction_key: str) -> tuple[np.ndarra
     if reduction_key not in adata.obsm:
         raise ValueError(f"Reduction '{reduction_key}' not found. Run reduce_kernel first.")
 
-    params_key = f"{reduction_key}_params"
-    if params_key not in adata.uns:
-        raise ValueError(f"Parameters '{params_key}' not found. Run reduce_kernel first.")
-
-    params = adata.uns[params_key]
+    params = load_reduction_params(adata, reduction_key)
     old_S_r = np.asarray(adata.obsm[reduction_key], dtype=float, order="C")  # cells x k
     old_U = np.asarray(adata.varm[f"{reduction_key}_U"], dtype=float, order="C")
     old_A = np.asarray(adata.varm[f"{reduction_key}_A"], dtype=float, order="C")
@@ -782,7 +779,7 @@ def correct_batch_effect(
             f"{corrected_key}_U": result["U"],
             f"{corrected_key}_A": result["A"],
         },
-        uns={f"{corrected_key}_params": corrected_params},
+        uns={reduction_params_key(corrected_key): corrected_params},
     )
     if not inplace:
         return adata
@@ -931,7 +928,7 @@ def correct_basal_expression(
             f"{corrected_key}_U": result["U"],
             f"{corrected_key}_A": result["A"],
         },
-        uns={f"{corrected_key}_params": corrected_params},
+        uns={reduction_params_key(corrected_key): corrected_params},
     )
 
     if not inplace:

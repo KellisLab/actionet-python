@@ -439,7 +439,7 @@ ACTIONet stores results in standard AnnData slots:
   - `specificity_lower`: Marker gene scores (lower-tail)
   
 - **adata.uns**: Parameters and auxiliary data
-  - `action_params`: Kernel reduction parameters
+  - `action_reduction_params`: Kernel reduction parameters (`action_params` in files from earlier versions)
   - `action_results`: ACTION decomposition results (C matrices)
 
 ## R → Python API Mapping

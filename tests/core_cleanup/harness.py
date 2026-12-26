@@ -1770,7 +1770,7 @@ def op_run_actionet(a, threads: int) -> None:
 
 
 def _reduction_items(prefix: str, a, key: str, with_alg: bool = True) -> Dict[str, Item]:
-    params = a.uns[f"{key}_params"]
+    params = a.uns[f"{key}_reduction_params"]
     items = {
         f"{prefix}/S_r": Item("embedding", np.asarray(a.obsm[key])),
         f"{prefix}/B": Item("float", np.asarray(a.obsm[f"{key}_B"])),
@@ -1918,12 +1918,12 @@ def _step_batch_correction(r: Runner) -> StepResult:
     a = r.state("reduced", need_x=True)
     key = op_batch_correction(a, spec, "vanilla")
     items.update(_reduction_items("vanilla", a, key, with_alg=False))
-    items["vanilla/correction_rank"] = Item("labels", np.asarray([int(a.uns[f"{key}_params"]["correction_rank"])]))
+    items["vanilla/correction_rank"] = Item("labels", np.asarray([int(a.uns[f"{key}_reduction_params"]["correction_rank"])]))
     del a
     b = r.state("reduced", need_x=True)
     key = op_batch_correction(b, spec, "grouped")
     items.update(_reduction_items("grouped", b, key, with_alg=False))
-    params = b.uns[f"{key}_params"]
+    params = b.uns[f"{key}_reduction_params"]
     items["grouped/correction_rank"] = Item("labels", np.asarray([int(params["correction_rank"])]))
     items["grouped/n_groups"] = Item("labels", np.asarray([int(params["grouped_design"]["n_groups"])]))
     items["grouped/groups"] = Item("labels", np.asarray(b.obs[f"{key}_groups"].astype(str).to_numpy(), dtype=str))
@@ -1933,7 +1933,7 @@ def _step_batch_correction(r: Runner) -> StepResult:
     c = r.state("reduced", need_x=True)
     key = op_batch_correction(c, spec, "grouped_default")
     default = _reduction_items("grouped_default", c, key, with_alg=False)
-    params = c.uns[f"{key}_params"]
+    params = c.uns[f"{key}_reduction_params"]
     same = all(
         _float_bits_equal(default[f"grouped_default/{name}"].value, items[f"grouped/{name}"].value)
         for name in ("S_r", "B", "U", "A", "sigma")
@@ -2061,7 +2061,7 @@ def _feed_reduced(a, items: Mapping[str, Item]) -> None:
     a.obsm[f"{REDUCTION_KEY}_B"] = items["irlb/B"].value
     a.varm[f"{REDUCTION_KEY}_U"] = items["irlb/U"].value
     a.varm[f"{REDUCTION_KEY}_A"] = items["irlb/A"].value
-    a.uns[f"{REDUCTION_KEY}_params"] = {
+    a.uns[f"{REDUCTION_KEY}_reduction_params"] = {
         "sigma": items["irlb/sigma"].value,
         "n_components": int(items["irlb/sigma"].value.size),
         "svd_algorithm": int(items["irlb/svd_algorithm"].value[0]),
