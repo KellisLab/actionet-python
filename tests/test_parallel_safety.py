@@ -133,6 +133,16 @@ def test_action_interrupt(fn_name, action_input):
     assert "H_stacked" in small
 
 
+def test_regression_interrupt():
+    # Targets near the center of 3000 columns, so about 80 of them become active: a column
+    # takes milliseconds, and the call 2.6 s on 14 threads (Apple M-series).
+    rng = np.random.default_rng(0)
+    A = rng.standard_normal((100, 3000))
+    A /= np.linalg.norm(A, axis=0)
+    B = A.mean(axis=1, keepdims=True) + 0.005 * rng.standard_normal((100, 8000))
+    assert _interrupt_latency(_core.run_simplex_regression, A, B, False) < MAX_LATENCY
+
+
 # About 7.5 s (k*nn) and 6 s (knn) uninterrupted with thread_no=2 (Apple M-series).
 @pytest.mark.parametrize("algorithm, n", [("k*nn", 20000), ("knn", 40000)])
 def test_build_network_interrupt(algorithm, n):
