@@ -74,6 +74,7 @@ def test_solver_failure_reaches_python(call, threads):
     assert "caught: activeSet" in proc.stdout and "active set is full (4 of 4 columns)" in proc.stdout
 
 
+@pytest.mark.usefixtures("sigint_handler")
 @pytest.mark.parametrize("threads", [1, 3, 12])
 def test_interrupt_while_threads_share_a_level(threads):
     # One level and 6000 cells, so all threads but one can only help (P5.B3).
@@ -81,10 +82,12 @@ def test_interrupt_while_threads_share_a_level(threads):
     timer = threading.Timer(0.3, _thread.interrupt_main)
     start = time.perf_counter()
     timer.start()
-    with pytest.raises(KeyboardInterrupt):
-        _core.decomp_action(S, 30, 30, 100000, 0.0, threads)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            _core.decomp_action(S, 30, 30, 100000, 0.0, threads)
+    finally:
+        timer.cancel()
     assert time.perf_counter() - start < 1.3
-    timer.cancel()
     assert _core.decomp_action(S, 2, 3, 2, 1e-16, threads)["k_max"] == 3
 
 

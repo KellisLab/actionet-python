@@ -21,6 +21,8 @@ import scipy.sparse as sp
 import actionet as an
 from actionet import _core
 
+pytestmark = pytest.mark.usefixtures("sigint_handler")
+
 INTERRUPT_AFTER = 0.3
 # Poll interval (0.2 s) plus one AA iteration or HNSW insertion, with headroom.
 MAX_LATENCY = 1.0
