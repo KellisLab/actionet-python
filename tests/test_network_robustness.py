@@ -58,3 +58,59 @@ def test_backed_return_raw_ignores_inplace(tmp_path):
     backed = ad.read_h5ad(path, backed="r+")
     out = an.compute_network_diffusion(backed, "H_merged", return_raw=True, inplace=False)
     assert out.shape == (60, 4)
+
+
+# Centrality ------------------------------------------------------------------------------------
+
+
+def _induced_coreness(G, mask):
+    """Coreness within the subgraph of ``mask``, by repeated removal (symmetric graphs)."""
+    A = (G.toarray() != 0) & mask[:, None] & mask[None, :]
+    core = np.zeros(len(mask), dtype=int)
+    alive, k = mask.copy(), 0
+    while alive.any():
+        low = alive & (A[:, alive].sum(axis=1) <= k)
+        if low.any():
+            core[low] = k
+            alive &= ~low
+        else:
+            k += 1
+    return core
+
+
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_centrality_against_a_direct_computation(fmt, dtype):
+    from actionet import _core
+
+    G = _adata(n=90, seed=3).obsp["actionet"].asformat(fmt).astype(dtype)
+    np.testing.assert_array_equal(_core.compute_coreness(G), _induced_coreness(G, np.ones(90, dtype=bool)))
+
+    labels = np.random.default_rng(1).integers(0, 5, 90).astype(np.int32)
+    expected = np.zeros(90)
+    for label in range(5):
+        mask = labels == label
+        core = _induced_coreness(G, mask)[mask]
+        sd = core.std(ddof=1)
+        expected[mask] = core / (sd if sd > 0 else 1.0)
+    for threads in (1, 4, 8):
+        out = _core.compute_archetype_centrality(G, labels, thread_no=threads)
+        np.testing.assert_allclose(out, expected, rtol=1e-14)
+        np.testing.assert_array_equal(out, _core.compute_archetype_centrality(G, labels, thread_no=1))
+
+
+def test_centrality_does_not_copy_the_graph():
+    from actionet import _core
+
+    G = _adata(n=200).obsp["actionet"]
+    _core._debug.marshal_stats(reset=True)
+    _core.compute_coreness(G)
+    _core.compute_archetype_centrality(G, np.zeros(200, dtype=np.int32))
+    assert _core._debug.marshal_stats()["bytes_copied"] <= 200 * 8
+
+
+def test_centrality_rejects_a_rectangular_graph():
+    from actionet import _core
+
+    with pytest.raises(ValueError, match="must be square"):
+        _core.compute_coreness(sp.csr_matrix((5, 4)))

@@ -465,6 +465,7 @@ def compute_archetype_centrality(
     assignments: np.ndarray,
     network_key: str = "actionet",
     key_added: str = "centrality",
+    n_threads: int = 0,
 ) -> AnnData:
     """
     Compute centrality of vertices within archetype-induced subgraphs.
@@ -483,6 +484,8 @@ def compute_archetype_centrality(
         Key in adata.obsp containing network.
     key_added
         Key to store centrality in adata.obs.
+    n_threads
+        Number of threads (0 = all available). Results do not depend on it.
 
     Returns
     -------
@@ -497,6 +500,7 @@ def compute_archetype_centrality(
         labels=assignments,
         network_key=network_key,
         key_added=key_added,
+        n_threads=n_threads,
         inplace=True,
     )
     return adata

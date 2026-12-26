@@ -108,7 +108,7 @@ def compute_network_centrality(
         alpha = float(np.clip(alpha, 0.0, 0.99))
 
     if algorithm == "coreness":
-        centrality = np.asarray(_core.compute_coreness(G), dtype=np.int32)
+        centrality = np.asarray(_core.compute_coreness(G, thread_no=n_threads), dtype=np.int32)
 
     elif algorithm == "pagerank":
         uniform = np.full((n_cells, 1), 1.0 / n_cells)
@@ -121,7 +121,7 @@ def compute_network_centrality(
 
     elif algorithm == "local_coreness":
         centrality = np.asarray(
-            _core.compute_archetype_centrality(G, assignments)
+            _core.compute_archetype_centrality(G, assignments, thread_no=n_threads)
         )
         centrality[missing] = 0.0
 

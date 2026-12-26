@@ -87,35 +87,25 @@ py::array_t<double> compute_network_diffusion(py::object G, py::array_t<double> 
 
 // network_measures ====================================================================================================
 
-py::array_t<int> compute_coreness(py::object G) {
-    arma::sp_mat G_sp = scipy_to_arma_sparse(G);
-
-    arma::uvec core_num;
-    {
-        py::gil_scoped_release release;
-        core_num = actionet::computeCoreness(G_sp);
-    }
-
-    return arma_uvec_to_numpy<int>(core_num);
+py::array_t<int> compute_coreness(py::object G, int thread_no = 0) {
+    const Held<actionet::SparseView> graph = held_sparse(G, "G");
+    return arma_uvec_to_numpy<int>(interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+        return actionet::computeCoreness(graph.view, pol);
+    }));
 }
 
-py::array_t<double> compute_archetype_centrality(py::object G, py::array_t<int> sample_assignments) {
-    arma::sp_mat G_sp = scipy_to_arma_sparse(G);
-
-    arma::uvec assignments_vec = int_array_to_uvec(sample_assignments, "sample_assignments");
-    if (assignments_vec.n_elem != G_sp.n_rows) {
+py::array_t<double> compute_archetype_centrality(py::object G, py::array_t<int> sample_assignments,
+                                                 int thread_no = 0) {
+    const Held<actionet::SparseView> graph = held_sparse(G, "G");
+    const arma::uvec assignments = int_array_to_uvec(sample_assignments, "sample_assignments");
+    if (static_cast<int64_t>(assignments.n_elem) != graph.view.rows) {
         throw std::runtime_error(
-            "sample_assignments length (" + std::to_string(assignments_vec.n_elem) +
-            ") must equal the number of graph nodes (" + std::to_string(G_sp.n_rows) + ")");
+            "sample_assignments length (" + std::to_string(assignments.n_elem) +
+            ") must equal the number of graph nodes (" + std::to_string(graph.view.rows) + ")");
     }
-
-    arma::vec conn;
-    {
-        py::gil_scoped_release release;
-        conn = actionet::computeArchetypeCentrality(G_sp, assignments_vec);
-    }
-
-    return move_to_numpy(std::move(conn));
+    return move_to_numpy(interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+        return actionet::computeArchetypeCentrality(graph.view, assignments, pol);
+    }));
 }
 
 // =====================================================================================================================
@@ -142,9 +132,9 @@ void init_network(py::module_ &m) {
 
     // network_measures
     m.def("compute_coreness", &compute_coreness, "Compute graph coreness",
-          py::arg("G"));
+          py::arg("G"), py::arg("thread_no") = 0);
 
     m.def("compute_archetype_centrality", &compute_archetype_centrality,
           "Compute archetype centrality",
-          py::arg("G"), py::arg("sample_assignments"));
+          py::arg("G"), py::arg("sample_assignments"), py::arg("thread_no") = 0);
 }
