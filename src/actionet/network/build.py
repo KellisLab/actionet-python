@@ -41,22 +41,23 @@ def _build_network_matrix(
     k: int = 10,
     label: str = "input matrix",
 ):
-    """Build the cell-cell graph for ``H`` (cells x features) and return it as SciPy CSR."""
+    """Build the cell-cell graph for ``H`` (cells x features) and return it as float32 SciPy CSR."""
     M = _check_hnsw_param("M", M)
     ef_construction = _check_hnsw_param("ef_construction", ef_construction)
     ef = _check_hnsw_param("ef", ef)
 
-    H = np.ascontiguousarray(H, dtype=np.float32)
-    if not np.isfinite(H).all():
-        raise ValueError(
-            f"{label} contains NaN or Inf values. "
-            "Clean the input matrix before building a network."
+    try:
+        return _core.build_network(
+            np.asarray(H), algorithm, distance_metric, density, n_threads,
+            M, ef_construction, ef, mutual_edges_only, k
         )
-
-    return _core.build_network(
-        H, algorithm, distance_metric, density, n_threads,
-        M, ef_construction, ef, mutual_edges_only, k
-    )
+    except ValueError as exc:
+        if "NaN or Inf" in str(exc):
+            raise ValueError(
+                f"{label} contains NaN or Inf values. "
+                "Clean the input matrix before building a network."
+            ) from exc
+        raise
 
 
 def build_network(

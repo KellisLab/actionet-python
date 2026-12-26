@@ -213,3 +213,76 @@ def test_diffusion_rejects_bad_input():
         _core.compute_network_diffusion(G, np.ones((60, 2)), norm_method=3)
     with pytest.raises(ValueError, match="alpha"):
         _core.compute_network_diffusion(G, np.ones((60, 2)), alpha=1.5)
+
+
+# build_network input and output ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("metric", ["jsd", "l2", "ip"])
+@pytest.mark.parametrize("algorithm", ["knn", "k*nn"])
+def test_graph_does_not_depend_on_input_dtype_or_layout(metric, algorithm):
+    from actionet import _core
+
+    H = np.random.default_rng(0).random((400, 9)).astype(np.float32)
+    build = lambda X: _core.build_network(X, algorithm, metric, thread_no=1)  # noqa: E731
+    expected = build(H)
+    padded = np.zeros((400, 18), dtype=np.float32)
+    padded[:, ::2] = H
+    for X in (H.astype(np.float64), np.asfortranarray(H), padded[:, ::2], H.astype(">f4")):
+        G = build(X)
+        for part in ("indptr", "indices", "data"):
+            np.testing.assert_array_equal(getattr(G, part), getattr(expected, part))
+    integers = np.random.default_rng(1).integers(0, 9, (50, 4))
+    np.testing.assert_array_equal(build(integers).toarray(), build(integers.astype(np.float32)).toarray())
+
+
+def test_graph_is_float32_and_handed_over_without_a_copy():
+    from actionet import _core
+
+    H = np.random.default_rng(0).random((500, 8))
+    _core._debug.marshal_stats(reset=True)
+    G = _core.build_network(H, thread_no=2)
+    assert _core._debug.marshal_stats()["bytes_copied"] == 501 * 4  # the row pointers
+    assert isinstance(G, sp.csr_matrix)
+    assert (G.data.dtype, G.indices.dtype, G.indptr.dtype) == (np.float32, np.int32, np.int32)
+    assert G.data.flags.writeable and G.indices.flags.writeable
+    # The flags are set, not computed: check them.
+    fresh = sp.csr_matrix((G.data.copy(), G.indices.copy(), G.indptr.copy()), shape=G.shape)
+    assert G.has_canonical_format and fresh.has_canonical_format
+    assert abs(G - G.T).max() == 0
+    del H
+    G.data *= 2  # the buffers belong to the matrix
+    assert np.isfinite(G.sum())
+
+
+def test_empty_and_tiny_graphs():
+    from actionet import _core
+
+    for n in (0, 1, 2, 3):
+        for algorithm in ("knn", "k*nn"):
+            G = _core.build_network(np.random.default_rng(n).random((n, 4)), algorithm, k=2)
+            assert G.shape == (n, n) and G.dtype == np.float32
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, 1e300])
+def test_values_that_are_not_finite_as_float32_raise(bad):
+    adata = _adata()
+    adata.obsm["H_stacked"][7, 2] = bad
+    with pytest.raises(ValueError, match=r"obsm\['H_stacked'\] contains NaN or Inf values"):
+        an.build_network(adata)
+
+
+def test_consumers_give_the_same_results_for_float32_and_float64_weights():
+    from actionet import _core
+
+    G = _core.build_network(np.random.default_rng(3).random((300, 8)), thread_no=1)
+    wide = G.astype(np.float64)
+    X0 = np.random.default_rng(4).random((300, 3))
+    labels = (np.arange(300) % 4).astype(np.int32)
+    for f in (
+        lambda g: _core.compute_network_diffusion(g, X0, approx=True),
+        lambda g: _core.compute_archetype_centrality(g, labels),
+        lambda g: _core.run_lpa(g, labels.astype(float)),
+        lambda g: _core.normalize_graph(g, 1).toarray(),
+    ):
+        np.testing.assert_array_equal(f(G), f(wide))

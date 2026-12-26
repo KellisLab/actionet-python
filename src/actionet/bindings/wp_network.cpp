@@ -8,16 +8,15 @@ namespace py = pybind11;
 
 // build_network =======================================================================================================
 
-py::object build_network(py::array_t<float, py::array::c_style | py::array::forcecast> X,
+py::object build_network(py::object X,
                          std::string algorithm = "k*nn",
                          std::string distance_metric = "jsd", double density = 1.0,
                          int thread_no = 0, std::optional<double> M = std::nullopt,
                          std::optional<double> ef_construction = std::nullopt,
                          std::optional<double> ef = std::nullopt, bool mutual_edges_only = true, int k = 10) {
-    py::buffer_info buf = X.request();
-    if (buf.ndim != 2) {
-        throw std::runtime_error("Expected 2D array");
-    }
+    // float32 and float64 are read row by row where they are; other dtypes become float64.
+    Held<actionet::DenseView> input = held_dense_any(X, "H");
+    if (!actionet::is_floating(input.view.dtype)) input = held_dense(X, "H");
 
     actionet::BuildNetworkParams params;
     params.algorithm = std::move(algorithm);
@@ -30,12 +29,9 @@ py::object build_network(py::array_t<float, py::array::c_style | py::array::forc
     params.mutual_edges_only = mutual_edges_only;
     params.k = k;
 
-    const actionet::DenseView view =
-        actionet::dense_view_c(static_cast<const float*>(buf.ptr), buf.shape[0], buf.shape[1]);
-    const actionet::CSRGraph graph = interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
-        return actionet::buildNetworkCore(view, params, pol);
-    });
-    return csr_graph_to_scipy(graph);
+    return csr_graph_to_scipy(interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+        return actionet::buildNetworkCore(input.view, params, pol);
+    }));
 }
 
 // label_propagation ===================================================================================================

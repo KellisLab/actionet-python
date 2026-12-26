@@ -120,45 +120,25 @@ py::object arma_sparse_to_scipy_csc_impl(const arma::sp_mat& sp_mat) {
     );
 }
 
-template <typename IndexT, typename ValueT>
-py::object csr_graph_to_scipy_impl(const actionet::CSRGraph& graph) {
-    py::module_ scipy_sparse = py::module_::import("scipy.sparse");
-
-    const py::ssize_t n = checked_py_size(graph.n, "Sparse matrix row count");
-    const py::ssize_t nnz = checked_py_size(graph.nnz(), "Sparse matrix nnz");
-
-    py::array_t<ValueT> data(nnz);
-    py::array_t<IndexT> indices(nnz);
-    py::array_t<IndexT> indptr(n + 1);
-
-    ValueT* data_ptr = data.mutable_data();
-    IndexT* indices_ptr = indices.mutable_data();
-    IndexT* indptr_ptr = indptr.mutable_data();
-
-    for (py::ssize_t i = 0; i < n; ++i) {
-        indptr_ptr[i] = static_cast<IndexT>(graph.indptr[static_cast<size_t>(i)]);
-    }
-    indptr_ptr[n] = static_cast<IndexT>(graph.indptr.back());
-
-    for (py::ssize_t i = 0; i < nnz; ++i) {
-        const size_t idx = static_cast<size_t>(i);
-        indices_ptr[i] = static_cast<IndexT>(graph.indices[idx]);
-        data_ptr[i] = static_cast<ValueT>(graph.data[idx]);
-    }
-
-    record_marshal_copy(data.nbytes() + indices.nbytes() + indptr.nbytes());
-    return scipy_sparse.attr("csr_matrix")(
-        py::make_tuple(data, indices, indptr),
-        py::make_tuple(n, n)
-    );
+// 1-D array of As over v's buffer (Ts of the same size), owned by a capsule; no copy.
+template <class As, class T>
+py::array_t<As> adopt_vector(std::vector<T>&& v) {
+    static_assert(sizeof(As) == sizeof(T), "adopt_vector reinterprets the elements");
+    if (v.empty()) return py::array_t<As>(0);
+    auto owner = std::make_unique<std::vector<T>>(std::move(v));
+    const auto size = static_cast<py::ssize_t>(owner->size());
+    const As* data = reinterpret_cast<const As*>(owner->data());
+    py::capsule base(owner.get(), [](void* p) { delete static_cast<std::vector<T>*>(p); });
+    owner.release();
+    return py::array_t<As>({size}, {static_cast<py::ssize_t>(sizeof(As))}, data, base);
 }
 
-template <typename IndexT>
-py::object csr_graph_to_scipy_typed(const actionet::CSRGraph& graph, actionet::DType value_dtype) {
-    if (value_dtype == actionet::DType::F32) {
-        return csr_graph_to_scipy_impl<IndexT, float>(graph);
-    }
-    return csr_graph_to_scipy_impl<IndexT, double>(graph);
+template <class To, class T>
+py::array_t<To> convert_vector(const std::vector<T>& v) {
+    py::array_t<To> out(checked_py_size(v.size(), "Sparse matrix array length"));
+    std::transform(v.begin(), v.end(), out.mutable_data(), [](T x) { return static_cast<To>(x); });
+    record_marshal_copy(static_cast<std::size_t>(out.nbytes()));
+    return out;
 }
 
 // numpy -> views ======================================================================================================
@@ -822,21 +802,31 @@ py::object arma_sparse_to_scipy(const arma::sp_mat& sp_mat) {
     }
 }
 
-py::object csr_graph_to_scipy(const actionet::CSRGraph& graph, actionet::DType value_dtype) {
+py::object csr_graph_to_scipy(actionet::CSRGraph&& graph) {
     if (graph.indptr.size() != static_cast<size_t>(graph.n) + 1) {
         throw std::runtime_error("CSRGraph indptr length does not match row count");
     }
     if (graph.indices.size() != graph.data.size()) {
         throw std::runtime_error("CSRGraph indices/data lengths do not match");
     }
-    if (value_dtype != actionet::DType::F64 && value_dtype != actionet::DType::F32) {
-        throw std::invalid_argument("csr_graph_to_scipy: value_dtype must be float32 or float64");
-    }
-
+    const py::ssize_t n = checked_py_size(graph.n, "Sparse matrix row count");
+    // scipy wants one signed index type for both arrays. The values fit, so the unsigned
+    // array of that width is reinterpreted, and the other one converted.
+    py::array indices, indptr;
     if (fits_sparse_index_type<std::int32_t>(graph)) {
-        return csr_graph_to_scipy_typed<std::int32_t>(graph, value_dtype);
+        indptr = convert_vector<std::int32_t>(graph.indptr);
+        indices = adopt_vector<std::int32_t>(std::move(graph.indices));
+    } else {
+        indices = convert_vector<std::int64_t>(graph.indices);
+        graph.indices = {};
+        indptr = adopt_vector<std::int64_t>(std::move(graph.indptr));
     }
-    return csr_graph_to_scipy_typed<std::int64_t>(graph, value_dtype);
+    py::object out = py::module_::import("scipy.sparse").attr("csr_matrix")(
+        py::make_tuple(adopt_vector<float>(std::move(graph.data)), indices, indptr), py::make_tuple(n, n));
+    // Known from the assembly; scipy would scan the matrix to find out.
+    out.attr("has_sorted_indices") = true;
+    out.attr("has_canonical_format") = true;
+    return out;
 }
 
 // Convert NumPy vector to Armadillo vector

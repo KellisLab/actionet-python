@@ -248,10 +248,9 @@ py::array_t<double> arma_mat_to_numpy_c(const arma::mat& mat);
 // Convert Armadillo sparse matrix to SciPy CSC sparse matrix (direct internal copy)
 py::object arma_sparse_to_scipy(const arma::sp_mat& sp_mat);
 
-// Convert libactionet CSRGraph to SciPy CSR sparse matrix with float32 or
-// float64 values.
-py::object csr_graph_to_scipy(const actionet::CSRGraph& graph,
-                              actionet::DType value_dtype = actionet::DType::F64);
+// SciPy CSR matrix (float32) that takes over the buffers of a graph. Only the row
+// pointers are converted, or the indices if there are 2^31 edges or more.
+py::object csr_graph_to_scipy(actionet::CSRGraph&& graph);
 
 // Convert NumPy vector to Armadillo vector
 arma::vec numpy_to_arma_vec(py::array_t<double, py::array::c_style | py::array::forcecast> arr);
