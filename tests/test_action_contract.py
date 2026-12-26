@@ -256,6 +256,43 @@ def test_action_outputs_do_not_copy_or_alias_the_input():
     assert not any(np.shares_memory(S, v) for v in out.values() if isinstance(v, np.ndarray))
 
 
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_prenormalize_reads_any_layout_in_one_pass(layout):
+    raw = 20.0 * _reduction(90, seed=5) * np.random.default_rng(1).uniform(0.1, 3.0, size=(90, 1))
+    raw[7] = 0.0  # a cell with norm 0 stays 0
+    raw = np.ascontiguousarray(raw.astype(np.float32).astype(np.float64))
+    convert, _ = LAYOUTS[layout]
+    X = convert(raw)
+    before = X.tobytes()
+
+    # The fixed arithmetic: a sum in component order, then a division.
+    norms = np.array([sum(abs(v) for v in row.tolist()) for row in raw])
+    normalized = raw / np.where(norms == 0, 1, norms)[:, None]
+    args = (2, 6, 10, 1e-16, -3.0, 1)
+    reference = _core.run_action(normalized, *args, 1, True, False)
+    for threads in (1, 4, 8):
+        out, copies = _copies(_core.run_action, X, *args, threads, True, True)
+        # Views cannot describe these two, so numpy converts them first.
+        assert copies == (2 if layout in ("unaligned", "big_endian") else 1)
+        for key in reference:
+            np.testing.assert_array_equal(out[key], reference[key], err_msg=f"{key}, {threads} threads")
+    assert X.tobytes() == before
+
+
+def test_run_action_prenormalize_argument():
+    S = 5.0 * _reduction(120, seed=6) * np.random.default_rng(2).uniform(0.5, 2.0, size=(120, 1))
+    on, scaled, off = _adata(S), _adata(an.tools.l1_norm_scale(S, axis=1)), _adata(S)
+    an.run_action(on, k_max=5, n_threads=1)
+    an.run_action(scaled, k_max=5, n_threads=1, prenormalize=False)
+    an.run_action(off, k_max=5, n_threads=1, prenormalize=False)
+    np.testing.assert_array_equal(on.obsm["action"], S)
+    np.testing.assert_array_equal(on.obs["assigned_archetype"], scaled.obs["assigned_archetype"])
+    np.testing.assert_allclose(on.obsm["H_merged"], scaled.obsm["H_merged"], rtol=RTOL, atol=ATOL)
+    assert off.obsm["H_stacked"].shape != on.obsm["H_stacked"].shape or not np.allclose(
+        off.obsm["H_stacked"], on.obsm["H_stacked"]
+    )
+
+
 @pytest.mark.parametrize("order", ["F", "C"])
 def test_post_processing_copies(order):
     S = np.ascontiguousarray(_reduction(90))

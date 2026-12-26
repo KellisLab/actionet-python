@@ -24,18 +24,18 @@
       "seed": 0
     }
   },
-  "created_utc": "2026-12-25T02:51:42Z",
-  "feed_from": null,
+  "created_utc": "2026-12-26T01:04:56Z",
+  "feed_from": "tests/core_cleanup/goldens/synthetic_small",
   "git": {
     "actionet-python": {
-      "sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
+      "sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
       "dirty": true,
-      "branch": "core-cleanup/p4-svd"
+      "branch": "core-cleanup/p5-action"
     },
     "libactionet": {
-      "sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
+      "sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
       "dirty": true,
-      "branch": "core-cleanup/p4-svd"
+      "branch": "core-cleanup/p5-action"
     }
   },
   "versions": {
@@ -130,7 +130,7 @@
     {
       "user_api": "openmp",
       "internal_api": "openmp",
-      "num_threads": 10,
+      "num_threads": 1,
       "prefix": "libomp",
       "filepath": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
       "version": null
@@ -150,11 +150,11 @@
     "version": "0.5.0",
     "git": {
       "actionet_python": {
-        "sha": "bc8d8ec",
+        "sha": "d16b379",
         "dirty": true
       },
       "libactionet": {
-        "sha": "b47eda8",
+        "sha": "e0ed755",
         "dirty": true
       }
     },
@@ -189,7 +189,7 @@
       "runtime": "LLVM",
       "library": "/opt/homebrew/opt/libomp/lib/libomp.dylib",
       "version": 202011,
-      "max_threads": 10,
+      "max_threads": 1,
       "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
       "loaded_runtimes": [
         "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib"
@@ -214,12 +214,12 @@
       }
     },
     "hdf5": {
-      "compile_version": "2.3.0",
-      "runtime_version": "2.3.0",
-      "resolved_library": "/opt/homebrew/Cellar/hdf5/2.3.0/lib/libhdf5.320.3.0.dylib",
+      "compile_version": "2.3.1",
+      "runtime_version": "2.3.1",
+      "resolved_library": "/opt/homebrew/Cellar/hdf5/2.3.1/lib/libhdf5.320.3.1.dylib",
       "loaded_libraries": [
         "/Users/sebastian/Documents/git_projects/actionet-python/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib",
-        "/opt/homebrew/Cellar/hdf5/2.3.0/lib/libhdf5.320.3.0.dylib"
+        "/opt/homebrew/Cellar/hdf5/2.3.1/lib/libhdf5.320.3.1.dylib"
       ]
     },
     "cuda": false
@@ -230,10 +230,10 @@
   "machine": "arm64",
   "system": "Darwin",
   "env": {
-    "OMP_NUM_THREADS": "10",
+    "OMP_NUM_THREADS": "1",
     "OPENBLAS_NUM_THREADS": null,
     "MKL_NUM_THREADS": null,
-    "VECLIB_MAXIMUM_THREADS": null,
+    "VECLIB_MAXIMUM_THREADS": "1",
     "ACTIONET_BACKED_IO_ENGINE": null,
     "ACTIONET_HARNESS_THREADS": null
   },
@@ -252,11 +252,11 @@
       "version": "0.5.0",
       "git": {
         "actionet_python": {
-          "sha": "bc8d8ec",
+          "sha": "d16b379",
           "dirty": true
         },
         "libactionet": {
-          "sha": "b47eda8",
+          "sha": "e0ed755",
           "dirty": true
         }
       },
@@ -291,7 +291,7 @@
         "runtime": "LLVM",
         "library": "/opt/homebrew/opt/libomp/lib/libomp.dylib",
         "version": 202011,
-        "max_threads": 10,
+        "max_threads": 1,
         "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
         "loaded_runtimes": [
           "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib"
@@ -316,12 +316,12 @@
         }
       },
       "hdf5": {
-        "compile_version": "2.3.0",
-        "runtime_version": "2.3.0",
-        "resolved_library": "/opt/homebrew/Cellar/hdf5/2.3.0/lib/libhdf5.320.3.0.dylib",
+        "compile_version": "2.3.1",
+        "runtime_version": "2.3.1",
+        "resolved_library": "/opt/homebrew/Cellar/hdf5/2.3.1/lib/libhdf5.320.3.1.dylib",
         "loaded_libraries": [
           "/Users/sebastian/Documents/git_projects/actionet-python/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib",
-          "/opt/homebrew/Cellar/hdf5/2.3.0/lib/libhdf5.320.3.0.dylib"
+          "/opt/homebrew/Cellar/hdf5/2.3.1/lib/libhdf5.320.3.1.dylib"
         ]
       },
       "cuda": false
@@ -329,7 +329,7 @@
     "backed_io_engine": "auto",
     "threads": 1
   },
-  "fingerprint_id": "1af204d7f40cf263",
+  "fingerprint_id": "0a26690ef911b882",
   "steps": {
     "reduce_kernel": {
       "file": "reduce_kernel.npz",
@@ -352,68 +352,68 @@
     },
     "run_action": {
       "file": "run_action.npz",
-      "seconds": 10.162,
+      "seconds": 7.994,
       "n_items": 9,
-      "bytes": 1090802,
+      "bytes": 1091014,
       "warnings": [],
-      "fingerprint_id": "1af204d7f40cf263",
-      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
-      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
+      "fingerprint_id": "0a26690ef911b882",
+      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
+      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
       "threads": 1
     },
     "build_network": {
       "file": "build_network.npz",
-      "seconds": 0.544,
+      "seconds": 1.318,
       "n_items": 3,
       "bytes": 343788,
       "warnings": [],
-      "fingerprint_id": "1af204d7f40cf263",
-      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
-      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
+      "fingerprint_id": "0a26690ef911b882",
+      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
+      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
       "threads": 1
     },
     "centrality": {
       "file": "centrality.npz",
-      "seconds": 0.005,
+      "seconds": 0.824,
       "n_items": 2,
       "bytes": 3189,
       "warnings": [],
-      "fingerprint_id": "1af204d7f40cf263",
-      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
-      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
+      "fingerprint_id": "0a26690ef911b882",
+      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
+      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
       "threads": 1
     },
     "diffusion": {
       "file": "diffusion.npz",
-      "seconds": 0.011,
+      "seconds": 0.825,
       "n_items": 2,
-      "bytes": 158759,
+      "bytes": 158166,
       "warnings": [],
-      "fingerprint_id": "1af204d7f40cf263",
-      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
-      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
+      "fingerprint_id": "0a26690ef911b882",
+      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
+      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
       "threads": 1
     },
     "layout": {
       "file": "layout.npz",
-      "seconds": 0.372,
+      "seconds": 1.209,
       "n_items": 3,
       "bytes": 24140,
       "warnings": [],
-      "fingerprint_id": "1af204d7f40cf263",
-      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
-      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
+      "fingerprint_id": "0a26690ef911b882",
+      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
+      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
       "threads": 1
     },
     "colors": {
       "file": "colors.npz",
-      "seconds": 0.001,
+      "seconds": 0.822,
       "n_items": 3,
       "bytes": 35447,
       "warnings": [],
-      "fingerprint_id": "1af204d7f40cf263",
-      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
-      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
+      "fingerprint_id": "0a26690ef911b882",
+      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
+      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
       "threads": 1
     },
     "batch_correction": {
@@ -431,13 +431,13 @@
     },
     "imputation": {
       "file": "imputation.npz",
-      "seconds": 0.037,
+      "seconds": 0.867,
       "n_items": 6,
-      "bytes": 511949,
+      "bytes": 512857,
       "warnings": [],
-      "fingerprint_id": "1af204d7f40cf263",
-      "actionet_python_sha": "bc8d8ec946ce7b6e30b4a7c06a77bdc2543870d1",
-      "libactionet_sha": "b47eda87f94c3e2b98b01e6dfff7c4c3f72ce086",
+      "fingerprint_id": "0a26690ef911b882",
+      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
+      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
       "threads": 1
     }
   }

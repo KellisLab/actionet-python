@@ -59,8 +59,11 @@ py::dict decomp_action(py::object S_r, int k_min = 2, int k_max = 30,
 py::dict run_action(py::object S_r, int k_min = 2, int k_max = 30,
                     int max_it = 100, double tol = 1e-16,
                     double spec_th = -3.0, int min_obs = 3, int thread_no = 0,
-                    bool return_c_matrices = true) {
-    const auto held = held_dense_f(S_r, "S_r", /*transposed=*/true);
+                    bool return_c_matrices = true, bool prenormalize = false) {
+    // cells x d. The core reads any layout when it normalizes, which is then the only copy.
+    const auto held = prenormalize ? held_dense_any(S_r, "S_r") : held_dense_f(S_r, "S_r", /*transposed=*/true);
+    const actionet::DenseView cells = prenormalize ? held.view : held.view.t();
+    if (prenormalize) record_marshal_copy(static_cast<std::size_t>(cells.size()) * sizeof(double));
 
     actionet::ACTIONOptions opt;
     opt.k_min = k_min;
@@ -70,9 +73,10 @@ py::dict run_action(py::object S_r, int k_min = 2, int k_max = 30,
     opt.spec_th = spec_th;
     opt.min_obs = min_obs;
     opt.return_c_matrices = return_c_matrices;
+    opt.prenormalize = prenormalize;
 
     actionet::ACTIONResult res = interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
-        return actionet::runACTION_internal(held.view.t(), opt, pol);
+        return actionet::runACTION_internal(cells, opt, pol);
     });
     return action_result_to_dict(std::move(res), return_c_matrices);
 }
@@ -223,7 +227,7 @@ void init_action(py::module_ &m) {
           py::arg("S_r"), py::arg("k_min") = 2, py::arg("k_max") = 30,
           py::arg("max_it") = 100, py::arg("tol") = 1e-16,
           py::arg("spec_th") = -3.0, py::arg("min_obs") = 3, py::arg("thread_no") = 0,
-          py::arg("return_c_matrices") = true);
+          py::arg("return_c_matrices") = true, py::arg("prenormalize") = false);
 
     // action_post
     m.def("collect_archetypes", &collect_archetypes, "Collect and filter archetypes",

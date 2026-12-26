@@ -7,7 +7,6 @@ from anndata import AnnData
 from .. import _core
 from .._reduction_params import migrated_reduction_params
 from ..io.persist import persist_updates
-from .. import tools
 from .archetypes import _check_k_range, _warn_if_k_max_lowered
 
 
@@ -41,9 +40,9 @@ def run_action(
     reduction_key
         Key in adata.obsm containing reduced representation.
     prenormalize
-        If True (default), L1-normalize the rows of ``adata.obsm[reduction_key]``
-        before decomposition. Disable only if the caller has already pre-scaled the
-        reduction.
+        If True (default), scale the rows (cells) of ``adata.obsm[reduction_key]``
+        to an L1 norm of 1 before decomposition. Disable only if the caller has
+        already pre-scaled the reduction.
     max_iter
         Maximum iterations for AA.
     tolerance
@@ -109,14 +108,9 @@ def run_action(
     if not inplace:
         adata = adata.copy()
 
-    if prenormalize:
-        # Match the shared AnnData contract and R wrapper: each cell is a row in
-        # ``obsm[reduction_key]``, so prenormalization must scale rows, not columns.
-        S_r = tools.l1_norm_scale(S_r, axis=1)
-
     result = _core.run_action(
         S_r, k_min, k_max, max_iter, tolerance,
-        specificity_threshold, min_observations, n_threads, return_c_matrices
+        specificity_threshold, min_observations, n_threads, return_c_matrices, prenormalize
     )
     _warn_if_k_max_lowered(k_max, result["k_max"], S_r)
 
