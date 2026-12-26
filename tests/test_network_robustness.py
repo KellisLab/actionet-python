@@ -286,3 +286,70 @@ def test_consumers_give_the_same_results_for_float32_and_float64_weights():
         lambda g: _core.normalize_graph(g, 1).toarray(),
     ):
         np.testing.assert_array_equal(f(G), f(wide))
+
+
+# Determinism and messages -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("algorithm", ["knn", "k*nn"])
+def test_deterministic_network_is_the_same_for_every_thread_count(algorithm):
+    H = np.random.default_rng(5).random((3000, 8))
+    adata = ad.AnnData(np.zeros((3000, 1), dtype=np.float32), obsm={"H_stacked": H})
+    an.build_network(adata, algorithm=algorithm, n_threads=1, key_added="one")
+    expected = adata.obsp["one"]
+    for threads in (2, 8, 8):
+        an.build_network(adata, algorithm=algorithm, n_threads=threads, deterministic=True)
+        G = adata.obsp["actionet"]
+        for part in ("indptr", "indices", "data"):
+            np.testing.assert_array_equal(getattr(G, part), getattr(expected, part))
+
+
+@pytest.fixture
+def pipeline_input():
+    rng = np.random.default_rng(6)
+    adata = ad.AnnData(np.zeros((200, 1), dtype=np.float32))
+    adata.obsm["action"] = rng.normal(size=(200, 6)) + 3 * (np.arange(200) % 3 == 0)[:, None]
+    return adata
+
+
+def test_run_actionet_is_silent_without_verbose(pipeline_input, capfd):
+    an.run_actionet(pipeline_input, k_max=4, layout_epochs=5, n_threads=2, verbose=False)
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    # The layout core prints this line whatever `verbose` is. PL replaces that code.
+    assert set(captured.err.splitlines()) <= {"Optimization finished"}
+
+
+def test_run_actionet_messages(pipeline_input, capfd, monkeypatch):
+    import logging
+
+    # pytest's own handlers count as configured logging.
+    monkeypatch.setattr(logging.getLogger(), "handlers", [])
+    an.run_actionet(pipeline_input, k_max=4, layout_epochs=5, n_threads=2)
+    out = capfd.readouterr().out
+    for message in ("Running ACTION decomposition...", "Pruning ", "Building network...", "Building adaptive network",
+                    "Computing network centrality...", "Computing archetype footprints via diffusion...",
+                    "Computing 2D UMAP layout...", "Computing 3D UMAP layout...", "Computing node colors..."):
+        assert message in out, message
+
+
+def test_messages_go_to_configured_logging_instead_of_stdout(capsys, caplog):
+    import logging
+
+    from actionet._progress import report_progress
+
+    with caplog.at_level(logging.INFO):
+        report_progress("a message")
+        report_progress("not this one", verbose=False)
+    assert [r.message for r in caplog.records if r.name == "actionet.progress"] == ["a message"]
+    assert capsys.readouterr().out == ""
+
+
+def test_run_actionet_deterministic_network(pipeline_input):
+    networks = []
+    for threads in (1, 4):
+        adata = pipeline_input.copy()
+        an.run_actionet(adata, k_max=4, layout_epochs=5, n_threads=threads, network_deterministic=True, verbose=False)
+        networks.append(adata.obsp["actionet"])
+    np.testing.assert_array_equal(networks[0].indices, networks[1].indices)
+    np.testing.assert_array_equal(networks[0].data, networks[1].data)

@@ -513,7 +513,7 @@ Source builds embed the directories of linked libraries outside the system direc
 ./install_optimized.sh --library-lto       # also LTO the static libactionet library
 ```
 
-- `--native` adds `-march=native -mtune=native` (x86_64) or `-mcpu=native` (arm64). It mostly speeds up `build_network`, whose hnswlib distance kernels choose their SIMD instructions at compile time. **The build is machine-specific:** a binary built on a newer node can crash with `SIGILL` (illegal instruction) on older nodes of a heterogeneous cluster that share the install. Build on the oldest node type, or keep one install per node type.
+- `--native` adds `-march=native -mtune=native` (x86_64) or `-mcpu=native` (arm64). It mostly affects the `l2` and `ip` distances of `build_network`, whose SIMD instructions are chosen at compile time. The default `jsd` distance does not need it: every x86_64 build uses AVX2 or AVX-512 for it when the CPU has them. **The build is machine-specific:** a binary built on a newer node can crash with `SIGILL` (illegal instruction) on older nodes of a heterogeneous cluster that share the install. Build on the oldest node type, or keep one install per node type.
 - `--fp-contract-fast` lets the compiler fuse multiply-adds, so results differ slightly between builds.
 - The script honors `ACTIONET_OPENMP_RUNTIME=GNU|INTEL|LLVM` and appends its settings to any `CXXFLAGS` and `CMAKE_ARGS` already set.
 

@@ -39,6 +39,8 @@ def _build_network_matrix(
     ef_construction: Optional[int] = None,
     ef: Optional[int] = None,
     k: int = 10,
+    deterministic: bool = False,
+    verbose: bool = True,
     label: str = "input matrix",
 ):
     """Build the cell-cell graph for ``H`` (cells x features) and return it as float32 SciPy CSR."""
@@ -49,7 +51,7 @@ def _build_network_matrix(
     try:
         return _core.build_network(
             np.asarray(H), algorithm, distance_metric, density, n_threads,
-            M, ef_construction, ef, mutual_edges_only, k
+            M, ef_construction, ef, mutual_edges_only, k, deterministic, verbose
         )
     except ValueError as exc:
         if "NaN or Inf" in str(exc):
@@ -74,8 +76,12 @@ def build_network(
     obsm_key: str = "H_stacked",
     key_added: str = "actionet",
     inplace: bool = True,
+    deterministic: bool = False,
+    verbose: bool = True,
 ) -> Optional[AnnData]:
     """Build cell-cell interaction network from archetype footprints.
+
+    The network is stored as a symmetric CSR matrix with float32 weights.
 
     Parameters
     ----------
@@ -112,11 +118,26 @@ def build_network(
         Key to store network in ``adata.obsp``.
     inplace : bool
         Modify in place or return a copy.
+    deterministic : bool
+        Give the same network for every number of threads and on every run. Cells
+        are then inserted into the search index on one thread, which takes as long
+        as with ``n_threads=1``; the search still uses all threads.
+    verbose : bool
+        Print progress messages.
 
     Returns
     -------
     None or AnnData
         ``None`` if ``inplace=True``; modified copy otherwise.
+
+    Notes
+    -----
+    With several threads, the search index depends on the order in which the threads
+    insert cells, so a few edges can differ between runs. ``n_threads=1`` and
+    ``deterministic=True`` avoid that. Networks can still differ slightly between
+    machines: the ``jsd`` distance uses the widest SIMD instructions of the CPU (see
+    ``actionet.build_info()["simd"]``), and C++ standard libraries draw different
+    random levels for the index.
     """
     M = _check_hnsw_param("M", M)
     ef_construction = _check_hnsw_param("ef_construction", ef_construction)
@@ -140,6 +161,8 @@ def build_network(
         ef_construction=ef_construction,
         ef=ef,
         k=k,
+        deterministic=deterministic,
+        verbose=verbose,
         label=f"obsm['{obsm_key}']",
     )
 

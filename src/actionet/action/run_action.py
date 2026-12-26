@@ -23,6 +23,7 @@ def run_action(
     n_threads: int = 0,
     return_c_matrices: bool = True,
     inplace: bool = True,
+    verbose: bool = True,
 ) -> Optional[AnnData]:
     """
     Run ACTION archetypal analysis decomposition.
@@ -64,6 +65,8 @@ def run_action(
         ``C`` matrices of an earlier run (see Notes for backed objects).
     inplace
         If True, modifies the AnnData object in place. If False, returns a new AnnData object with the results.
+    verbose
+        Print progress messages.
 
     Returns
     -------
@@ -135,7 +138,7 @@ def run_action(
 
     result = _core.run_action(
         S_r, k_min, k_max, max_iter, tolerance,
-        specificity_threshold, min_observations, n_threads, return_c_matrices, prenormalize
+        specificity_threshold, min_observations, n_threads, return_c_matrices, prenormalize, verbose
     )
     _warn_if_k_max_lowered(k_max, result["k_max"], S_r)
 

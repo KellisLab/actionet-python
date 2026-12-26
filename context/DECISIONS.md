@@ -538,6 +538,67 @@ replace.
 - `src/libactionet/include/network/build_network_core.hpp`
 - `tests/test_build_network_params.py`
 
+### Jensen-Shannon distance of `build_network` (2026-12-26)
+
+**Decision:**
+
+- The `jsd` distance evaluates one approximate logarithm per element (`fasterlog2`, as
+  before) instead of three. The terms that depend on one cell only are computed once and
+  stored after its coordinates in the search index.
+- x86-64 builds contain SSE2, AVX2 and AVX-512 versions and choose one at runtime, whatever
+  `-march` is. `build_info()["simd"]["jsd"]` reports it. The `l2` and `ip` distances still
+  use hnswlib's compile-time choice.
+
+**Rationale:**
+
+- The distance took 86% of `build_network`, and `build_network` is the longest step of
+  `run_actionet`. With 200k cells, k\*nn falls from 149 to 61 s at 14 threads and from 417 to
+  158 s at 4 (macOS).
+- The logarithms of a cell's own values were recomputed for every one of its distances.
+
+**Effect:** T2. At one thread on 25k real cells, the k\*nn graph has edge Jaccard 0.99998 and weight
+correlation 1.0000 with the old one, and the 30-NN graph 0.99992 and 1.0000. Rounding errors are about 6
+times smaller. Where many neighbors are tied at the cutoff, more edges change: 5% of a 20-NN graph of
+3,000 cells on 20 columns. Brute force differs from both graphs by as much there, and slightly less from
+the new one.
+
+**Related:** `src/libactionet/src/network/_hnsw_jensen_shannon.hpp`,
+`src/libactionet/tests/test_jsd_distance.cpp`; P6.5 and P6.13 in
+`plans/core_cleanup/P6_network_downstream.md`.
+
+### Graph weights are float32 (2026-12-26)
+
+**Decision:**
+
+- `build_network` stores float32 weights in `obsp`, with int32 indices below 2^31 edges. The
+  matrix takes over the buffers of the C++ core.
+- Every consumer accepts float32 and float64 weights, so older files keep working.
+
+**Rationale:**
+
+- The core computes float32 weights; float64 was an exact widening that doubled their size in
+  memory and on disk (457 MB at 200k cells).
+
+**Effect:** T3 for the dtype only. Results computed from the same graph are bitwise identical.
+
+### Network determinism (2026-12-26)
+
+**Decision:**
+
+- With several threads, `build_network` depends on the order in which threads insert cells, also
+  with a fixed seed. That stays the default.
+- `build_network(deterministic=True)` and `run_actionet(network_deterministic=True)` insert cells on
+  one thread. The graph is then the same for every thread count and run on one machine.
+- No determinism is promised across machines: the `jsd` version depends on the CPU, and hnswlib's
+  level generator on the C++ standard library.
+
+**Rationale:**
+
+- Serial insertion costs about as much as half of a one-thread build, so it cannot be the default.
+- Replacing the level generator would change every graph and still not make platforms agree.
+
+**Related:** `tests/test_network_robustness.py`.
+
 ---
 
 ## Batch correction
@@ -926,8 +987,8 @@ from earlier versions cannot be reproduced exactly.
 
 - One execution-policy object, `actionet::ExecutionPolicy`
   (`core/execution_policy.hpp`), carries the thread count, the backend (CPU;
-  CUDA reserved), a deterministic flag, a seed, a memory budget and an
-  explicit cancellation token. `n_threads` keeps the `thread_no` meaning
+  CUDA reserved), a deterministic flag, a seed, a memory budget, an
+  explicit cancellation token and, since P6, whether to print progress. `n_threads` keeps the `thread_no` meaning
   (0 = all available, 1 = serial, more = cap). New and migrated C++ APIs take
   `const ExecutionPolicy&`; `int thread_no` entry points stay as shims. The
   Python API is unchanged.
@@ -1016,8 +1077,8 @@ from earlier versions cannot be reproduced exactly.
   pays exactly one conversion (`to_sp_mat`). Consumers should move to sparse
   views or `MatrixOperator`.
 - In P3 the production bindings still pass owned copies. Each module phase
-  switches its consumers to aliases. The SVD and reduction bindings (P4) and the
-  ACTION bindings (P5) have switched.
+  switches its consumers to aliases. The SVD and reduction bindings (P4), the
+  ACTION bindings (P5), and `build_network`, diffusion and centrality (P6) have switched.
 
 **Rationale:**
 
@@ -1063,7 +1124,8 @@ from earlier versions cannot be reproduced exactly.
   `computeFeatureStatsVisionFromStats`, `orthogonalizeBatchEffect`,
   `orthogonalizeBasal`, `reduceKernel` and `MWM_hungarian`.
 - `normalizeGraph` stays in place by design. Its header documents it, and the
-  bindings pass owned copies.
+  bindings pass owned copies. Diffusion does not use it: it scales the vectors
+  around the product instead of copying the graph (P6.3).
 - The signature changes are const-only, so the R wrappers are unaffected.
 - The remaining non-const or undocumented in-place inputs are left to their
   module phases (list in the P3 Results).

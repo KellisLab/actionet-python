@@ -13,7 +13,8 @@ py::object build_network(py::object X,
                          std::string distance_metric = "jsd", double density = 1.0,
                          int thread_no = 0, std::optional<double> M = std::nullopt,
                          std::optional<double> ef_construction = std::nullopt,
-                         std::optional<double> ef = std::nullopt, bool mutual_edges_only = true, int k = 10) {
+                         std::optional<double> ef = std::nullopt, bool mutual_edges_only = true, int k = 10,
+                         bool deterministic = false, bool verbose = true) {
     // float32 and float64 are read row by row where they are; other dtypes become float64.
     Held<actionet::DenseView> input = held_dense_any(X, "H");
     if (!actionet::is_floating(input.view.dtype)) input = held_dense(X, "H");
@@ -29,7 +30,9 @@ py::object build_network(py::object X,
     params.mutual_edges_only = mutual_edges_only;
     params.k = k;
 
-    return csr_graph_to_scipy(interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+    actionet::ExecutionPolicy policy = make_policy(thread_no, verbose);
+    policy.deterministic = deterministic;
+    return csr_graph_to_scipy(interruptible(policy, [&](const actionet::ExecutionPolicy& pol) {
         return actionet::buildNetworkCore(input.view, params, pol);
     }));
 }
@@ -37,7 +40,8 @@ py::object build_network(py::object X,
 // label_propagation ===================================================================================================
 
 py::array_t<double> run_lpa(py::object G, py::array_t<double> labels, double lambda_param = 1.0, int iters = 3,
-                             double sig_threshold = 3.0, py::object fixed_labels = py::none(), int thread_no = 0) {
+                             double sig_threshold = 3.0, py::object fixed_labels = py::none(), int thread_no = 0,
+                             bool verbose = true) {
     arma::sp_mat G_sp = scipy_to_arma_sparse(G);
     arma::vec labels_vec = numpy_to_arma_vec(labels);
 
@@ -47,7 +51,7 @@ py::array_t<double> run_lpa(py::object G, py::array_t<double> labels, double lam
         fixed_labels_vec = int_array_to_uvec(fixed_arr, "fixed_labels");
     }
 
-    return move_to_numpy(interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+    return move_to_numpy(interruptible(make_policy(thread_no, verbose), [&](const actionet::ExecutionPolicy& pol) {
         return actionet::runLPA(G_sp, labels_vec, lambda_param, iters, sig_threshold, fixed_labels_vec, pol);
     }));
 }
@@ -98,12 +102,14 @@ void init_network(py::module_ &m) {
           py::arg("H"), py::arg("algorithm") = "k*nn", py::arg("distance_metric") = "jsd",
           py::arg("density") = 1.0, py::arg("thread_no") = 0, py::arg("M") = py::none(),
           py::arg("ef_construction") = py::none(), py::arg("ef") = py::none(),
-          py::arg("mutual_edges_only") = true, py::arg("k") = 10);
+          py::arg("mutual_edges_only") = true, py::arg("k") = 10, py::arg("deterministic") = false,
+          py::arg("verbose") = true);
 
     // label_propagation
     m.def("run_lpa", &run_lpa, "Run label propagation algorithm",
           py::arg("G"), py::arg("labels"), py::arg("lambda_param") = 1.0, py::arg("iters") = 3,
-          py::arg("sig_threshold") = 3.0, py::arg("fixed_labels") = py::none(), py::arg("thread_no") = 0);
+          py::arg("sig_threshold") = 3.0, py::arg("fixed_labels") = py::none(), py::arg("thread_no") = 0,
+          py::arg("verbose") = true);
 
     // network_diffusion
     m.def("compute_network_diffusion", &compute_network_diffusion,

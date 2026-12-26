@@ -4,6 +4,7 @@ from typing import Optional, Literal
 import numpy as np
 from anndata import AnnData
 
+from ._progress import report_progress
 from .action import (
     run_action,
 )
@@ -55,18 +56,25 @@ def run_actionet(
     n_threads: int = 0,
     seed: int = 0,
     inplace: bool = True,
+    network_deterministic: bool = False,
+    verbose: bool = True,
 ) -> Optional[AnnData]:
     """
     Run the complete ACTIONet pipeline.
 
     This function executes the full ACTIONet workflow on a precomputed
-    kernel reduction (``adata.obsm[reduction_key]`` from :func:`reduce_kernel`):
-    1. ACTION archetypal analysis
-    2. Network construction
-    3. Network centrality computation
-    4. Network-based diffusion
-    5. 2D/3D layout generation
-    6. Node color computation
+    kernel reduction. It needs ``adata.obsm[reduction_key]`` from
+    :func:`reduce_kernel`, and ``adata.obsm[layout_init_key]`` if that is given;
+    the expression matrix is not read.
+
+    1. ACTION archetypal analysis (:func:`run_action`)
+    2. Network construction (:func:`build_network`)
+    3. Network centrality: coreness within each archetype's cells
+       (:func:`compute_network_centrality`)
+    4. Smoothing of the archetype footprints by network diffusion
+       (:func:`compute_network_diffusion`)
+    5. 2D and, if ``layout_3d``, 3D layout (:func:`layout_network`)
+    6. Node colors from the 3D layout (:func:`compute_node_colors`)
 
     Parameters
     ----------
@@ -131,12 +139,21 @@ def run_actionet(
     layout_parallel : bool, optional (default: True)
         Use multiple threads for layout computation.
     n_threads : int, optional (default: 0)
-        Number of threads (0=auto).
+        Number of threads (0=auto). With more than one, repeated runs can give
+        slightly different networks; see Notes.
     seed : int, optional (default: 0)
-        Random seed for reproducibility.
+        Random seed of the layouts. No other step uses random numbers from it.
     inplace : bool, optional (default: True)
         If True, modifies adata in place. If False, returns modified copy.
         ``False`` is not supported for backed AnnData (see Notes).
+    network_deterministic : bool, optional (default: False)
+        Build the same network for every number of threads and on every run, at
+        the cost of building its search index on one thread. See
+        :func:`build_network`.
+    verbose : bool, optional (default: True)
+        Report progress. Messages go to the ``actionet.progress`` logger, which
+        prints to stdout unless the application has configured logging. The C++
+        core prints its own messages directly.
 
     Returns
     -------
@@ -157,7 +174,7 @@ def run_actionet(
     adata.obs["node_centrality"] : pd.Series
         Network centrality scores.
     adata.obsp[network_key] : sparse matrix
-        Cell-cell similarity network.
+        Cell-cell similarity network: symmetric CSR with float32 weights.
     adata.obsm[f"{layout_method}_2d_{network_key}"] : np.ndarray
         2D layout coordinates.
     adata.obsm[f"{layout_method}_3d_{network_key}"] : np.ndarray
@@ -169,6 +186,11 @@ def run_actionet(
 
     Notes
     -----
+    **Reproducibility:** With several threads, a few edges of the network depend
+    on the timing of the threads, even with a fixed ``seed``, and so do the
+    results computed from it. Use ``network_deterministic=True`` (or
+    ``n_threads=1``) for reproducible networks on one machine.
+
     **Backed AnnData:** A writable backed object (``backed="r+"``) is written
     to its file once, after the last step, instead of after every step.
     Auto-persist (:func:`set_auto_persist`) is turned off for the run and
@@ -212,7 +234,7 @@ def run_actionet(
 
     try:
         # Step 1: ACTION archetypal analysis
-        print("Running ACTION decomposition...")
+        report_progress("Running ACTION decomposition...", verbose)
         run_action(
             adata,
             k_min=k_min,
@@ -225,10 +247,11 @@ def run_actionet(
             n_threads=n_threads,
             return_c_matrices=False,
             inplace=True,
+            verbose=verbose,
         )
 
         # Step 2: Build ACTIONet
-        print("Building network...")
+        report_progress("Building network...", verbose)
         build_network(
             adata,
             obsm_key="H_stacked",
@@ -243,6 +266,8 @@ def run_actionet(
             key_added=network_key,
             n_threads=n_threads,
             inplace=True,
+            deterministic=network_deterministic,
+            verbose=verbose,
         )
 
         # Step 3: Compute network centrality (parity with R `runACTIONet`).
@@ -250,7 +275,7 @@ def run_actionet(
         # mirror that here. Centrality is written to `adata.obs["node_centrality"]`
         # and is consumed downstream by `compute_node_colors` and external
         # tooling.
-        print("Computing network centrality...")
+        report_progress("Computing network centrality...", verbose)
         compute_network_centrality(
             adata,
             algorithm="local_coreness",
@@ -262,7 +287,7 @@ def run_actionet(
         )
 
         # Step 4: Smooth archetype footprints via network diffusion
-        print("Computing archetype footprints via diffusion...")
+        report_progress("Computing archetype footprints via diffusion...", verbose)
         compute_network_diffusion(
             adata,
             scores="H_merged",
@@ -274,7 +299,7 @@ def run_actionet(
         )
 
         # Step 5: Compute 2D layout
-        print(f"Computing 2D {layout_method.upper()} layout...")
+        report_progress(f"Computing 2D {layout_method.upper()} layout...", verbose)
         initial_coordinates = adata.obsm[layout_init_key or "archetype_footprint"].copy()
 
         layout_2d_key = f"{layout_method}_2d_{network_key}"
@@ -291,11 +316,12 @@ def run_actionet(
             seed=seed,
             n_threads=n_threads if layout_parallel else 1,
             inplace=True,
+            verbose=verbose,
         )
 
         # Step 6: Compute 3D layout (optional)
         if layout_3d:
-            print(f"Computing 3D {layout_method.upper()} layout...")
+            report_progress(f"Computing 3D {layout_method.upper()} layout...", verbose)
 
             # Warm-start: xy from converged 2D; z from the init matrix's 3rd column
             initial_coordinates_3d = np.column_stack([
@@ -317,16 +343,18 @@ def run_actionet(
                 seed=seed,
                 n_threads=n_threads if layout_parallel else 1,
                 inplace=True,
+                verbose=verbose,
             )
 
             # Compute node colors from 3D coordinates
-            print("Computing node colors...")
+            report_progress("Computing node colors...", verbose)
             compute_node_colors(
                 adata,
                 embedding_key=layout_3d_key,
                 key_added=f"colors_{network_key}",
                 n_threads=n_threads,
                 return_raw=False,
+                verbose=verbose,
             )
     finally:
         if defer_persist:

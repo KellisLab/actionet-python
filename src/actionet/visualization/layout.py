@@ -250,6 +250,7 @@ def compute_node_colors(
     key_added: Optional[str] = None,
     n_threads: int = 1,
     return_raw: bool = False,
+    verbose: bool = True,
 ) -> Optional[Union[AnnData, np.ndarray]]:
     """
     Compute RGB colors for nodes based on their 3D embedding coordinates.
@@ -271,6 +272,8 @@ def compute_node_colors(
         Number of threads to use.
     return_raw : bool, optional (default: False)
         If True, returns color array without adding it to adata.
+    verbose : bool, optional (default: True)
+        Print progress messages.
 
     Returns
     -------
@@ -319,7 +322,7 @@ def compute_node_colors(
         )
 
     # Call C++ implementation
-    colors = _core.compute_node_colors(coordinates, n_threads)
+    colors = _core.compute_node_colors(coordinates, n_threads, verbose)
 
     if is_anndata and not return_raw:
         # Add to adata

@@ -60,7 +60,7 @@ py::dict decomp_action(py::object S_r, int k_min = 2, int k_max = 30,
 py::dict run_action(py::object S_r, int k_min = 2, int k_max = 30,
                     int max_it = 100, double tol = 1e-16,
                     double spec_th = -3.0, int min_obs = 3, int thread_no = 0,
-                    bool return_c_matrices = true, bool prenormalize = false) {
+                    bool return_c_matrices = true, bool prenormalize = false, bool verbose = true) {
     // cells x d. The core reads any layout when it normalizes, which is then the only copy.
     const auto held = prenormalize ? held_dense_any(S_r, "S_r") : held_dense_f(S_r, "S_r", /*transposed=*/true);
     const actionet::DenseView cells = prenormalize ? held.view : held.view.t();
@@ -76,7 +76,7 @@ py::dict run_action(py::object S_r, int k_min = 2, int k_max = 30,
     opt.return_c_matrices = return_c_matrices;
     opt.prenormalize = prenormalize;
 
-    actionet::ACTIONResult res = interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+    actionet::ACTIONResult res = interruptible(make_policy(thread_no, verbose), [&](const actionet::ExecutionPolicy& pol) {
         return actionet::runACTION_internal(cells, opt, pol);
     });
     return action_result_to_dict(std::move(res), return_c_matrices);
@@ -226,7 +226,7 @@ void init_action(py::module_ &m) {
           py::arg("S_r"), py::arg("k_min") = 2, py::arg("k_max") = 30,
           py::arg("max_it") = 100, py::arg("tol") = 1e-16,
           py::arg("spec_th") = -3.0, py::arg("min_obs") = 3, py::arg("thread_no") = 0,
-          py::arg("return_c_matrices") = true, py::arg("prenormalize") = false);
+          py::arg("return_c_matrices") = true, py::arg("prenormalize") = false, py::arg("verbose") = true);
 
     // action_post
     m.def("collect_archetypes", &collect_archetypes, "Collect and filter archetypes",

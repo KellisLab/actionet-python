@@ -355,6 +355,7 @@ def run_label_propagation(
     key_added: str = "propagated_labels",
     return_raw: bool = False,
     inplace: bool = True,
+    verbose: bool = True,
 ) -> Optional[Union[AnnData, np.ndarray]]:
     """
     Run label propagation algorithm on network.
@@ -405,6 +406,8 @@ def run_label_propagation(
         If True, modifies the AnnData object in place. If False, returns a new
         AnnData object with the results.  Ignored when ``return_raw=True`` or
         when ``X`` is a sparse matrix.
+    verbose
+        Print progress messages.
 
     Returns
     -------
@@ -445,7 +448,7 @@ def run_label_propagation(
 
     new_codes = _core.run_lpa(
         G, numeric_codes, lambda_param, iterations,
-        sig_threshold, fixed_labels, n_threads
+        sig_threshold, fixed_labels, n_threads, verbose
     )
 
     new_labels = categories[new_codes.astype(np.intp)]

@@ -161,14 +161,27 @@ auto interruptible(F&& f) -> decltype(f()) {
 
 /// @brief ``interruptible`` for entry points that take an ``ExecutionPolicy``.
 ///
-/// Runs ``f(policy)`` with ``thread_no`` threads and the token in ``policy.cancel``, without
-/// the thread-local ``CancellationScope``.
+/// Runs ``f(policy)`` with the token in ``policy.cancel``, without the thread-local
+/// ``CancellationScope``.
 template <class F>
-auto interruptible(int thread_no, F&& f) -> decltype(f(std::declval<const actionet::ExecutionPolicy&>())) {
+auto interruptible(actionet::ExecutionPolicy policy, F&& f)
+    -> decltype(f(std::declval<const actionet::ExecutionPolicy&>())) {
     actionet::CancellationToken token(check_python_signals);
-    actionet::ExecutionPolicy policy = actionet::policy_from_thread_no(thread_no);
     policy.cancel = &token;
     return run_interruptible(token, [&] { return f(policy); });
+}
+
+/// @brief ``interruptible`` with a default policy for ``thread_no`` threads.
+template <class F>
+auto interruptible(int thread_no, F&& f) -> decltype(f(std::declval<const actionet::ExecutionPolicy&>())) {
+    return interruptible(actionet::policy_from_thread_no(thread_no), std::forward<F>(f));
+}
+
+/// @brief Policy of a binding that takes ``thread_no`` and ``verbose``.
+inline actionet::ExecutionPolicy make_policy(int thread_no, bool verbose) {
+    actionet::ExecutionPolicy policy = actionet::policy_from_thread_no(thread_no);
+    policy.verbose = verbose;
+    return policy;
 }
 
 /// @brief Run ``f(op)`` on a zero-copy operator over a dense array or scipy sparse matrix.
