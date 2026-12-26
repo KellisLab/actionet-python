@@ -305,3 +305,52 @@ def test_post_processing_copies(order):
     _, copies = _copies(_core.merge_archetypes, S, C, H, 1)
     assert copies == (1 if order == "F" else 2)  # H is always copied: the core normalizes it in place
     np.testing.assert_array_equal(H, before)
+
+
+# ---------------------------------------------------------------------------
+# Parameter record and stale keys (P5.8)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("backed", [False, True], ids=["memory", "backed"])
+def test_parameter_record(backed, tmp_path):
+    a = _adata(_reduction(80, d=6))
+    a.obsm["other"] = a.obsm.pop("action")
+    a.uns["action_reduction_params"] = {"sigma": np.arange(6.0)}
+    if backed:
+        a.write_h5ad(tmp_path / "a.h5ad")
+        a = ad.read_h5ad(tmp_path / "a.h5ad", backed="r+")
+    with pytest.warns(UserWarning, match="lowered to 6"):
+        an.run_action(a, k_min=3, k_max=9, reduction_key="other", max_iter=7, tolerance=1e-9,
+                      specificity_threshold=-2.5, min_observations=1, prenormalize=False, n_threads=1)
+    if backed:
+        a.file.close()
+        a = ad.read_h5ad(tmp_path / "a.h5ad")
+    params = dict(a.uns["action_params"])
+    assert params == {
+        "k_min": 3, "k_max": 9, "k_max_effective": 6, "max_iter": 7, "tolerance": 1e-9,
+        "specificity_threshold": -2.5, "min_observations": 1, "prenormalize": False, "reduction_key": "other",
+        "n_stacked": a.obsm["H_stacked"].shape[1], "n_merged": a.obsm["H_merged"].shape[1],
+    }
+    np.testing.assert_array_equal(a.uns["action_reduction_params"]["sigma"], np.arange(6.0))
+
+
+def test_second_run_without_c_leaves_no_stale_c():
+    a = _adata(_reduction(80, d=6))
+    an.run_action(a, k_max=6, n_threads=1)
+    assert {"C_stacked", "C_merged"} <= set(a.obsm)
+    an.run_action(a, k_max=4, n_threads=1, return_c_matrices=False)
+    assert not {"C_stacked", "C_merged"} & set(a.obsm)
+    assert a.uns["action_params"]["k_max"] == 4
+
+
+def test_failed_run_changes_nothing():
+    a = _adata(_reduction(80, d=6))
+    an.run_action(a, k_max=6, n_threads=1)
+    before = {**_outputs(a), "params": dict(a.uns["action_params"])}
+    with pytest.raises(ValueError, match="all archetypes were pruned"):
+        an.run_action(a, k_max=4, n_threads=1, min_observations=81, return_c_matrices=False)
+    after = {**_outputs(a), "params": dict(a.uns["action_params"])}
+    assert before.pop("params") == after.pop("params") and before.keys() == after.keys()
+    for key in before:
+        np.testing.assert_array_equal(before[key], after[key])

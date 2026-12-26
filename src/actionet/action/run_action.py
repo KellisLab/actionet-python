@@ -6,7 +6,7 @@ from anndata import AnnData
 
 from .. import _core
 from .._reduction_params import migrated_reduction_params
-from ..io.persist import persist_updates
+from ..io.persist import is_backed_adata, persist_updates
 from .archetypes import _check_k_range, _warn_if_k_max_lowered
 
 
@@ -44,9 +44,11 @@ def run_action(
         to an L1 norm of 1 before decomposition. Disable only if the caller has
         already pre-scaled the reduction.
     max_iter
-        Maximum iterations for AA.
+        Maximum iterations of archetypal analysis for each number of archetypes.
     tolerance
-        Convergence tolerance.
+        Archetypal analysis stops when the residual norm changes by less than this
+        fraction of the norm of the reduction. The default, 1e-100, in effect
+        disables early stopping: every level runs ``max_iter`` iterations.
     specificity_threshold
         Threshold for filtering archetypes (z-score).
     min_observations
@@ -54,8 +56,9 @@ def run_action(
     n_threads
         Number of threads (0=auto).
     return_c_matrices
-        If True, persist ``C_stacked`` and ``C_merged`` in ``adata.obsm``.
-        If False, only ``H`` matrices and assignments are returned/stored.
+        If True, store ``C_stacked`` and ``C_merged`` in ``adata.obsm``.
+        If False, store only the ``H`` matrices and assignments, and remove the
+        ``C`` matrices of an earlier run (see Notes for backed objects).
     inplace
         If True, modifies the AnnData object in place. If False, returns a new AnnData object with the results.
 
@@ -76,17 +79,35 @@ def run_action(
     adata.obsm["C_merged"] : np.ndarray, optional
         Merged cell-archetype coefficient matrix (cells × archetypes).
         Written only when ``return_c_matrices=True``.
-    adata.obs["assigned_archetype"] : pd.Series or np.ndarray
-        Cell-to-archetype assignments.
+    adata.obs["assigned_archetype"] : pd.Series
+        Column of ``H_merged`` with the largest value for each cell (0-based).
+    adata.uns["action_params"] : dict
+        ``k_min``, ``k_max`` and ``k_max_effective`` (the value used after
+        lowering ``k_max``), ``max_iter``, ``tolerance``,
+        ``specificity_threshold``, ``min_observations``, ``prenormalize``,
+        ``reduction_key``, and the number of stacked and merged archetypes,
+        ``n_stacked`` and ``n_merged``. The slot has this name for every
+        ``reduction_key``. The parameters of a reduction, which earlier versions
+        kept here, are in ``uns[f"{key}_reduction_params"]``; an old record is
+        moved there.
 
     Notes
     -----
-    The Python defaults for ``max_iter`` (50), ``tolerance`` (1e-100), and
-    ``min_observations`` (2) intentionally diverge from the C++ core /
-    ``decompose_action`` defaults (100, 1e-6, 3 respectively).  The Python
-    values were chosen to prioritize convergence speed and sensitivity for
-    interactive exploratory workflows.  Pass explicit values if you need
-    C++-identical behaviour.
+    The defaults differ from those of the lower-level functions:
+
+    ==================== ============== ==================== ========
+    Parameter            ``run_action`` ``decompose_action`` C++ core
+    ==================== ============== ==================== ========
+    ``max_iter``         50             100                  100
+    ``tolerance``        1e-100         1e-16                1e-6
+    ``min_observations`` 2              --                   3
+    ==================== ============== ==================== ========
+
+    ``collect_archetypes`` also defaults to ``min_observations=3``.
+
+    For backed objects, ``return_c_matrices=False`` does not remove the ``C``
+    matrices of an earlier run, because the backed writer cannot delete keys yet.
+    They then no longer match ``H_stacked`` and ``H_merged``.
 
     Raises
     ------
@@ -114,6 +135,19 @@ def run_action(
     )
     _warn_if_k_max_lowered(k_max, result["k_max"], S_r)
 
+    params = {
+        "k_min": int(k_min),
+        "k_max": int(k_max),
+        "k_max_effective": int(result["k_max"]),
+        "max_iter": int(max_iter),
+        "tolerance": float(tolerance),
+        "specificity_threshold": float(specificity_threshold),
+        "min_observations": int(min_observations),
+        "prenormalize": bool(prenormalize),
+        "reduction_key": reduction_key,
+        "n_stacked": int(result["H_stacked"].shape[1]),
+        "n_merged": int(result["H_merged"].shape[1]),
+    }
     obsm_updates = {
         "H_stacked": result["H_stacked"],    # cells x archetypes, direct
         "H_merged": result["H_merged"],      # direct
@@ -121,12 +155,18 @@ def run_action(
     if return_c_matrices:
         obsm_updates["C_stacked"] = result["C_stacked"]
         obsm_updates["C_merged"] = result["C_merged"]
+    elif not is_backed_adata(adata):
+        # On backed objects the file keeps the keys, and the next refresh would
+        # load them back.
+        for key in ("C_stacked", "C_merged"):
+            adata.obsm.pop(key, None)
 
     persist_updates(
         adata,
         obsm=obsm_updates,
         obs={"assigned_archetype": result["assigned_archetypes"]},
-        uns=migrated_reduction_params(adata, "action"),
+        # An old file can have the reduction's sigma in the slot written here.
+        uns={**migrated_reduction_params(adata, "action"), "action_params": params},
     )
     if not inplace:
         return adata

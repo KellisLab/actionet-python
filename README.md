@@ -440,7 +440,7 @@ ACTIONet stores results in standard AnnData slots:
   
 - **adata.uns**: Parameters and auxiliary data
   - `action_reduction_params`: Kernel reduction parameters (`action_params` in files from earlier versions)
-  - `action_results`: ACTION decomposition results (C matrices)
+  - `action_params`: Parameters of `run_action`
 
 ## R → Python API Mapping
 

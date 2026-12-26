@@ -7,6 +7,30 @@ reduced representation and produces cell-to-archetype assignments. The
 lower-level routines below let you compose or run individual stages of
 archetypal analysis manually.
 
+## What `run_action` stores
+
+| Slot | Content |
+|---|---|
+| `obsm["H_stacked"]`, `obsm["H_merged"]` | Cells x archetypes, for all retained archetypes and the merged set |
+| `obsm["C_stacked"]`, `obsm["C_merged"]` | The same for `C`, with `return_c_matrices=True` |
+| `obs["assigned_archetype"]` | Merged archetype of each cell, 0-based |
+| `uns["action_params"]` | Parameters of the run, whatever `reduction_key` is |
+
+- **`k_max`** cannot exceed the number of components of the reduction. Larger
+  values are lowered to it with a warning, and
+  `uns["action_params"]["k_max_effective"]` records the value used. `k_max=-1`
+  asks for that maximum. To use a larger `k_max`, run `reduce_kernel` with more
+  components.
+- **`C` matrices of an earlier run** are removed with `return_c_matrices=False`,
+  so they never sit next to an `H` they don't belong to. Backed objects are the
+  exception: the file keeps them.
+- **Reduction parameters**, `sigma` included, are in
+  `uns["<reduction_key>_reduction_params"]`. Earlier versions, and R, keep them in
+  `uns["<reduction_key>_params"]`. Python reads both, and `run_action` moves an
+  old `uns["action_params"]` record to the new slot before writing its own.
+- **Invalid input** raises `ValueError`: `k_min` below 2, NaN or infinite values
+  in the reduction, or thresholds that prune every archetype.
+
 ## Top-level
 
 ::: actionet.action
