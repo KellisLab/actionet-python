@@ -56,33 +56,24 @@ py::array_t<double> run_lpa(py::object G, py::array_t<double> labels, double lam
         fixed_labels_vec = int_array_to_uvec(fixed_arr, "fixed_labels");
     }
 
-    arma::vec new_labels;
-    {
-        py::gil_scoped_release release;
-        new_labels = actionet::runLPA(G_sp, labels_vec, lambda_param, iters, sig_threshold, fixed_labels_vec, thread_no);
-    }
-
-    return move_to_numpy(std::move(new_labels));
+    return move_to_numpy(interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+        return actionet::runLPA(G_sp, labels_vec, lambda_param, iters, sig_threshold, fixed_labels_vec, pol);
+    }));
 }
 
 // network_diffusion ===================================================================================================
 
-py::array_t<double> compute_network_diffusion(py::object G, py::array_t<double> X0,
+py::array_t<double> compute_network_diffusion(py::object G, py::object X0,
                                                double alpha = 0.85, int max_it = 5,
                                                int thread_no = 0, bool approx = false,
                                                int norm_method = 0, double tol = 1e-8) {
-    arma::sp_mat G_sp = scipy_to_arma_sparse(G);
-    arma::mat X0_mat = numpy_to_arma_mat(X0);
-
-    arma::mat X;
-    {
-        py::gil_scoped_release release;
-        X = actionet::computeNetworkDiffusion(
-            G_sp, X0_mat, alpha, max_it, thread_no, approx, norm_method, tol
-        );
-    }
-
-    return arma_mat_to_numpy_c(X);
+    const Held<actionet::SparseView> graph = held_sparse(G, "G");
+    const Held<actionet::DenseView> scores = held_dense_any(X0, "X0");
+    // The result comes out by cell, which is C order for a cells x features array.
+    return move_to_numpy_transposed(interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+        const actionet::PreparedGraph prepared = actionet::prepareGraph(graph.view, norm_method, pol);
+        return actionet::diffuse(prepared, scores.view, {alpha, max_it, approx, tol}, pol);
+    }));
 }
 
 // network_measures ====================================================================================================

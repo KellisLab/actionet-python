@@ -77,10 +77,9 @@ def compute_network_diffusion(
     else:
         X0 = scores
 
+    X0 = np.asarray(X0)
     if X0.ndim == 1:
-        X0 = np.ascontiguousarray(X0.reshape(-1, 1))
-    elif not X0.flags["C_CONTIGUOUS"]:
-        X0 = np.ascontiguousarray(X0)
+        X0 = X0.reshape(-1, 1)
 
     from ..tools.anndata import norm_method_to_int
 

@@ -137,7 +137,6 @@ def compute_network_centrality(
             col_sums[col_sums == 0] = 1.0
             design /= col_sums
 
-            design = np.ascontiguousarray(design)
             scores = np.asarray(
                 _core.compute_network_diffusion(
                     G=G, X0=design, alpha=alpha, max_it=max_iter,

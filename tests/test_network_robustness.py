@@ -114,3 +114,102 @@ def test_centrality_rejects_a_rectangular_graph():
 
     with pytest.raises(ValueError, match="must be square"):
         _core.compute_coreness(sp.csr_matrix((5, 4)))
+
+
+# Diffusion -------------------------------------------------------------------------------------
+
+
+def _with_isolated_nodes(G):
+    G = G.tolil()
+    G[[4, 17], :] = 0
+    G[:, [4, 17]] = 0
+    G = G.tocsr()
+    G.eliminate_zeros()
+    G.sort_indices()
+    return G
+
+
+def _reference_diffusion(G, X0, alpha, n_iter, norm_method):
+    """Power iteration on the dense transition matrix."""
+    A = G.toarray()
+    n = len(A)
+    cols, rows = A.sum(axis=0), A.sum(axis=1)
+    inv = lambda s: np.divide(1.0, s, out=np.ones_like(s), where=s != 0)  # noqa: E731
+    if norm_method == 0:
+        P = A * inv(cols)[None, :] + np.diag((cols == 0).astype(float))
+    elif norm_method == 1:
+        P = A * inv(rows)[:, None] + np.diag((rows == 0).astype(float))
+    else:
+        P = A * np.sqrt(inv(rows))[:, None] * np.sqrt(inv(cols))[None, :]
+    start = X0 / X0.sum(axis=0)
+    teleport = np.where(cols > 0, 1 - alpha, 1.0) / n
+    X = start.copy()
+    for _ in range(n_iter):
+        X = alpha * P @ X + start * n * (teleport @ X)
+    return X
+
+
+@pytest.mark.parametrize("norm_method", [0, 1, 2])
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_diffusion_against_a_dense_reference(norm_method, fmt):
+    from actionet import _core
+
+    G = _with_isolated_nodes(_adata(n=80, seed=5).obsp["actionet"])
+    X0 = np.random.default_rng(2).random((80, 6))
+    expected = _reference_diffusion(G, X0, 0.85, 5, norm_method)
+    for graph in (G.asformat(fmt), G.asformat(fmt).astype(np.float32)):
+        out = _core.compute_network_diffusion(graph, X0, 0.85, 5, 2, False, norm_method, 1e-8)
+        assert out.flags["C_CONTIGUOUS"]
+        np.testing.assert_allclose(out, expected, rtol=1e-12 if graph.dtype == np.float64 else 1e-6)
+
+
+@pytest.mark.parametrize("approx", [True, False])
+def test_diffusion_does_not_depend_on_threads_or_layout(approx):
+    from actionet import _core
+
+    rng = np.random.default_rng(3)
+    n = 9001  # more than two blocks of cells
+    G = sp.random(n, n, density=0.002, format="csr", random_state=1)
+    G = (G + G.T).tocsr()
+    X0 = rng.random((n, 5))
+    run = lambda x, threads: _core.compute_network_diffusion(G, x, 0.85, 5, threads, approx, 0, 1e-8)  # noqa: E731
+    expected = run(X0, 1)
+    for threads in (2, 4, 8):
+        np.testing.assert_array_equal(run(X0, threads), expected)
+    padded = np.zeros((n, 10))
+    padded[:, ::2] = X0
+    for same in (np.asfortranarray(X0), padded[:, ::2]):
+        np.testing.assert_array_equal(run(same, 4), expected)
+
+
+def test_diffusion_stops_at_the_same_iteration_for_every_thread_count():
+    from actionet import _core
+
+    G = _adata(n=5000, seed=7).obsp["actionet"][:, :]
+    X0 = np.random.default_rng(3).random((5000, 3))
+    runs = [_core.compute_network_diffusion(G, X0, 0.5, 200, t, True, 0, 1e-6) for t in (1, 3, 8)]
+    np.testing.assert_array_equal(runs[0], runs[1])
+    np.testing.assert_array_equal(runs[0], runs[2])
+
+
+def test_diffusion_copies_neither_graph_nor_scores():
+    from actionet import _core
+
+    adata = _adata(n=300)
+    _core._debug.marshal_stats(reset=True)
+    an.compute_network_diffusion(adata, "H_merged", return_raw=True)
+    assert _core._debug.marshal_stats()["bytes_copied"] == 0
+
+
+def test_diffusion_rejects_bad_input():
+    from actionet import _core
+
+    G = _adata().obsp["actionet"]
+    with pytest.raises(ValueError, match="59 rows, but the graph has 60 nodes"):
+        _core.compute_network_diffusion(G, np.ones((59, 2)))
+    with pytest.raises(ValueError, match="must be square"):
+        _core.compute_network_diffusion(G[:50], np.ones((50, 2)))
+    with pytest.raises(ValueError, match="norm_method"):
+        _core.compute_network_diffusion(G, np.ones((60, 2)), norm_method=3)
+    with pytest.raises(ValueError, match="alpha"):
+        _core.compute_network_diffusion(G, np.ones((60, 2)), alpha=1.5)

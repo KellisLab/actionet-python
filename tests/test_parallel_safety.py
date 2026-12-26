@@ -208,3 +208,25 @@ def test_backed_solve_interrupt(call, svd_input, tmp_path):
 
     an.run_svd(backed, n_components=5, verbose=False)  # the file is still usable
     backed.file.close()
+
+
+def _big_graph(n=20000):
+    G = sp.random(n, n, density=0.002, format="csr", random_state=0)
+    return (G + G.T).tocsr()
+
+
+@pytest.mark.parametrize("approx", [True, False])
+def test_network_diffusion_interrupt(approx):
+    G = _big_graph()
+    X0 = np.random.default_rng(0).random((G.shape[0], 8))
+    # tol = 0: the Chebyshev iteration never stops early
+    latency = _interrupt_latency(
+        _core.compute_network_diffusion, G, X0, max_it=100_000, thread_no=2, approx=approx, tol=0.0
+    )
+    assert latency < MAX_LATENCY
+
+
+def test_label_propagation_interrupt():
+    G = _big_graph()
+    labels = np.random.default_rng(0).integers(0, 10, G.shape[0]).astype(float)
+    assert _interrupt_latency(_core.run_lpa, G, labels, iters=100_000, thread_no=2) < MAX_LATENCY
