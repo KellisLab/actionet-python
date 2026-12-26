@@ -52,6 +52,18 @@ def resolve_network(adata: AnnData, network_key: str):
     return adata.obsp[network_key]
 
 
+def require_copyable(adata: AnnData, inplace: bool, context: str) -> None:
+    """Raise at once if ``inplace=False`` cannot work, instead of after the computation."""
+    from ..io.persist import is_backed_adata
+
+    if not inplace and is_backed_adata(adata):
+        raise ValueError(
+            f"{context}(inplace=False) does not support backed AnnData: anndata cannot "
+            "copy a backed object without a target filename. Use inplace=True, or load the "
+            "data into memory first with adata.to_memory()."
+        )
+
+
 def norm_method_to_int(norm_method) -> int:
     """Translate the ``norm_method`` argument into the C++ integer code.
 

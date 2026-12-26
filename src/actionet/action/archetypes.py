@@ -419,7 +419,8 @@ def run_label_propagation(
     is_anndata = isinstance(X, AnnData)
 
     if is_anndata:
-        from ..tools.anndata import resolve_network
+        from ..tools.anndata import require_copyable, resolve_network
+        require_copyable(X, inplace or return_raw, "run_label_propagation")
         G = resolve_network(X, network_key)
     else:
         G = X

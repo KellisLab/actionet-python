@@ -16,6 +16,7 @@ from .network import (
     compute_network_diffusion,
 )
 from .tools import scale
+from .tools.anndata import require_copyable
 from .visualization import compute_node_colors
 from .io.checkpoint import checkpoint_backed
 from .io.persist import (
@@ -197,13 +198,8 @@ def run_actionet(
     run_action : Run ACTION decomposition
     build_network : Build cell-cell network
     """
+    require_copyable(adata, inplace, "run_actionet")
     if not inplace:
-        if is_backed_adata(adata):
-            raise ValueError(
-                "run_actionet(inplace=False) does not support backed AnnData: anndata cannot "
-                "copy a backed object without a target filename. Use inplace=True, or load the "
-                "data into memory first with adata.to_memory()."
-            )
         adata = adata.copy()
 
     # Every step persists its results; for writable backed objects that is a

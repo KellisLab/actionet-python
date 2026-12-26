@@ -121,6 +121,8 @@ def build_network(
     ef_construction = _check_hnsw_param("ef_construction", ef_construction)
     ef = _check_hnsw_param("ef", ef)
 
+    from ..tools.anndata import require_copyable
+    require_copyable(adata, inplace, "build_network")
     if not inplace:
         adata = adata.copy()
     if obsm_key not in adata.obsm:

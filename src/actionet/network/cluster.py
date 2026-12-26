@@ -150,6 +150,8 @@ def cluster_network(
     full AnnData-oriented clustering path. The function operates directly on
     ``adata.obsp[network_key]`` and optional initial labels.
     """
+    from ..tools.anndata import require_copyable, resolve_network
+    require_copyable(adata, inplace or return_raw, "cluster_network")
     if not inplace and not return_raw:
         adata = adata.copy()
 
@@ -158,7 +160,6 @@ def cluster_network(
     if n_iterations == 0:
         raise ValueError("`n_iterations` cannot be 0. Use positive values or -1.")
 
-    from ..tools.anndata import resolve_network
     adjacency = resolve_network(adata, network_key)
     if adjacency.shape != (adata.n_obs, adata.n_obs):
         raise ValueError(

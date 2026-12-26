@@ -152,9 +152,10 @@ def layout_network(
     if method == "leopold2" and (ai_arr is None or aj_arr is None):
         raise ValueError("`ai` and `aj` must be provided when `method='leopold2'`.")
 
+    from ..tools.anndata import require_copyable, resolve_network
+    require_copyable(adata, inplace, "layout_network")
     if not inplace:
         adata = adata.copy()
-    from ..tools.anndata import resolve_network
     G = resolve_network(adata, network_key)
     
     # Handle initial_coords
