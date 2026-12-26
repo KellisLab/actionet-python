@@ -7,7 +7,7 @@ from anndata import AnnData
 from .. import _core
 from .._reduction_params import migrated_reduction_params
 from ..io.persist import is_backed_adata, persist_updates
-from .archetypes import _check_k_range, _warn_if_k_max_lowered
+from .archetypes import _check_aa_settings, _check_k_range, _warn_if_k_max_lowered
 
 
 def run_action(
@@ -116,6 +116,7 @@ def run_action(
         parameter is out of range, or if pruning removes every archetype.
     """
     _check_k_range(k_min, k_max)
+    _check_aa_settings(max_iter, tolerance)
     if min_observations < 0:
         raise ValueError(f"min_observations must be at least 0, got {min_observations}.")
     if not np.isfinite(specificity_threshold):

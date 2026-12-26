@@ -120,6 +120,9 @@ def _adata(S):
         ({"k_min": 1}, "2 <= k_min <= k_max"),
         ({"k_min": 5, "k_max": 4}, "2 <= k_min <= k_max"),
         ({"k_max": 0}, "2 <= k_min <= k_max"),
+        ({"max_iter": 0}, "max_iter must be at least 1, got 0"),
+        ({"max_iter": -1}, "max_iter must be at least 1, got -1"),
+        ({"tolerance": float("nan")}, "tolerance must not be NaN"),
         ({"min_observations": -1}, "min_observations"),
         ({"specificity_threshold": float("nan")}, "specificity_threshold"),
         ({"specificity_threshold": float("-inf")}, "specificity_threshold"),
@@ -139,6 +142,77 @@ def test_run_action_rejects_non_finite_reductions(value):
     S[3, 2] = value
     with pytest.raises(ValueError, match="'action' has NaN or infinite values"):
         an.run_action(_adata(S), k_max=4, n_threads=1)
+
+
+@pytest.mark.parametrize("value", [np.nan, -np.inf])
+def test_low_level_functions_reject_non_finite_input(value):
+    S = _reduction(40)
+    trace = an.action.decompose_action(S, k_max=4, max_iter=5, n_threads=1)
+    C, H = trace["C_stacked"], trace["H_stacked"]
+
+    def bad(x):
+        out = np.array(x)
+        out[1, 2] = value
+        return out
+
+    calls = {
+        "S_r": [
+            lambda: an.action.decompose_action(bad(S), k_max=4, n_threads=1),
+            lambda: an.action.merge_archetypes(bad(S), C, H, 1),
+        ],
+        "data": [
+            lambda: an.action.run_archetypal_analysis(bad(S.T), S.T[:, :3]),
+            lambda: an.action.run_spa(bad(S.T), 3),
+        ],
+        "W0": [lambda: an.action.run_archetypal_analysis(S.T, bad(S.T[:, :3]))],
+        "C_stacked": [
+            lambda: an.action.collect_archetypes(bad(C), H),
+            lambda: an.action.merge_archetypes(S, bad(C), H, 1),
+        ],
+        "H_stacked": [
+            lambda: an.action.collect_archetypes(C, bad(H)),
+            lambda: an.action.merge_archetypes(S, C, bad(H), 1),
+        ],
+    }
+    for name, functions in calls.items():
+        for call in functions:
+            with pytest.raises(ValueError, match=f"{name} has NaN or infinite values"):
+                call()
+
+
+@pytest.mark.parametrize("settings, match", [((0, 1e-6), "at least 1"), ((5, float("nan")), "NaN")])
+def test_archetypal_analysis_rejects_bad_settings(settings, match):
+    # The core checks too, for callers of _core and R. In decomp_action that is inside the k-loop.
+    S = _reduction(40)
+    for module, aa, decompose in (
+        (an.action, "run_archetypal_analysis", "decompose_action"),
+        (_core, "run_aa", "decomp_action"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            getattr(module, aa)(S.T, S.T[:, :3], *settings)
+        with pytest.raises(ValueError, match=match):
+            getattr(module, decompose)(S, 2, 4, *settings, 2)
+
+
+def test_tolerances_of_zero_and_below_run_every_iteration():
+    S = _reduction(60)
+    reference = an.action.decompose_action(S, k_max=4, max_iter=30, tolerance=1e-100, n_threads=1)
+    for tolerance in (0.0, -1.0, 1e-16):
+        out = an.action.decompose_action(S, k_max=4, max_iter=30, tolerance=tolerance, n_threads=1)
+        np.testing.assert_array_equal(out["C_stacked"], reference["C_stacked"])
+
+
+def test_collect_does_not_depend_on_the_thread_count():
+    S = _reduction(400, seed=1)
+    trace = an.action.decompose_action(S, k_max=8, max_iter=30, n_threads=1)
+    one, eight, auto = (
+        an.action.collect_archetypes(trace["C_stacked"], trace["H_stacked"], min_observations=2, **kwargs)
+        for kwargs in ({"n_threads": 1}, {"n_threads": 8}, {})
+    )
+    assert 0 < len(one["selected_archs"]) < trace["C_stacked"].shape[1]
+    for other in (eight, auto):
+        for key in one:
+            np.testing.assert_array_equal(one[key], other[key], err_msg=key)
 
 
 def test_all_pruned_raises():

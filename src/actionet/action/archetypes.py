@@ -18,6 +18,21 @@ def _check_k_range(k_min: int, k_max: int) -> None:
         )
 
 
+def _check_aa_settings(max_iter: int, tolerance: float) -> None:
+    if max_iter < 1:
+        raise ValueError(f"max_iter must be at least 1, got {max_iter}.")
+    if np.isnan(tolerance):
+        raise ValueError("tolerance must not be NaN.")
+
+
+def _check_finite(**arrays) -> None:
+    """Reject NaN and infinite values, which would spread through the results without an error."""
+    for name, value in arrays.items():
+        value = np.asarray(value)
+        if value.dtype.kind == "f" and not np.isfinite(value).all():
+            raise ValueError(f"{name} has NaN or infinite values.")
+
+
 def _warn_if_k_max_lowered(k_max: int, k_max_effective: int, S_r: np.ndarray, stacklevel: int = 3) -> None:
     """Report that an explicit *k_max* was more than *S_r* (cells x components) supports."""
     if k_max == -1 or k_max_effective >= k_max:
@@ -56,7 +71,15 @@ def run_archetypal_analysis(
         - C: Archetype compositions (observations x k)
         - H: Archetype weights (k x observations)
         - W: Archetypes in original space
+
+    Raises
+    ------
+    ValueError
+        If the input has NaN or infinite values, ``max_iter`` is below 1 or
+        ``tolerance`` is NaN.
     """
+    _check_aa_settings(max_iter, tolerance)
+    _check_finite(data=data, W0=W0)
     return _core.run_aa(data, W0, max_iter, tolerance)
 
 
@@ -108,8 +131,15 @@ def decompose_action(
     the C++ core.  The higher-level :func:`~actionet.action.run_action` wrapper
     exposes the transposed ``n_cells x archetypes`` orientation in
     ``adata.obsm``.
+
+    Raises
+    ------
+    ValueError
+        If ``S_r`` has NaN or infinite values, or a parameter is out of range.
     """
     _check_k_range(k_min, k_max)
+    _check_aa_settings(max_iter, tolerance)
+    _check_finite(S_r=S_r)
     result = _core.decomp_action(S_r, k_min, k_max, max_iter, tolerance, n_threads)
     _warn_if_k_max_lowered(k_max, result["k_max"], S_r)
     return result
@@ -120,6 +150,7 @@ def collect_archetypes(
     H_stacked: np.ndarray,
     specificity_threshold: float = -3.0,
     min_observations: int = 3,
+    n_threads: int = 0,
 ) -> dict:
     """
     Filter and aggregate multi-level archetypes.
@@ -131,9 +162,13 @@ def collect_archetypes(
     H_stacked
         Pre-stacked H matrix from decomp_action (T x n_cells).
     specificity_threshold
-        Minimum threshold (z-score) to filter archetypes.
+        Archetypes whose specificity z-score is below this are dropped. A more
+        negative value keeps more archetypes.
     min_observations
         Minimum observations per archetype.
+    n_threads
+        Number of threads (0=auto). It does not limit the correlations between
+        archetypes, which use the threads of the BLAS library.
 
     Returns
     -------
@@ -141,9 +176,15 @@ def collect_archetypes(
         - selected_archs: Indices of selected archetypes
         - C_stacked: Filtered stacked C matrix
         - H_stacked: Filtered stacked H matrix
+
+    Raises
+    ------
+    ValueError
+        If the input has NaN or infinite values, or no archetype is left.
     """
+    _check_finite(C_stacked=C_stacked, H_stacked=H_stacked)
     return _core.collect_archetypes(
-        C_stacked, H_stacked, specificity_threshold, min_observations
+        C_stacked, H_stacked, specificity_threshold, min_observations, n_threads
     )
 
 
@@ -174,7 +215,13 @@ def merge_archetypes(
         - C_merged: Merged C matrix
         - H_merged: Merged H matrix
         - assigned_archetypes: Cell assignments to merged archetypes
+
+    Raises
+    ------
+    ValueError
+        If the input has NaN or infinite values, or no archetypes.
     """
+    _check_finite(S_r=S_r, C_stacked=C_stacked, H_stacked=H_stacked)
     return _core.merge_archetypes(S_r, C_stacked, H_stacked, n_threads)
 
 
@@ -222,7 +269,13 @@ def run_spa(
     dict with keys:
         - selected_cols: Selected column indices (0-indexed)
         - norms: Column norms
+
+    Raises
+    ------
+    ValueError
+        If ``data`` has NaN or infinite values.
     """
+    _check_finite(data=data)
     return _core.run_spa(data, k)
 
 

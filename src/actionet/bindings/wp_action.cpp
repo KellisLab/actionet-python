@@ -84,17 +84,15 @@ py::dict run_action(py::object S_r, int k_min = 2, int k_max = 30,
 // action_post =========================================================================================================
 
 py::dict collect_archetypes(py::object C_stacked, py::object H_stacked,
-                            double spec_th = -3.0, int min_obs = 3) {
+                            double spec_th = -3.0, int min_obs = 3, int thread_no = 0) {
     const auto C_held = held_dense_f(C_stacked, "C_stacked");
     const auto H_held = held_dense_f(H_stacked, "H_stacked");
     const arma::mat C_mat = actionet::alias_const(C_held.view);
     const arma::mat H_mat = actionet::alias_const(H_held.view);
 
-    actionet::ResCollectArch results;
-    {
-        py::gil_scoped_release release;
-        results = actionet::collectArchetypes(C_mat, H_mat, spec_th, min_obs);
-    }
+    actionet::ResCollectArch results = interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+        return actionet::collectArchetypes(C_mat, H_mat, spec_th, min_obs, pol);
+    });
 
     py::dict out;
     // Return 0-indexed for Python
@@ -231,7 +229,8 @@ void init_action(py::module_ &m) {
 
     // action_post
     m.def("collect_archetypes", &collect_archetypes, "Collect and filter archetypes",
-          py::arg("C_stacked"), py::arg("H_stacked"), py::arg("spec_th") = -3.0, py::arg("min_obs") = 3);
+          py::arg("C_stacked"), py::arg("H_stacked"), py::arg("spec_th") = -3.0, py::arg("min_obs") = 3,
+          py::arg("thread_no") = 0);
 
     m.def("merge_archetypes", &merge_archetypes, "Merge redundant archetypes",
           py::arg("S_r"), py::arg("C_stacked"), py::arg("H_stacked"), py::arg("thread_no") = 0);
