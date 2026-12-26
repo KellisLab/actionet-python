@@ -1,413 +1,246 @@
 # P6 - Network construction and downstream (centrality, diffusion, pipeline)
 
 **Repos:** both.
-**Depends on:**
-- P3: `ParallelGuard` (already piloted inside the existing `build_network.cpp` pragmas) and
-  `parallel_for_safe` (piloted on the ACTION k-loop), views, kernels, marshalling, const-correctness;
-- P1.4 (centrality), P1.9 (diagonal fill), P1.11 (pipeline persist).
+**Depends on:** P3 (`ParallelGuard`, `parallel_for_safe`, views, sparse kernels, marshalling), P1.4, P1.9, P1.11.
+**Unblocks:** P7.5 (imputation batches its features against one `PreparedGraph`).
+**Topic branch:** `core-cleanup/p6-network`, in both repos.
 
-**Unblocks:** P7 (imputation reuses the prepared-graph cache).
-**Suggested topic branch:** `core-cleanup/p6-network`, in both repos.
+**Reviewed 2026-12-26** against the P0-P5 results and the code at parent `fbc3e96`, libactionet `111f7db`. The review
+changed most items; "What the review changed" lists how. Item numbers are unchanged, so references from other files
+still resolve.
 
 ## Goal
 
-Make the graph phase of `run_actionet` robust (no process aborts, no data races, no 32-bit overflows).
-Make it memory-lean: convert the graph at most once, free the HNSW index early. Make it fast: blocked
-diffusion SpMM, parallel local coreness, sort-free edge assembly, cached JSD entropies. Tidy the
-pipeline glue. Add a neighbor-backend seam.
+1. Make `build_network` fast and memory-lean. After P5 it is the longest step of `run_actionet`.
+2. Run centrality and diffusion on the caller's graph, with no copy of it.
+3. Remove the remaining data races, and make every network call interruptible.
+4. Store graph weights as float32, add an optional deterministic build, and tidy the pipeline's messages and docs.
 
-**Out of scope:**
-- **Layout.** PL ([PL_umap_layout.md](PL_umap_layout.md), added 2026-12-13) removes all uwot-derived
-  code and replaces the layout. It took over the former slice D: P6.1 items 3-5, P6.2's layout
-  consumer, all of P6.8, and the layout part of P6.9. Those items are kept below as stubs so existing
-  references still resolve.
-- **Vendored hnswlib.** The only changes are a 2-line race fix (P6.1) and the optional portable level
-  generator (P6.10). The runtime SIMD dispatch (P6.13) lives in libactionet code, outside the vendored
-  copy.
+**Out of scope**
+- **Layout.** PL ([PL_umap_layout.md](PL_umap_layout.md)) replaces it. PL took over P6.1 items 3-5, the layout consumer of
+  P6.2, P6.8, and since this review P6.12.
+- **The k\*nn neighbor count and the `ef` rules** (`DECISIONS.md` "HNSW parameters auto-resolved in C++"). At 25k cells the
+  adaptive rule keeps about 400 of 790 candidates, so the search is not obviously oversized.
+- **SIMD dispatch for the l2 and ip metrics.** Its gain was never measured.
 
 ## Constraints
 
 - `DECISIONS.md` "HNSW parameters auto-resolved in C++": libactionet owns HNSW parameter resolution.
-  Keep `BuildNetworkParams` semantics.
-- Graph edges are T1 objects (identical discrete decisions). HNSW parallel builds are nondeterministic
-  today. P0 goldens for `build_network` use the harness's edge-overlap metric. Everything downstream of
-  the graph uses the golden graph as a fixed input.
+- HNSW builds on several threads are nondeterministic, so graph parity is checked at one thread. Steps downstream of the
+  graph are compared on the same graph.
+- `actionet-r` calls `buildNetworkCore(float*, n, dim, params)`, `computeNetworkDiffusion`, `computeCoreness` and
+  `computeArchetypeCentrality`. Those signatures stay.
 
-## File ownership
+## Baseline (2026-12-26, macOS, M4 Pro, 14 threads, parent `fbc3e96`)
 
-| Slice | Files |
-|---|---|
-| A (build) | `src/libactionet/src/network/build_network.cpp`, `src/libactionet/src/network/_hnsw_imp.hpp`, `src/libactionet/src/network/_hnsw_jensen_shannon.hpp`, `src/libactionet/include/extern/hnswlib/hnswalg.h` (2-line patch), new `src/libactionet/include/network/neighbor_backend.hpp`, new `src/libactionet/src/network/_hnsw_simd_space.hpp` (P6.13), `src/actionet/network/build.py`, `src/actionet/bindings/wp_network.cpp` (`build_network` entry only), `src/actionet/bindings/wp_build_info.cpp` (`hnswlib_simd_level` only) |
-| B (diffusion) | `src/libactionet/src/network/network_diffusion.cpp`, `src/libactionet/include/network/network_diffusion.hpp`, `src/libactionet/src/utils_internal/utils_matrix.cpp`, `src/libactionet/src/tools/matrix_transform.cpp` and `src/libactionet/include/tools/matrix_transform.hpp` (view-based normalization and `normalizedGraph` only), `src/actionet/network/diffusion.py`, `src/actionet/bindings/wp_network.cpp` (diffusion entries only) |
-| C (centrality) | `src/libactionet/src/network/network_measures.cpp`, `src/libactionet/include/network/network_measures.hpp`, `src/actionet/network/centrality.py`, `src/actionet/bindings/wp_network.cpp` (centrality entries only) |
-| D (colors only; layout moved to PL) | `src/libactionet/src/visualization/color_map.cpp`, `src/actionet/bindings/wp_visualization.cpp` (`compute_node_colors` only), `src/actionet/visualization/layout.py` (`compute_node_colors` only) |
-| E (pipeline + storage dtype) | `src/actionet/pipeline.py` (except the layout steps 5-6, which PL owns), `src/actionet/tools/anndata.py` (`resolve_network`), `src/actionet/bindings/wp_utils.cpp` (`csr_graph_to_scipy` default only), docs |
+200k cells, 355 archetype columns, k\*nn, `jsd`:
 
-Slices A, B and C each edit only their own function regions in `wp_network.cpp`. PL edits only the
-`layout_network` regions of `wp_visualization.cpp` and `layout.py`, and only the layout steps of
-`pipeline.py`.
+| Step | Wall s | Peak dRSS |
+|---|---|---|
+| `build_network` | 149 | 8.0 GB, during edge assembly |
+| `compute_network_diffusion` (23 columns, approximate) | 3.3 (6.5 at 4 threads) | 5.4 GB |
+| `compute_network_centrality` (local coreness) | 3.4, serial | 6.0 GB (P0) |
+
+- The JSD distance function takes 86% of `build_network` (sampled during the index build). Edge assembly takes 5.2 s.
+- The graph has 571 edges per cell (114M in total); at 25k cells it has 282. The mean degree grows with the square root of
+  the number of cells, because k\*nn searches `5 * sqrt(n)` neighbors.
+- **Benchmark outside the agent sandbox.** It caps OpenMP at 2 threads.
+
+## What the review changed
+
+| Item | Before | Now |
+|---|---|---|
+| P6.1 | One hnswlib race | Two: the level generator and the entry point |
+| P6.2 | `symmetric` flag and a prepared-graph cache | Both dropped. The P3 kernels read CSR directly, and scipy matrices are not hashable, so the cache could not be keyed as planned |
+| P6.3 | Normalizations 0 and 1 | Also `pagerank_sym`, imputation's default. `specificity.cpp` and `enrichment.cpp` move to the kernels too |
+| P6.5 | T0 | T2 (approved, README item 3), and the main speed item |
+| P6.6 | Time | Memory |
+| P6.10 | Optional swap of the level generator | Dropped: it would change every graph without making platforms agree |
+| P6.12 | Here | PL.6, still waiting for D17 |
+| P6.13 | hnswlib's l2 and ip kernels | The JSD kernel. The 1.6x gain of `-march=native` was measured with `jsd`, which does not use hnswlib's kernels |
+| New | - | Ctrl-C for diffusion, centrality and label propagation; `ExecutionPolicy` for `build_network` |
 
 ---
 
-## P0 baseline evidence (`tests/benchmark_results/core_cleanup/BASELINE.md`)
-
-Wall time in seconds at threads 1 / 4 / 14; dRSS is peak RSS above baseline.
-
-| Step | 25k cells | 200k cells | dRSS at 200k |
-|---|---|---|---|
-| `build_network` k*nn (default) | 32.8 / 9.8 / 3.9 | 988 / 334 / 149 | 6-10 GB |
-| `build_network` knn k=30 | 9.8 / 3.0 / 1.2 | 154 / 53 / 23 | 0.9 GB |
-| `compute_network_diffusion` | 1.1 / 0.6 / 0.5 | 24 / 13 / 10 | 11.6 GB |
-| `compute_network_centrality` | 0.23 at any thread count | 4.3 at any thread count | 6.0 GB |
-| `layout_network` 2D (PL's baseline) | 15 / 5.2 / 2.8 | 261 / 101 / 41 | 12.0 GB |
-
-- k*nn grows about 30x for 8x the cells, against about 15x for knn. Profile k*nn at 200k (HNSW
-  query, JSD, mutual-edge assembly) before choosing between P6.5 and P6.6.
-- The diffusion and centrality RSS supports P6.2/P6.3 (graph copies, `Gn_unscaled`) and P6.4.
-- The layout RSS matches the P6.8 estimate. P6.8 moved to PL, which quotes this row.
-- Acceptance for P6 should quote these cells.
-
-## P6.1 Robustness bundle (T0)
-
-**Evidence:**
-1. **The HNSW index lives through finalization (Verified).**
-   - `build_network.cpp:573`: `auto idx_kstar = makeHnswIndex(...)` is declared at *function* scope.
-   - The comment at `:682` ("idx_kstar goes out of scope here") is wrong. The `}` at `:681` closes the
-     OpenMP region, so the index (vectors plus link lists, about 1-2 GB at 1M cells) stays allocated
-     through the edge merge and `symmetrize_to_csr` (`:684-715`).
-   - The kNN builder does the same: `:764` and the comment at `:829-831`.
-2. **hnswlib RNG data race (Verified).** `hnswalg.h:1186`: `getRandomLevel(mult_)` uses the shared
-   `level_generator_` and is called under a *per-element* lock (`lock_el`) from parallel `addPoint`. That
-   is a data race and undefined behavior.
-3. **Moved to PL.** The uwot glue's 32-bit counters. The new layout uses 64-bit offsets
-   (`PL_umap_layout.md`, evidence 2).
-4. **Moved to PL.** The `UwotArgs` reference members. `UwotArgs` is deleted in PL.2.
-5. **Moved to PL.** The 3D layout z-init (decision D9), done in PL.4 if D9 is approved.
-6. **Silent empty result (Verified).** `utils_matrix.cpp:12-15` `spmat_mat_product_parallel` prints and
-   returns an empty matrix on a dimension mismatch.
-7. **(Reported)** `inplace=False` on backed input raises an obscure anndata error inside network steps.
-
-**Change:**
-1. Put each index in its own block, so it is destroyed before the edge merge. Fix both comments.
-   Measure peak RSS before and after.
-2. Vendored patch: add `std::mutex level_generator_lock_;` and lock it inside `getRandomLevel`.
-   Record the patch in `src/libactionet/include/extern/hnswlib/VENDORED_PATCHES.md` (new), with the
-   upstream version.
-3. Moved to PL.
-4. Moved to PL.
-5. Moved to PL.
-6. Throw `std::invalid_argument` on a dimension mismatch. P6.3 replaces the function anyway.
-7. One helper, `_require_inplace_or_memory(adata, inplace, context)`, used by `build_network`,
-   `layout_network`, `compute_network_diffusion`, `compute_archetype_centrality` and `run_actionet`.
-   For backed input with `inplace=False` it raises early, with a clear message. P1.11 added this for
-   `run_actionet` only. The call in `layout_network` is a one-line edit inside PL's region; whichever of
-   P6 and PL lands second adds it.
-
-**Tests (`tests/test_network_robustness.py`, new, plus C++ tests):**
-- the index is freed before finalization (RSS probe on a synthetic 200k x 30 input; record it rather
-  than assert it);
-- backed `inplace=False` raises `ValueError` in every network entry point.
-
-## P6.2 One graph conversion, shared by all consumers (T0)
-
-**Evidence:**
-- (Verified) `resolve_network` (`src/actionet/tools/anndata.py:41`) is called separately by centrality,
-  diffusion, layout, annotation, clustering and imputation.
-- Each binding then runs `scipy_to_arma_sparse` (P3.5 evidence: `tocsc()` plus 3-4 more copies).
-- `run_actionet` converts the same graph 4 or more times: centrality, diffusion, 2D layout, 3D layout.
-
-**Change:**
-- After P3, every consumer gets `held_sparse` (no copy).
-- Graph consumers in this phase take a `SparseView` directly, instead of converting to `arma::sp_mat`:
-  - `compute_induced_core_number` and centrality (P6.4);
-  - `PreparedGraph` construction in diffusion (P6.3).
-- The layout consumer moved to PL. The new layout reads CSR rows as heads, so it needs neither the
-  symmetric flag nor a transpose.
-- **Symmetric graphs:** CSR of G equals CSC of G^T, which equals CSC of G.
-  - `build_network` writes `uns[f"{network_key}_params"]["symmetric"] = True`. Check the key exists or
-    add it.
-  - Consumers trust the flag and reinterpret CSR as CSC with no transpose. Without the flag, fall back
-    to the single P3 conversion.
-- Add a prepared-graph cache for diffusion and imputation: a `_core.PreparedGraph` pybind class (P6.3),
-  cached in a module-level `weakref.WeakKeyDictionary` keyed by the scipy matrix object, plus
-  `(norm_method, alpha)`. P7's imputation reuses it.
-
-**Tests:**
-- `marshal_stats` shows zero graph conversions per consumer with the symmetric flag set;
-- a second diffusion call hits the cache, with T0 results.
-
-## P6.3 Blocked diffusion SpMM (T2)
+## P6.1 Robustness (T0)
 
 **Evidence (Verified):**
-- `network_diffusion.cpp:64-77`: `diffusionPowerIter_prepared` does `pg.Gn * X_out.col(i)` in parallel
-  over **columns**. Each iteration reads Gn `d` times (`d` = number of archetype columns), and
-  parallelism is capped at `d`.
-- `utils_matrix.cpp:11-28` `spmat_mat_product_parallel` is the same pattern, used by Chebyshev.
-- `:93-94`: `arma::sp_mat Gn_unscaled = G; normalizeGraph(Gn_unscaled, norm_method);` is a full graph
-  copy per Chebyshev call.
-- (P3.7 audit) `computeNetworkDiffusion(const arma::sp_mat& G, T& X0, ...)` only reads `X0`. Make it
-  const.
-- (P3 Results) The `compute_network_diffusion` binding returns through `arma_mat_to_numpy_c`
-  (`wp_network.cpp:85`), a tiled transpose copy. It is a C-to-F candidate.
+- The HNSW index is declared at function scope in both builders, so it stays allocated during edge assembly. Two comments
+  claim otherwise.
+- `hnswalg.h`, `addPoint`:
+  - `getRandomLevel` advances the shared `level_generator_` under a per-element lock only;
+  - `enterpoint_node_` is read after `templock` was released, while another thread may write it under that lock.
+- Backed `inplace=False` raises anndata's own clear error, but only after the computation (diffusion, centrality) or before
+  it with a message about `copy(filename=...)` (`build_network`).
 
 **Change:**
-- `PreparedGraph` holds the `SparseView` of G (or an owned CSR if not symmetric) plus the normalization
-  vector `dinv` and `zt`. It does **not** hold a normalized copy.
-- One power iteration:
-  - column-normalized (`norm_method` 0/1; check the codes in `matrix_transform.cpp`):
-    `Y = G * (dinv ⊙ X)`, then the rank-1 term `X0s * (zt X)`, as one row-parallel P3 `spmm` that reads
-    G once for all columns;
-  - row-normalized: `Y = dinv ⊙ (G X)`.
-- Chebyshev uses the same `PreparedGraph` products. Delete `Gn_unscaled` and
-  `spmat_mat_product_parallel`.
-- The diagonal fill (P1.9) is folded into the operator as an implicit identity term on isolated nodes,
-  so nothing is inserted into G.
-- `normalizedGraph(const arma::sp_mat&, ...)`, the const, non-mutating variant of `normalizeGraph`
-  deferred from P3.7, lands here. It returns a new matrix, for callers that alias a graph and still need
-  a normalized `sp_mat`. Diffusion itself uses the `dinv` scaling above and needs no normalized copy.
-  `normalizeGraph` keeps its in-place contract.
+- Destroy the index before the edges are assembled.
+- Vendored patch: a mutex around the level generator, and the entry point read while `templock` is held. Recorded in
+  `include/extern/hnswlib/VENDORED_PATCHES.md`.
+- `require_copyable(adata, inplace, context)`: every network entry point with `inplace` raises `ValueError` at once.
 
-**Expected:** 3-10x faster diffusion at d = 30-100 with 16 threads (bandwidth-bound), and a graph-sized
-memory saving in Chebyshev.
+**Tests:** ThreadSanitizer on a parallel insertion, before and after the patch; backed `inplace=False` for each entry point.
 
-**Tests:**
-- `tests/test_diffusion_nonmutation.py` (the input graph is unchanged);
-- `tests/test_normalize_graph_fused.py`;
-- P0 diffusion golden at T2;
-- approximate and exact paths both covered.
+## P6.2 Graph consumers read the caller's arrays (T0)
+
+Centrality and diffusion take a `SparseView` from `held_sparse`, which copies nothing for canonical CSR or CSC input.
+`marshal_stats` must show no copy of the graph.
+
+There is no `symmetric` flag. Same-format and cross-format products are both available in `kernels/sparse_kernels.hpp`, and
+coreness reads rows. For CSC input it needs one index-only transpose; only `actionet-r` and callers who pass CSC pay that.
+
+## P6.3 Diffusion without graph copies (T2)
+
+**Evidence (Verified):**
+- `prepareGraph_` and `diffusionChebyshev` copy the graph to normalize it.
+- Each iteration reads the graph once per column, and at most as many threads as columns can work.
+- `specificity.cpp:204` builds a transposed copy of the expression matrix just to multiply by it.
+
+**Change:**
+- `PreparedGraph` holds the view, two scaling vectors and the isolated nodes:
+  `P X = left % (G (right % X))`, plus `X` on isolated nodes for normalizations 0 and 1.
+- The iterates are stored by row (one cell after the other), the layout of numpy's C order. The scores are then read in
+  place and the result is returned without a transpose.
+- `kernels::spmm_rows`: `spmm` with row-major input and output.
+- The Chebyshev residual is summed over fixed blocks, so the stopping point does not depend on the thread count.
+- `computeNetworkDiffusion(const arma::sp_mat&, const T&, ...)` stays for R.
+- `specificity.cpp` and `enrichment.cpp` use the kernels. `spmat_mat_product_parallel` is deleted.
+
+**Tests:** old against new for the three normalizations, both methods, isolated nodes, CSR and CSC, float32 and float64;
+identical bits at 1, 4 and 8 threads; the diffusion golden at T2; specificity T0.
 
 ## P6.4 Parallel local coreness (T0)
 
-**Evidence (Verified):**
-- `network_measures.cpp:88-112`: for each label, a full mask is built (O(n)) and
-  `compute_induced_core_number(G, mask)` walks **all** of G (O(nnz)). That is O(L·nnz) total, serial.
-- (Reported) The binding takes no thread count.
+**Evidence (Verified):** `computeArchetypeCentrality` walks the whole graph once per label, on one thread.
 
 **Change:**
-- Build a label-sorted permutation once.
-- For each label, build its induced subgraph by iterating only the rows of that label, giving O(nnz)
-  total. Run Batagelj-Zaversnik on it.
-- `parallel_for_safe` over labels with a dynamic schedule, largest labels first.
-- Add `n_threads` to the binding and to `compute_archetype_centrality` (default 0 = all).
-- Integer cores and the same z-scaling: T0.
+- Group the cells by label once. The peeling runs on the graph itself and skips neighbors with another label, so no induced
+  graph is built and each edge is visited a fixed number of times.
+- Labels run in parallel, largest first. Degrees are counted in parallel over all cells.
+- `n_threads` for `compute_archetype_centrality`; `compute_network_centrality` already had it, unused for this algorithm.
 
-**Test:** P0 centrality golden T0 at 1 and 8 threads; record the time on `scale_200k`.
+**Tests:** golden T0 at 1 and 8 threads; old against new on random graphs, including asymmetric ones and self-loops.
 
-## P6.5 JSD entropy precompute (T0 target; T1 gate)
+## P6.5 One logarithm per element in the JSD kernel (T2)
 
-**Evidence (Reported):** `_hnsw_jensen_shannon.hpp:85-95` recomputes each point's entropy term on every
-distance call.
+**Evidence (Verified):** each distance evaluates three logarithms per element (`p`, `q` and their mean). The first two depend
+on one point only.
 
 **Change:**
-- Precompute the per-point entropy once in `ContiguousFloat32Reader`. Store it in a padded trailing
-  float slot; `compute_hnsw_storage_dim` already pads.
-- The distance function reads it instead of recomputing.
-- Keep the floating-point operation order. If it can't be kept exactly, accept T1 (identical edges on
-  the P0 synthetic) and record that.
+- With `B` the bits of `1.0f`, the approximate logarithm is `c * (bits(x) - B) + k`. Each point stores
+  `A(p) = sum p * (bits(p) - B)` and its missing mass, and
 
-**Test:** distances for 10k random pairs match the old function exactly, or within 1 ulp with a T1 note.
+  `JS = c/2 * (A(p) + A(q) - sum t * (bits(t) - B - 2^23))`, with `t = p + q`.
 
-## P6.6 Sort-free edge assembly (T0)
+  The `k` terms cancel. Four operations per element remain, of about 26.
+- The two values go into slots after the coordinates, followed by the padding the label alignment needs.
+- `A` is computed by the routine that computes the cross term, so two identical cells still cancel exactly.
 
-**Evidence (Reported):**
-- Edge assembly copies at `build_network.cpp:692-710` (merge into `all_edges`), `:368-438`
-  (`symmetrize_to_csr`, which sorts all directed edges, O(E log E)), and `:479, 508`.
-- (P3 Results) Since P3, Ctrl-C reaches `build_network` only in the HNSW build and query loops. The edge
-  merge, sort and `symmetrize_to_csr` never check for cancellation; add a check to the new assembly.
+**Gate:** benchmark the kernel alone first. Below 1.5x, stop and report. On the graph: edge Jaccard at least 0.999 and weight
+correlation at least 0.99999 at one thread.
 
-**Change:**
-- Build the CSR by counting sort on the source: histogram, prefix sum, scatter. Edges stay in the
-  per-thread buffers; do not merge them into one vector first.
-- Sort each row's small neighbor list (k ≤ about 100).
-- Find mutual edges by merging the sorted rows.
-- The output CSR must be identical: canonical, sorted indices, the same weight rule.
+## P6.6 Edge assembly without a global sort (T0 for a given set of edges)
 
-**Test:** the C++ old-vs-new assembly on random directed edge sets gives identical CSR (T0);
-`tests/test_build_network_invariants.py` passes.
-
-## P6.7 Store graph weights as float32 in `obsp` (T3, storage dtype only)
-
-**Evidence (Reported):** the core graph weights are float32, and `csr_graph_to_scipy`
-(`wp_utils.cpp:116-148, 301-314`) widens them to float64. That doubles `obsp` memory and h5ad size
-(1M cells x 60 nnz is 480 MB instead of 240 MB).
+**Evidence (Verified):** edges take 12 bytes each, are merged into one vector (a second copy at that moment), sorted globally,
+and assembled by two serial passes.
 
 **Change:**
-- `csr_graph_to_scipy(value_dtype=float32)` is the default for `build_network`.
-- Consumers accept f32 or f64 views (P3) and widen on load.
-- The float64 values were exact widenings of float32, so **downstream results are bitwise identical**.
-- Older files with float64 `obsp` still work.
+- Each query stores its neighbors sorted by index, 8 bytes each, in blocks that are never reallocated.
+- For each pair, the lower-numbered cell looks itself up in the other cell's row and writes the weight into both entries. A
+  parallel pass then counts, and another writes the CSR.
+- Union mode writes the missing reverse edges through atomic cursors and sorts each row.
+- **Kept as is:** for l2 and ip, k\*nn turns distances into similarities with the largest distance of each query, and knn with
+  the largest distance into each neighbor.
 
-**Docs:** a `DECISIONS.md` entry ("float32 graph weights"); R coordination note.
+**Test:** old against new on random edges, for all metrics, both algorithms and both modes, at 1 and 8 threads.
 
-**Tests:** `obsp` dtype is float32; downstream goldens (centrality, diffusion, layout) are T0 when
-computed from the same graph. If PL has landed, the layout check uses PL's goldens; PL reads f32 and
-f64 weights the same way.
+## P6.7 float32 graph weights in `obsp` (T3, storage dtype only; approved)
+
+- `csr_graph_to_scipy` hands the core's float32 and index buffers to scipy without a copy, and marks the matrix canonical, so
+  scipy doesn't rescan it.
+- The float64 values were exact widenings, so downstream results from the same graph are unchanged.
+- Saves 457 MB at 200k cells, in memory and on disk, and about 5 GB at 1M cells if the degree keeps growing as it does now.
+- The builder reads each row in the caller's dtype, so float64 input needs no float32 copy.
 
 ## P6.8 Moved to PL
 
-Layout without graph copies is done by PL.3 and PL.4 (`PL_umap_layout.md`), which carry over this
-item's evidence and its target of about 13 GB peak RSS at 1.15M cells (down from 69-91 GB). That
-includes init columns sliced before `scale` in `pipeline.py`.
+Layout without graph copies is done by PL.3 and PL.4.
 
-## P6.9 Pipeline glue, logging, docs (T0)
+## P6.9 Pipeline messages and docs (T0)
 
-**Evidence (Verified / Reported):**
-- `pipeline.py` uses `print` for step messages (for example `:266`).
-- C++ progress goes to stdout regardless of `verbose`.
-- (Reported) Duplicate parameter validation between the pipeline and the step functions.
-- (Reported) Docstring drift: the centrality step is missing; the required `obsm` keys; the backed
-  caveat; seed versus HNSW nondeterminism.
-- (Reported) `build.py:49-54` makes a float32 copy of H that the index copies again.
+- `verbose=True` on `run_actionet`, `run_action` and the network functions. Messages go through the `actionet` logger, which
+  prints to stdout unless the application configured logging. The C++ messages follow `verbose`.
+- `run_actionet` docstring: required inputs, and that a parallel network build depends on scheduling even with a fixed seed.
+- The layout steps of `pipeline.py` stay with PL.
 
-**Change:**
-- `logging.getLogger("actionet")` with a `verbose` argument on `run_actionet` and the step functions.
-  Pass `verbose` through to the C++ calls that support it. The layout's own C++ progress is PL's: it
-  already honors `verbose` and writes to stderr.
-- Remove duplicate validations. Keep them in the step functions.
-- Fix the docstrings. State plainly: "the HNSW network build is nondeterministic under parallel
-  insertion even with a fixed seed; use `deterministic=True` (P6.10) for reproducible graphs."
-- Optional: the reader accepts f64 H and converts each row on `load_row`, which removes the n x d
-  float32 copy.
+## P6.10 `deterministic=True` for `build_network` (new option, default off)
 
-## P6.10 Optional `deterministic=True` for `build_network` (new option; default off)
+- Serial insertion, then parallel search and assembly. Also `network_deterministic` in `run_actionet`.
+- The graph is then the same for every thread count, on one platform and SIMD level. Standard libraries differ in the level
+  generator, and SIMD levels in rounding.
 
-**Change:**
-- Serial insertion with a fixed level-generator seed, then a parallel search phase. Searching a fixed
-  index is deterministic with the same `ef`.
-- Thread it through `BuildNetworkParams` and `run_actionet(network_deterministic=False)`.
-- Document the cost: serial `addPoint` at 1M points is slow; measure it.
+## P6.11 Neighbor-search seam (T0)
 
-**Docs:** a `DECISIONS.md` "network determinism note".
+Both builders use one index and one query loop, which calls back once per cell with its neighbors in order of distance. An
+accelerated search would replace that class. Not in GPU v1 scope.
 
-**Scope of the determinism (Verified):**
-- `deterministic=True` gives identical graphs only for the same standard library and the same SIMD
-  level.
-- hnswlib's `level_generator_` is `std::default_random_engine` (`hnswalg.h:62`), which differs between
-  libstdc++ and libc++. The distance kernels depend on the SIMD level (P2.11 evidence: T2 between
-  `-march=native` and generic builds on identical inputs). After P6.13 that level is chosen by the
-  runtime CPU.
-- Swapping the generator for `std::mt19937_64` would remove the standard-library dependence. That is a
-  second vendored patch: record it in `VENDORED_PATCHES.md` with P6.1's.
-- Identical graphs across SIMD levels would need fixed-order distance kernels. That is out of scope.
+## P6.12 Moved to PL.6
 
-**Test:** two runs with `deterministic=True` at different `n_threads` produce identical CSR.
+Oriented SVD in `compute_node_colors`, waiting for D17. PL.6 regenerates the `colors` goldens anyway.
 
-## P6.11 Neighbor-backend seam (T0)
+**Evidence (kept):** `color_map.cpp:19` uses `svd_econ` with no sign convention. Golden-fed `colors_fixed` is T3 between Linux
+and macOS from one sign flip. Compute both factors and apply `orient_svd`; record it as an R follow-up, since the core is
+shared; then promote `colors` in `tolerances.yaml` from `report` to `T2`.
 
-**Change:**
-- Pull the HNSW build and query out of `build_network.cpp` into a
-  `NeighborBackend { build(reader, policy); for_each_query(k, callback(row, neighbors, dists), policy); }`
-  interface (`include/network/neighbor_backend.hpp`). The callback form avoids materializing n x k
-  results.
-- k*nn adaptive selection and kNN edge emission consume the callback. HNSW is the only implementation.
-- This is a seam for later accelerated ANN; that is not in GPU v1 scope.
+## P6.13 Runtime SIMD dispatch for the JSD kernel (T2 across CPUs)
 
-**Test:** `build_network` goldens unchanged (T1 edge-overlap metric, as today).
-
-## P6.12 Oriented SVD in `compute_node_colors` (T3, colors only)
-
-**Evidence:**
-- (Verified) `src/libactionet/src/visualization/color_map.cpp:19` calls
-  `arma::svd_econ(U, s, V, coordinates, "left", "std")` and uses `U.cols(0, 2)` with no sign
-  convention. The SVD's signs are arbitrary.
-- (Measured on Linux, 2026-12-03; `linux_mkl/P1_LINUX_RESULTS.md`) Golden-fed `colors_fixed` is T3
-  against macOS, from a sign flip. It is T1 between the Linux builds. `tolerances.yaml` keeps `colors`
-  at `report` for this reason.
-
-**Change:**
-- Compute both factors (`"both"`; V is only `n_cols x n_cols`) and apply `orient_SVD`
-  (`utils_decomp.cpp:154`), the sign rule the Halko and IRLB paths already use.
-- It's T3: colors change on every platform whose current sign differs from the rule. It is **pending
-  decision D17** (`X_decisions_docs_r_coordination.md`), so implement it only after approval.
-- `computeNodeColors` is shared with `actionet-r`, so record the change in `DECISIONS.md` and in
-  `src/libactionet/TODO.md` (R follow-ups).
-- PL changes the 3D layout, so it regenerates the `colors` goldens (PL.6) anyway. If D17 is approved
-  before PL.6, land this item with PL.6 so the colors change once. Otherwise, the second of the two to
-  land regenerates the goldens.
-
-**Tests:**
-- C++: the orientation gives the same factors for `(U, s, V)` and `(-U, s, -V)`.
-- Regenerate the `colors` goldens, then promote `colors` in `tolerances.yaml` from `report` to `T2`.
-
-## P6.13 Runtime SIMD dispatch for the hnswlib distance kernels (T2 across CPUs; `build_network` stays `report`)
-
-Moved here from P2.11 via P3 (decided 2026-12-07).
-
-**Evidence:**
-- (Verified) hnswlib picks its SSE / AVX / AVX-512 distance kernels at compile time (`hnswlib.h:12-17`),
-  so portable `-O3` builds (the P2.11 default) get the generic kernels.
-- (Measured on Linux, 2026-12-03; `linux_mkl/P1_LINUX_RESULTS.md`) `-march=native` makes
-  `build_network` about 1.6x faster, from these kernels alone. With golden-fed inputs, `build_network`
-  is T2 between the native and generic builds.
-- (Verified) `wp_build_info.cpp:301` `hnswlib_simd_level()` reports the compile-time level.
-
-**Change:**
-- Add a libactionet-owned distance space for L2 and inner product (new
-  `src/libactionet/src/network/_hnsw_simd_space.hpp`). The vendored hnswlib under `include/extern/` is
-  not modified.
-  - One kernel per level (generic, AVX, AVX-512), built with function multiversioning or `target`
-    attributes, and selected once by a CPU check (`__builtin_cpu_supports`) when the space is built.
-  - `makeHnswSpace` (`_hnsw_imp.hpp:34`) returns it in place of `hnswlib::L2Space` and
-    `InnerProductSpace`. `JSDSpace` is unchanged unless the P6.5 profile shows a gain.
-  - hnswlib's SIMD paths are x86-only; other targets keep the generic kernels.
-- `build_info()["simd"]["hnswlib"]` reports the level selected at runtime, plus the compile-time
-  ceiling. The harness fingerprint embeds `build_info()` (`tests/core_cleanup/harness.py:805`), so the
-  golden manifest fingerprint changes with the selected level.
-
-**Parity caveat:** the kNN graph then depends on the CPU at runtime, not only on the build flags. Keep
-`build_network` at `report` in `tests/core_cleanup/tolerances.yaml`. P6.10's determinism then holds
-only on CPUs that select the same level.
-
-**Tests:**
-- C++: each kernel available on the test machine matches the generic kernel within `rtol=1e-6` on 10k
-  random pairs, at dimensions that hit the remainder paths (for example 15, 16, 17, 30, 64);
-- `tests/test_build_info.py`: `simd.hnswlib` is one of the known levels; a fingerprint test shows the
-  level is part of the manifest fingerprint;
-- `tests/test_build_network_invariants.py` passes.
-
-**Benchmark:** `build_network` k*nn and kNN on `scale_200k` at 14 threads (16 on the Linux server), in
-a portable build with dispatch, against the generic and `--native` builds. Target: recover most of the
-1.6x; record the ratio.
+- x86-64: baseline (SSE2), AVX2 with FMA, and AVX-512 versions, chosen once when the space is built. Other platforms have one
+  version.
+- `build_info()["simd"]["jsd"]` reports the level in use. `simd.hnswlib` still reports the compile-time level of l2 and ip.
+- Graphs then depend on the CPU, as they already do between `--native` and portable builds. `build_network` stays at `report`
+  across platforms in `tolerances.yaml`.
 
 ---
+
+## Order
+
+1. This file and its references. 2. P6.1. 3. P6.4. 4. P6.3. 5. P6.6 and P6.11. 6. P6.5 and P6.13. 7. P6.7. 8. P6.9, P6.10 and
+docs. 9. Goldens, Linux check, R.
+
+One commit per step, with the submodule bump in the matching parent commit.
 
 ## Validation
 
 ```bash
 pip install -e ".[dev]" -v
 pytest tests -q -m "not benchmark"
-pytest tests/test_build_network_invariants.py tests/test_build_network_params.py tests/test_diffusion_nonmutation.py \
-       tests/test_normalize_graph_fused.py tests/test_network_robustness.py tests/test_build_info.py -q
+ACTIONET_BACKED_IO_ENGINE=native pytest tests/backed -q
 pytest tests/core_cleanup -q -k "network or centrality or diffusion"
 (cd src/libactionet && cmake -B build -DLIBACTIONET_BUILD_TESTS=ON && cmake --build build -j && ctest --test-dir build --output-on-failure)
-python tests/benchmark_build_network.py
-python tests/core_cleanup/perf_baseline.py --steps build_network,centrality,diffusion --datasets scale_200k --threads 1,16
+python tests/core_cleanup/perf_baseline.py --steps build_network,centrality,diffusion --datasets scale_25k,scale_200k --threads 1,4,14
 ```
 
-## Acceptance
+## Acceptance (200k cells, macOS, 14 threads; time and memory targets are estimates)
 
-- No process abort from a network region; the hnswlib race is gone (TSan run on a small input,
-  optional).
-- No 32-bit overflow path in the network code. (The layout's limits are PL's.)
-- Zero graph conversions per consumer with the symmetric flag.
-- Diffusion and centrality speedups recorded. Build peak RSS recorded against its target.
-- Portable-build `build_network` speedup from runtime SIMD dispatch recorded against the generic and
-  `--native` builds (P6.13).
-- Goldens: T0, except diffusion (T2), the float32 `obsp` dtype (T3, storage only), and the color sign
-  (T3, P6.12, if D17 is approved).
+- `build_network` k\*nn: 149 s to 90 s or less. Peak: 8.0 GB to 3 GB or less.
+- Diffusion: no slower at any thread count; peak from 5.4 GB to 0.3 GB or less.
+- Local coreness: 3.4 s to 0.5 s or less, bitwise unchanged.
+- No graph copies in diffusion and centrality (`marshal_stats`).
+- Linux: a portable build recovers most of the 1.6x of `--native`.
+- ThreadSanitizer finds no race in the HNSW insertion.
+- Suites and ctest pass. Goldens: `build_network` and the steps fed from it are recaptured once, after P6.7.
 
 ## Docs and `DECISIONS.md`
 
-- New entries: float32 graph weights; network determinism note (P6.10, including the runtime-CPU
-  dependence from P6.13); color orientation (P6.12, if D17 is approved).
-- `README.md` build section: portable builds get the hnswlib SIMD kernels without `--native` (P6.13).
-- `docs/`: `run_actionet` steps (including centrality), required keys, the backed caveat, logging and
-  `verbose`.
-- `src/libactionet/TODO.md`: R follow-ups (the float32 graph, centrality threads). The layout API
-  change is PL's.
+- New entries: float32 graph weights; network determinism and SIMD level; the JSD kernel.
+- `README.md`: portable builds choose the JSD kernel at runtime, so `--native` matters less for `build_network`.
+- `src/libactionet/TODO.md`: R follow-ups.
 
 ## Risks
 
-- Reinterpreting CSR as CSC depends on the symmetric flag. A wrong flag gives wrong results, so set it
-  only in `build_network`, and verify it (an O(nnz) check) under a debug flag in tests.
-- The vendored hnswlib patch has to be re-applied on upgrade. That's why `VENDORED_PATCHES.md` exists.
+- **The JSD change alters graphs slightly,** and layouts amplify that. It has its own commit, with the comparison recorded.
+- **Vendored patch:** has to be re-applied when hnswlib is upgraded. That is why `VENDORED_PATCHES.md` exists.
+
+## Results
+
+To be filled in as the steps land.

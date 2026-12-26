@@ -6,7 +6,7 @@
   (P3.5);
 - P4: the `layer` and resolved metadata in reduction params, `perturbedSVD` orientation (signs), the
   orthonormalization helpers;
-- P6: the prepared-graph cache.
+- P6: `PreparedGraph` (P6.3). There is no cache: preparing a graph copies nothing.
 
 **Unblocks:** nothing structurally.
 **Suggested topic branch:** `core-cleanup/p7-batch-impute`, in both repos.
@@ -240,14 +240,14 @@ settings `(svd_alg, max_it, seed)` and returns the solver diagnostics.
   F=2,000 at 1M cells is 16 GB, and `X_imputed` doubles it.
 - (Verified) `:204-209` scales with `X_imputed * scale_factors`, a new array.
 - (Verified) `:136-163` uses `print` for messages.
-- (Reported) Diffusion re-prepares the graph on every call.
+- (Reported) Diffusion re-prepares the graph on every call. Since P6.3 that is one pass over the edges, with no copy.
 - (Reported) Missing validation: unknown `method` / `norm_method`, a string `features` (the same
   char-split risk), the alpha message, `jsd` on a signed embedding.
 - (Reported) The approximate and exact diffusion paths have different output scales.
 
 **Change:**
-1. Feature batches of 64 (configurable `feature_batch_size`): densify the batch, diffuse it through the
-   P6 `PreparedGraph` cache, scale in place, and write it into a preallocated output (float32 output
+1. Feature batches of 64 (configurable `feature_batch_size`): densify the batch, diffuse it on one
+   `PreparedGraph` (P6.3) shared by all batches, scale in place, and write it into a preallocated output (float32 output
    optional, `dtype=` parameter).
 2. Validate `method ∈ {diffusion, pca, archetypes}` and `norm_method`. Wrap a string `features` in a
    list. Give a clear alpha range message. Reject `jsd` with signed input.
@@ -257,7 +257,7 @@ settings `(svd_alg, max_it, seed)` and returns the solver diagnostics.
 
 **Tests:**
 - batched equals unbatched (T0, same arithmetic per column);
-- the cache hits on a second call;
+- the graph is prepared once per `impute_features` call;
 - each validation error is raised.
 
 ## P7.6 Plotting and feature lookup (T0)

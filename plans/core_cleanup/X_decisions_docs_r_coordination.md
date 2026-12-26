@@ -61,7 +61,7 @@ unchanged for `k_max <= d`.
 | ACTION workspace reuse landed (T0) | P5.5, P5.6 | "BLAS policy for ACTION", Deferred list |
 | NaN-safe backbone; L1 prenormalization in C++ with a fixed summation order (T1; T0 waived by the user 2026-12-25; T3 if a discrete decision changes). The `k_max` clamp is item 13 above | P5.3, P5.4 | "ACTION numerical decision stability" |
 | `uns["action_params"]` belongs to `run_action`; reduction and correction parameters move to `uns[f"{key}_reduction_params"]`, with a fallback for old files and a migration in `run_action` (user, 2026-12-25) | P5.0, P5.8 | New: "Parameter records in `uns`" |
-| Optional deterministic network build | P6.10 | New: "Network determinism note" |
+| Optional deterministic network build; graphs depend on the CPU's SIMD level (P6.13) | P6.10, P6.13 | New: "Network determinism" |
 | Single orthogonalization core, `CorrectionSpec`, history columns, layer check | P7.1, P7.2 | "Batch correction" |
 | Metadata-only validation; replace-not-merge persist; visible fallback; identity copies; fsync pacing | P9 | "Native H5AD backed-I/O boundary" |
 | uwot-derived code treated as GPL-3 and removed; provenance protocol; `THIRD_PARTY_NOTICES.md`; `leopold`/`leopold2`/`ai`/`aj` removed; `pcg_rand`/`rng_type`/`grain_size` deprecated | PL.0, PL.2, PL.4 | New: "UMAP layout implemented in libactionet" (with item 10) |
@@ -109,7 +109,7 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | D14 | Truncation loss in the low-rank updates: the kernel reduction's last component is degenerate, and batch correction loses about `n_batches - 1` more tail components (9/30 more than 5% off with 26 samples). Inherited from the original ACTIONet (added after P0; investigated 2026-11-30, see P4.9) | P4.9, P7.1 | **Decided 2026-12-24 (user): solve the centered or corrected matrix directly for `reduce_kernel` and every correction, backed input included; no stored headroom and no `exact=` flag. Both land in P4. T3 for every reduction; R and `precomputed_svd` keep the Brand update** | Document that the last `1 + (n_batches - 1)` columns are unreliable; recommend a larger `k` |
 | D15 | CI h5py source: conda (one shared HDF5 1.14) or pip (bundled second copy, like local dev) (added after P0) | P0.3 / P2.8 | Conda for the main matrix; add one pip-h5py leg after P2.8/P8.4 land | Conda only |
 | D16 | Forced `native` engine still uses the Python writer for non-X content that anndata loads into memory (`layers`, `obsp`, `varp`) (added after P0) | P9.3 / P9.4 | Keep until P9.3; count and log it under P9.4's fallback visibility | Raise in native mode (breaks current native-leg passes) |
-| D17 | Orient the SVD in `compute_node_colors` (signs are arbitrary today; `colors_fixed` is T3 between Linux and macOS from a sign flip) (added after the P1 Linux check) | P6.12 | Apply `orient_SVD`; T3 for colors on platforms whose sign differs; R follow-up, since the core is shared. If approved before PL.6, land it with PL.6 so the colors goldens are regenerated once | Keep `colors` at `report` in `tolerances.yaml` |
+| D17 | Orient the SVD in `compute_node_colors` (signs are arbitrary today; `colors_fixed` is T3 between Linux and macOS from a sign flip) (added after the P1 Linux check) | PL.6 (moved from P6.12 on 2026-12-26) | Apply `orient_svd`; T3 for colors on platforms whose sign differs; R follow-up, since the core is shared. PL.6 regenerates the colors goldens anyway | Keep `colors` at `report` in `tolerances.yaml` |
 
 Record each answer here (date, decision, by whom) and then in `DECISIONS.md` if it lands.
 
@@ -146,7 +146,9 @@ commit.
 | PL.4 | `UwotArgs`, `OptimizerArgs` and both `layoutNetwork` overloads are replaced by `layoutNetwork(G, init, UmapLayoutParams, ExecutionPolicy)`. `wr_visualization.cpp` must switch, and `RcppExports` must be regenerated, in the same change as the submodule bump | **Breaking for R glue** |
 | PL.4 | `leopold`, `leopold2`, `ai` and `aj` removed from `r_visualization.R`; `rng_type`, `pcg_rand` and `grain_size` deprecated | **Breaking for the R API** |
 | PL.6 | New layout outputs in R too (same core) | Behavior (T3) |
-| P6.4 | Centrality takes a thread count | Opportunity |
+| P6.4 | Centrality runs in parallel and takes an `ExecutionPolicy` (the current signature stays as a shim) | Opportunity |
+| P6.3 | `computeNetworkDiffusion` no longer copies the graph; results change in the last digits | Behavior (T2) |
+| P6.5, P6.13 | The JSD kernel changes graphs built with `jsd` slightly, and they depend on the CPU's SIMD level | Behavior (T2) |
 | P6.7 | float32 graph weights (if R reads obsp from h5ad) | Behavior (storage) |
 | P7.1 | Seven orthogonalization entry points become shims over `orthogonalize(...)` | Shim |
 | P7.4 | Smoothing semantics on corrected reductions | Behavior (T3) |

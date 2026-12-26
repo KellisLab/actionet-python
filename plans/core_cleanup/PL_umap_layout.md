@@ -6,8 +6,8 @@
 - `SparseView` / `DenseView` (`core/views.hpp`);
 - `held_sparse`, `held_dense` and `interruptible()` (`wp_utils.h`).
 
-**Absorbs P6 slice D:** P6.1 items 3-5, the layout consumer in P6.2, all of P6.8, and the layout part
-of P6.9 (see "Work taken over from P6").
+**Absorbs P6 slice D:** P6.1 items 3-5, the layout consumer in P6.2, all of P6.8, the layout part
+of P6.9, and P6.12 (see "Work taken over from P6").
 **Unblocks:** nothing structurally. It removes the GPL-3 exposure, cuts layout memory, and leaves a
 kernel seam for a later GPU layout.
 **Runs:** after P3, alongside P4 and P5, and independently of P6's slices A, B, C and E.
@@ -115,7 +115,7 @@ Out of scope:
 | PL.6 (finish) | `tests/core_cleanup/` (layout and colors goldens, `tolerances.yaml`, harness), `context/DECISIONS.md`, `src/libactionet/context/DECISIONS.md`, `src/libactionet/TODO.md`, `THIRD_PARTY_NOTICES.md` |
 
 P6 slice E also edits `pipeline.py`. PL touches only the two layout steps there; P6 owns the rest.
-`compute_node_colors` in `wp_visualization.cpp` and `color_map.cpp` stay with P6.12.
+`compute_node_colors` in `wp_visualization.cpp` and `color_map.cpp` are PL.6's (moved from P6.12 on 2026-12-26).
 
 ---
 
@@ -163,7 +163,7 @@ P6 slice E also edits `pipeline.py`. PL touches only the two layout steps there;
 - P6.8 (layout without graph copies): PL.3 and PL.4, including init columns sliced before `scale` in
   `pipeline.py`.
 - P6.9, the layout part: C++ progress honors `verbose` and writes to stderr.
-- P6.12 (color orientation) stays in P6. If D17 is approved before PL.6, regenerate the `colors`
+- P6.12 (color orientation) moved to PL.6 on 2026-12-26; its evidence is in P6. If D17 is approved, regenerate the `colors`
   goldens once, in PL.6.
 
 ---
@@ -386,7 +386,7 @@ Compare against the PL.1 artifacts. The margins are provisional; adjust them aft
 ## PL.6 Finish
 
 **Change:**
-- Regenerate the `layout` and `colors` goldens (T3), together with P6.12's color orientation if D17
+- Regenerate the `layout` and `colors` goldens (T3), together with the color orientation (`orient_svd` in `color_map.cpp`, from P6.12) if D17
   is approved by then.
 - `tests/core_cleanup/tolerances.yaml` and the harness: add a check that batch layout output is equal
   at 1 and 4 threads on the capture machine. Keep cross-platform layout comparisons at T2.
