@@ -623,18 +623,18 @@ threads and one OpenBLAS thread. Pre-P5 does the same. OpenBLAS's own thread poo
 
 ## P5.B results (2026-12-26)
 
-Linux, same machine and inputs as the Linux check. B1 is on `core-cleanup/p5b-action`. B2, B3, B5 and the stopping rule are
-on `core-cleanup/p5b-proposals`, one commit each, and **wait for approval**.
+Linux, same machine and inputs as the Linux check. Everything below except B4 is on `core-cleanup/p5b-action`. The user
+approved B2, B3, B5 and the stopping rule on 2026-12-26, after the measurements, and asked for B6.
 
 | Item | Outcome | Tier measured |
 |---|---|---|
 | B1 C update | **Done, by another method.** Lazy gradient plus certified candidate scans. The warm start fails the gate | T1 |
-| B2 No stored residual | Proposed. Uses `R H'` and `H H'`, formed once per iteration, with R one cell at a time | T1 with the stopping rule |
-| B3 Inner threads | Proposed. Idle threads take blocks of the running levels as OpenMP tasks; no nested teams | T0 against B2 |
+| B2 No stored residual | **Done.** Uses `R H'` and `H H'`, formed once per iteration, with R one cell at a time | T1 with the stopping rule |
+| B3 Inner threads | **Done.** Idle threads take blocks of the running levels as OpenMP tasks; no nested teams | T0 against B2 |
 | B4 Gram-based merge regression | **Rejected.** Not T1 (3.3e-8; the two solvers regularize differently), and the step takes 0.02 s of 17 s | - |
-| B5 Chunked `cor` | Proposed | T1 |
-| Stopping rule (new, D18) | Proposed; B2 needs it | T1 |
-| B6 Sparse C (new, D19) | Idea, not built | - |
+| B5 Chunked `cor` | **Done** | T1 |
+| Stopping rule (new, D18) | **Done**; B2 needs it | T1 |
+| B6 Sparse C (new, D19) | **Done.** C is sparse from the decomposition to the output; dense only if returned | C is T0, the rest T1 |
 
 `run_action`, 200k cells, k = 2..30, C returned. Wall s / peak dRSS MB:
 
@@ -646,11 +646,15 @@ on `core-cleanup/p5b-proposals`, one commit each, and **wait for approval**.
 | + B2 | 134 / 2551 | 76 / 2713 | 55 / 2715 |
 | + B3 | 131 / 2529 | 67 / 2714 | 36 / 2728 |
 | + B5 | 136 / 2220 | 69 / 2291 | 39 / 2525 |
+| + B6 (final) | 134 / 1490 | 69 / 1664 | 36 / 1829 |
 
-- One run each; B3 and B5 at 16 and 48 threads are medians of 3. B2 and B3 were timed before B1's candidate lists were
+- Final against the Baseline: 2.9x, 3.0x and 5.3x faster, with 59%, 62% and 67% less peak memory. At 4 threads: 759 ->
+  258 s and 3369 -> 1449 MB. `return_c_matrices=False`, as in `run_actionet`, has the same peak.
+- 1M cells, scaled linearly: about 7.5 GB at 8 threads and 9 GB at 48.
+- One run each; B3, B5 and B6 at 16 and 48 threads are medians of 3. B2 and B3 were timed before B1's candidate lists were
   shortened, which costs 2-3% once everything else is fast. That explains B5's times: its own step is faster (0.9 against
   1.1 s).
-- 25k cells at 48 threads: 17.1 s (P5), 8.1 s (B1), 4.4 s (B1-B3). At 4 threads, 200k cells: 681 s (P5), 253 s (B1-B3).
+- 25k cells at 48 threads: 17.1 s (P5), 8.1 s (B1), 4.4 s (B1-B3). At 4 threads, 200k cells: 681 s (P5), 258 s (final).
 
 **Where the time went (P5, one level, one thread).** Two thirds in the C update, 17-21% in the H update. A C update made
 15-20 passes over all cells. With B1 it makes about 3.
@@ -662,11 +666,17 @@ support of C. The solver accepts any point within 1e-5 of optimal, so the result
 cause: extended precision agrees with every variant. Level k = 2 stopped at iteration 46 instead of 50, because two
 residual norms were equal in the last bit. `tolerance=1e-100` is documented as "never stop early".
 
-**Checks**, for B1 and for all proposals together:
-- 25k cells at 1, 3 and 16 threads and 200k at 48: same assignments, C and H within 1.1e-12, on OpenBLAS and MKL, and on
-  conda-forge for the proposals.
-- Full suites pass on OpenBLAS and MKL, and on conda-forge for the proposals; ctest also with Clang and LLVM OpenMP.
+**Sparse C.** An archetype mixes about 12 cells. At 200k cells the retained C took 523 MB dense, and takes 0.05 MB as rows
+and values. `H C` and `S_r C` in the merge are now short sums instead of BLAS products.
+
+**Checks**, on the final code (libactionet `80fdc23`):
+- 25k cells at 1, 3 and 16 threads and 200k at 48: same assignments, C and H within 1.1e-12, on OpenBLAS and MKL (25k also
+  on conda-forge).
+- 1073 tests pass on OpenBLAS, MKL and conda-forge; ctest 12/12, also with Clang and LLVM OpenMP.
+- R: rebuilt, testthat 94/94, `runACTION` within T1. Networks keep their edges; 14 of 114,532 weights differ in the last
+  float32 digit, and layouts amplify that.
 - Ctrl-C stops ACTION within 0.2 s, also while threads share a level.
 - `benchmark_action_blas_backends.py` at 48 threads: 3.1 -> 1.2 s (OpenBLAS), 3.2 -> 1.2 s (MKL).
 
-**Open:** macOS (timing, and re-capturing the `run_action` goldens, which are T1 now); R; approval of D7, D8, D18 and D19.
+**Open:** macOS: tests, timing, and re-capturing the `run_action` goldens, which are T1 now. The peak is now set by H: the
+stacked matrix plus the levels' own copies. Keeping H per level until after pruning would save part of that.

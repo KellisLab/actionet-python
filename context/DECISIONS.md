@@ -348,6 +348,9 @@ replace.
   every thread count. Inputs below 4096 cells don't share. Approved by the user (D7).
 - With these two, 200k cells take 131 / 67 / 36 s at 8 / 16 / 48 threads, still at T1.
   Approved by the user (D8).
+- C is sparse from the decomposition to the output, because an archetype mixes about 12
+  cells. It is made dense only when returned. Peak memory at 200k cells falls from
+  2.2-2.5 to 1.5-1.8 GB. Approved by the user (D19).
 - A warm start from the previous iteration was measured and rejected. It is about as
   fast, but the solver stops within a tolerance of 1e-5, so another starting point ends
   at another solution: 2-6 of 25k cells changed archetype per level.
