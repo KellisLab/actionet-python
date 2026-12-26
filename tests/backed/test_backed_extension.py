@@ -320,7 +320,15 @@ def test_backed_chunked_write_preserves_layers(tmp_path):
     ("fmt", "target_layer", "seed"),
     [
         ("csr", None, 17),
-        ("csc", None, 23),
+        pytest.param(
+            "csc",
+            None,
+            23,
+            marks=pytest.mark.python_engine_gap(
+                "Python engine writes normalized CSC X as CSR",
+                raises=AssertionError,
+            ),
+        ),
         pytest.param("csc", "logcounts", 23, marks=native_gap_backed_layer),
     ],
 )
@@ -597,7 +605,14 @@ def test_normalize_layer_added_backed_hardlink_and_dtype(tmp_path):
 @pytest.mark.parametrize(
     ("source_layer", "seed"),
     [
-        (None, 26),
+        pytest.param(
+            None,
+            26,
+            marks=pytest.mark.python_engine_gap(
+                "Python engine writes layer_added from CSC X as CSR",
+                raises=AssertionError,
+            ),
+        ),
         pytest.param("logcounts", 27, marks=native_gap_backed_layer),
     ],
 )

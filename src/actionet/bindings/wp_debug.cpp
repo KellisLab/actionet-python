@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -28,11 +29,22 @@ py::dict marshal_stats(bool reset) {
 
 // Array over `data` (no copy) that keeps `keep` alive.
 py::array wrap_buffer(const py::dtype& dtype, std::vector<py::ssize_t> shape, std::vector<py::ssize_t> strides,
-                      const void* data, std::shared_ptr<void> keep) {
+                      const void* data, std::shared_ptr<void> keep, bool writable = true) {
+    if (data == nullptr) {
+        py::array empty(dtype, std::move(shape), std::move(strides));
+        if (!writable) {
+            py::detail::array_proxy(empty.ptr())->flags &= ~py::detail::npy_api::NPY_ARRAY_WRITEABLE_;
+        }
+        return empty;
+    }
     auto holder = std::make_unique<std::shared_ptr<void>>(std::move(keep));
     py::capsule base(holder.get(), [](void* p) { delete static_cast<std::shared_ptr<void>*>(p); });
     holder.release();
-    return py::array(dtype, std::move(shape), std::move(strides), data, base);
+    py::array arr(dtype, std::move(shape), std::move(strides), data, base);
+    if (!writable) {
+        py::detail::array_proxy(arr.ptr())->flags &= ~py::detail::npy_api::NPY_ARRAY_WRITEABLE_;
+    }
+    return arr;
 }
 
 py::dtype view_numpy_dtype(actionet::DType t) {
@@ -63,7 +75,7 @@ py::tuple echo_dense(py::object a, bool owned) {
     const auto item = static_cast<py::ssize_t>(actionet::dtype_size(v.dtype));
     const bool aliased = held->aliased;
     py::array out = wrap_buffer(view_numpy_dtype(v.dtype), {v.rows, v.cols}, {v.rs * item, v.cs * item}, v.data,
-                                held);
+                                held, v.writable);
     return py::make_tuple(out, aliased);
 }
 
@@ -81,18 +93,22 @@ py::object echo_sparse(py::object m, bool to_sp_mat) {
         const auto nnz = static_cast<py::ssize_t>(sp->n_nonzero);
         const auto cols = static_cast<py::ssize_t>(sp->n_cols);
         static_assert(sizeof(arma::uword) == sizeof(std::int64_t), "uword storage is read as int64");
-        data = wrap_buffer(py::dtype::of<double>(), {nnz}, {sizeof(double)}, sp->values, sp);
-        indices = wrap_buffer(py::dtype::of<std::int64_t>(), {nnz}, {sizeof(std::int64_t)}, sp->row_indices, sp);
-        indptr = wrap_buffer(py::dtype::of<std::int64_t>(), {cols + 1}, {sizeof(std::int64_t)}, sp->col_ptrs, sp);
+        data = wrap_buffer(py::dtype::of<double>(), {nnz}, {sizeof(double)}, sp->values, sp, true);
+        indices = wrap_buffer(py::dtype::of<std::int64_t>(), {nnz}, {sizeof(std::int64_t)}, sp->row_indices, sp, false);
+        indptr = wrap_buffer(py::dtype::of<std::int64_t>(), {cols + 1}, {sizeof(std::int64_t)}, sp->col_ptrs, sp, false);
         out = scipy_sparse.attr("csc_matrix")(py::make_tuple(static_cast<py::ssize_t>(sp->n_rows), cols));
     } else {
         auto held = std::make_shared<Held<actionet::SparseView>>(held_sparse(m, "echo_sparse"));
         const actionet::SparseView& v = held->view;
         const auto index_item = static_cast<py::ssize_t>(actionet::dtype_size(v.index_t));
         const auto value_item = static_cast<py::ssize_t>(actionet::dtype_size(v.value_t));
-        data = wrap_buffer(view_numpy_dtype(v.value_t), {v.nnz}, {value_item}, v.values, held);
-        indices = wrap_buffer(view_numpy_dtype(v.index_t), {v.nnz}, {index_item}, v.indices, held);
-        indptr = wrap_buffer(view_numpy_dtype(v.indptr_t), {v.outer() + 1}, {index_item}, v.indptr, held);
+        const auto buf_writable = [&](std::size_t owner_idx) {
+            if (!held->aliased || held->owners.size() <= owner_idx) return true;
+            return py::reinterpret_borrow<py::array>(held->owners[owner_idx]).writeable();
+        };
+        data = wrap_buffer(view_numpy_dtype(v.value_t), {v.nnz}, {value_item}, v.values, held, buf_writable(1));
+        indices = wrap_buffer(view_numpy_dtype(v.index_t), {v.nnz}, {index_item}, v.indices, held, buf_writable(2));
+        indptr = wrap_buffer(view_numpy_dtype(v.indptr_t), {v.outer() + 1}, {index_item}, v.indptr, held, buf_writable(3));
         const char* cls = v.fmt == actionet::SparseFormat::CSR ? "csr_matrix" : "csc_matrix";
         out = scipy_sparse.attr(cls)(py::make_tuple(v.rows, v.cols));
     }
@@ -127,15 +143,19 @@ void cancel_in_parallel(int n_threads) {
 }
 
 double spin_parallel(double seconds, int n_threads) {
-    if (!(seconds >= 0.0)) {
-        throw std::invalid_argument("spin_parallel: seconds must be non-negative");
+    if (!std::isfinite(seconds) || seconds < 0.0) {
+        throw std::invalid_argument("spin_parallel: seconds must be finite and non-negative");
     }
     const actionet::ExecutionPolicy policy = actionet::policy_from_thread_no(n_threads);
     return interruptible([&] {
         using Clock = std::chrono::steady_clock;
         const auto t0 = Clock::now();
         // About 1 ms per iteration, so the loop takes `seconds` on any thread count.
-        const auto n = static_cast<std::ptrdiff_t>(std::ceil(seconds * 1000.0 * policy.resolved_threads()));
+        const double raw_n = std::ceil(seconds * 1000.0 * policy.resolved_threads());
+        if (!(raw_n <= static_cast<double>(std::numeric_limits<std::ptrdiff_t>::max() / 2))) {
+            throw std::invalid_argument("spin_parallel: seconds is too large");
+        }
+        const auto n = static_cast<std::ptrdiff_t>(raw_n);
         actionet::parallel_for_safe(0, n, policy, actionet::Schedule::Dynamic(1), [](std::ptrdiff_t) {
             const auto until = Clock::now() + std::chrono::milliseconds(1);
             while (Clock::now() < until) {

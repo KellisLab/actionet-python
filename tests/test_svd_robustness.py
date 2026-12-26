@@ -240,3 +240,37 @@ def test_halko_reports_qr_fallbacks_when_verbose(capfd):
     out = capfd.readouterr()
     text = out.out + out.err
     assert "Householder QR fallbacks:" in text and "fallbacks: 0" not in text
+
+
+@pytest.mark.parametrize("shape,k", [((6, 100), 5), ((31, 160), 29), ((31, 160), 30)])
+def test_irlb_converges_on_wide_matrices_near_rank_cap(shape, k):
+    rng = np.random.default_rng(19)
+    X = rng.standard_normal(shape)
+    res = _irlb(X, k=k)
+    assert res["svd_converged"] is True
+    assert res["svd_n_restarts"] <= 3
+    np.testing.assert_allclose(np.asarray(res["d"]).ravel(), np.linalg.svd(X, compute_uv=False)[:k], rtol=1e-7)
+
+
+@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("fmt", ["dense", "sparse"])
+def test_all_zero_matrix_returns_zero_singular_values(algorithm, fmt):
+    X = _as_format(np.zeros((20, 10), dtype=np.float64), fmt)
+    res = an.run_svd(X, n_components=3, algorithm=algorithm, verbose=False, return_operator_compatible=False)
+    assert res["svd_converged"] is True
+    np.testing.assert_array_equal(np.asarray(res["d"]).ravel(), np.zeros(3))
+    np.testing.assert_allclose(res["u"].T @ res["u"], np.eye(3), atol=1e-12)
+    np.testing.assert_allclose(res["v"].T @ res["v"], np.eye(3), atol=1e-12)
+
+
+def test_row_centered_matrix_batch_correction_passes_history_check():
+    import pandas as pd
+
+    rng = np.random.default_rng(23)
+    X = rng.standard_normal((120, 50))
+    X -= X.mean(axis=1, keepdims=True)
+    adata = ad.AnnData(X=X, obs=pd.DataFrame({"batch": [f"b{i % 3}" for i in range(120)]}))
+    an.reduce_kernel(adata, n_components=8, svd_algorithm="irlb", verbose=False)
+    an.correct_batch_effect(adata, batch_key="batch", svd_algorithm="irlb")
+    assert adata.obsm["action_corrected"].shape == (120, 8)
+

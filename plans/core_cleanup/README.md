@@ -1,12 +1,12 @@
 # Core cleanup and optimization program
 
 Date: 2026-11-30
-Status: in progress. P0 (except the atlas subset profile), P1, P2 and P3 are complete and on `dev` in
-both repos. P4 is complete and on `dev-core-cleanup` (2026-12-25), not yet on `dev`. GitHub CI is
-green except the 3 known D13 failures in the two `python`-engine legs (P9.9). P5, including
-P5.B, is complete and on `dev-core-cleanup` (2026-12-26), checked on Linux, on macOS and in R. Results are in
-[RESULTS.md](RESULTS.md). PL (UMAP layout rewrite) was added on 2026-12-13. It runs after P3,
-alongside P4 and P5, and took over P6's layout slice.
+Status: in progress. P0 (except the atlas subset profile), P1, P2, P3, P4 and P5 (including P5.B and
+the independent P0-P5 audit) are complete and on `dev` in both repos; `dev-core-cleanup` was
+fast-forwarded into `dev` on 2026-12-26. The 3 known D13 gaps in the two `python`-engine CI legs
+(P9.9) carry strict `python_engine_gap` xfails. Results are in [RESULTS.md](RESULTS.md). PL (UMAP
+layout rewrite) was added on 2026-12-13. It runs after P3, alongside P4 and P5, and took over P6's
+layout slice.
 
 This directory holds the phased plan for a cleanup, bug-fix, speed/memory, and GPU-seam pass over the
 `run_actionet()` core path and the routines around it:

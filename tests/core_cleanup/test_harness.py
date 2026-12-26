@@ -118,7 +118,8 @@ def test_policy_resolution(monkeypatch):
     plan = harness.resolve_expectation("batch_correction", manifest, 1, tol)
     assert plan.mode == "portable"
     assert str(harness.expectation_for("vanilla/correction_rank", plan.policy)) == "T0"
-    assert str(harness.expectation_for("vanilla/S_r", plan.policy)) == "soft:T2"
+    assert str(harness.expectation_for("vanilla/S_r", plan.policy)) == "T2"
+    assert str(harness.expectation_for("vanilla/A", plan.policy)) == "soft:T2"
     assert str(harness.expectation_for("input/counts_sha256", plan.policy)) == "T0"
     current = harness.environment_fingerprint(1)
     same = {"fingerprint": current, "fingerprint_id": harness.fingerprint_id(current), "steps": {}}
@@ -148,3 +149,29 @@ def test_parse_expectation():
     assert harness.parse_expectation("soft:T3") == harness.Expectation("T3", soft=False)
     with pytest.raises(ValueError):
         harness.parse_expectation("T9")
+
+
+def test_structural_failures_are_never_soft():
+    gold_arr = np.ones((10, 3))
+    gold = {"x": Item("float", gold_arr), "g": Item("graph_csr", sp.eye(6, format="csr"))}
+
+    # Shape mismatch, NaN, missing key, and empty 0-edge graph must be hard failures even under report/soft:T2.
+    bad_shape = harness.compare("colors", {"x": Item("float", np.ones((9, 3))), "g": gold["g"]}, gold, "report")
+    assert len(bad_shape.hard_failures) == 1 and not bad_shape.soft_failures
+
+    nan_arr = gold_arr.copy()
+    nan_arr[0, 0] = np.nan
+    bad_nan = harness.compare("colors", {"x": Item("float", nan_arr), "g": gold["g"]}, gold, "report")
+    assert len(bad_nan.hard_failures) == 1 and not bad_nan.soft_failures
+
+    missing = harness.compare("colors", {"g": gold["g"]}, gold, "report")
+    assert len(missing.hard_failures) == 1 and not missing.soft_failures
+
+    empty_g = harness.compare("build_network", {"x": gold["x"], "g": Item("graph_csr", sp.csr_matrix((6, 6)))}, gold,
+                              "report")
+    assert len(empty_g.hard_failures) == 1 and not empty_g.soft_failures
+
+    # Ordinary finite value drift outside T2 stays a soft failure under report.
+    drifted = harness.compare("colors", {"x": Item("float", gold_arr * 2.0), "g": gold["g"]}, gold, "report")
+    assert not drifted.hard_failures and len(drifted.soft_failures) == 1
+

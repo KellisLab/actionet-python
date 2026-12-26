@@ -447,3 +447,44 @@ def test_failed_run_changes_nothing():
     assert before.pop("params") == after.pop("params") and before.keys() == after.keys()
     for key in before:
         np.testing.assert_array_equal(before[key], after[key])
+
+
+def test_lower_level_action_wrappers_validate_inputs():
+    from actionet.action import (
+        collect_archetypes,
+        decompose_action,
+        merge_archetypes,
+        run_archetypal_analysis,
+        run_spa,
+    )
+
+    S = _reduction(50, d=5)
+    trace = decompose_action(S, k_min=2, k_max=4, max_iter=10, n_threads=1)
+    C_s, H_s = trace["C_stacked"], trace["H_stacked"]
+
+    # Object-dtype array holding NaN must not bypass _check_finite.
+    obj_nan = S.astype(object)
+    obj_nan[0, 0] = np.nan
+    with pytest.raises(ValueError, match="NaN or infinite"):
+        decompose_action(obj_nan, k_min=2, k_max=3)
+    with pytest.raises(ValueError, match="NaN or infinite"):
+        run_archetypal_analysis(obj_nan.T, S[:2].T)
+    with pytest.raises(ValueError, match="NaN or infinite"):
+        run_spa(obj_nan, 2)
+
+    # collect_archetypes parameter validation.
+    with pytest.raises(ValueError, match="NaN"):
+        collect_archetypes(C_s, H_s, specificity_threshold=float("nan"))
+    with pytest.raises(ValueError, match="non-negative"):
+        collect_archetypes(C_s, H_s, min_observations=-1)
+
+    # merge_archetypes rejects obsm-oriented (n_cells, T) H_stacked instead of crashing.
+    with pytest.raises(ValueError, match="expected cells x archetypes"):
+        merge_archetypes(S, C_s, H_s.T, n_threads=1)
+
+    # run_spa rejects non-positive k and empty matrices.
+    with pytest.raises(ValueError, match="at least 1"):
+        run_spa(S, 0)
+    with pytest.raises(ValueError, match="non-empty"):
+        run_spa(np.zeros((0, 5)), 2)
+

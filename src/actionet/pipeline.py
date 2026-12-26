@@ -58,12 +58,14 @@ def run_actionet(
     """
     Run the complete ACTIONet pipeline.
 
-    This function executes the full ACTIONet workflow including:
+    This function executes the full ACTIONet workflow on a precomputed
+    kernel reduction (``adata.obsm[reduction_key]`` from :func:`reduce_kernel`):
     1. ACTION archetypal analysis
     2. Network construction
-    3. Network-based diffusion
-    4. 2D/3D layout generation
-    5. Node color computation
+    3. Network centrality computation
+    4. Network-based diffusion
+    5. 2D/3D layout generation
+    6. Node color computation
 
     Parameters
     ----------
@@ -143,8 +145,6 @@ def run_actionet(
 
     Updates AnnData
     ---------------
-    adata.obsm[reduction_key] : np.ndarray
-        Reduced kernel representation.
     adata.obsm["H_stacked"] : np.ndarray
         Stacked archetype footprints.
     adata.obsm["H_merged"] : np.ndarray
@@ -163,6 +163,8 @@ def run_actionet(
         3D layout coordinates (if layout_3d=True).
     adata.obsm[f"colors_{network_key}"] : np.ndarray
         RGB colors for 3D layout (if layout_3d=True).
+    adata.uns["action_params"] : dict
+        Parameters and effective ``k_min`` / ``k_max`` of the ACTION run.
 
     Notes
     -----

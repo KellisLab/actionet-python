@@ -40,6 +40,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -331,14 +332,19 @@ inline arma::vec parse_sigma(py::object d) {
     using sigma_array = py::array_t<double, py::array::c_style | py::array::forcecast>;
     sigma_array d_arr = d.cast<sigma_array>();
     py::buffer_info d_buf = d_arr.request();
-    auto* ptr = static_cast<double*>(d_buf.ptr);
+    arma::uword n = 0;
     if (d_buf.ndim == 1) {
-        return arma::vec(ptr, static_cast<arma::uword>(d_buf.shape[0]), true, true);
+        n = static_cast<arma::uword>(d_buf.shape[0]);
+    } else if (d_buf.ndim == 2 && (d_buf.shape[0] == 1 || d_buf.shape[1] == 1)) {
+        n = static_cast<arma::uword>(d_buf.shape[0] * d_buf.shape[1]);
+    } else {
+        throw std::runtime_error("Expected singular values `d` to be a 1D vector or Nx1/1xN array");
     }
-    if (d_buf.ndim == 2 && (d_buf.shape[0] == 1 || d_buf.shape[1] == 1)) {
-        return arma::vec(ptr, static_cast<arma::uword>(d_buf.shape[0] * d_buf.shape[1]), true, true);
+    arma::vec out(n);
+    if (n > 0) {
+        std::memcpy(out.memptr(), d_buf.ptr, static_cast<size_t>(n) * sizeof(double));
     }
-    throw std::runtime_error("Expected singular values `d` to be a 1D vector or Nx1/1xN array");
+    return out;
 }
 
 /// @brief Dispatch a callable to the concrete backed operator subtype.

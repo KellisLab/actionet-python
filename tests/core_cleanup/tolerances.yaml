@@ -62,7 +62,7 @@ steps:
   batch_correction:
     # The new columns of A and B are an arbitrary basis of the removed directions, which
     # rounding rotates (T3 across platforms); everything else is T1 on Linux.
-    portable: {"*": "soft:T2", "input/counts_sha256": "T0", "*/correction_rank": "T0", "grouped/groups": "T0"}
+    portable: {"*": "T2", "*/A": "soft:T2", "*/B": "soft:T2", "input/counts_sha256": "T0", "*/correction_rank": "T0", "grouped/groups": "T0"}
   imputation:
     portable: {"*": "soft:T2", "input/counts_sha256": "T0", "genes": "T0", "diffusion/*": "T2"}
   subset_backed:

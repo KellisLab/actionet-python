@@ -28,9 +28,22 @@ def _check_aa_settings(max_iter: int, tolerance: float) -> None:
 def _check_finite(**arrays) -> None:
     """Reject NaN and infinite values, which would spread through the results without an error."""
     for name, value in arrays.items():
-        value = np.asarray(value)
-        if value.dtype.kind == "f" and not np.isfinite(value).all():
-            raise ValueError(f"{name} has NaN or infinite values.")
+        if sp.issparse(value):
+            data = np.asarray(value.data)
+            if data.dtype.kind == "f" and not np.isfinite(data).all():
+                raise ValueError(f"{name} has NaN or infinite values.")
+            continue
+        arr = np.asarray(value)
+        if arr.dtype.kind == "f":
+            if not np.isfinite(arr).all():
+                raise ValueError(f"{name} has NaN or infinite values.")
+        elif arr.dtype.kind not in ("i", "u", "b"):
+            try:
+                coerced = np.asarray(arr, dtype=np.float64)
+            except (TypeError, ValueError):
+                continue
+            if not np.isfinite(coerced).all():
+                raise ValueError(f"{name} has NaN or infinite values.")
 
 
 def _warn_if_k_max_lowered(k_max: int, k_max_effective: int, S_r: np.ndarray, stacklevel: int = 3) -> None:
@@ -186,6 +199,10 @@ def collect_archetypes(
     ValueError
         If the input has NaN or infinite values, or no archetype is left.
     """
+    if np.isnan(specificity_threshold):
+        raise ValueError("specificity_threshold must not be NaN.")
+    if min_observations < 0:
+        raise ValueError(f"min_observations must be non-negative, got {min_observations}.")
     _check_finite(C_stacked=C_stacked, H_stacked=H_stacked)
     return _core.collect_archetypes(
         C_stacked, H_stacked, specificity_threshold, min_observations, n_threads

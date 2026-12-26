@@ -511,3 +511,87 @@ def test_index_array_keeps_order_and_reads_strided_views(counts, tmp_path):
         np.testing.assert_array_equal(got, dense[np.ix_(rows, cols)])
     finally:
         _core.close_backed_operator(op)
+
+
+def test_singleton_axis_and_empty_misaligned_views_preserve_data():
+    dt = np.dtype([("tag", "u1"), ("vals", "<f8", (5,))], align=False)
+    rec = np.zeros(3, dtype=dt)
+    rec["vals"] = np.arange(15.0).reshape(3, 5)
+    row = rec["vals"][0:1]
+    assert row.shape == (1, 5) and row.strides[0] % 8 != 0
+    for owned in (False, True):
+        out, _ = debug.echo_dense(row, owned=owned)
+        assert out.shape == (1, 5)
+        np.testing.assert_array_equal(out, row)
+
+    empty_mis = _misaligned(np.zeros((2, 5), dtype=np.float64))[:0]
+    assert empty_mis.shape == (0, 5)
+    for owned in (False, True):
+        out, _ = debug.echo_dense(empty_mis, owned=owned)
+        assert out.shape == (0, 5)
+
+
+def test_debug_echo_preserves_readonly_and_spin_rejects_nonfinite():
+    ro = np.arange(12.0).reshape(3, 4)
+    ro.flags.writeable = False
+    out, aliased = debug.echo_dense(ro)
+    assert aliased and not out.flags.writeable
+
+    m = _random_sparse("csr")
+    m.data.flags.writeable = False
+    m.indices.flags.writeable = False
+    m.indptr.flags.writeable = False
+    sm = debug.echo_sparse(m)
+    assert not sm.data.flags.writeable and not sm.indices.flags.writeable and not sm.indptr.flags.writeable
+
+    for bad in (float("inf"), float("-inf"), float("nan"), -0.1):
+        with pytest.raises(ValueError):
+            debug.spin_parallel(bad, 1)
+
+
+def test_sparse_validates_corrupt_canonical_and_unpruned_buffers():
+    m = _random_sparse("csr")
+    m.sum_duplicates()
+
+    bad = m.copy()
+    bad.sum_duplicates()
+    bad.indices[0] = 999999
+    assert bad.has_canonical_format
+    with pytest.raises(ValueError, match="out of range"):
+        debug.echo_sparse(bad)
+
+    neg = m.copy()
+    neg.sum_duplicates()
+    neg.indices[0] = -1
+    assert neg.has_canonical_format
+    with pytest.raises(ValueError, match="out of range"):
+        debug.echo_sparse(neg)
+
+    # Lying has_canonical_format=True with unsorted row indices falls back cleanly to canonicalize.
+    unsorted = m.copy()
+    unsorted.sum_duplicates()
+    for row in range(unsorted.shape[0]):
+        s, e = unsorted.indptr[row], unsorted.indptr[row + 1]
+        if e - s >= 2:
+            expected_unsorted = unsorted.toarray()
+            unsorted.indices[s], unsorted.indices[s + 1] = unsorted.indices[s + 1], unsorted.indices[s]
+            unsorted.data[s], unsorted.data[s + 1] = unsorted.data[s + 1], unsorted.data[s]
+            assert unsorted.has_canonical_format
+            np.testing.assert_array_equal(debug.echo_sparse(unsorted).toarray(), expected_unsorted)
+            break
+
+    bad_start = _noncanonical("csr")
+    bad_start.indptr = bad_start.indptr + 1
+    bad_start.data = np.append(bad_start.data, 1.0)
+    bad_start.indices = np.append(bad_start.indices, 0)
+    with pytest.raises(ValueError, match=r"indptr\[0\] must be 0"):
+        debug.echo_sparse(bad_start)
+
+    # Valid unpruned SciPy CSR (extra tail capacity beyond indptr[-1]) is accepted zero-copy.
+    unpruned = m.copy()
+    expected = unpruned.toarray()
+    unpruned.data = np.concatenate([unpruned.data, [42.0, 99.0]])
+    unpruned.indices = np.concatenate([unpruned.indices, [0, 0]])
+    got = debug.echo_sparse(unpruned)
+    np.testing.assert_array_equal(got.toarray(), expected)
+

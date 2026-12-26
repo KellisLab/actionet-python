@@ -395,7 +395,7 @@ Impute gene expression using network diffusion.
 
 ```python
 an.smooth_kernel(adata, reduction_key='action',
-                 smoothed_key='action_smoothed', alpha=0.85)
+                 key_added='action_smoothed', alpha=0.85)
 ```
 Smooth reduced representation using network diffusion.
 

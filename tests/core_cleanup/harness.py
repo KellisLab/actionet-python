@@ -1074,10 +1074,11 @@ class ItemResult:
     strict_tier: str
     ok: bool
     details: Dict[str, Any]
+    structural: bool = False
 
     @property
     def soft(self) -> bool:
-        return self.expected.soft
+        return self.expected.soft and not self.structural
 
 
 @dataclass
@@ -1283,6 +1284,8 @@ def _eval_graph(new, gold, tol1: Mapping[str, Any], tol2: Mapping[str, Any]) -> 
         return "T3", {"shape_new": list(new.shape), "shape_gold": list(gold.shape)}
     a = new.tocsr() if new.format != "csr" else new
     b = gold.tocsr() if gold.format != "csr" else gold
+    if not np.isfinite(a.data).all():
+        return "T3", {"nonfinite_mismatch": True, "nnz_new": int(a.nnz), "nnz_gold": int(b.nnz)}
     if _sparse_equal_exact(a, b):
         return "T0", {"nnz": int(b.nnz)}
     A, B = _canonical_csr(a), _canonical_csr(b)
@@ -1353,18 +1356,31 @@ def compare(step: str, new, golden, tier: Union[str, Expectation, Mapping[str, s
         g = gold_items[name]
         exp = expectation_for(name, tier)
         if name not in new_items:
-            results.append(ItemResult(name, g.kind, exp, "T3", exp.tier == "T3", {"missing": True}))
+            results.append(
+                ItemResult(name, g.kind, exp, "T3", exp.tier == "T3", {"missing": True}, structural=exp.tier != "T3")
+            )
             continue
         n = new_items[name]
         strict, det = evaluate_item(step, name, g.kind, n.value, g.value, tol)
         if n.kind != g.kind:
             det["kind_changed"] = f"{g.kind}->{n.kind}"
+        structural = (
+            exp.tier != "T3"
+            and (
+                "kind_changed" in det
+                or "shape_new" in det
+                or det.get("nonfinite_mismatch", False)
+                or det.get("note") == "new value is not sparse"
+                or (g.kind == "graph_csr" and det.get("nnz_gold", 0) > 0 and det.get("nnz_new") == 0)
+            )
+        )
         if g.kind == "layout" and exp.tier != "T3":
             shape_ok = np.shape(n.value) == np.shape(g.value)
             ok = bool(shape_ok and np.isfinite(np.asarray(n.value, dtype=float)).all())
+            structural = structural or not ok
         else:
-            ok = TIER_RANK[strict] <= TIER_RANK[exp.tier]
-        results.append(ItemResult(name, g.kind, exp, strict, ok, det))
+            ok = TIER_RANK[strict] <= TIER_RANK[exp.tier] and not structural
+        results.append(ItemResult(name, g.kind, exp, strict, ok, det, structural=structural))
     extra = sorted(set(new_items) - set(gold_items))
     return CompareResult(step, results, extra, policy=tier, mode=mode)
 

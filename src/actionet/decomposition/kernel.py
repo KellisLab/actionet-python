@@ -366,9 +366,9 @@ def smooth_kernel(
 
     Returns
     -------
-    None or dict
-        Updates ``adata.obsm[key_added]`` (or returns raw dict if
-        ``return_raw=True``).
+    AnnData or dict
+        Returns the updated ``adata`` with ``adata.obsm[key_added]`` populated
+        (or returns raw dict if ``return_raw=True``).
     """
     from ..tools.anndata import norm_method_to_int, resolve_network
 

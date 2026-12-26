@@ -195,16 +195,21 @@ def _maybe_decompress_backed_path(
 
     from ..preprocessing import decompress_backed_storage
 
-    decompressed = decompress_backed_storage(
-        adata,
-        layer=layer,
-        scope="matrix",
-        output_file=tmp_path,
-        backed_write_chunk_size=write_chunk_size,
-        verbose=verbose,
-    )
-    if decompressed is not None and getattr(decompressed, "file", None) is not None:
-        decompressed.file.close()
+    try:
+        decompressed = decompress_backed_storage(
+            adata,
+            layer=layer,
+            scope="matrix",
+            output_file=tmp_path,
+            backed_write_chunk_size=write_chunk_size,
+            verbose=verbose,
+        )
+        if decompressed is not None and getattr(decompressed, "file", None) is not None:
+            decompressed.file.close()
+    except BaseException:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
     return tmp_path
 
 
