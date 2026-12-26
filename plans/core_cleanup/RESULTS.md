@@ -797,6 +797,10 @@ Decisions: `DECISIONS.md` "Parameter records in `uns`", "`k_max` limit, pruning 
     3.8 GB (was 3.4 / 3.7 / 4.4 / 5.6).
   - R rebuilt: testthat 94/94, smoke outputs identical. This covers P4 too.
 
-Deferred: P5.B1-P5.B5; deleting stale `C` keys on backed objects (P9.5).
+- **P5.B (2026-12-26, Linux):** B1 is done on `core-cleanup/p5b-action` (T1): 200k cells in 182 / 99 / 75 s at 8 / 16 / 48
+  threads. B4 is rejected. B2, B3, B5 and a stopping rule are measured and wait for approval; with them, 136 / 69 / 39 s and
+  a peak of 2.2 / 2.3 / 2.5 GB.
+
+Deferred: approval of P5.B2, B3, B5 (D7, D8, D18) and of sparse C (D19); deleting stale `C` keys on backed objects (P9.5).
 
 Details: [P5_action.md](P5_action.md) ("Results").

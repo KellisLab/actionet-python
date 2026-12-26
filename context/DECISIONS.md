@@ -326,6 +326,22 @@ identical: on the synthetic goldens at 1, 4 and 8 threads, and on 25k real cells
 Each level runs as an `AAJob`, the unit a batched or device implementation would
 replace.
 
+**Landed since (2026-12-26): cheaper archetype (C) updates, same decisions.**
+
+- `activeSet_arma` computes the gradient of every cell only to test for optimality,
+  not after every step.
+- Across AA iterations, `GradientScreen` remembers the cells with the smallest
+  gradients at earlier tests. When a bound proves that no other cell can be the
+  minimum, the scan over all cells is skipped. The result is bitwise that of a full
+  scan.
+- `run_action` takes about half the time (200k cells: 354 to 182 s at 8 threads, 159 to
+  75 s at 48), for 2-4% more peak memory.
+- T1: on 25k and 200k real cells, assignments are identical and C and H agree within
+  1e-12, with OpenBLAS and MKL, at 1 to 48 threads.
+- A warm start from the previous iteration was measured and rejected. It is about as
+  fast, but the solver stops within a tolerance of 1e-5, so another starting point ends
+  at another solution: 2-6 of 25k cells changed archetype per level.
+
 **Related:**
 
 - `plans/openblas_threading_and_odr_findings.md`
