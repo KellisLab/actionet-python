@@ -83,8 +83,8 @@ def run_actionet(
     max_iter : int, optional (default: 50)
         Maximum iterations for ACTION algorithm.
     specificity_threshold : float, optional (default: -3.0)
-        Z-score threshold for filtering non-specific archetypes.
-        More negative = more stringent.
+        Archetypes whose specificity z-score is below this are dropped. A more
+        negative value keeps more archetypes.
     network_metric : {"jsd", "l2", "ip"}, optional (default: "jsd")
         Distance metric for network construction:
         - "jsd": Jensen-Shannon divergence

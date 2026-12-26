@@ -417,7 +417,9 @@ replace.
   the specificity test. Without any spread in transitivity, no archetype is
   non-specific.
 - A run in which every archetype is pruned raises `ValueError`, as do NaN or
-  infinite reductions and `k_min < 2`.
+  infinite reductions and `k_min < 2`. Since 2026-12-26 so do `max_iter < 1`, a NaN
+  tolerance, and NaN or infinite input to the lower-level ACTION functions, except
+  `run_simplex_regression`, where a bad column affects only itself.
 - The active-set solvers raise `ValueError` when their active set is full.
 - `run_action` normalizes cells in C++ (`l1NormalizeCells`): `|x|` is summed in
   component order in a plain loop, and the values are divided by the sum.

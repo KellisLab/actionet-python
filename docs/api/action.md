@@ -28,8 +28,15 @@ archetypal analysis manually.
   `uns["<reduction_key>_reduction_params"]`. Earlier versions, and R, keep them in
   `uns["<reduction_key>_params"]`. Python reads both, and `run_action` moves an
   old `uns["action_params"]` record to the new slot before writing its own.
-- **Invalid input** raises `ValueError`: `k_min` below 2, NaN or infinite values
-  in the reduction, or thresholds that prune every archetype.
+- **`tolerance`** below machine epsilon (about 2.2e-16) turns early stopping off,
+  so the result is that of `max_iter` iterations. This includes the defaults of
+  `run_action` (1e-100) and `decompose_action` (1e-16).
+- **`specificity_threshold`** is a z-score. Archetypes below it are dropped, so a
+  more negative value keeps more of them.
+- **Invalid input** raises `ValueError`: `k_min` below 2, `max_iter` below 1, a NaN
+  `tolerance`, NaN or infinite values in the reduction, or thresholds that prune
+  every archetype. The lower-level functions check their input in the same way,
+  except `run_simplex_regression`.
 
 ## Top-level
 

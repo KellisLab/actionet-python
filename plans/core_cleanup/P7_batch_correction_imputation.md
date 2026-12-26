@@ -40,7 +40,7 @@
 | B (batch Python) | `src/actionet/tools/batch_correction.py` |
 | C (smoothing + imputation) | `src/actionet/decomposition/kernel.py` (`smooth_kernel` and the reduce-params key only), `src/actionet/network/imputation.py` |
 | D (plotting + feature lookup) | `src/actionet/visualization/feature_expression.py`, `src/actionet/_feature_lookup.py` |
-| E (docs) | `src/libactionet/docs/batch_orthogonalization_algorithm.md`, `docs/batch_correction_benchmark.md`, `docs/api/batch_correction.md`, `new_batch_corr.qmd` (delete) |
+| E (docs) | `src/libactionet/docs/batch_orthogonalization_algorithm.md`, `docs/batch_correction_benchmark.md`, `docs/api/batch_correction.md`, `tests/new_batch_corr.qmd` (delete) |
 
 **Order:** A, then B. C and D are independent of A and B. E goes last.
 
@@ -282,11 +282,11 @@ timing/memory note for an in-memory 200k x 30k input.
 - (Reported) `src/libactionet/docs/batch_orthogonalization_algorithm.md` describes decorrelation as
   always on.
 - (Reported) `docs/batch_correction_benchmark.md` still describes `c = b + 1` and QR.
-- (Verified) A stray `new_batch_corr.qmd` sits at the repository root.
+- (Verified) A stray `new_batch_corr.qmd` sits in `tests/` (moved there from the repository root in `cfce581`).
 
 **Change:**
 - Update both documents to match `DECISIONS.md` "Batch correction" and P7.1's single core.
-- Delete `new_batch_corr.qmd`, after confirming with the maintainer that it isn't a working draft. If
+- Delete `tests/new_batch_corr.qmd`, after confirming with the maintainer that it isn't a working draft. If
   it is, move it under `docs/drafts/`.
 
 ---

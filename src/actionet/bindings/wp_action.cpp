@@ -38,8 +38,9 @@ py::dict run_aa(py::object A, py::object W0, int max_it = 100, double tol = 1e-6
 //     — kept as a stricter fallback in case a caller invokes ``actionet._core``
 //       directly without going through the Python wrapper.
 //   * Python wrapper (``actionet.action.run_action``): 1e-100
-//     — documented in ``src/actionet/action/run_action.py`` docstring; chosen
-//       to prioritize convergence speed / sensitivity in interactive workflows.
+//     — documented in ``src/actionet/action/run_action.py`` docstring.
+// Below machine epsilon a tolerance never stops early, so the last two both run
+// ``max_it`` iterations.
 // The Python-facing calls always pass an explicit ``tolerance``, so the
 // pybind default here is effectively used only by ``actionet._core`` power
 // users who bypass the Python wrapper.  See also ``context/DECISIONS.md``.

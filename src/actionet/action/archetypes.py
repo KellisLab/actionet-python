@@ -61,9 +61,11 @@ def run_archetypal_analysis(
     W0
         Initial archetype matrix (features x k).
     max_iter
-        Maximum iterations.
+        Maximum iterations (at least 1).
     tolerance
-        Convergence tolerance.
+        Stop when the residual norm changes by less than this fraction of the
+        norm of ``data``. Values below machine epsilon (about 2.2e-16) turn
+        early stopping off.
 
     Returns
     -------
@@ -108,9 +110,11 @@ def decompose_action(
         for the largest possible value: the number of components, or of cells
         if there are fewer. Larger values are lowered to it, with a warning.
     max_iter
-        Maximum iterations.
+        Maximum iterations for each number of archetypes (at least 1).
     tolerance
-        Convergence tolerance.
+        Stop when the residual norm changes by less than this fraction of the
+        norm of ``S_r``. Values below machine epsilon (about 2.2e-16), like the
+        default, turn early stopping off.
     n_threads
         Number of threads (0=auto).
 
@@ -240,12 +244,19 @@ def run_simplex_regression(
     B
         Input matrix B in AX - B.
     compute_XtX
-        Whether to return X^T X.
+        If True, compute ``A.T @ A`` once and use it for every column of ``B``,
+        which is faster when ``B`` has many columns. The solution is the same up
+        to rounding, and only the solution is returned.
 
     Returns
     -------
     X
-        Solution matrix.
+        Solution matrix (columns of A x columns of B).
+
+    Notes
+    -----
+    A column of ``B`` with NaN or infinite values gives a meaningless column of
+    ``X`` and does not affect the others.
     """
     return _core.run_simplex_regression(A, B, compute_XtX)
 

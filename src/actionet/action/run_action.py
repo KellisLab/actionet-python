@@ -44,13 +44,16 @@ def run_action(
         to an L1 norm of 1 before decomposition. Disable only if the caller has
         already pre-scaled the reduction.
     max_iter
-        Maximum iterations of archetypal analysis for each number of archetypes.
+        Maximum iterations of archetypal analysis for each number of archetypes
+        (at least 1).
     tolerance
         Archetypal analysis stops when the residual norm changes by less than this
-        fraction of the norm of the reduction. The default, 1e-100, in effect
-        disables early stopping: every level runs ``max_iter`` iterations.
+        fraction of the norm of the reduction. Values below machine epsilon (about
+        2.2e-16), like the default, turn early stopping off: the result is that of
+        ``max_iter`` iterations.
     specificity_threshold
-        Threshold for filtering archetypes (z-score).
+        Archetypes whose specificity z-score is below this are dropped. A more
+        negative value keeps more archetypes.
     min_observations
         Minimum observations per archetype.
     n_threads
