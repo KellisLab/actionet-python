@@ -744,4 +744,8 @@ input.
 - `runAA` called on its own is up to 2x faster on 300 to 3000 cells, since small inputs now use every thread. At 48 cells it takes
   1.7 ms instead of 0.9 ms.
 
-**Open:** Linux (CI after the push) and a rebuild of `actionet-r`.
+- **Linux (CI at `d417a8f`):** the C++ tests and the golden step pass in every job. The test suite passes except for the 3 known
+  D13 failures in the two `python`-engine jobs.
+- Merged into `dev-core-cleanup` in both repos (libactionet `961d8d2`).
+
+**Open:** a rebuild of `actionet-r`.
