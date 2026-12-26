@@ -10,9 +10,12 @@ import sys
 import textwrap
 import time
 
+import anndata as ad
 import numpy as np
 import pytest
+import scipy.sparse as sp
 
+import actionet as an
 from actionet import _core
 
 RTOL, ATOL = 1e-8, 1e-10  # ACTION contract for C and H
@@ -78,3 +81,63 @@ def test_small_run_does_not_wait_for_the_progress_monitor():
     start = time.perf_counter()
     _core.run_action(S, 2, 4, 10, 1e-16, -3.0, 1, 2, False)
     assert time.perf_counter() - start < 0.4  # its update interval is 0.5 s
+
+
+# ---------------------------------------------------------------------------
+# Validation and degenerate input (P5.3)
+# ---------------------------------------------------------------------------
+
+
+def _adata(S):
+    a = ad.AnnData(sp.csr_matrix((S.shape[0], 1)))
+    a.obsm["action"] = np.array(S)
+    return a
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"k_min": 1}, "2 <= k_min <= k_max"),
+        ({"k_min": 5, "k_max": 4}, "2 <= k_min <= k_max"),
+        ({"k_max": 0}, "2 <= k_min <= k_max"),
+        ({"min_observations": -1}, "min_observations"),
+        ({"specificity_threshold": float("nan")}, "specificity_threshold"),
+        ({"specificity_threshold": float("-inf")}, "specificity_threshold"),
+        ({"reduction_key": "missing"}, "'missing' not found"),
+    ],
+)
+def test_run_action_rejects_bad_arguments(kwargs, match):
+    a = _adata(_reduction(40))
+    with pytest.raises(ValueError, match=match):
+        an.run_action(a, n_threads=1, **{"k_max": 4, **kwargs})
+    assert list(a.obsm) == ["action"]
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+def test_run_action_rejects_non_finite_reductions(value):
+    S = _reduction(40)
+    S[3, 2] = value
+    with pytest.raises(ValueError, match="'action' has NaN or infinite values"):
+        an.run_action(_adata(S), k_max=4, n_threads=1)
+
+
+def test_all_pruned_raises():
+    with pytest.raises(ValueError, match="all archetypes were pruned; lower specificity_threshold"):
+        an.run_action(_adata(_reduction(40)), k_max=4, min_observations=41, n_threads=1)
+
+
+def test_merge_without_archetypes_raises():
+    S = _reduction(40)
+    with pytest.raises(ValueError, match="no archetypes to merge"):
+        _core.merge_archetypes(S, np.zeros((40, 0)), np.zeros((0, 40)), 1)
+
+
+def test_merge_does_not_depend_on_the_thread_count():
+    S = _reduction(400, seed=1)
+    trace = _core.decomp_action(S, 2, 8, 30, 1e-16, 1)
+    kept = _core.collect_archetypes(trace["C_stacked"], trace["H_stacked"], -3.0, 2)
+    one, eight = (_core.merge_archetypes(S, kept["C_stacked"], kept["H_stacked"], t) for t in (1, 8))
+    np.testing.assert_array_equal(one["assigned_archetypes"], eight["assigned_archetypes"])
+    np.testing.assert_array_equal(one["selected_archetypes"], eight["selected_archetypes"])
+    for key in ("C_merged", "H_merged"):
+        np.testing.assert_allclose(one[key], eight[key], rtol=RTOL, atol=ATOL)

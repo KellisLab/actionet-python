@@ -10,6 +10,13 @@ from .. import _core
 from ..io.persist import persist_updates
 
 
+def _check_k_range(k_min: int, k_max: int) -> None:
+    if k_min < 2 or (k_max != -1 and k_max < k_min):
+        raise ValueError(
+            f"Expected 2 <= k_min <= k_max (or k_max=-1), got k_min={k_min}, k_max={k_max}."
+        )
+
+
 def run_archetypal_analysis(
     data: np.ndarray,
     W0: np.ndarray,
@@ -87,10 +94,7 @@ def decompose_action(
     exposes the transposed ``n_cells x archetypes`` orientation in
     ``adata.obsm``.
     """
-    if k_min < 2 or (k_max != -1 and k_max < k_min):
-        raise ValueError(
-            f"Expected 2 <= k_min <= k_max (or k_max=-1), got k_min={k_min}, k_max={k_max}."
-        )
+    _check_k_range(k_min, k_max)
     return _core.decomp_action(S_r, k_min, k_max, max_iter, tolerance, n_threads)
 
 

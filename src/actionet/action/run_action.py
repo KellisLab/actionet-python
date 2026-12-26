@@ -8,6 +8,7 @@ from .. import _core
 from .._reduction_params import migrated_reduction_params
 from ..io.persist import persist_updates
 from .. import tools
+from .archetypes import _check_k_range
 
 
 def run_action(
@@ -85,11 +86,25 @@ def run_action(
     values were chosen to prioritize convergence speed and sensitivity for
     interactive exploratory workflows.  Pass explicit values if you need
     C++-identical behaviour.
+
+    Raises
+    ------
+    ValueError
+        If the reduction is missing or has NaN or infinite values, if a
+        parameter is out of range, or if pruning removes every archetype.
     """
-    if not inplace:
-        adata = adata.copy()
+    _check_k_range(k_min, k_max)
+    if min_observations < 0:
+        raise ValueError(f"min_observations must be at least 0, got {min_observations}.")
+    if not np.isfinite(specificity_threshold):
+        raise ValueError(f"specificity_threshold must be finite, got {specificity_threshold}.")
     if reduction_key not in adata.obsm:
         raise ValueError(f"Reduction '{reduction_key}' not found. Run reduce_kernel first.")
+    if not np.isfinite(np.asarray(adata.obsm[reduction_key])).all():
+        raise ValueError(f"Reduction '{reduction_key}' has NaN or infinite values.")
+
+    if not inplace:
+        adata = adata.copy()
 
     S_r = adata.obsm[reduction_key]  # cells x k, native orientation
 
