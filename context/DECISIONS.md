@@ -342,8 +342,7 @@ replace.
 - The residual matrix is gone. Each iteration forms `R H'` and `H H'` once, over fixed
   blocks of 4096 cells, with the residual of one cell at a time. The archetype updates
   need only these small matrices.
-- Threads without a level run blocks of the running levels as OpenMP tasks
-  (`share_blocks`): from the start when there are more threads than levels, and otherwise
+- Threads without a level run blocks of the running levels (`share_blocks`): from the start when there are more threads than levels, and otherwise
   once the levels run out. There are no nested teams, and results are bitwise identical at
   every thread count. Inputs below 4096 cells don't share. Approved by the user (D7).
 - With these two, 200k cells take 131 / 67 / 36 s at 8 / 16 / 48 threads, still at T1.

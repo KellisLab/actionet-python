@@ -630,7 +630,7 @@ approved B2, B3, B5 and the stopping rule on 2026-12-26, after the measurements,
 |---|---|---|
 | B1 C update | **Done, by another method.** Lazy gradient plus certified candidate scans. The warm start fails the gate | T1 |
 | B2 No stored residual | **Done.** Uses `R H'` and `H H'`, formed once per iteration, with R one cell at a time | T1 with the stopping rule |
-| B3 Inner threads | **Done.** Idle threads take blocks of the running levels as OpenMP tasks; no nested teams | T0 against B2 |
+| B3 Inner threads | **Done.** Idle threads take blocks of the running levels; no nested teams | T0 against B2 |
 | B4 Gram-based merge regression | **Rejected.** Not T1 (3.3e-8; the two solvers regularize differently), and the step takes 0.02 s of 17 s | - |
 | B5 Chunked `cor` | **Done** | T1 |
 | Stopping rule (new, D18) | **Done**; B2 needs it | T1 |
@@ -677,6 +677,16 @@ and values. `H C` and `S_r C` in the merge are now short sums instead of BLAS pr
   float32 digit, and layouts amplify that.
 - Ctrl-C stops ACTION within 0.2 s, also while threads share a level.
 - `benchmark_action_blas_backends.py` at 48 threads: 3.1 -> 1.2 s (OpenBLAS), 3.2 -> 1.2 s (MKL).
+
+**Found by CI after the first push (2026-12-26).** Both C++ jobs failed at `0f489c4`: "shared blocks are cancelled on 8
+threads" took 210 s. `share_blocks` used an OpenMP `taskloop`, which libgomp runs on one thread once more than 64 tasks per
+thread are queued. Large inputs were then not shared, and Ctrl-C could wait for the call to end. The local checks missed it:
+after B3, the C++ tests ran with GCC 13 and Clang, but not with CI's conda-forge GCC 15. The task loop is replaced by an
+explicit list of shared blocks.
+- Results are bitwise those of the first version (goldens, 25k and 200k cells, and 1M synthetic cells).
+- ctest 12/12 with CI's toolchain, on 4 and 48 CPUs; 60 repeats of the parallel tests; ThreadSanitizer is clean.
+- 200k cells, one run each: 138 / 70 / 38 s at 8 / 16 / 48 threads (134 / 69 / 36 s before).
+- 1M cells: peak 6.3 GB at 8 threads and 8.4 GB at 48 (10 iterations, C not returned).
 
 **Open:** macOS: tests, timing, and re-capturing the `run_action` goldens, which are T1 now. The peak is now set by H: the
 stacked matrix plus the levels' own copies. Keeping H per level until after pruning would save part of that.

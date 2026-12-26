@@ -3,8 +3,8 @@
 Date: 2026-11-30
 Status: in progress. P0 (except the atlas subset profile), P1, P2 and P3 are complete and on `dev` in
 both repos. P4 is complete and on `dev-core-cleanup` (2026-12-25), not yet on `dev`. GitHub CI is
-green except the 3 known D13 failures in the two `python`-engine legs (P9.9). P5 is implemented on
-`core-cleanup/p5-action` (2026-12-25) and checked on Linux (2026-12-26). P5.B is on `core-cleanup/p5b-action` and checked on Linux and in R, not yet on macOS. Results are in
+green except the 3 known D13 failures in the two `python`-engine legs (P9.9). P5, including
+P5.B, is complete and on `dev-core-cleanup` (2026-12-26), checked on Linux and in R. P5.B has not run on macOS yet. Results are in
 [RESULTS.md](RESULTS.md). PL (UMAP layout rewrite) was added on 2026-12-13. It runs after P3,
 alongside P4 and P5, and took over P6's layout slice.
 
