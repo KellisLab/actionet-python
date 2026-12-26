@@ -416,8 +416,10 @@ def test_action_trace_layout(counts):
     S, _ = counts
     S_r = _core.reduce_kernel_sparse(S, 6, 0, 0, 0, False)["S_r"]
     trace = _core.decomp_action(S_r, 2, 4, 50, 1e-16, 1)
-    assert list(trace.keys()) == ["k_min", "k_max", "C", "H", "C_stacked", "H_stacked"]
+    assert list(trace.keys()) == ["k_min", "k_max", "selected_cols", "C", "H", "C_stacked", "H_stacked"]
     assert (trace["k_min"], trace["k_max"]) == (2, 4)
+    assert [s.shape for s in trace["selected_cols"]] == [(2,), (3,), (4,)]
+    assert {s.dtype for s in trace["selected_cols"]} == {np.dtype(np.intc)}
     for k, C, H in zip(range(2, 5), trace["C"], trace["H"]):
         assert C.shape == (40, k) and H.shape == (k, 40)
         _assert_layout(C, F2)

@@ -8,7 +8,7 @@ from .. import _core
 from .._reduction_params import migrated_reduction_params
 from ..io.persist import persist_updates
 from .. import tools
-from .archetypes import _check_k_range
+from .archetypes import _check_k_range, _warn_if_k_max_lowered
 
 
 def run_action(
@@ -35,7 +35,9 @@ def run_action(
     k_min
         Minimum number of archetypes.
     k_max
-        Maximum number of archetypes.
+        Maximum number of archetypes, or ``-1`` for the largest possible value:
+        the number of components of the reduction, or of cells if there are
+        fewer. Larger values are lowered to it, with a warning.
     reduction_key
         Key in adata.obsm containing reduced representation.
     prenormalize
@@ -120,6 +122,7 @@ def run_action(
         S_r, k_min, k_max, max_iter, tolerance,
         specificity_threshold, min_observations, n_threads, return_c_matrices
     )
+    _warn_if_k_max_lowered(k_max, result["k_max"], S_r)
 
     obsm_updates = {
         "H_stacked": result["H_stacked"],    # cells x archetypes, direct

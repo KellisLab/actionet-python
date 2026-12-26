@@ -58,33 +58,21 @@ py::dict run_action(py::array_t<double> S_r, int k_min = 2, int k_max = 30,
                     int max_it = 100, double tol = 1e-16,
                     double spec_th = -3.0, int min_obs = 3, int thread_no = 0,
                     bool return_c_matrices = true) {
-    arma::mat S_r_mat = numpy_to_arma_mat(S_r);
+    const arma::mat S_r_internal = numpy_to_arma_mat(S_r).t();  // cells x d -> d x cells
 
-    arma::field<arma::mat> res = interruptible([&] {
-        return actionet::runACTION(
-            S_r_mat, k_min, k_max, max_it, tol, spec_th, min_obs, thread_no, return_c_matrices
-        );
+    actionet::ACTIONOptions opt;
+    opt.k_min = k_min;
+    opt.k_max = k_max;
+    opt.max_it = max_it;
+    opt.tol = tol;
+    opt.spec_th = spec_th;
+    opt.min_obs = min_obs;
+    opt.return_c_matrices = return_c_matrices;
+
+    actionet::ACTIONResult res = interruptible([&] {
+        return actionet::runACTION_internal(S_r_internal, opt, actionet::policy_from_thread_no(thread_no));
     });
-
-    py::dict out;
-    out["H_stacked"] = arma_mat_to_numpy_c(res(0));
-    out["H_merged"] = arma_mat_to_numpy_c(res(2));
-    if (return_c_matrices) {
-        out["C_stacked"] = arma_mat_to_numpy_c(res(1));
-        out["C_merged"] = arma_mat_to_numpy_c(res(3));
-    }
-
-    // Convert assigned_archetypes
-    arma::mat assigned_mat = res(4);
-    auto assigned_arr = py::array_t<int>(assigned_mat.n_elem);
-    auto assigned_buf = assigned_arr.request();
-    int* assigned_ptr = static_cast<int*>(assigned_buf.ptr);
-    for (size_t i = 0; i < assigned_mat.n_elem; ++i) {
-        assigned_ptr[i] = static_cast<int>(assigned_mat(i));
-    }
-    out["assigned_archetypes"] = assigned_arr;
-
-    return out;
+    return action_result_to_dict(std::move(res), return_c_matrices);
 }
 
 // action_post =========================================================================================================

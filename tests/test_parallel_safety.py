@@ -89,25 +89,30 @@ def test_spin_parallel_interrupt():
 # ---------------------------------------------------------------------------
 
 
-def test_decomp_action_rank_exhaustion_raises():
-    # Cells are positive multiples of the 5 basis vectors, so SPA's residual is
-    # exactly zero after 5 picks and levels k > 5 get fewer than k columns. That
-    # used to abort inside the OpenMP k-loop; P5.1 will clamp k_max instead.
+@pytest.mark.parametrize("d", [5, 8])
+def test_decomp_action_rank_exhaustion_is_clamped(d):
+    # Cells are positive multiples of 5 basis vectors in d dimensions, so SPA's
+    # residual is exactly zero after 5 picks. Levels k > 5 then got fewer than k
+    # columns, which used to abort inside the OpenMP k-loop.
     proc = _run_isolated(
+        f"d = {d}" + textwrap.dedent(
         """
         import numpy as np
         from actionet import _core
-        n, d = 300, 5
+        n = 300
         S_r = np.zeros((n, d))
-        S_r[np.arange(n), np.arange(n) % d] = np.random.default_rng(0).uniform(0.5, 2.0, n)
+        S_r[np.arange(n), np.arange(n) % 5] = np.random.default_rng(0).uniform(0.5, 2.0, n)
+        res = _core.decomp_action(S_r, k_min=2, k_max=10, thread_no=2)
+        print("k_max:", res["k_max"], res["C_stacked"].shape)
         try:
-            _core.decomp_action(S_r, k_min=2, k_max=10, thread_no=2)
-        except RuntimeError as exc:
+            _core.decomp_action(S_r, k_min=6, k_max=8, thread_no=2)
+        except ValueError as exc:
             print("caught:", exc)
-        """
+        """)
     )
     assert proc.returncode == 0, proc.stderr
-    assert "caught:" in proc.stdout
+    assert "k_max: 5 (300, 14)" in proc.stdout
+    assert "caught: ACTION: no k to run" in proc.stdout
 
 
 @pytest.fixture(scope="module")

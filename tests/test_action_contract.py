@@ -9,6 +9,7 @@ import subprocess
 import sys
 import textwrap
 import time
+import warnings
 
 import anndata as ad
 import numpy as np
@@ -141,3 +142,47 @@ def test_merge_does_not_depend_on_the_thread_count():
     np.testing.assert_array_equal(one["selected_archetypes"], eight["selected_archetypes"])
     for key in ("C_merged", "H_merged"):
         np.testing.assert_allclose(one[key], eight[key], rtol=RTOL, atol=ATOL)
+
+
+# ---------------------------------------------------------------------------
+# SPA once at k_max, and the clamp to the reduction dimension (P5.1)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("threads", [1, 4, 8])
+def test_selected_cols_are_prefixes_of_spa_at_k_max(threads):
+    S = _reduction(1500, d=25, seed=2)
+    trace = _core.decomp_action(S, 2, 25, 1, 1e-16, threads)
+    at_k_max = _core.run_spa(S.T, 25)["selected_cols"]
+    assert len(np.unique(at_k_max)) == 25
+    for k, selected in zip(range(2, 26), trace["selected_cols"]):
+        np.testing.assert_array_equal(selected, at_k_max[:k])
+        np.testing.assert_array_equal(selected, _core.run_spa(S.T, k)["selected_cols"])
+
+
+def _outputs(a):
+    return {**{k: np.asarray(v) for k, v in a.obsm.items()}, "assigned": a.obs["assigned_archetype"].to_numpy()}
+
+
+def test_k_max_is_clamped_to_the_reduction_dimension():
+    S = _reduction(300, d=8)
+    exact, clamped, automatic = _adata(S), _adata(S), _adata(S)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        an.run_action(exact, k_max=8, n_threads=2)
+        an.run_action(automatic, k_max=-1, n_threads=2)
+    with pytest.warns(UserWarning, match=r"k_max=28 was lowered to 8.*n_components=8"):
+        an.run_action(clamped, k_max=28, n_threads=2)
+    for other in (clamped, automatic):
+        for key, value in _outputs(exact).items():
+            np.testing.assert_array_equal(value, _outputs(other)[key], err_msg=key)
+
+
+def test_empty_k_range_after_the_clamp_raises():
+    with pytest.raises(ValueError, match="no k to run: k_min is 9 and k_max is at most 8"):
+        an.run_action(_adata(_reduction(50, d=8)), k_min=9, k_max=12, n_threads=1)
+
+
+def test_decompose_action_warns_when_k_max_is_lowered():
+    with pytest.warns(UserWarning, match="k_max=9 was lowered to 8"):
+        assert an.action.decompose_action(_reduction(50, d=8), k_max=9, max_iter=5, n_threads=1)["k_max"] == 8

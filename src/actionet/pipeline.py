@@ -72,7 +72,8 @@ def run_actionet(
     k_min : int, optional (default: 2)
         Minimum number of archetypes.
     k_max : int, optional (default: 30)
-        Maximum number of archetypes.
+        Maximum number of archetypes. Values above the number of components of
+        the reduction are lowered to it, with a warning.
     reduction_key : str, optional (default: "action")
         Key for storing/retrieving reduced representation in adata.obsm.
     network_key : str, optional (default: "actionet")
@@ -184,6 +185,7 @@ def run_actionet(
     >>> import actionet as an
     >>> import anndata as ad
     >>> adata = ad.read_h5ad("data.h5ad")
+    >>> an.reduce_kernel(adata, n_components=50)
     >>> adata = an.run_actionet(adata, k_max=50, inplace=False)
     >>> print(adata.obs['assigned_archetype'])
 

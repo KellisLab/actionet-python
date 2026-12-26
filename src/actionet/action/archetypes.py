@@ -1,5 +1,6 @@
 """Advanced ACTIONet functions for lower-level control."""
 
+import warnings
 from typing import Optional, List, Union
 import numpy as np
 import pandas as pd
@@ -15,6 +16,18 @@ def _check_k_range(k_min: int, k_max: int) -> None:
         raise ValueError(
             f"Expected 2 <= k_min <= k_max (or k_max=-1), got k_min={k_min}, k_max={k_max}."
         )
+
+
+def _warn_if_k_max_lowered(k_max: int, k_max_effective: int, S_r: np.ndarray, stacklevel: int = 3) -> None:
+    """Report that an explicit *k_max* was more than *S_r* (cells x components) supports."""
+    if k_max == -1 or k_max_effective >= k_max:
+        return
+    warnings.warn(
+        f"k_max={k_max} was lowered to {k_max_effective}, the most archetypes a reduction with "
+        f"n_components={S_r.shape[1]} ({S_r.shape[0]} cells) can separate.",
+        UserWarning,
+        stacklevel=stacklevel,
+    )
 
 
 def run_archetypal_analysis(
@@ -69,8 +82,8 @@ def decompose_action(
         Minimum number of archetypes. Must be at least 2.
     k_max
         Maximum number of archetypes. Must be at least ``k_min``, or ``-1``
-        for the number of cells. Values above the number of cells are
-        clamped to the number of cells.
+        for the largest possible value: the number of components, or of cells
+        if there are fewer. Larger values are lowered to it, with a warning.
     max_iter
         Maximum iterations.
     tolerance
@@ -82,6 +95,8 @@ def decompose_action(
     -------
     dict with keys:
         - k_min, k_max: The k range actually computed, after clamping
+        - selected_cols: For each k, the k cells (0-based) that start the
+          decomposition
         - C: List of C matrices for k=k_min to k_max
         - H: List of H matrices for k=k_min to k_max
         - C_stacked: All C matrices column-stacked (n_cells x T)
@@ -95,7 +110,9 @@ def decompose_action(
     ``adata.obsm``.
     """
     _check_k_range(k_min, k_max)
-    return _core.decomp_action(S_r, k_min, k_max, max_iter, tolerance, n_threads)
+    result = _core.decomp_action(S_r, k_min, k_max, max_iter, tolerance, n_threads)
+    _warn_if_k_max_lowered(k_max, result["k_max"], S_r)
+    return result
 
 
 def collect_archetypes(
