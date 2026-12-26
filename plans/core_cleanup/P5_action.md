@@ -688,5 +688,33 @@ explicit list of shared blocks.
 - 200k cells, one run each: 138 / 70 / 38 s at 8 / 16 / 48 threads (134 / 69 / 36 s before).
 - 1M cells: peak 6.3 GB at 8 threads and 8.4 GB at 48 (10 iterations, C not returned).
 
-**Open:** macOS: tests, timing, and re-capturing the `run_action` goldens, which are T1 now. The peak is now set by H: the
-stacked matrix plus the levels' own copies. Keeping H per level until after pruning would save part of that.
+**Open:** the peak is now set by H: the stacked matrix plus the levels' own copies. Keeping H per level until after
+pruning would save part of that.
+
+### macOS check (2026-12-26)
+
+M4 Pro (14 cores), Accelerate, libomp, at `c852166` / `9a0d9f6`. Scripts and logs: `data/_p5b_macos/` (local).
+
+- **Tests:** 1093 passed, 1 skipped; native-engine backed suite 374 passed, 9 xfailed (known layer gap); ctest 12/12.
+- **Parity with the pre-P5 build:** same assignments on 25k and 200k cells, C and H within 3.2e-11, at 4, 8 and 14 threads.
+- **Goldens re-captured:** `run_action` (T1, C and H within 1.8e-12), and `diffusion` and `imputation`, which are fed from it
+  (T1, within 4e-14). `build_network`, `centrality`, `layout` and `colors` did not change. `run_action` gives the same bits at
+  1, 4 and 8 threads, and a second capture is identical. Linux has not run against the new goldens yet; CI will.
+
+`run_action`, 200k cells, k = 2..30, C returned. Wall s / peak dRSS MB; the last row is the median of 3 runs, the others are
+one run each, from the P5 table above:
+
+| Build | 4 threads | 8 threads | 14 threads |
+|---|---|---|---|
+| Before P5 | 341 / 3828 | 225 / 3778 | 219 / 4241 |
+| P5 | 302 / 2602 | 201 / 2963 | 195 / 3122 |
+| P5.B (final) | 137 / 1548 | 82 / 1709 | 63 / 1892 |
+
+- 2.5x, 2.8x and 3.5x faster than before P5, with 55-60% less peak memory. The pre-P5 build took 226 s at 8 threads on the
+  day, so drift is under 1%.
+- With the allocator cache off (`MallocLargeCache=0`, `max_iter=2`), the peak is 1201 / 1246 / 1252 / 1313 MB at 1 / 4 / 8 / 14
+  threads, against 2975 / 3009 / 3053 / 3593 before P5 (-59% to -63%).
+- 25k cells at 8 threads: 22.9 s before P5, 18.3 s with P5, 8.0 s now (median of 3); peak 570, 367 and 241 MB.
+
+**Finding (tests only):** the Ctrl-C tests never end when SIGINT is ignored at launch, as for a script started with `nohup ... &`.
+Python then installs no handler, so `_thread.interrupt_main()` does nothing, and the call runs its 100,000 iterations.

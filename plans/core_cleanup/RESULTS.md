@@ -802,6 +802,10 @@ Decisions: `DECISIONS.md` "Parameter records in `uns`", "`k_max` limit, pruning 
   16 and 48 threads; peak 3.4 -> 1.4, 3.7 -> 1.5, 4.4 -> 1.7 and 5.6 -> 1.8 GB. Changelog: a `tolerance` below machine epsilon
   now always runs `max_iter` iterations.
 
-Deferred: P5.B on macOS, with new `run_action` goldens; deleting stale `C` keys on backed objects (P9.5).
+- **P5.B on macOS (2026-12-26, `c852166` / `9a0d9f6`):** 1093 tests pass, ctest 12/12. T1 against the pre-P5 build on 25k and
+  200k cells. `run_action`, 200k cells, before P5 -> now: 341 -> 137 s, 225 -> 82 s and 219 -> 63 s at 4, 8 and 14 threads;
+  peak 3.8 -> 1.5, 3.8 -> 1.7 and 4.2 -> 1.9 GB. Goldens re-captured for `run_action`, `diffusion` and `imputation` (all T1).
+
+Deferred: deleting stale `C` keys on backed objects (P9.5).
 
 Details: [P5_action.md](P5_action.md) ("Results").

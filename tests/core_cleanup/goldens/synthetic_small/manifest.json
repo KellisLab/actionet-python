@@ -24,18 +24,18 @@
       "seed": 0
     }
   },
-  "created_utc": "2026-12-26T01:04:56Z",
+  "created_utc": "2026-12-26T09:29:32Z",
   "feed_from": "tests/core_cleanup/goldens/synthetic_small",
   "git": {
     "actionet-python": {
-      "sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
+      "sha": "c8521668a8d2dab35f6b8295e07cc47c07bad38f",
       "dirty": true,
-      "branch": "core-cleanup/p5-action"
+      "branch": "dev-core-cleanup"
     },
     "libactionet": {
-      "sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
-      "dirty": true,
-      "branch": "core-cleanup/p5-action"
+      "sha": "9a0d9f62a84345322c4cda86da0a46635497f71d",
+      "dirty": false,
+      "branch": "dev-core-cleanup"
     }
   },
   "versions": {
@@ -150,12 +150,12 @@
     "version": "0.5.0",
     "git": {
       "actionet_python": {
-        "sha": "d16b379",
-        "dirty": true
+        "sha": "c852166",
+        "dirty": false
       },
       "libactionet": {
-        "sha": "e0ed755",
-        "dirty": true
+        "sha": "9a0d9f6",
+        "dirty": false
       }
     },
     "compiler": {
@@ -233,7 +233,7 @@
     "OMP_NUM_THREADS": "1",
     "OPENBLAS_NUM_THREADS": null,
     "MKL_NUM_THREADS": null,
-    "VECLIB_MAXIMUM_THREADS": "1",
+    "VECLIB_MAXIMUM_THREADS": null,
     "ACTIONET_BACKED_IO_ENGINE": null,
     "ACTIONET_HARNESS_THREADS": null
   },
@@ -252,12 +252,12 @@
       "version": "0.5.0",
       "git": {
         "actionet_python": {
-          "sha": "d16b379",
-          "dirty": true
+          "sha": "c852166",
+          "dirty": false
         },
         "libactionet": {
-          "sha": "e0ed755",
-          "dirty": true
+          "sha": "9a0d9f6",
+          "dirty": false
         }
       },
       "compiler": {
@@ -329,7 +329,7 @@
     "backed_io_engine": "auto",
     "threads": 1
   },
-  "fingerprint_id": "0a26690ef911b882",
+  "fingerprint_id": "79092cf5ff3672c7",
   "steps": {
     "reduce_kernel": {
       "file": "reduce_kernel.npz",
@@ -352,68 +352,68 @@
     },
     "run_action": {
       "file": "run_action.npz",
-      "seconds": 7.994,
+      "seconds": 5.925,
       "n_items": 9,
-      "bytes": 1091014,
+      "bytes": 1090929,
       "warnings": [],
-      "fingerprint_id": "0a26690ef911b882",
-      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
-      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
+      "fingerprint_id": "79092cf5ff3672c7",
+      "actionet_python_sha": "c8521668a8d2dab35f6b8295e07cc47c07bad38f",
+      "libactionet_sha": "9a0d9f62a84345322c4cda86da0a46635497f71d",
       "threads": 1
     },
     "build_network": {
       "file": "build_network.npz",
-      "seconds": 1.318,
+      "seconds": 1.325,
       "n_items": 3,
       "bytes": 343788,
       "warnings": [],
-      "fingerprint_id": "0a26690ef911b882",
-      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
-      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
+      "fingerprint_id": "79092cf5ff3672c7",
+      "actionet_python_sha": "c8521668a8d2dab35f6b8295e07cc47c07bad38f",
+      "libactionet_sha": "9a0d9f62a84345322c4cda86da0a46635497f71d",
       "threads": 1
     },
     "centrality": {
       "file": "centrality.npz",
-      "seconds": 0.824,
+      "seconds": 0.041,
       "n_items": 2,
       "bytes": 3189,
       "warnings": [],
-      "fingerprint_id": "0a26690ef911b882",
-      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
-      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
+      "fingerprint_id": "79092cf5ff3672c7",
+      "actionet_python_sha": "c8521668a8d2dab35f6b8295e07cc47c07bad38f",
+      "libactionet_sha": "9a0d9f62a84345322c4cda86da0a46635497f71d",
       "threads": 1
     },
     "diffusion": {
       "file": "diffusion.npz",
-      "seconds": 0.825,
+      "seconds": 0.011,
       "n_items": 2,
-      "bytes": 158166,
+      "bytes": 158169,
       "warnings": [],
-      "fingerprint_id": "0a26690ef911b882",
-      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
-      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
+      "fingerprint_id": "79092cf5ff3672c7",
+      "actionet_python_sha": "c8521668a8d2dab35f6b8295e07cc47c07bad38f",
+      "libactionet_sha": "9a0d9f62a84345322c4cda86da0a46635497f71d",
       "threads": 1
     },
     "layout": {
       "file": "layout.npz",
-      "seconds": 1.209,
+      "seconds": 0.386,
       "n_items": 3,
       "bytes": 24140,
       "warnings": [],
-      "fingerprint_id": "0a26690ef911b882",
-      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
-      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
+      "fingerprint_id": "79092cf5ff3672c7",
+      "actionet_python_sha": "c8521668a8d2dab35f6b8295e07cc47c07bad38f",
+      "libactionet_sha": "9a0d9f62a84345322c4cda86da0a46635497f71d",
       "threads": 1
     },
     "colors": {
       "file": "colors.npz",
-      "seconds": 0.822,
+      "seconds": 0.005,
       "n_items": 3,
       "bytes": 35447,
       "warnings": [],
-      "fingerprint_id": "0a26690ef911b882",
-      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
-      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
+      "fingerprint_id": "79092cf5ff3672c7",
+      "actionet_python_sha": "c8521668a8d2dab35f6b8295e07cc47c07bad38f",
+      "libactionet_sha": "9a0d9f62a84345322c4cda86da0a46635497f71d",
       "threads": 1
     },
     "batch_correction": {
@@ -431,13 +431,13 @@
     },
     "imputation": {
       "file": "imputation.npz",
-      "seconds": 0.867,
+      "seconds": 0.037,
       "n_items": 6,
-      "bytes": 512857,
+      "bytes": 511961,
       "warnings": [],
-      "fingerprint_id": "0a26690ef911b882",
-      "actionet_python_sha": "d16b379d57cbc0565a33753b4a3d8bafdba06b20",
-      "libactionet_sha": "e0ed755d76209821b3befcb91d119d39e23f54a1",
+      "fingerprint_id": "79092cf5ff3672c7",
+      "actionet_python_sha": "c8521668a8d2dab35f6b8295e07cc47c07bad38f",
+      "libactionet_sha": "9a0d9f62a84345322c4cda86da0a46635497f71d",
       "threads": 1
     }
   }
