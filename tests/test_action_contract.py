@@ -4,10 +4,12 @@ An exception that escapes an OpenMP region ends the process, so those cases run
 in a subprocess.
 """
 
+import _thread
 import os
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 import warnings
 
@@ -70,6 +72,20 @@ def test_solver_failure_reaches_python(call, threads):
     )
     assert proc.returncode == 0, proc.stderr
     assert "caught: activeSet" in proc.stdout and "active set is full (4 of 4 columns)" in proc.stdout
+
+
+@pytest.mark.parametrize("threads", [1, 3, 12])
+def test_interrupt_while_threads_share_a_level(threads):
+    # One level and 6000 cells, so all threads but one can only help (P5.B3).
+    S = _reduction(6000, d=30, seed=3)
+    timer = threading.Timer(0.3, _thread.interrupt_main)
+    start = time.perf_counter()
+    timer.start()
+    with pytest.raises(KeyboardInterrupt):
+        _core.decomp_action(S, 30, 30, 100000, 0.0, threads)
+    assert time.perf_counter() - start < 1.3
+    timer.cancel()
+    assert _core.decomp_action(S, 2, 3, 2, 1e-16, threads)["k_max"] == 3
 
 
 def test_regression_rejects_mismatched_rows():
