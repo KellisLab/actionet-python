@@ -44,9 +44,9 @@ steps:
   reduce_kernel_backed:
     portable: {"*": "T2", "input/counts_sha256": "T0", "*/normalized_digest": "T3"}
   run_action:
-    # Golden-fed from reduce_kernel; the ACTION contract targets T1 for discrete
-    # decisions and C/H. Not yet verified cross-platform, hence soft.
-    portable: {"*": "soft:T1", "input/counts_sha256": "T0"}
+    # Golden-fed from reduce_kernel. Linux (GCC 13 with OpenBLAS and with MKL, conda-forge
+    # GCC 15) matches the macOS goldens at T1, at 1, 4 and 16 threads (2026-12-26).
+    portable: {"*": "T1", "input/counts_sha256": "T0"}
   build_network:
     # HNSW is nondeterministic for n_threads > 1 and uses SIMD distance kernels.
     portable: {"*": "report", "input/counts_sha256": "T0"}

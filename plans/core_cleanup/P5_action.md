@@ -522,8 +522,8 @@ python tests/core_cleanup/perf_baseline.py --steps run_action --datasets scale_2
 ## Results (2026-12-25)
 
 Branch `core-cleanup/p5-action` in both repos, from parent `2fff250` and libactionet `6361427`. P5.0-P5.9 are
-implemented. P5.B is not started: each item needs its own evidence and approval. macOS only (M-series, 14 cores,
-Accelerate); **the Linux check is still to do.**
+implemented. P5.B is not started: each item needs its own evidence and approval. The numbers in this section are from
+macOS (M-series, 14 cores, Accelerate); Linux is in "Linux check" below.
 
 | Item | Tier | Evidence |
 |---|---|---|
@@ -554,8 +554,7 @@ identical outputs on the old and new core, and R's wrappers pass a syntax check.
 - macOS's allocator keeps freed large blocks resident, so the AA buffers (about 100 MB per thread) still count during
   pruning. The last column repeats the runs with `MallocLargeCache=0` and `max_iter=2`.
 - **The 30% target is met only at 4 threads here.** It was set against the Linux baseline, where the old build peaks
-  higher (3.4-4.4 GB at 4-16 threads) and glibc returns blocks this large at once. Without the cache, the new peak
-  matches the estimate of 2.2 GB, which would be 35-40% below that baseline at 4 and 8 threads. To be measured.
+  higher (3.4-4.4 GB at 4-16 threads) and glibc returns blocks this large at once.
 - 1M cells, from buffer sizes: pruning needs 3 stacked matrices, about 10.6 GiB, and decomposition 2 plus about
   0.5 GiB per thread, about 11 GiB at 8 threads and 14-15 GiB at 16.
 - 25k cells, 8 threads: 22.9 -> 18.3 s (median of 3), 570 -> 367 MB.
@@ -577,8 +576,45 @@ identical outputs on the old and new core, and R's wrappers pass a syntax check.
 
 **Open**
 
-- Linux: the peak and time against the Baseline table, the goldens, and `benchmark_action_blas_backends.py` (it needs
-  ELF tools). Promote `run_action` from `soft:T1` in `tolerances.yaml` if they agree.
 - Backed objects keep stale `C_stacked` / `C_merged` after a run without them (P9.5).
-- R: rebuild and adopt the new parameter slot (`src/libactionet/TODO.md`).
+- R: adopt the new parameter slot (`src/libactionet/TODO.md`).
 - P5.B1-P5.B5.
+
+### Linux check (2026-12-26)
+
+Machine as in the Baseline: Xeon 8581C, 24 cores / 48 threads. P5 at `cfce581` / `ce89085`; pre-P5 at `2fff250` /
+`6361427`, which is also the P4 audit tip that had not run on Linux. Raw results and scripts:
+`/data/actionet_p5_linux_check/results/`.
+
+- **Builds:** GCC 13 with OpenBLAS, GCC 13 with MKL and Intel OpenMP, conda-forge GCC 15, and pre-P5. No warnings.
+- **Tests:** 1070 passed, 1 skipped in each of the three P5 builds. The `native` engine has the 9 known xfails, and the
+  `python` engine the 3 known D13 failures. Pre-P5: 1008 passed. ctest 12/12 on GCC 13 and conda-forge (11/11 without
+  HDF5).
+- **Parity with pre-P5, same machine:** given the same normalized input, `run_action` is **bitwise identical** on 25k and
+  200k cells. With each build's own normalization it is T1 (C and H within 2.4e-11, same assignments). All other golden
+  steps are T0, except `build_network` at more than one thread.
+- **Parity with the macOS goldens:** `run_action` is T1 on all three toolchains at 1, 4 and 16 threads, so it is now a
+  hard T1 in `tolerances.yaml`.
+- **BLAS backends** (`benchmark_action_blas_backends.py`, 6000 cells): OpenBLAS and MKL agree at the contract tolerance,
+  and take 46.9 / 43.6 s at 1 thread and 3.1 / 3.2 s at 48.
+- **R:** `actionet-r` `bfaf1e8` rebuilt against the P5 and the pre-P5 core (R 4.6.1, MKL), no warnings. testthat passes
+  (24 tests, 94 expectations). All 16 smoke outputs are identical. `k_max` above the number of components, an all-pruned
+  run and very large entries now behave as documented, and the session survives.
+
+Against the Baseline table, `run_action`, 200k cells, one run each (25k: median of 3):
+
+| Dataset | Threads | Wall s | Peak dRSS MB (parent) |
+|---|---|---|---|
+| `scale_200k` | 4 | 758.9 -> 680.9 (-10%) | 3369 -> 2403 (-29%) |
+| `scale_200k` | 8 | 386.6 -> 353.9 (-8%) | 3651 -> 2427 (-34%) |
+| `scale_200k` | 16 | 206.6 -> 183.1 (-11%) | 4356 -> 2846 (-35%) |
+| `scale_200k` | 48 | 190.8 -> 159.2 (-17%) | 5610 -> 3762 (-33%) |
+| `scale_25k` | 8 | 40.9 -> 35.5 (-13%) | 392 -> 342 (-13%) |
+| `scale_25k` | 48 | 20.0 -> 17.1 (-15%) | 704 -> 466 (-34%) |
+
+- The 30% target is met at 8 and 16 threads, and missed by one point at 4. The 200k case was not rerun at 1 thread.
+- Drift: pre-P5 took 214.1 s at 16 threads on the day, against 206.6 s in the Baseline.
+
+**Finding outside P5:** on a machine with many cores, corrections of tiny data are about 100 times slower than they need to
+be. Four tests in `test_batch_correction_parity.py` take 65 s with 48 threads, 0.3 s with 8, and 0.6 s with 48 OpenMP
+threads and one OpenBLAS thread. Pre-P5 does the same. OpenBLAS's own thread pool competes with OpenMP. Tracked in P7.1.

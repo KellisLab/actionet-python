@@ -131,6 +131,12 @@ settings `(svd_alg, max_it, seed)` and returns the solver diagnostics.
 **Expected:** 5-15x on the in-memory sparse path (multithreaded `S^T D`, no `tocsc`), and no dense
 `n x q` design.
 
+- **From the P5 Linux check (2026-12-26): thread contention on small input.** With 48 OpenMP threads and OpenBLAS's
+  pthreads pool, the tiny corrections in `tests/test_batch_correction_parity.py` take 65 s, against 0.3 s with 8 threads
+  and 0.6 s with one OpenBLAS thread. IRLB alternates OpenMP products with small BLAS calls, and both pools spin. Cap
+  the thread count by problem size, or send small BLAS calls through the inline kernels as ACTION does. `DECISIONS.md`
+  "BLAS policy for ACTION" rules out a runtime BLAS-thread guard.
+
 **Tests:**
 - `tests/test_batch_correction_parity.py` and `tests/test_batch_correction_grouped.py` pass at T2
   against the reference fixture;

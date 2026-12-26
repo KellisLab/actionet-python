@@ -728,5 +728,5 @@ Branch `core-cleanup/p4-audit` in both repos, from parent `e800769` and libactio
 - **Backed setup:** `run_svd`, `reduce_kernel` and the corrections share `_open_solver_operator`. The corrections
   gain `backed_n_threads`.
 
-Goldens are T0 against the pre-change build after every slice, so none were re-captured. Not run: Linux and the R
-rebuild.
+Goldens are T0 against the pre-change build after every slice, so none were re-captured. Linux and the R rebuild were
+run on 2026-12-26 with P5's check and pass: 1008 tests, and R testthat 94/94 (`P5_action.md`, "Linux check").

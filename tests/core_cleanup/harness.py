@@ -919,7 +919,7 @@ DEFAULT_TOLERANCES: Dict[str, Any] = {
     "steps": {
         "reduce_kernel": {"portable": {"*": "soft:T2", "input/counts_sha256": "T0", "input/normalized_digest": "T3"}},
         "reduce_kernel_backed": {"portable": {"*": "report", "input/counts_sha256": "T0", "*/normalized_digest": "T3"}},
-        "run_action": {"portable": {"*": "soft:T1", "input/counts_sha256": "T0"}},
+        "run_action": {"portable": {"*": "T1", "input/counts_sha256": "T0"}},
         "build_network": {"portable": {"*": "report", "input/counts_sha256": "T0"}},
         "centrality": {"portable": {"*": "T2"}},
         "diffusion": {"portable": {"*": "T2"}},

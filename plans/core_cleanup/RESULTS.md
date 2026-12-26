@@ -750,14 +750,14 @@ Backed corrections now take as long as the backed reduction (about 50 s at 200k)
   float32 IRLB peak: 2.05-2.10x -> 1.05-1.10x the input). T0 on every golden. The macOS run against the re-captured
   Halko goldens passes at T1. Details in the P4 Results.
 
-Deferred: Halko's iteration count (P8.10); a Linux run of the audit follow-ups; the R rebuild;
+Deferred: Halko's iteration count (P8.10);
 the arbitrary basis in the stored `A` and `B` (P7.1); block widths that are not multiples of 8 (P8.9).
 
 Details: [P4_kernel_reduction_svd.md](P4_kernel_reduction_svd.md) ("Results").
 
 ---
 
-## P5 - ACTION (2026-12-25; Linux check open)
+## P5 - ACTION (2026-12-25; Linux 2026-12-26)
 
 - Parent and libactionet: `core-cleanup/p5-action`, from `2fff250` / `6361427`
 - Build: Apple Clang 21, Accelerate, libomp, `-O3`
@@ -790,6 +790,13 @@ Changelog:
 
 Decisions: `DECISIONS.md` "Parameter records in `uns`", "`k_max` limit, pruning and input normalization", and the
 "BLAS policy for ACTION" update.
-Deferred: P5.B1-P5.B5; the Linux check; the R rebuild; deleting stale `C` keys on backed objects (P9.5).
+- **Linux check (2026-12-26):** passes on GCC 13 with OpenBLAS and with MKL, and on conda-forge GCC 15.
+  - `run_action` is bitwise identical to pre-P5 on 25k and 200k cells given the same normalized input, and T1 against
+    the macOS goldens (now a hard expectation).
+  - 200k cells at 4 / 8 / 16 / 48 threads: 681 / 354 / 183 / 159 s (was 759 / 387 / 207 / 191), peak 2.4 / 2.4 / 2.8 /
+    3.8 GB (was 3.4 / 3.7 / 4.4 / 5.6).
+  - R rebuilt: testthat 94/94, smoke outputs identical. This covers P4 too.
+
+Deferred: P5.B1-P5.B5; deleting stale `C` keys on backed objects (P9.5).
 
 Details: [P5_action.md](P5_action.md) ("Results").
