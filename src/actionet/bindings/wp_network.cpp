@@ -23,7 +23,6 @@ py::object build_network(py::array_t<float, py::array::c_style | py::array::forc
     params.algorithm = std::move(algorithm);
     params.distance_metric = std::move(distance_metric);
     params.density = density;
-    params.thread_no = thread_no;
     // None maps to the core's 0 = auto sentinel.
     params.M = M.value_or(0.0);
     params.ef_construction = ef_construction.value_or(0.0);
@@ -31,14 +30,10 @@ py::object build_network(py::array_t<float, py::array::c_style | py::array::forc
     params.mutual_edges_only = mutual_edges_only;
     params.k = k;
 
-    const auto* ptr = static_cast<const float*>(buf.ptr);
-    const actionet::CSRGraph graph = interruptible([&] {
-        return actionet::buildNetworkCore(
-            ptr,
-            static_cast<std::size_t>(buf.shape[0]),
-            static_cast<std::size_t>(buf.shape[1]),
-            params
-        );
+    const actionet::DenseView view =
+        actionet::dense_view_c(static_cast<const float*>(buf.ptr), buf.shape[0], buf.shape[1]);
+    const actionet::CSRGraph graph = interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+        return actionet::buildNetworkCore(view, params, pol);
     });
     return csr_graph_to_scipy(graph);
 }
