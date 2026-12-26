@@ -45,6 +45,10 @@ removed directions absent from the loadings, batch R², products and passes, wal
 Item 12 (approved 2026-12-25, D6): Halko oversampling 10, P4.5. Section "SVD algorithm strategy". Evidence: worst
 sigma error against IRLB over three seeds, wall time in memory and backed.
 
+Item 13 (approved 2026-12-25, user): ACTION `k_max` clamped to the reduction dimension, P5.1. Section "ACTION
+numerical decision stability". Evidence: SPA picks past d come from residuals around 1e-16; output is bitwise
+unchanged for `k_max <= d`.
+
 ### X.1.2 `DECISIONS.md` updates that are not output changes
 
 | Item | Phase | Section |
@@ -55,7 +59,8 @@ sigma error against IRLB over three seeds, wall time in memory and backed.
 | IRLB diagnostics and non-convergence warning; unified Halko driver (`fused_power` exists, off by default) | P4.2, P4.5 | "Public SVD surface" |
 | Refreshed in-memory SVD benchmark numbers | P4.6 | "Sparse in-memory: IRLB" (evidence list) |
 | ACTION workspace reuse landed (T0) | P5.5, P5.6 | "BLAS policy for ACTION", Deferred list |
-| ACTION rank-exhaustion clamp; NaN-safe backbone | P5.1, P5.3 | "ACTION numerical decision stability" |
+| NaN-safe backbone; L1 prenormalization in C++ with a fixed summation order (T1; T0 waived by the user 2026-12-25; T3 if a discrete decision changes). The `k_max` clamp is item 13 above | P5.3, P5.4 | "ACTION numerical decision stability" |
+| `uns["action_params"]` belongs to `run_action`; reduction and correction parameters move to `uns[f"{key}_reduction_params"]`, with a fallback for old files and a migration in `run_action` (user, 2026-12-25) | P5.0, P5.8 | New: "Parameter records in `uns`" |
 | Optional deterministic network build | P6.10 | New: "Network determinism note" |
 | Single orthogonalization core, `CorrectionSpec`, history columns, layer check | P7.1, P7.2 | "Batch correction" |
 | Metadata-only validation; replace-not-merge persist; visible fallback; identity copies; fsync pacing | P9 | "Native H5AD backed-I/O boundary" |
@@ -71,7 +76,8 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | `decomp_action` out-of-range k | P1.5 | Wrong slices or exception |
 | Strided input readers | P1.6 | Wrong values or segfault |
 | Python `_core.normalize_graph` / `normalize_graph_with_col_sums` on graphs with empty rows or columns (only consumer: `annotate_cells` graph enrichment) | P1.9 | The unit diagonal fill was missing and the converter read past the CSC arrays (they were stale until `sync()`). R was unaffected |
-| `k_max` above the reduction rank | P3.2 (exception), P5.1 (clamp) | Process abort. Since P3 it raises `RuntimeError`; P5.1 clamps `k_max` to the rank |
+| `k_max` above the reduction rank, when SPA's residual is exactly exhausted | P3.2 (exception), P5.1 (clamp) | Process abort. Since P3 it raises `RuntimeError`; P5.1 clamps `k_max`. For ordinary input with `k_max > d`, which ran before, the clamp is item 13 (T3) |
+| `run_action` with `k_min < 2` | P5.3 | Raised to 2 silently; now `ValueError`, as in `decompose_action` |
 | Constant H row in pruning | P5.3 | Pruning silently disabled |
 | Non-converged IRLB assembly | P4.2 | Invalid partial SVD |
 | Small-scale Halko rank collapse | P4.3 | Zeroed sketch |
@@ -128,7 +134,10 @@ commit.
 | P4.7 | Field-returning `reduceKernel<T>`, `runSVD<T>` kept as R shims | Shim |
 | P4.9 | R's field entry points (`reduceKernel<T>`, `orthogonalize*` on fields) keep the Brand update and its truncation loss. To opt in, call the typed `reduceKernel_Operator` and `orthogonalize*_Operator` / `_Labels` | Opportunity (T3 when adopted) |
 | P5.3 | `mergeArchetypes` takes `ExecutionPolicy` (int shim kept) | Shim |
+| P5.0 | Python stores reduction parameters, including `sigma`, in `uns[["<slot>_reduction_params"]]`; `action_params` now holds `run_action`'s parameters. R reads and writes `<slot>_params$sigma` (`r_reduction.R`, `batch_correct.R`) and folds it in `utils_anndata_adapter.R`. Adopt the new key with a fallback to the old one. Until then R can't find `sigma` in files written by Python; Python still reads R's | **Breaking for Python-to-R files** |
+| P5.1 | `runACTION` clamps `k_max` to `ncol(S_r)` | Behavior (T3) for `k_max > ncol(S_r)` |
 | P5.4 | `runACTION(cells x k)` kept as an R shim over `runACTION_internal` | Shim |
+| P5.4 | The core can L1-normalize the input (`prenormalize`, default false in the shim). R's `runACTION` can pass it and drop its `normalize.matrix` call. Check first that both give the same norms up to rounding | Opportunity (T1 when adopted) |
 | P6.1 | ~~`UwotArgs` reference members become accessors~~. Superseded by PL: `UwotArgs` is deleted | n/a |
 | PL.4 | `UwotArgs`, `OptimizerArgs` and both `layoutNetwork` overloads are replaced by `layoutNetwork(G, init, UmapLayoutParams, ExecutionPolicy)`. `wr_visualization.cpp` must switch, and `RcppExports` must be regenerated, in the same change as the submodule bump | **Breaking for R glue** |
 | PL.4 | `leopold`, `leopold2`, `ai` and `aj` removed from `r_visualization.R`; `rng_type`, `pcg_rand` and `grain_size` deprecated | **Breaking for the R API** |

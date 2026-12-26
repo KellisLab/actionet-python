@@ -27,7 +27,7 @@
 - Project `Z = orth(S^T D)` off `span([A_prior, 1_g])`, with rank detection (relative tolerance 1e-10)
   and the direct solve of the corrected matrix (P4.9). No intercept augmentation.
 - Vanilla `batch_key` stays the default. Decorrelation is opt-in.
-- `uns[f"{key}_params"]` contains `correction_rank`. `grouped_design` records its fields, including
+- `uns[f"{key}_reduction_params"]` (renamed from `{key}_params` in P5.0) contains `correction_rank`. `grouped_design` records its fields, including
   `batch_confounding`. P1.12 has already updated the `max_batch_frac` semantics.
 - Reference fixture: `tests/fixtures/batch_correction_grouped_reference.npz`. Its sign may have been
   regenerated in P4.4.
@@ -169,7 +169,8 @@ settings `(svd_alg, max_it, seed)` and returns the solver diagnostics.
 3. Accept `str | Sequence[str]` for `basal_genes`; wrap a string in a list.
 4. Record `basal_genes = resolved.matched_names` (or the resolver's equivalent), `correction_rank`, and
    `n_basal_genes_requested` / `n_basal_genes_matched`.
-5. Read `layer` from `uns[f"{reduction_key}_params"]["layer"]` (written by P4.8).
+5. Read `layer` with P5.0's `load_reduction_params(adata, reduction_key)["layer"]` (written by P4.8; old files
+   and R-written files may lack it).
    - If it's present and differs from the `layer` argument: raise `ValueError`, unless
      `allow_layer_mismatch=True`.
    - If it's absent (older files): warn once.
@@ -205,8 +206,7 @@ settings `(svd_alg, max_it, seed)` and returns the solver diagnostics.
 - `imputation.py:190-202` (`method="pca"`) goes through `smooth_kernel`, so it has the same problem.
 
 **Change:**
-- `reduce_kernel` records `n_kernel_perturbation_cols` in `uns[f"{key}_params"]` (coordinate with P4.8;
-  add it there if P4 has landed).
+- `reduce_kernel` records `n_kernel_perturbation_cols` in `uns[f"{key}_reduction_params"]` (P5.0's key).
 - Corrections propagate it unchanged, and record their own column ranges from the P7.1 history.
 - `smooth_kernel` reverses only the kernel columns: `perturbed_svd(U, sigma, V, -A[:, :c0], B[:, :c0])`.
   Perturbations are additive, so this gives the SVD of `raw + Σ corrections`, which is the corrected

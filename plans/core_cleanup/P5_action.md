@@ -7,7 +7,11 @@
 - P1.1, P1.2, P1.5, P1.10: overflows, offsets, schedule.
 
 **Unblocks:** nothing structurally. It improves `run_actionet` wall time and peak memory.
-**Suggested topic branch:** `core-cleanup/p5-action`, in both repos.
+**Suggested topic branch:** `core-cleanup/p5-action`, in both repos, from the `dev-core-cleanup` tip
+(P4 audit follow-ups included).
+
+**Reviewed 2026-12-25** against the P0-P4 results and the code at parent `2fff250`, libactionet
+`6361427`. Line numbers below are from that commit.
 
 ## Goal
 
@@ -19,6 +23,14 @@
 
 Algorithmic changes that alter the iteration path are kept in a separate, evidence-gated sub-phase
 (P5.B).
+
+## Decisions (user, 2026-12-25)
+
+- **`uns["action_params"]` belongs to `run_action`.** The reduction's parameters move to
+  `uns[f"{key}_reduction_params"]` (P5.0).
+- **`k_max` is clamped to the reduction dimension d** (T3, README item 13; P5.1).
+- **L1 prenormalization moves to C++** (P5.4). Breaking T0 is accepted there, because it is faster and
+  gives Python and R one implementation. Target tier: T1.
 
 ## Constraints (from `context/DECISIONS.md`; do not re-litigate)
 
@@ -36,12 +48,22 @@ Algorithmic changes that alter the iteration path are kept in a separate, eviden
 
 | Slice | Files |
 |---|---|
-| A (decomposition loop + AA) | `src/libactionet/src/action/action_decomp.cpp`, `src/libactionet/include/action/action_decomp.hpp`, `src/libactionet/src/action/aa.cpp`, `src/libactionet/include/action/aa.hpp` |
+| A (decomposition loop + AA) | `src/libactionet/src/action/action_decomp.cpp`, `src/libactionet/include/action/action_decomp.hpp`, `src/libactionet/src/action/aa.cpp`, `src/libactionet/include/action/aa.hpp`, `src/libactionet/include/utils_internal/utils_parallel.hpp` (`ProgressMonitor` only) |
 | B (solvers + small kernels) | `src/libactionet/src/action/simplex_regression.cpp`, `src/libactionet/include/action/simplex_regression.hpp`, `src/libactionet/src/utils_internal/utils_active_set.cpp`, `src/libactionet/include/utils_internal/utils_active_set.hpp`, `src/libactionet/include/utils_internal/utils_small_dense.hpp` |
 | C (post-processing) | `src/libactionet/src/action/action_post.cpp`, `src/libactionet/include/action/action_post.hpp` |
-| D (I/O + Python) | `src/libactionet/src/action/action_main.cpp`, `src/libactionet/include/action/action_main.hpp`, `src/actionet/bindings/wp_action.cpp`, `src/actionet/action/run_action.py`, `src/actionet/action/archetypes.py` (docstrings only) |
+| D (I/O + Python) | `src/libactionet/src/action/action_main.cpp`, `src/libactionet/include/action/action_main.hpp`, `src/actionet/bindings/wp_action.cpp`, `src/actionet/bindings/wp_utils.{h,cpp}` (one oriented-input helper), `src/actionet/bindings/wp_to_dict.hpp` (ACTION converters), `src/actionet/action/run_action.py`, `src/actionet/action/archetypes.py`, `src/actionet/pipeline.py` (docstring only) |
+| E (P5.0 rename) | `src/actionet/decomposition/kernel.py`, `src/actionet/tools/batch_correction.py` (params key only), and the tests and docs listed in P5.0 |
 
-B defines the solver workspace API (P5.6) before A uses it in AA (P5.5). C and D are independent.
+## Order
+
+1. P5.0, on its own.
+2. P5.2 and P5.3. The `gemv` fix must precede P5.6, and the loop guards must precede any new `throw_if`.
+3. P5.1, which introduces the result struct.
+4. P5.6 (slice B's solver workspace), then P5.5, as separate commits. P5.7 is independent.
+5. P5.4 zero-copy I/O.
+6. P5.4 L1 prenormalization, in its own commit with recaptured goldens. It comes after the T0 items so
+   that they are gated against the current goldens.
+7. P5.8 and P5.9.
 
 ---
 
@@ -66,118 +88,161 @@ parent `b08aefb` and libactionet `8202e04`.
 
 - "Parent" is `child_peak_rss_mb` minus `rss_before_mb`; "in-child" is `peak_rss_mb`. They agree at 200k. Quote the
   parent's, since the in-child sampler can miss memory allocated under the GIL.
-- The 30% peak-reduction target (Acceptance) means at most about 3050 MB at 200k cells and 16 threads.
+- Still valid at the reviewed commit: the ACTION solver code is unchanged since, and the inputs come from IRLB, which
+  the P4 audit left bitwise unchanged.
 - 48 threads gain only 8-9% over 16, because there are 29 k levels and 24 cores (P5.B3).
 - To reproduce, reuse the cached inputs: `perf_baseline.py --steps run_action --prep-dir
   /data/actionet_p4_linux_check/scratch/perf_cache_p4`. Raw results:
   `/data/actionet_p4_linux_check/results/run_action_baseline/`.
 
+**Where the peak comes from.** One stacked matrix (T = 464 columns for k = 2..30) is 708 MiB at 200k cells.
+- *Pruning:* `collectArchetypes` ends with the full C and H plus their pruned copies, up to 4 such matrices
+  (about 2.8 GiB). This sets the peak at low thread counts. Measured at 50k cells, 1 thread and `max_it=1`:
+  4.6 matrices, the same with and without returned C.
+- *Decomposition:* the 2 stacked matrices plus each thread's AA buffers. This sets it at 16 threads and above.
+
+So the target needs both P5.5 (decomposition) and P5.7 (pruning).
+
 ---
 
-## P5.1 SPA once at `k_max`, and the rank-exhaustion crash (T0 for full-rank input; fixes a crash)
+## P5.0 Rename the reduction's parameter slot (T0 for arrays; metadata key change)
+
+**Evidence (Verified):**
+- `reduce_kernel` writes `uns[f"{key_added}_params"]`, which is `uns["action_params"]` by default: sigma,
+  layer and solver diagnostics. P5.8's record for `run_action` would replace it.
+- `correct_batch_effect`, `correct_basal_expression` (`_load_reduction_state`) and `smooth_kernel` read
+  `sigma` from that slot, and both corrections write `uns[f"{corrected_key}_params"]`.
+- Backed persist deletes and rewrites a whole `uns` key, so the replacement would also lose `sigma` on disk.
+- `actionet-r` reads and writes `<slot>_params$sigma` too (`r_reduction.R:100, 128`, `batch_correct.R:120, 176`,
+  `utils_anndata_adapter.R:134-135, 584, 601-614`).
+
+**Change:**
+- New key: `uns[f"{key}_reduction_params"]`, for example `action_reduction_params` and
+  `action_corrected_reduction_params`. It stays per reduction, because several can coexist, and it says
+  "reduction" because corrected reductions use it too.
+- One pair of helpers owns the name, `reduction_params_key(key)` and `load_reduction_params(adata, key)`. Every
+  reader and writer uses them.
+- **Existing files:** the loader falls back to `uns[f"{key}_params"]` when the new key is missing and the old
+  entry contains `sigma`. That also covers files written by R.
+- **Migration in `run_action`:** if `uns["action_params"]` contains `sigma`, it is an old reduction record. Move it to
+  `action_reduction_params` (unless that key exists) in the same `persist_updates` call that writes the new
+  `action_params`. Without this, running ACTION on an old file destroys `sigma`.
+- `uns[f"{key_added}_params"]` from clustering is unrelated and keeps its name.
+
+**Also update:** `README.md:442`, `docs/api/batch_correction.md`,
+`src/libactionet/docs/batch_orthogonalization_algorithm.md:184`, the key names in `context/DECISIONS.md` (three
+places), and the tests, benchmarks and `tests/core_cleanup/harness.py` that use the old key
+(`rg '_params"\]' tests`). Leave historical results as written.
+
+**Tests:**
+- reduce, run ACTION, correct, smooth: all succeed, in memory and backed;
+- an object and a backed file with only the old key: correction and smoothing work, and still work after
+  `run_action` (sigma migrated, also on disk);
+- goldens T0.
+
+## P5.1 SPA once at `k_max`, and the clamp to d (T0 for `k_max <= d`; T3 above it, approved)
 
 **Evidence (Verified):**
 - `src/libactionet/src/action/spa.cpp:22-68`: SPA's loop over `i = 1..k` does not depend on `k`, apart
-  from buffer sizes. **SPA at k is therefore exactly the first k picks of SPA at `k_max`**, with the
-  same floating-point operations in the same order.
-- `action_decomp.cpp:38-52` reruns SPA for every k inside the parallel loop. The SPA work is
+  from buffer sizes. **SPA at k is therefore exactly the first k picks of SPA at `k_max`** (confirmed for
+  k = 2..25 on a 1500 x 30 input).
+- `action_decomp.cpp:48-52` reruns SPA for every k inside the parallel loop. The SPA work is
   `sum(k) ≈ k_max^2/2` column-selections instead of `k_max`.
-- `spa.cpp:28-34, 70-75`: once the residual is exhausted, `a = 0`, so `(a - normM)/a` is NaN, `b` is
-  empty, SPA breaks, and `selected_cols` shrinks below k.
-- The input is `d x n_cells` (internal orientation), so its rank is at most d = `n_components`. **Any
-  `k_max > d` (for example `k_max=50` on a 30-component reduction) triggers the early break.**
-- Then `W` has fewer than k columns, AA returns fewer than k columns, and
-  `trace.C_stacked.cols(off, off + k - 1) = AA_res(0)` (`action_decomp.cpp:48-49`) throws a dimension
-  mismatch inside the OpenMP region, which calls `std::terminate`. P3 turns that into an exception, but
-  the behavior is still wrong.
-- (Verified 2026-12-08: `spa.cpp`, `action_decomp.cpp`, and the R check in
-  `linux_mkl/P3_LINUX_RESULTS.md`.) This qualifies the bold claim above: the early break needs exact
-  zeros, and the existing clamp uses the wrong dimension.
-  - SPA breaks only when `a = 0`, that is, when every residual norm is exactly 0 after the clamp at 0
-    (`spa.cpp:26-34, 64-65`). With generic input, roundoff almost always leaves some residuals positive
-    (from reading the code; not run). SPA then keeps picking columns from roundoff-level residuals past
-    d, and `selected_cols` keeps k entries.
-  - So the crash needs a constructed input. The P3 test (`test_decomp_action_rank_exhaustion_raises`)
-    and the R check use cells that are positive multiples of the d basis vectors; the R check also
-    rounds the values to multiples of 1/16. On that input, P3 gives an R error and the session
-    survives; the pre-P3 builds abort R (exit 134).
-  - `decompACTION` already clamps `k_max = std::min(k_max, (int)S_r.n_cols)` (`action_decomp.cpp:14`,
-    and `k_max == -1` maps to the same value at line 11). In the internal orientation that is the number
-    of cells, not d.
-  - Clamp `k_max` to d first, and then to SPA's count. SPA's count alone misses generic input with
-    `k_max > d`, which the planned `run_action(k_max=n_components+20)` test will likely get from a real
-    reduction. Until P5.1, `actionet-r`'s `runACTION` could cap `k_max` at `ncol(S_r)`
-    (`src/libactionet/TODO.md`).
+- The input is `d x n_cells` (internal orientation), so its rank is at most d = `n_components`.
+  `decompACTION` clamps `k_max` to the number of cells (`action_decomp.cpp:14`), not to d.
+- **Exactly exhausted residual:** `a = 0`, SPA breaks early, and AA returns fewer than k columns. The copy into the
+  stacked slice (`action_decomp.cpp:59-60`) then throws a dimension mismatch, which P3 turned from an abort into
+  `RuntimeError`. This needs constructed input (`test_decomp_action_rank_exhaustion_raises`, and the R check in
+  `linux_mkl/P3_LINUX_RESULTS.md`).
+- **Ordinary input with `k_max > d` runs today.** Past d, SPA picks columns from residuals around 1e-16, that is, from
+  rounding noise, so the extra levels start from arbitrary cells and aren't reproducible across platforms. With d = 10,
+  `k_max` 10 and 15 gave 44 and 83 stacked archetypes, and 8 and 10 merged.
+- The clamp therefore changes the output of working calls. That includes the `run_actionet` docstring example
+  (`k_max=50`, with 30 components by default).
 
 **Change:**
-- Compute `ResSPA spa = runSPA(S_r, k_max)` once, before the loop.
-- `k_max_eff = min(k_max, spa.selected_cols.n_elem)`. If `k_max_eff < k_max`:
-  - clamp;
-  - record `k_max_effective` in the result struct;
-  - Python warns: "reduction rank exhausted at k=…; k_max clamped".
-
-  Compute T and the offsets *after* clamping.
-- If `k_max_eff < k_min`, throw `std::invalid_argument`, which surfaces as `ValueError`.
+- Clamp `k_max` to `min(k_max, d, n_cells)`, with `-1` meaning `min(d, n_cells)`. Then compute
+  `ResSPA spa = runSPA(S_r, k_max)` once, before the loop, and clamp again to `spa.selected_cols.n_elem`.
+- Compute T and the offsets *after* clamping. `ResACTION::k_max` holds the effective value, as since P1.5.
+- `runACTION_internal` (P5.4) returns a typed struct that carries it: the `arma::field` of `runACTION` has no slot for it.
+- If the effective `k_max < k_min`, throw `std::invalid_argument`, which surfaces as `ValueError`.
+- Python warns when an explicit `k_max` was lowered, naming the requested and effective values and
+  `n_components`. No warning for `-1`.
 - Inside the loop, `selected_cols[k] = spa.selected_cols.head(k)`.
+- The clamp belongs to `decompACTION` only. `runSPA` itself and the SPA inside `mergeArchetypes` are unchanged.
+- Fix the `run_actionet` docstring example, and the `k_max` text in `decompose_action`.
+
+SPA now runs outside the parallel region, so its `u.t() * A` may use threaded BLAS. Only the picks are used, and the
+tests below check them at several thread counts.
 
 **Tests (`tests/test_action_contract.py`, new):**
-- `selected_cols` for every k equals the k-prefix of SPA at `k_max` (expose it through
-  `decomp_action`, which already returns per-k results);
-- `run_action(k_max=n_components+20)` completes with a warning, and `uns` records `k_max_effective`;
+- `selected_cols` for every k equals the k-prefix of SPA at `k_max`, at 1, 4 and 8 threads. Return `selected_cols` from
+  `decomp_action`, and update the exact key list in `tests/test_marshalling.py::test_action_trace_layout`;
+- `run_action(k_max=n_components+20)` equals `k_max=n_components` bitwise, warns, and records `k_max_effective`;
+- change `tests/test_parallel_safety.py::test_decomp_action_rank_exhaustion_raises` to expect a clamped result;
 - P0 `run_action` golden is T0.
 
 ## P5.2 Exceptions and explicit checks (T0)
 
-**Evidence (Reported):**
-- The capacity checks in the active-set solver are `assert`s (`utils_active_set.cpp:193, 445`). They
-  are compiled out under `NDEBUG`, which gives out-of-bounds writes on violation.
-- Armadillo bounds checks are the only other guard (see P2.15).
-- (Verified 2026-12-08, Linux check: `linux_mkl/P3_LINUX_RESULTS.md` Finding 1.) `ProgressMonitor`
-  (`include/utils_internal/utils_parallel.hpp:29-70`; its only user is `decompACTION`) sleeps in whole
+**Evidence (Verified):**
+- The capacity checks in the active-set solver are `assert`s (`utils_active_set.cpp:198, 457`). They
+  are compiled out under `NDEBUG`. They also run *after* the writes: `NASet[na]`, `xRed[na]` and `cRed[na]` are
+  out of bounds as soon as `na == L` on entry.
+- **`simplex_regression.cpp:25, 31` are unguarded `omp parallel for` loops.** Any exception inside them, including a
+  new `throw_if`, calls `std::terminate`, even with one thread and even under the guarded k-loop.
+- (Linux check: `linux_mkl/P3_LINUX_RESULTS.md` Finding 1.) `ProgressMonitor`
+  (`include/utils_internal/utils_parallel.hpp:29-75`; its only user is `decompACTION`) sleeps in whole
   500 ms slices, and `stop()` joins it. So `decompACTION` returns only at the first tick after the k-loop
   exits, normally or through `Cancelled`.
   - Ctrl-C stops `decomp_action` and `run_action` 0.2-0.7 s after the signal, against 0.05-0.2 s for
-    `build_network`. The test's 0.3 s interrupt always gets the best case, 0.2 s.
-  - Every `decomp_action` and `run_action` call takes at least 0.5 s, however small: 0.50 s on a 40 x 5
-    input, the same at the P2 tip. R's smoke `runACTION` takes 0.51 s.
+    `build_network`.
+  - Every `decomp_action` and `run_action` call takes at least 0.5 s, however small.
 
-**Change:**
-- Replace the asserts with `throw_if(...)` (P3.6) and a message that names the solver and the sizes.
-- Check that the k-loop uses `parallel_for_safe` (P3 pilot) with `schedule(dynamic,1)` and descending k
-  (P1.10).
-- Wake the progress monitor on `stop()`, for example with a condition variable and `wait_for` instead of
-  `sleep_for`. That removes the 0.5 s floor and brings ACTION's Ctrl-C latency to the cancellation poll's
-  (at most 200 ms). Output is unchanged (T0). `utils_parallel.hpp` is outside the file-ownership table;
-  `decompACTION` is its only user.
+**Already done:** the k-loop uses `parallel_for_safe` with `Dynamic(1)` and descending k (P1.10, P3). Keep it.
+
+**Change, in this order:**
+1. `runSimplexRegression`: with one thread, use a plain loop, so exceptions reach the caller's guard. Otherwise use
+   `parallel_for_safe` with a static schedule. This also makes the merge regression interruptible.
+2. Replace the asserts with `throw_if(na >= L, ...)` (`core/checks.hpp`) *before* the constraint is added, with a
+   message that names the solver and the sizes.
+3. Wake the progress monitor on `stop()` with a condition variable and `wait_for`. That removes the 0.5 s floor and
+   brings ACTION's Ctrl-C latency to the cancellation poll's (at most 200 ms).
+
+**Tests:** an exception thrown inside the regression loop surfaces in Python, at 1 and 4 threads (subprocess); a small
+`run_action` takes well under 0.5 s.
 
 ## P5.3 Input validation and NaN safety (T0 on valid input; fixes degenerate cases)
 
 **Evidence (Verified):**
 - `action_post.cpp:19-21`: `backbone = arma::cor(trans(H_stacked))`. An archetype with a constant H row
   gives a NaN row and column. The clamp `val < 0 ? 0 : val` keeps NaN, so `s = sum(backbone, 1)` is
-  NaN for **every** row. Then `denom > 0` is false, every transitivity is 0, `zscore` is NaN, and
-  `transitivity_z < spec_th` is false. **Specificity pruning silently switches off for the whole run.**
-- `action_post.cpp:108-111`: if every archetype is pruned, `mergeArchetypes` gets zero columns.
-  `arch_no = round(0/0)` is undefined behavior, and so is `candidates(span(0, arch_no-1))`.
-- `action_post.cpp:117-150`: `mergeArchetypes(..., int thread_no)` never uses `thread_no`, and
+  NaN for **every** row. Then `denom > 0` is false and every transitivity is 0, so no z-score is below
+  `spec_th`. **Specificity pruning silently switches off for the whole run.**
+- `action_post.cpp:110-113`: if every archetype is pruned, `mergeArchetypes` gets zero columns.
+  `arch_no = round(0/0)` (`:141`) is undefined behavior, and so is `candidates(span(0, arch_no-1))`.
+- `action_post.cpp:119-149`: `mergeArchetypes(..., int thread_no)` never uses `thread_no`, and
   `runSimplexRegression(W_r_merged, S_r, false)` runs with default threading. The `n_threads` passed by
   the user is ignored for this step.
-- `utils_small_dense.hpp:86-94` `gemv` transpose branch: `y[col] = alpha*sum + beta*y[col]` reads `y`
-  when `beta == 0`. BLAS semantics say `y` need not be initialized then, so NaN garbage propagates.
+- `utils_small_dense.hpp:91-99` `gemv` transpose branch: `y[col] = alpha*sum + beta*y[col]` reads `y`
+  when `beta == 0`. BLAS semantics say `y` need not be initialized then, so NaN garbage propagates. P5.6's reused
+  buffers would make that reachable.
 - Python `run_action.py` does no validation of the k range, finiteness or `min_observations`.
-- (P3.7 audit) `mergeArchetypes` normalizes its `H_stacked` argument in place, and its header doesn't say
-  so. Document the in-place contract, or copy internally and make the parameter const.
+- `mergeArchetypes` normalizes its `H_stacked` argument in place, undocumented. **`run_action` returns that normalized
+  matrix** (cell sums are 1), so the side effect is part of the output.
 
 **Change:**
 - `collectArchetypes`: run `backbone.replace(arma::datum::nan, 0.0)` right after `cor`. When
-  `stddev(transitivity) == 0`, mark no archetype non-specific, which matches today's effective behavior
-  on non-degenerate input.
+  `stddev(transitivity) == 0`, mark no archetype non-specific, which matches today's effective behavior.
 - Empty retained set: throw `std::invalid_argument("ACTION: all archetypes were pruned; lower specificity_threshold or min_observations")`.
-- `mergeArchetypes` takes `const ExecutionPolicy&` (a legacy `int` shim stays for R) and passes the
-  thread count to `runSimplexRegression`.
-- `gemv`: `y[col] = (beta == 0.0) ? alpha*sum : alpha*sum + beta*y[col]`. This is T0 for finite `y`.
-- Python validation:
-  - `2 <= k_min <= k_max`;
+- `mergeArchetypes` takes `const ExecutionPolicy&` (a legacy `int` shim stays for R) and passes it to
+  `runSimplexRegression`, which gains a policy argument.
+- **Keep the in-place normalization of `H_stacked`** and document it in the header. An internal copy would change
+  `run_action`'s returned `H_stacked` and add a full-size matrix.
+- `gemv`: `y[col] = (beta == 0.0) ? alpha*sum : alpha*sum + beta*y[col]`. This is T0 for finite `y`, up to the sign of
+  a zero.
+- Python validation, matching `decompose_action`:
+  - `2 <= k_min <= k_max`, or `k_max == -1`. `k_min < 2` used to be raised to 2 silently and is now a `ValueError`
+    (changelog);
   - `np.isfinite(S_r).all()`;
   - `min_observations >= 0`;
   - `specificity_threshold` is finite.
@@ -187,116 +252,152 @@ parent `b08aefb` and libactionet `8202e04`.
   non-specific rows; an all-pruned input throws.
 - Python: NaN input raises `ValueError`; `n_threads=1` versus `n_threads=8` is T1 (existing contract).
 
-## P5.4 Zero-copy ACTION I/O (T0)
+## P5.4 Zero-copy ACTION I/O (T0), then L1 prenormalization in C++ (T1)
 
-**Evidence:**
-- (Verified) `run_action.py:95-101`:
-  - `tools.l1_norm_scale(S_r, axis=1)` makes copy 1;
+**Evidence (Verified):**
+- `run_action.py:95-101` and below:
+  - `tools.l1_norm_scale(S_r, axis=1)` makes copy 1, plus a temporary of the same size for `np.abs`;
   - `np.ascontiguousarray(S_r)` may make copy 2;
-  - the binding `numpy_to_arma_mat` makes a C-order to Armadillo transposed copy (copy 3);
-  - `runACTION` makes `S_r_internal = S_r.t()` (`action_main.cpp:12`), copy 4, which is a transpose
-    back to `k x cells`.
-- **A C-order `cells x k` numpy buffer is already the internal column-major `k x cells` layout**, so
-  every one of those copies can go.
-- (Verified) Output: `action_main.cpp:35, 41` build `H_stacked_t = pruned.H_stacked.t()` and
-  `H_merged_t = merged.H_merged.t()`, then the binding copies again with memcpy. An Armadillo `T x cells`
-  column-major buffer **is** a C-order `cells x T` numpy array. At 1M cells and T=465 that is about
-  3.7 GB per copy.
-- (P3 Results) `run_action` still returns `H_stacked`, `H_merged`, `C_stacked` and `C_merged` through
-  `arma_mat_to_numpy_c` (`wp_action.cpp:70-74`). `move_to_numpy_transposed` exists for H but has no
-  caller yet.
+  - the binding's `numpy_to_arma_mat` makes copy 3;
+  - `runACTION` makes `S_r_internal = S_r.t()` (`action_main.cpp:12`), copy 4.
+- **A C-order `cells x d` numpy buffer is already the internal column-major `d x cells` layout**, so
+  every one of those copies can go. Reductions are stored C-order (P4 kept that).
+- `held_dense` materializes float32 or strided input as F-order `cells x d`, which would then need a second copy to
+  transpose. F-order float64 is aliased, and needs one.
+- Output: `action_main.cpp:35, 41` transpose `H_stacked` and `H_merged`, then the binding copies again
+  (`wp_action.cpp:70-74`). An Armadillo `T x cells` column-major buffer **is** a C-order `cells x T` numpy array. At 1M
+  cells and T = 464 that is about 3.7 GB per copy.
 
-**Change:**
-- New internal entry: `runACTION_internal(const arma::mat& S_r_kxn, const ACTIONOptions&, const ExecutionPolicy&)`.
-  The current `runACTION(const arma::mat& S_r /*cells x k*/, ...)` stays as an R shim and is logged in
-  `src/libactionet/TODO.md`.
-- Binding:
-  - `held_dense(S_r)`. C-order f64 is aliased as `k x cells` with zero copies.
-  - When `prenormalize=True`, the binding makes **one** owned copy with L1 row normalization applied
-    in the same pass. Move the prenormalization into C++, and keep the Python flag and semantics.
-  - Any other dtype or layout gets one `materialize`.
-- Return `H_stacked` and `H_merged` (Armadillo `T x cells`, column-major) through P3's
-  `move_to_numpy_transposed` (P3.5): a C-order `cells x T` numpy view over the same buffer, with no copy
-  and no transpose.
-- `C_stacked` and `C_merged` (`cells x T`, column-major) go through P3's `move_to_numpy` as F-order
-  arrays. anndata and h5py accept these.
+**Change, part 1 (T0):**
+- New internal entry `runACTION_internal(const arma::mat& S_r_dxn, const ACTIONOptions&, const ExecutionPolicy&)`,
+  returning a typed struct (matrices, assignments, effective k range). `runACTION(const arma::mat& S_r /*cells x d*/, ...)`
+  stays as an R shim, logged in `src/libactionet/TODO.md`.
+- The binding builds the policy, and passes the cancellation token through `ExecutionPolicy::cancel` instead of the
+  thread-local bridge (P3's per-entry-point rule). `decompACTION` must copy the caller's policy when it caps the thread
+  count: today it builds a new one, which would drop the token.
+- Add one binding helper for the internal orientation: C-order float64 is aliased, and anything else is materialized
+  once *from the transposed view* (swap rows/cols and strides). No input takes more than one copy.
+- Return `H_stacked` and `H_merged` through `move_to_numpy_transposed`: C-order `cells x T`, as today, with no copy and
+  no transpose.
+- `C_stacked` and `C_merged` are F-order in the core. In memory, return them through `move_to_numpy`. On backed persist
+  that moves the transpose into the h5py write (P3), and P4 kept its results C-order for that reason. Measure the backed
+  write with `return_c_matrices=True` before switching, and keep C-order there if time or peak gets worse.
+  `run_actionet` doesn't request C, so it is unaffected.
 - Clear the result-struct slots as each one is converted, so peak memory drops progressively.
-- Remove `np.ascontiguousarray` and the Python-side prenormalization in `run_action.py`, but keep the
-  public arguments.
+
+**Change, part 2 (T1; own commit):**
+- Add `prenormalize` to `ACTIONOptions`. One core function reads any `cells x d` view and writes the L1-normalized
+  `d x cells` matrix in one parallel pass. Python and R both use it, and it is the only copy of the input.
+- **Fixed arithmetic, so results don't depend on the platform or thread count:** sum `|x|` over a cell's components in
+  increasing order in a plain loop (no `omp simd reduction`), treat a zero norm as 1, and divide (don't multiply by the
+  reciprocal).
+- Remove the Python-side normalization and `np.ascontiguousarray` from `run_action.py`, and keep the public
+  arguments. `tools.l1_norm_scale` stays as a public function.
+- R: `runACTION` passes `prenormalize` instead of calling `normalize.matrix` (X.2). The shim's default is
+  `prenormalize = false`, so R is unchanged until it switches.
+
+**Evidence for part 2 (macOS, scratch code, d = 30, median of 7):**
+
+| Cells | numpy | C++, 1 thread | C++, 8 threads |
+|---|---|---|---|
+| 200k | 4.2 ms | 1.5 ms | 0.4 ms |
+| 1M | 21.6 ms | 7.3 ms | 2.3 ms |
+
+- The time saved is negligible next to AA. The gains are one shared implementation and one less copy.
+- numpy sums pairwise, so the last bits differ: 57% of row norms on a 20k x 30 input, at most 9e-16 relative. On a
+  1500 x 30 run, assignments were identical and H moved by at most 8e-11.
+
+**Gate for part 2:**
+- T1 against the pre-change build on `synthetic_small` and `scale_25k`: identical retained archetypes, merge selection
+  and assignments, and C/H at the contract tolerance. An old rounding difference of 7e-16 once flipped an archetype
+  (`DECISIONS.md` "ACTION numerical decision stability"), so check this rather than assume it.
+- If a discrete decision changes, stop and report it: the change is then T3.
+- Bitwise identical at 1, 4 and 8 threads.
+- Recapture the `run_action` golden and the steps fed from it in this commit.
 
 **Tests:**
-- `_core._debug.marshal_stats()`: 0 input copies for C-order f64 with `prenormalize=False`; 1 copy with
-  `prenormalize=True`.
-- Outputs are T0 against P0 goldens. That includes `np.asarray` layout-insensitive equality; layout
-  flags may differ.
-- Peak RSS on `scale_200k` drops, and the drop is recorded.
+- `_core._debug.marshal_stats()`: 0 input copies for C-order f64 with `prenormalize=False`; 1 for float32, F-order and
+  strided input, and 1 with `prenormalize=True` for any input (count the core's pass too);
+- C-order, F-order and strided input with the same values give identical results;
+- zero rows stay zero; the input array is unchanged (`tests/test_const_inputs.py`);
+- part 1 is T0 against goldens, ignoring layout flags.
 
 ## P5.5 AA buffer hygiene: workspace reuse, same arithmetic (T0 required; gated)
 
-**Evidence:**
-- (Verified) `aa.cpp:28-75`. Per AA iteration:
+**Evidence (Verified):**
+- `aa.cpp:29-80`. Per AA iteration:
   - `H = runSimplexRegression(W, A, true)` allocates a new `k x n` H;
   - `arma::mat R = small_dense::residual_product(A, W, H)` allocates a new `d x n` R;
   - `arma::mat Ht = arma::trans(H)` allocates an `n x k` copy.
 
   Per archetype i: `w`, `h`, `b`, `w_new` and `delta` are new vectors.
-- (Verified) `action_decomp.cpp:23-24` allocates the stacked buffers with the default (zero) fill, a
-  full write pass over about 2 x 3.7 GB at 1M cells. Then `:48-49` copies each `AA_res` into its slice.
+- `action_decomp.cpp:28-29` allocates the stacked buffers with the default (zero) fill, a
+  full write pass over about 2 x 3.7 GB at 1M cells. Then `:59-60` copies each `AA_res` into its slice.
 
 **Change (arithmetic order must not change):**
 - An `AAWorkspace` holding persistent R, H and per-i vectors, sized once per k. The residual product
   writes into R in place.
-- Drop `Ht`. Read row i of H with stride k. This needs a strided-x variant of `small_dense::gemv` and
-  `dot` (slice B adds `incx`).
+- Drop `Ht`. **Copy row i of H into one reusable length-n vector** and pass that to the existing contiguous kernels.
+  Don't read H with a stride: the compiler vectorizes a strided sum differently, and strided and contiguous `dot`
+  differed in 196 of 200 trials (Clang `-O3`).
 - `runSimplexRegression` gains an output-buffer overload (slice B) and updates H in place.
-- `runAA` writes C and H directly into the caller's stacked slices (subview pointers plus leading
-  dimension), with no `AA_res` copy.
+- C is written directly into its stacked columns, which are contiguous.
+- **H stays in the workspace (`k x n`) and is copied into the stacked matrix once, after the last iteration.** Its
+  stacked slice has a stride of T, so working there would scatter each row read, and neighboring levels would share
+  cache lines between threads (reasoned, not measured).
 - `arma::mat(n, T, arma::fill::none)` for the stacked buffers. Every element is written by exactly one
   k.
 
 **Gate:**
-- bitwise T0 on P0 `run_action` goldens at `n_threads ∈ {1, 4, 8}`;
-- `tests/test_action_small_dense_kernels.py` passes;
+- bitwise T0 on P0 `run_action` goldens at `n_threads ∈ {1, 4, 8}` (see Validation for how to force T0);
+- `test_action_decomp` (each level equals a standalone SPA + AA run, bitwise) and
+  `tests/test_action_small_dense_kernels.py` pass;
 - `tests/benchmark_action_blas_backends.py` shows no regression.
 
 Record the time and allocation-count deltas, using `MallocStackLogging` / `heaptrack` if available.
 Then add the `DECISIONS.md` note (workspace reuse landed, T0 evidence).
 
-## P5.6 Active-set solver workspace (T0 required; gated)
+## P5.6 Active-set solver workspace (T0 required; gated; after P5.3's `gemv` fix)
 
-**Evidence (Reported):** `simplex_regression.cpp:25-29` and `utils_active_set.cpp:301-349` allocate
+**Evidence (Verified):** `simplex_regression.cpp:27-28, 33-34` and `utils_active_set.cpp:22-93, 292-357` allocate
 solver scratch on every call. Simplex regression solves one small problem per cell column per AA
 iteration, so that is millions of allocations per run.
 
 **Change:**
 - An `ActiveSetWorkspace {m, L, buffers...}` that grows monotonically and is owned by the AA workspace,
-  one per k job, so no sharing between threads.
-- Both solvers (`utils_active_set.cpp:17` and `:273` variants) take `ActiveSetWorkspace&`. The legacy
+  one per k job, so no sharing between threads. The parallel path of `runSimplexRegression` needs one per thread.
+- Both solvers (`utils_active_set.cpp:16` and `:280`) take `ActiveSetWorkspace&`. The legacy
   signatures allocate a local workspace and forward to the new ones.
+- Reset exactly what each call relies on (`x`, `NASet`, `NAMask`), since today's buffers start fresh. Drop the
+  dead buffers (`MRedxRed`; `GRed` only ever holds one value).
 
-**Gate:** the same as P5.5.
+**Gate:** the same as P5.5, plus a test that solves with a workspace pre-filled with NaN and matches a fresh one bitwise.
 
-## P5.7 `collectArchetypes` in one pass (T0)
+## P5.7 `collectArchetypes`: one pass, and no double copy (T0)
 
 **Evidence (Verified):**
-- `action_post.cpp:94-98`: `conv_to<umat>::from(C_stacked > tol)` materializes a `cells x T` 64-bit
-  matrix (about 3.7 GB at 1M x 465) just to count supports.
-- The landmark loop (`:76-92`) already visits each column.
-- (P3.7 audit) `collectArchetypes(arma::mat& C_stacked, arma::mat& H_stacked, ...)` only reads its inputs.
-  Make them const in this pass.
+- `action_post.cpp:110-113` copies the retained C and H while the full matrices are still alive: up to 4 full-size
+  matrices, the peak of the whole run at low thread counts (Baseline). Neither P5.4 nor P5.5 lowers it.
+- `action_post.cpp:99-103`: `conv_to<umat>::from(C_stacked > tol)` materializes a `cells x T` 64-bit
+  matrix (about 3.7 GB at 1M x 464) just to count supports.
+- The landmark loop (`:76-94`) already visits each column.
+- `collectArchetypes(arma::mat& C_stacked, arma::mat& H_stacked, ...)` only reads its inputs.
 
 **Change:**
 - One parallel loop over archetype columns computes the support count and the landmark intersection
   together. Use the same predicate (`> simplex_coefficient_support_tolerance`) and the same
-  `landmark_proximity_tolerance`.
-- Counting order doesn't affect integers, so this is T0.
+  `landmark_proximity_tolerance`. Counting order doesn't affect integers, so this is T0.
+- **Consuming overload** `collectArchetypes(arma::mat&& C, arma::mat&& H, ...)`, used by `runACTION_internal`: copy the
+  retained C, free the full C, then copy the retained H and free the full H. If nothing is pruned, move both. The peak
+  falls from 4 matrices to 3, the same as the `cor` step's.
+- A `const&` overload for the binding, which takes an `ExecutionPolicy` like the consuming one.
 - Keep the `stdout_printf` summaries, behind `verbose` once P6 standardizes logging.
 
-**Test:** P0 golden is T0, and peak RSS is recorded.
+**Test:** P0 golden is T0; both overloads agree bitwise; peak RSS is recorded.
 
-## P5.8 Python API hygiene (T0, metadata additions)
+## P5.8 Python API hygiene (T0, metadata additions; after P5.0)
 
-**Evidence (Verified):** `run_action.py:108-120` writes `C_stacked`/`C_merged` only when
+**Evidence (Verified):** `run_action.py` writes `C_stacked`/`C_merged` only when
 `return_c_matrices=True`, and never removes stale keys from an earlier run. `uns` gets no record of the
 parameters.
 
@@ -304,26 +405,30 @@ parameters.
 - With `return_c_matrices=False`, remove `obsm["C_stacked"]` and `obsm["C_merged"]` if present.
   - In memory: `pop`.
   - Backed: pass a deletion through the persist layer if it supports one. If not, document the
-    limitation and track it in P9.5 (replace-not-merge semantics).
-- Add `uns["action_params"]`:
+    limitation and track it in P9.5 (replace-not-merge semantics). A plain `pop` doesn't last there: the rewrite keeps
+    the key on disk, and the refresh loads it back.
+- Add `uns["action_params"]`. The name is fixed, like `H_stacked` and the other outputs, whatever `reduction_key` is:
   - `k_min`, `k_max`, `k_max_effective`;
   - `max_iter`, `tolerance`, `specificity_threshold`, `min_observations`;
   - `prenormalize`, `reduction_key`;
   - `n_stacked`, `n_merged`.
+
+  Migrate an old reduction record first (P5.0).
 - Docstrings:
   - `tolerance=1e-100` effectively disables early stopping;
   - give the real low-level defaults;
   - `assigned_archetype` labels are 0-based;
   - describe the `k_max` clamping (P5.1).
 
-**Test:** a second run with `return_c_matrices=False` leaves no `C_*` keys, and `uns` has the params.
+**Test:** a second run with `return_c_matrices=False` leaves no `C_*` keys (in memory), `uns` has the params, and the
+reduction's `sigma` is still there.
 
 ## P5.9 AA job seam for later accelerator batching (T0)
 
 **Change:** route the per-k body through
-`AAJob { const arma::mat& S_r_kxn; arma::uvec init_cols; int max_it; double tol; double* C_out; arma::uword ldc; double* H_out; arma::uword ldh; }`
+`AAJob { const arma::mat& S_r_dxn; arma::uvec init_cols; int max_it; double tol; double* C_out; arma::uword ldc; double* H_out; arma::uword ldh; }`
 and `run_aa_job(const AAJob&, AAWorkspace&, const ExecutionPolicy&)`.
-- No behavior change.
+- No behavior change. `H_out` is written once, at the end of the job (P5.5).
 - It gives a future batched or device implementation one function to replace.
 - Document it in `src/libactionet/plans/GPU_BACKEND_PLAN.md` as a non-v1 candidate. GPU v1 scope is
   SVD-first, per `DECISIONS.md` "GPU backend scope and platform".
@@ -340,14 +445,14 @@ README's approved T3 list. Record each as a pending decision in `X_decisions_doc
 | ID | Change | Expected win | Tier | Notes |
 |---|---|---|---|---|
 | P5.B1 | C-update warm start: seed the active set from the previous iteration's support. Lazy `Gplus`. | Fewer active-set iterations | T1 | Unique optimum when W has full column rank |
-| P5.B2 | AA without a stored residual: compute `R h = A h − W (H h)` on the fly | About 240 MB per thread (d=30, 1M cells), about 11.6 GB at 48 threads | T2 | Changes arithmetic |
+| P5.B2 | AA without a stored residual: compute `R h = A h − W (H h)` on the fly | About 240 MB per thread (d=30, 1M cells), about 7 GB at 29 or more threads (one job per k level) | T2 | Changes arithmetic |
 | P5.B3 | Inner threads for the tail (the last k jobs when fewer jobs than threads remain) | Shorter tail at high thread counts | T1 | **Changes "BLAS policy for ACTION"**, so needs explicit approval |
 | P5.B4 | Gram-based merge regression | Less merge time | T1 | |
-| P5.B5 | Chunked `cor` without `trans(H_stacked)` | About 3.7 GB transient at 1M x 465 | T2 | Centered Gram in row blocks |
+| P5.B5 | Chunked `cor` | About 3.7 GB transient at 1M x 464 | T2 | Centered Gram in row blocks. The transient is Armadillo's centered copy of H; its `cor(trans(H))` overload doesn't materialize the transpose |
 
 **P5.B3 evidence (Linux, 2026-12-03; `linux_mkl/P1_LINUX_RESULTS.md`):**
-- `decompACTION` parallelizes only across k levels (`action_decomp.cpp:46`). It caps the thread count
-  at the number of levels (`:23`, `get_num_threads(k_tot, thread_no)`).
+- `decompACTION` parallelizes only across k levels (`action_decomp.cpp:48`). It caps the thread count
+  at the number of levels (`:24`, `get_num_threads(k_tot, thread_no)`).
 - With k = 2..30 (29 levels) and 48 threads, 19 threads are idle for the whole run, not just the tail.
 - On `scale_200k`, P1's `run_action` time ratio against P0 is 0.69 at 4 threads but 0.99 at 48.
 - So P5.B3 should also cover `thread_no > k_tot` from the start, for example by giving each level
@@ -360,35 +465,54 @@ README's approved T3 list. Record each as a pending decision in `X_decisions_doc
 ```bash
 pip install -e ".[dev]" -v
 pytest tests -q -m "not benchmark"
-pytest tests/test_action_contract.py tests/test_action_small_dense_kernels.py tests/test_spa_early_break.py -q
-pytest tests/core_cleanup -q -k "run_action"
+pytest tests/test_action_contract.py tests/test_action_small_dense_kernels.py tests/test_spa_early_break.py \
+  tests/test_decomp_action_ranges.py tests/test_parallel_safety.py tests/test_marshalling.py -q
+ACTIONET_GOLDEN_TIER=T0 pytest tests/core_cleanup -q -k "run_action"   # macOS, the capture platform
 (cd src/libactionet && cmake -B build -DLIBACTIONET_BUILD_TESTS=ON && cmake --build build -j && ctest --test-dir build --output-on-failure)
 python tests/benchmark_action_blas_backends.py
-python tests/core_cleanup/perf_baseline.py --steps run_action --datasets scale_25k,scale_200k --threads 1,8,16
+python tests/core_cleanup/perf_baseline.py --steps run_action --datasets scale_25k,scale_200k --threads 1,4,8,16
 ```
+
+- **A plain `pytest tests/core_cleanup` does not enforce T0.** It runs in portable mode, where `run_action` is `soft:T1`
+  (P3 Results). Force T0 as above, or use `capture_goldens.py --classify`.
+- On Linux, forced T0 fails against the macOS goldens for reasons unrelated to P5. Compare captures of the pre- and
+  post-change builds on the same machine with `--classify`.
+- `run_action` was T1 across platforms on every Linux build checked so far. Promote it from `soft:T1` to `T1` in
+  `tolerances.yaml` if the P5 Linux check agrees.
 
 ## Acceptance
 
-- `k_max > rank` no longer crashes.
+- `k_max > d` is clamped with a warning, and exhausted input no longer raises.
+- Batch correction and smoothing work after `run_action`, including on files with the old params key.
 - A constant H row no longer disables pruning.
 - An all-pruned run raises `ValueError`.
-- `n_threads` is honored in merge.
+- `n_threads` is honored in merge, and an exception in the regression loop never terminates the process.
 - Zero-copy I/O confirmed by `marshal_stats`.
-- Peak RSS and wall-time deltas recorded on `scale_200k`, with the 1M-cell extrapolation in
-  `RESULTS.md`. Target: at least 30% peak reduction from P5.4 plus P5.5 plus P5.7.
-- Every P5.1-P5.9 item is T0 on goldens (or T1 where noted), at 1, 4 and 8 threads.
+- Peak RSS and wall-time deltas recorded on `scale_200k`, with the 1M-cell extrapolation in `RESULTS.md`.
+  - Target: at least 30% peak reduction at 4, 8 and 16 threads, from P5.4, P5.5 and P5.7 together (at 16 threads, at
+    most about 3050 MB).
+  - Estimates from buffer sizes: about 2.2 GB up to 8 threads, where pruning sets the peak, and 2.9 GB at 16, where
+    decomposition does. So 16 threads is tight, and 1 thread gains slightly less than 30%.
+- P5.0-P5.9 are T0 on goldens at 1, 4 and 8 threads, except the approved clamp for `k_max > d` (T3) and the L1
+  prenormalization (T1).
 
 ## Docs and `DECISIONS.md`
 
 - "BLAS policy for ACTION", Deferred list: record workspace reuse as landed (P5.5/P5.6) with its
   evidence.
-- "ACTION numerical decision stability": add the rank-exhaustion clamping rule and the NaN-safe
-  backbone.
-- `docs/` ACTION page: `k_max_effective`, the new `uns["action_params"]`, the removal of stale C keys.
+- "ACTION numerical decision stability": add the `k_max` clamp (T3), the NaN-safe backbone, and the fixed summation
+  order of the L1 prenormalization.
+- New entry, "Parameter records in `uns`": `action_params` for `run_action`, `<key>_reduction_params` for reductions and
+  corrections, with the fallback and the migration. Update the three existing mentions of the old key.
+- `docs/api/action.md`: `k_max_effective`, the new `uns["action_params"]`, the removal of stale C keys.
+- Changelog: the renamed key, the clamp, and `ValueError` for `k_min < 2`.
+- R follow-ups: `X_decisions_docs_r_coordination.md` X.2, then `src/libactionet/TODO.md` with the code.
 
 ## Risks
 
+- **Lost `sigma` on old files** if the P5.0 migration is missed. The tests cover it in memory and backed.
+- **R and Python files.** Until R adopts the new key, R can't find `sigma` in files that Python writes. Python reads R's.
 - Zero-copy aliasing requires the const-correct `runACTION_internal` (P3.7). Never alias into a
   mutating path.
-- In-place SR output and strided gemv must keep the exact operation order, or T0 fails. Land P5.5 and
+- In-place SR output and workspace reuse must keep the exact operation order, or T0 fails. Land P5.5 and
   P5.6 as separate commits so a failure can be bisected.

@@ -116,6 +116,8 @@ T3 items approved for this program, each landing in its own phase:
 11. Direct solves for the kernel reduction and every correction, in place of the truncated Brand update
     (P4.9). Approved on 2026-12-24.
 12. Halko oversampling 10, was 2 (P4.5, D6). Approved on 2026-12-25.
+13. ACTION `k_max` clamped to the reduction dimension (P5.1). Changes output only for `k_max` above
+    `n_components`. Approved on 2026-12-25.
 
 ## Evidence labels
 
