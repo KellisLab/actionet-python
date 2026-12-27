@@ -636,3 +636,43 @@ def test_sparse_validates_corrupt_canonical_and_unpruned_buffers():
     got = debug.echo_sparse(unpruned)
     np.testing.assert_array_equal(got.toarray(), expected)
 
+
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+@pytest.mark.parametrize("index_dtype", [np.int32, np.int64])
+def test_large_matrices_are_checked_in_every_part(fmt, index_dtype):
+    """The check of a matrix marked canonical runs in tasks of 2^18 entries; errors in any of them count."""
+    outer, inner, per_slice = 3000, 5000, 400  # 1.2M entries
+    rng = np.random.default_rng(0)
+    indices = (np.arange(per_slice) * 12 + rng.integers(0, 12, size=(outer, per_slice))).ravel()
+    indptr = np.arange(0, outer * per_slice + 1, per_slice)
+    shape = (outer, inner) if fmt == "csr" else (inner, outer)
+
+    def matrix(edit=lambda indices, indptr: None):
+        i, p = indices.astype(index_dtype), indptr.astype(index_dtype)
+        edit(i, p)
+        m = SPARSE_CLASSES[fmt, False](shape)
+        m.data, m.indices, m.indptr = np.ones(i.size), i, p
+        m.has_canonical_format = True
+        return m
+
+    good = matrix()
+    assert _shares_all(debug.echo_sparse(good), good)
+    for q in (0, outer // 2, outer - 1):
+        at = q * per_slice
+
+        def out_of_range(i, p):
+            i[at + per_slice - 1] = inner
+
+        def swapped(i, p):
+            i[at], i[at + 1] = i[at + 1], i[at]
+
+        def decreasing(i, p):
+            p[max(q, 1)] = p[max(q, 1) + 1] + 1 if q < outer - 1 else p[q - 1] - 1
+
+        with pytest.raises(ValueError, match="out of range"):
+            debug.echo_sparse(matrix(out_of_range))
+        with pytest.raises(ValueError, match="non-decreasing"):
+            debug.echo_sparse(matrix(decreasing))
+        got = debug.echo_sparse(matrix(swapped))
+        assert not np.shares_memory(got.indices, good.indices)
+        _assert_same_arrays(got, good)

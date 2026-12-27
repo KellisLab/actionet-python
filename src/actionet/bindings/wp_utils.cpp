@@ -408,24 +408,36 @@ bool verify_canonical_sparse(const actionet::SparseView& v) {
     const int64_t nnz = v.nnz;
     const int64_t first = static_cast<int64_t>(indptr[0]);
     actionet::throw_if(first != 0, "sparse matrix: indptr[0] must be 0, got ", first);
-    bool strictly_sorted = true;
-    int64_t prev_end = 0;
-    for (int64_t q = 0; q < outer; ++q) {
-        const int64_t p0 = prev_end;
-        const int64_t p1 = static_cast<int64_t>(indptr[q + 1]);
-        actionet::throw_if(p1 < p0 || p1 > nnz,
-                           "sparse matrix: indptr must be non-decreasing within [0, nnz]");
-        prev_end = p1;
-        int64_t prev_idx = -1;
-        for (int64_t p = p0; p < p1; ++p) {
-            const int64_t idx = static_cast<int64_t>(indices[p]);
-            actionet::throw_if(idx < 0 || idx >= inner,
-                               "sparse matrix: index ", idx, " out of range [0, ", inner, ")");
-            if (idx <= prev_idx) strictly_sorted = false;
-            prev_idx = idx;
+
+    // Each slice's bounds are checked against [0, nnz] before its entries are read, so tasks can
+    // take the slices in any order.
+    constexpr int64_t kEntriesPerTask = int64_t(1) << 18;
+    const int64_t n_tasks = std::min(outer, (nnz + outer) / kEntriesPerTask + 1);
+    const auto first_slice = [&](int64_t task) {
+        return outer / n_tasks * task + outer % n_tasks * task / n_tasks;
+    };
+    const actionet::ExecutionPolicy pol = actionet::detail::capped_policy_(actionet::ExecutionPolicy{}, n_tasks);
+    std::atomic<bool> strictly_sorted{true};
+    actionet::parallel_for_safe(0, n_tasks, pol, actionet::Schedule::Dynamic(1), [&](std::ptrdiff_t task) {
+        bool sorted = true;
+        const int64_t q_end = first_slice(task + 1);
+        for (int64_t q = first_slice(task); q < q_end; ++q) {
+            const int64_t p0 = static_cast<int64_t>(indptr[q]);
+            const int64_t p1 = static_cast<int64_t>(indptr[q + 1]);
+            actionet::throw_if(p0 < 0 || p1 < p0 || p1 > nnz,
+                               "sparse matrix: indptr must be non-decreasing within [0, nnz]");
+            int64_t prev_idx = -1;
+            for (int64_t p = p0; p < p1; ++p) {
+                const int64_t idx = static_cast<int64_t>(indices[p]);
+                actionet::throw_if(idx < 0 || idx >= inner,
+                                   "sparse matrix: index ", idx, " out of range [0, ", inner, ")");
+                if (idx <= prev_idx) sorted = false;
+                prev_idx = idx;
+            }
         }
-    }
-    return strictly_sorted;
+        if (!sorted) strictly_sorted.store(false, std::memory_order_relaxed);
+    });
+    return strictly_sorted.load();
 }
 
 // index arrays ========================================================================================================
