@@ -709,22 +709,12 @@ def correct_batch_effect(
     state = (old_S_r, old_U, old_A, old_B, old_sigma)
 
     def solve(S, algorithm_id: int) -> dict:
-        nonlocal design
-        solver = (algorithm_id, max_iter, seed)
-        if batch_labels is not None and sp.issparse(S):
-            # One-hot design: C++ sums Z = S' D over the nonzeros, no dense design.
-            codes = batch_labels.cat.codes.to_numpy(dtype=np.int64, copy=True)
-            n_batches = int(len(batch_labels.cat.categories))
-            return _core.orthogonalize_batch_effect_sparse_labels(S, *state, codes, n_batches, *solver)
-        if design is None:
-            design = np.ascontiguousarray(
-                pd.get_dummies(batch_labels, drop_first=False).to_numpy(dtype=float)
-            )
-        if source.is_backed:
-            return _core.orthogonalize_batch_effect_operator(S, *state, design, *solver)
-        if sp.issparse(S):
-            return _core.orthogonalize_batch_effect_sparse(S, *state, design, *solver)
-        return _core.orthogonalize_batch_effect_dense(S, *state, design, *solver)
+        if batch_labels is not None:
+            codes = batch_labels.cat.codes.to_numpy(dtype=np.int64)
+            Z = _core.design_product(S, codes[:, None], [len(batch_labels.cat.categories)])
+        else:
+            Z = _core.design_product(S, dense=design)
+        return _core.orthogonalize(S, *state, Z, algorithm_id, max_iter, seed)
 
     result, solver_params = _solve_correction(
         adata,
@@ -885,13 +875,7 @@ def correct_basal_expression(
     state = (old_S_r, old_U, old_A, old_B, old_sigma)
 
     def solve(S, algorithm_id: int) -> dict:
-        if source.is_backed:
-            fn = _core.orthogonalize_basal_operator
-        elif sp.issparse(S):
-            fn = _core.orthogonalize_basal_sparse
-        else:
-            fn = _core.orthogonalize_basal_dense
-        return fn(S, *state, basal, algorithm_id, max_iter, seed)
+        return _core.orthogonalize(S, *state, basal, algorithm_id, max_iter, seed)
 
     result, solver_params = _solve_correction(
         adata,

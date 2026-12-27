@@ -388,10 +388,11 @@ def test_reduction_layouts(counts):
 
     old = [sparse_out[k] for k in ("S_r", "U", "A", "B", "sigma")]
     design = np.column_stack([np.ones(40), np.arange(40) % 2]).astype(np.float64)
-    _assert_dict_layout(_core.orthogonalize_batch_effect_sparse(S, *old, design), REDUCTION_WITH_SVD)
-    _assert_dict_layout(_core.orthogonalize_batch_effect_dense(dense, *old, design), REDUCTION_WITH_SVD)
-    basal = rng.random((30, 2))
-    _assert_dict_layout(_core.orthogonalize_basal_sparse(S, *old, basal), REDUCTION_WITH_SVD)
+    for matrix in (S, dense):
+        Z = _core.design_product(matrix, dense=design)
+        assert Z.shape == (30, 2) and Z.flags.f_contiguous
+        for algorithm in (0, 1):
+            _assert_dict_layout(_core.orthogonalize(matrix, *old, Z, algorithm), REDUCTION_WITH_SVD)
 
 
 def test_backed_operator_layouts(counts, tmp_path):
@@ -407,9 +408,49 @@ def test_backed_operator_layouts(counts, tmp_path):
         _assert_dict_layout(reduction, REDUCTION)
         old = [reduction[k] for k in ("S_r", "U", "A", "B", "sigma")]
         design = np.column_stack([np.ones(40), np.arange(40) % 2]).astype(np.float64)
-        _assert_dict_layout(_core.orthogonalize_batch_effect_operator(op, *old, design), REDUCTION_WITH_SVD)
+        Z = _core.design_product(op, dense=design)
+        _assert_dict_layout(_core.orthogonalize(op, *old, Z, 1), REDUCTION_WITH_SVD)
     finally:
         _core.close_backed_operator(op)
+
+
+@pytest.mark.parametrize("storage", ["csr", "csc", "dense", "backed_csr", "backed_csc", "backed_dense"])
+def test_design_product(counts, tmp_path, storage):
+    """Labels and dense columns together equal the product with the explicit design."""
+    S, dense = counts
+    rng = np.random.default_rng(2)
+    n_levels = [4, 7]
+    labels = np.column_stack([rng.integers(0, 4, 40), rng.integers(-1, 6, 40)])  # -1: none; level 6 is empty
+    extra = rng.normal(size=(40, 3))
+    design = np.zeros((40, 11))
+    for first, codes in zip((0, 4), labels.T):
+        rows = np.flatnonzero(codes >= 0)
+        design[rows, first + codes[rows]] = 1.0
+    expected = S.toarray().T @ np.hstack([design, extra])
+
+    matrix = {"csr": S.tocsr(), "csc": S.tocsc()}.get(storage.removeprefix("backed_"), np.asarray(dense))
+    op = None
+    if storage.startswith("backed"):
+        path = tmp_path / "x.h5ad"
+        ad.AnnData(X=matrix).write_h5ad(path)
+        op = matrix = _core.create_backed_operator(file_path=str(path), group_path="/X", chunk_size=7)
+    try:
+        both = _core.design_product(matrix, labels, n_levels, extra)
+        np.testing.assert_allclose(both, expected, rtol=1e-12, atol=1e-12)
+        only_labels = _core.design_product(matrix, labels, n_levels)
+        np.testing.assert_array_equal(only_labels, both[:, :11])
+        if storage != "dense" and storage != "backed_dense":
+            # Adding the entries up directly gives the bits of the one-hot product.
+            np.testing.assert_array_equal(only_labels, _core.design_product(matrix, dense=design))
+        with pytest.raises(ValueError, match="not below its 3 levels"):
+            _core.design_product(matrix, labels, [3, 7])
+        with pytest.raises(ValueError, match="39 design rows for 40 cells"):
+            _core.design_product(matrix, dense=extra[:39])
+        with pytest.raises(ValueError, match="labels, dense columns, or both"):
+            _core.design_product(matrix)
+    finally:
+        if op is not None:
+            _core.close_backed_operator(op)
 
 
 def _misaligned(a):

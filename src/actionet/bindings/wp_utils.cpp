@@ -552,6 +552,10 @@ Held<actionet::DenseView> held_dense_f(py::handle obj, const char* name, bool tr
     return hold_materialized(v);
 }
 
+bool is_scipy_sparse(py::handle obj) {
+    return py::module_::import("scipy.sparse").attr("issparse")(obj).cast<bool>();
+}
+
 Held<actionet::SparseView> held_sparse(py::handle obj, const char* name) {
     using actionet::DType;
     Held<actionet::SparseView> held;

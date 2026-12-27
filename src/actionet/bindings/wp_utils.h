@@ -214,6 +214,22 @@ auto with_sparse_operator(py::handle S, bool cache_transpose, F&& f) {
     });
 }
 
+/// @brief Whether ``obj`` is a scipy sparse matrix or array.
+bool is_scipy_sparse(py::handle obj);
+
+/// @brief Run ``f(op)`` on whatever holds the matrix: a backed operator as it is, else
+/// ``with_sparse_operator`` or ``with_dense_operator``. Runs through ``interruptible``.
+template <class F>
+auto with_operator(py::handle S, bool cache_transpose, F&& f)
+    -> decltype(f(std::declval<const actionet::MatrixOperator&>())) {
+    if (py::isinstance<actionet::MatrixOperator>(S)) {
+        const auto op = S.cast<std::shared_ptr<actionet::MatrixOperator>>();
+        return interruptible([&] { return f(*op); });
+    }
+    if (is_scipy_sparse(S)) return with_sparse_operator(S, cache_transpose, f);
+    return with_dense_operator(S, f);
+}
+
 /// @brief Validate SVD algorithm IDs accepted by the Python extension.
 ///
 /// The Python API exposes only IRLB and Halko. Keep this guard in pybind

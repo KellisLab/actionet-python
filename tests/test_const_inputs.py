@@ -169,11 +169,9 @@ def test_orthogonalization(fmt, order):
     design = _dense(np.eye(2)[labels], order)
     basal = _dense(np.random.default_rng(4).random((N_GENES, 1)), order)
 
-    _call_and_check(_core.orthogonalize_batch_effect_sparse, S, *prior, design)
-    _call_and_check(_core.orthogonalize_batch_effect_dense, S_dense, *prior, design)
-    _call_and_check(_core.orthogonalize_basal_sparse, S, *prior, basal)
-    _call_and_check(_core.orthogonalize_basal_dense, S_dense, *prior, basal)
-    _call_and_check(_core.orthogonalize_batch_effect_sparse_labels, S, *prior, labels, 2)
+    for matrix in (S, S_dense):
+        _call_and_check(_core.design_product, matrix, _dense(labels[:, None], order), [2], design)
+        _call_and_check(_core.orthogonalize, matrix, *prior, basal, 0)
 
 
 def test_action(order):
