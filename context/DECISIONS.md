@@ -672,6 +672,9 @@ the new one.
   `decorrelate_from_reduction=True` to reproduce it.
   `uns[f"{key}_reduction_params"]` gains `correction_rank`, and
   `grouped_design` records `decorrelate_from_reduction`.
+- Missing batch labels raise `ValueError` in plain correction too, as missing
+  group and stratum labels do (2026-12-27, decided by the user). Before, plain
+  correction left these cells out of the batch directions but corrected them.
 
 **Rationale:**
 
@@ -797,6 +800,58 @@ from earlier versions cannot be reproduced exactly.
 - `src/libactionet/include/decomposition/right_filtered_operator.hpp`
 - `src/libactionet/tests/test_kernel_correction.cpp`,
   `tests/test_direct_reduction.py`
+
+### One correction core, label designs and reproducible history columns (2026-12-27)
+
+**Decision:**
+
+- Two bindings serve every correction and storage: `_core.design_product`
+  computes the gene-space directions `S' D`, and `_core.orthogonalize` removes
+  directions from a reduction. They replace seven bindings.
+- `correct_batch_effect` keeps designs as labels. A within-group design is
+  `D = E_batch - E_group P`, so `S' D` needs two label products and no
+  cells x batches matrix on sparse data. `build_batch_design` still returns `D`.
+- The columns a correction appends to `varm[*_A]` and `obsm[*_B]` no longer
+  depend on rounding. T3 for these columns only, in R too; decided by the user.
+
+**Rationale:**
+
+- Those columns were an arbitrary basis of the removed directions. A change in the
+  last digit of the data moved them by up to 0.5, so they differed between
+  platforms, and the `batch_correction` goldens could not check them. Now they
+  move by 1e-14.
+- On 1M cells with 129 batches, the dense design took 2.1 GB, the labels take
+  0.01 GB. The peak of a grouped correction falls from 2.3 to 1.2 GB.
+
+**Effect:** `B A'`, `sigma`, `S_r` and `U` agree with the previous build within
+3e-12. Ranks are identical: on 200k cells, dropped directions are at 1.4e-13 of the
+largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
+
+**Related:** `tests/test_batch_correction_grouped.py`,
+`tests/test_batch_correction_api.py`; P7.1-P7.3 in
+`plans/core_cleanup/P7_batch_correction_imputation.md`.
+
+### Corrected-reduction smoothing semantics (2026-12-27)
+
+**Decision:**
+
+- `smooth_kernel`, and `impute_features(method="pca")` through it, undo only the
+  centering of `reduce_kernel`: the first two columns of `A` and `B`. The columns
+  of corrections stay. T3 for corrected reductions, approved by the user on
+  2026-11-30; other reductions are bitwise unchanged.
+- If the second column of `A` is not all ones, the history is unknown: all columns
+  are reversed, as before, with a `UserWarning`.
+
+**Rationale:**
+
+- Reversing every column put the removed directions back, so smoothing undid the
+  correction. On 25k cells (25 batch directions), the largest share of a removed
+  direction in a smoothed loading falls from 0.98 to 8e-11, and the largest batch
+  R² of a component, before diffusion, from 0.39 to 0.04. Depth, which centering
+  removes and smoothing restores, still differs between batches.
+
+**Related:** `tests/test_smooth_corrected.py`; P7.6 in
+`plans/core_cleanup/P7_batch_correction_imputation.md`.
 
 ---
 

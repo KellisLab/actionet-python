@@ -861,3 +861,51 @@ Decisions: `DECISIONS.md` "Jensen-Shannon distance of `build_network`", "Graph w
 Deferred: color orientation (PL.6, with D17); SIMD dispatch for l2 and ip.
 
 Details: [P6_network_downstream.md](P6_network_downstream.md) ("Results").
+
+---
+
+## P7 - Batch correction and imputation (2026-12-27, macOS; Linux check open)
+
+- Parent and libactionet: `core-cleanup/p7-batch-impute`, from `cc4000c` / `cceccb6` (P6's branch)
+- Build: Apple Clang 21, Accelerate, libomp, `-O3`
+
+| Item | Tier |
+|---|---|
+| P7.1 core and bindings, P7.5 threads, P7.7 imputation and plotting | T0 |
+| P7.2 columns that corrections add to `A` and `B` | T3; everything else T1 |
+| P7.3 within-group designs from labels | T1 |
+| P7.4 missing batch labels raise | T3 for such input |
+| P7.6 smoothing and PCA imputation of corrected reductions | T3 |
+
+| Case | Before -> after |
+|---|---|
+| Correction, `scale_200k`, 14 threads, plain / grouped | 17.0 / 17.6 -> 16.3 / 15.2 s (within drift) |
+| Grouped correction, 1M cells, 129 batches: peak | 2.3 -> 1.2 GB |
+| Diffusion imputation, 2,000 features, `scale_200k` | 73.5 -> 56.5 s, 13.2 -> 2.7 GB |
+| PCA imputation, same | 5.1 -> 2.9 s, 7.2 -> 3.2 GB |
+
+Suites: 1235 passed, 1 skipped; `tests/backed` native 374 passed, 9 xfailed, python 381 passed, 2 xfailed; ctest 15/15;
+`actionet-r` testthat 94/94.
+
+Changelog:
+
+- `correct_batch_effect` raises `ValueError` when a batch label is missing. It used to leave these cells out of the batch
+  estimate silently.
+- `smooth_kernel` and `impute_features(method="pca")` keep batch and basal corrections. They used to undo them.
+- The columns a correction adds to `varm[*_A]` and `obsm[*_B]` change once, and no longer depend on the platform.
+- `basal_genes` and `features` accept a single name. A string used to be split into characters.
+- The basal record lists the genes that were found, and counts the requested and matched ones.
+- A plain correction removes `obs[f"{key}_groups"]` of an earlier grouped one (in memory only).
+- Correcting another layer than the reduction's names both layers in the error.
+- `inplace=False` on backed data raises before the computation in both corrections.
+- `estimate_batch_groups(distance_metric="jsd")` raises for a reduction with negative values.
+- `impute_features` raises for an unknown `method`, an unknown `norm_method` or `alpha` outside [0, 1], and takes `verbose`. An
+  unknown `norm_method` also raises in `smooth_kernel` and `annotate_cells`.
+- `_core`: `design_product` and `orthogonalize` replace the seven `orthogonalize_*` functions.
+
+Decisions: `DECISIONS.md` "One correction core, label designs and reproducible history columns", "Corrected-reduction smoothing
+semantics" and "Batch correction".
+
+Deferred: the share-relative dominance threshold (D21, needs approval); deleting stale group labels from backed files (P9.5).
+
+Details: [P7_batch_correction_imputation.md](P7_batch_correction_imputation.md) ("Results").

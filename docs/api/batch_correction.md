@@ -107,9 +107,14 @@ design = an.build_batch_design(
 an.correct_batch_effect(adata, design=design, lazy_transform=lzt)
 ```
 
+Every cell needs a batch, group and stratum label; missing labels raise a
+`ValueError`.
+
 Within-group runs store the cluster labels after merging in
 `obs[f"{corrected_key}_groups"]` and the design provenance in
-`uns[f"{corrected_key}_reduction_params"]["grouped_design"]`. The provenance includes
+`uns[f"{corrected_key}_reduction_params"]["grouped_design"]`. Other runs have no
+`grouped_design` and remove the labels of an earlier run. In a backed file that
+column stays, so check `grouped_design` to tell the two apart. The provenance includes
 `merged_groups` and `batch_confounding`, the diagnostic behind the warning:
 
 - `dominated_cell_frac`: the share of cells in batch-dominated groups.
@@ -125,7 +130,14 @@ their sizes can still exceed the threshold, because it is set relative to
 floor is provisional.
 
 All corrections record the number of removed directions as
-`uns[f"{corrected_key}_reduction_params"]["correction_rank"]`.
+`uns[f"{corrected_key}_reduction_params"]["correction_rank"]`. The directions
+themselves are the last columns of `varm[f"{corrected_key}_A"]`; they are the same
+on every platform and for every storage of the data, up to rounding.
+`correct_basal_expression` also records the genes it found (`basal_genes`,
+`n_basal_genes_requested`, `n_basal_genes_matched`).
+
+`smooth_kernel` and `impute_features(method="pca")` keep a correction: they undo
+only the centering of `reduce_kernel`.
 
 ## Solver, cost and requirements
 
@@ -137,10 +149,12 @@ All corrections record the number of removed directions as
   default for dense and backed data, can be 4-7% off in its weakest
   components; pass `svd_algorithm="irlb"` when that matters.
 - Use the same data, `layer` and `lazy_transform` as the reduction. Anything
-  else raises a `ValueError`. Storing the same values as float32, or lazily
+  else raises a `ValueError`, which names both layers if they differ. Storing the same values as float32, or lazily
   instead of eagerly transformed, is fine.
 - Compressed backed data is decompressed to a temporary file first. Pass
   `allow_compressed=True` to stream it directly.
+- Batch, group and stratum labels need no cells x batches matrix on sparse data. Depth and
+  `decorrelate_from_reduction` add one pass over backed data.
 - Corrections can be chained, and their order does not matter with IRLB.
 - Results differ from versions before this change, which updated the existing
   reduction. That left removed batch directions in the last components, about

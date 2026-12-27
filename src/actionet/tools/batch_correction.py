@@ -2,7 +2,7 @@
 
 import warnings
 from dataclasses import dataclass
-from typing import Any, Callable, Literal, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Literal, Optional, Sequence, Union
 import numpy as np
 import scipy.linalg
 import scipy.sparse as sp

@@ -197,3 +197,76 @@ python tests/core_cleanup/perf_baseline.py --steps batch_correction,imputation -
   1e-10, or a dependent direction would count as new.
 - **P8 rewrites the backed operator.** P7 adds one self-contained method there.
 - **Linux.** The strict `A` and `B` goldens and the thread limit stay provisional until the check passes.
+
+## Results (2026-12-27, macOS)
+
+Branch `core-cleanup/p7-batch-impute` in both repos, from `cc4000c` / `cceccb6`. Not pushed. M4 Pro (14 cores), Accelerate,
+libomp. **The Linux check is open:** [linux_mkl/P7_LINUX_CHECK.md](linux_mkl/P7_LINUX_CHECK.md).
+
+Tiers against the pre-P7 build, over 190 outputs on synthetic data and 25k real cells, in memory and backed:
+
+| Item | Tier | Evidence |
+|---|---|---|
+| P7.1 Core and bindings | T0 (T2 expected) | All 190 outputs bitwise equal |
+| P7.2 History columns | T3 for the new columns of `A` and `B`, T1 otherwise | `B A'` within 4e-14, `S_r` and `U` within 2e-12, ranks equal. With last-digit noise in the data, the columns move by 7e-15 (before: 0.48) |
+| P7.3 Label designs | T1 for within-group runs, T0 for `build_batch_design` | Within 2e-12; same ranks. Dropped directions at 1.4e-13 or less, kept ones at 6e-3 or more (25k and 200k cells), against a threshold of 1e-10 |
+| P7.4 API fixes | T3 for missing labels only | `tests/test_batch_correction_api.py` |
+| P7.5 Threads on small input | T0 | A 600 x 300 correction at 14 threads takes 29 instead of 47 ms, as with 4. Larger input still uses all cores |
+| P7.6 Smoothing | T3 for corrected reductions, T0 for others | Largest `\|\|Z'u\|\|` on 25k cells: 0.98 -> 8e-11 |
+| P7.7 Imputation, plotting, lookup | T0 | Bitwise equal, also for 400 features in batches and read as sparse from a file |
+
+**Batch R² of the smoothed components** (25k cells, largest; reported, not gated): 0.39 -> 0.04 after the reversal and
+0.37 -> 0.07 after diffusion.
+
+**Time and peak memory**
+
+| Case | Before | After |
+|---|---|---|
+| Correction, 200k cells, in memory, plain / grouped, 14 threads, interleaved runs | 17.0 / 17.6 s | 16.3 / 15.2 s |
+| Correction, 200k cells, backed, plain / grouped / with depth | 50.3 / 50.0 / 50.6 s | 48.4 / 48.9 / 50.4 s |
+| Within-group design, 1M cells, 129 batches | 2.1 GB | 0.01 GB |
+| Grouped correction, same data | 14.7 s, 2.3 GB | 14.3 s, 1.2 GB |
+| Diffusion imputation, 2,000 features, 200k cells | 73.5 s, 13.2 GB | 56.5 s, 2.7 GB |
+| PCA imputation, same | 5.1 s, 7.2 GB | 2.9 s, 3.2 GB |
+
+The output of the last two is 3.2 GB, so 2.7 GB is an underestimate; macOS probably compressed idle pages. Corrections did not get faster: since P4.9 the SVD dominates, not the design product.
+Run-to-run drift is about 20%. Few-feature imputation is unchanged.
+
+**Suites:** 1235 passed, 1 skipped; `tests/backed` with the native engine 374 passed, 9 xfailed, with the python engine 381
+passed, 2 xfailed (as before P7); ctest 15/15. `actionet-r` `bfaf1e8`: testthat 94/94 on both cores; its corrections change only in
+the new columns of `A` and `B`. Golden: `batch_correction` recaptured.
+
+### P7.8 Dominance threshold
+
+2-8 batches drawn from MSN (strong technical batches) and Scn4b (none), 20 subsets for each number of batches. Groups are the
+cell-type labels, or Leiden clusters of the uncorrected reduction at resolutions 0.05 and 0.5. A cluster counts as batch-driven
+if its batch composition differs from the one its cell types predict by a total variation distance of 0.3 or more.
+
+| Groupings | Runs | Warns, current / candidate | Raises, current / candidate |
+|---|---|---|---|
+| Cell-type labels | 200 | 47% / 3% | 8% / 0% |
+| Clusters, at most 5% of cells batch-driven | 111 | 54% / 5% | 9% / 0% |
+| Clusters, more than 20% of cells batch-driven | 269 | 100% / 98.5% | 59% / 53% |
+
+- In the last row, the candidate leaves 1.2% of cells in unflagged batch-driven clusters, the current rule 0.3%.
+- With all batches of at least 300 cells (25 in MSN, 19 in Scn4b), the two rules give the same decisions.
+- MSN's three protocols are the clearest case: the labels mix them almost perfectly (entropy ratio 0.997), yet the current rule
+  flags every label group and refuses to merge, because one protocol has 70% of the cells.
+- Limits: two datasets, subsets of them, and labels that were annotated on corrected data.
+
+**Recommendation:** adopt the candidate. It is T3 and waits for approval (D21).
+
+### Findings and deviations
+
+- **A backed correction with depth or `decorrelate_from_reduction` reads the file once more,** for the dense columns. It is within the
+  noise above.
+- `ExecutionPolicy::work_per_thread` is new. Without it the kernel tests would have become serial on their small matrices.
+- `list(basal_genes)` was not the only place that split a string: `impute_features` did too. Both go through
+  `resolve_requested_features`.
+- The feature lookup takes 3.4 instead of 7.1 ms for 32,000 genes.
+
+### Open
+
+- The Linux check, in particular the 48-thread case of P7.5 and the strict `A` and `B` goldens.
+- D21.
+- Deleting the stale `obs[f"{key}_groups"]` from backed files (P9.5).

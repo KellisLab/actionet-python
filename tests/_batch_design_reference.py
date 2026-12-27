@@ -1,4 +1,4 @@
-"""Reference copy of the ``new_batch_corr.qmd`` prototype and a synthetic generator.
+"""Reference copy of the ``new_batch_corr.qmd`` prototype (removed in P7) and a synthetic generator.
 
 ``notebook_make_batch_design`` is kept verbatim from the prototype so the
 packaged :func:`actionet.build_batch_design` can be checked against the design
