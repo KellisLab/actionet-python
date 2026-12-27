@@ -40,7 +40,12 @@ def compute_network_diffusion(
     network_key : str
         Key in ``X.obsp`` containing the graph.
     alpha : float
-        Diffusion parameter (0-1).
+        Diffusion parameter in [0, 1].
+    approx : bool
+        If True, use the Chebyshev-accelerated iteration, which keeps the scale
+        of the scores. If False, use the power iteration: each score column is
+        first divided by the sum of its absolute values, and the result stays
+        on that scale. Rescale before comparing the two.
     max_iter : int
         Maximum iterations.
     n_threads : int

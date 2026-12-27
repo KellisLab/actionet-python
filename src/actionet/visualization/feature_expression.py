@@ -6,14 +6,12 @@ from typing import Any, Iterable, Literal, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
+import scipy.sparse as sp
 from anndata import AnnData
 
-from ..tools.anndata import anndata_to_matrix
 from ..network import impute_features
-from ..io.matrix_source import MatrixSource
-from ..io.operator import open_backed_operator_for
+from ..io.matrix_source import MatrixSource, read_columns
 from ..io.lazy_transform import LazyTransform
-from .. import _core
 from .umap import (
     _prepare_umap_context,
     _render_umap_raster,
@@ -71,27 +69,16 @@ def _extract_expression(
         [space.lookup[feat] for feat in features], dtype=np.int64
     )
 
-    source = MatrixSource(adata, layer=layer)
-    if source.is_backed:
-        with open_backed_operator_for(
-            adata,
-            layer=layer,
-            context="plot_feature_expression",
-            chunk_size=backed_chunk_size,
-            lazy_transform=lazy_transform,
-            source=source,
-        ) as op:
-            expr = np.asarray(
-                _core.backed_take_columns(op, feature_indices, prefer_sparse=False),
-                dtype=np.float64,
-            )
-    else:
-        matrix = anndata_to_matrix(adata, layer=layer, transpose=True)
-        expr = matrix[feature_indices, :]
-        if hasattr(expr, "toarray"):
-            expr = expr.toarray()
-        expr = np.asarray(expr).T
-    return pd.DataFrame(expr, index=adata.obs_names, columns=features)
+    expr = read_columns(
+        MatrixSource(adata, layer=layer),
+        feature_indices,
+        context="plot_feature_expression",
+        chunk_size=backed_chunk_size,
+        lazy_transform=lazy_transform,
+    )
+    if sp.issparse(expr):
+        expr = expr.toarray()
+    return pd.DataFrame(np.asarray(expr), index=adata.obs_names, columns=features)
 
 
 def _grid_shape(n_plots: int) -> tuple[int, int]:

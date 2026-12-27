@@ -11,13 +11,16 @@ rather than materialised wholesale.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Iterator, Optional, Sequence
+from typing import TYPE_CHECKING, Callable, Iterator, Optional, Sequence
 
 import numpy as np
 import scipy.sparse as sp
 from anndata import AnnData
 
 from .compression import sparse_group_format
+
+if TYPE_CHECKING:
+    from .lazy_transform import LazyTransform
 
 
 def _is_sparse_matrix_like(X: object) -> bool:
@@ -60,6 +63,40 @@ class MatrixChunk:
     start: int
     end: int
     block: object
+
+
+def read_columns(
+    source: MatrixSource,
+    indices: np.ndarray,
+    *,
+    context: str,
+    chunk_size: int = 8192,
+    lazy_transform: Optional[LazyTransform] = None,
+    n_threads: Optional[int] = None,
+    prefer_sparse: bool = False,
+):
+    """Columns of a matrix, in memory or backed, in the order of *indices*.
+
+    In-memory data keep their storage and dtype. A backed matrix is read through one operator,
+    with *lazy_transform* applied, into a dense float64 array, or a sparse matrix if
+    *prefer_sparse*.
+    """
+    if not source.is_backed:
+        return source.matrix[:, indices]
+
+    from .. import _core
+    from .operator import open_backed_operator_for
+
+    with open_backed_operator_for(
+        source.adata,
+        layer=source.layer,
+        context=context,
+        chunk_size=chunk_size,
+        lazy_transform=lazy_transform,
+        source=source,
+        n_threads=n_threads,
+    ) as op:
+        return _core.backed_take_columns(op, indices, prefer_sparse=prefer_sparse)
 
 
 class MatrixSource:

@@ -68,11 +68,14 @@ def norm_method_to_int(norm_method) -> int:
     """Translate the ``norm_method`` argument into the C++ integer code.
 
     Accepts ``"pagerank"`` (=> ``0``), ``"pagerank_sym"`` (=> ``2``), or any
-    value that can be cast to :class:`int`. Kept in one place so all diffusion
-    call sites agree on the encoding.
+    value that can be cast to :class:`int`; another string is an error. Kept in
+    one place so all diffusion call sites agree on the encoding.
     """
     if isinstance(norm_method, str):
-        return 2 if norm_method == "pagerank_sym" else 0
+        codes = {"pagerank": 0, "pagerank_sym": 2}
+        if norm_method not in codes:
+            raise ValueError(f"Invalid norm_method '{norm_method}'. Must be 'pagerank' or 'pagerank_sym'.")
+        return codes[norm_method]
     return int(norm_method)
 
 

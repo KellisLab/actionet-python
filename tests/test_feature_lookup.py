@@ -8,6 +8,7 @@ import pytest
 import anndata as ad
 
 from actionet._feature_lookup import (
+    build_first_occurrence_lookup,
     resolve_feature_space,
     resolve_requested_features,
 )
@@ -95,3 +96,41 @@ class TestResolveRequestedFeatures:
         res = resolve_requested_features(["X", "Y"], space, context="test")
         assert len(res.matched_names) == 0
         assert res.missing_names == ["X", "Y"]
+
+    def test_one_name_as_a_string(self):
+        adata = ad.AnnData(X=np.zeros((2, 3)), var=pd.DataFrame(index=["ABC", "A", "B"]))
+        res = resolve_requested_features("ABC", resolve_feature_space(adata))
+        assert res.matched_names == ["ABC"] and res.missing_names == []
+
+
+def _lookup_by_loop(labels):
+    """The rule, one label at a time: skip missing labels, compare as strings, first one wins."""
+    lookup, repeated = {}, set()
+    for i, label in enumerate(labels):
+        if label is None or label is pd.NA or label != label:
+            continue
+        if str(label) in lookup:
+            repeated.add(str(label))
+        else:
+            lookup[str(label)] = i
+    return lookup, repeated
+
+
+@pytest.mark.parametrize("labels", [
+    np.array(["b", "a", None, "b", np.nan, "c", "a", "b"], dtype=object),
+    np.array(["1", 1, 2.0, "2.0", None], dtype=object),
+    np.array([3, 1, 3, 2]),
+    np.array([0.1, np.nan, 0.1, 2.0], dtype=np.float32),
+    pd.array(["x", None, "x", "y"], dtype="string"),
+    pd.Categorical(["q", None, "p", "q"]),
+    ["a", "b", "a"],
+    [],
+], ids=["objects", "mixed", "integers", "float32", "string", "categorical", "list", "empty"])
+def test_lookup_follows_the_rule(labels):
+    lookup, repeated = _lookup_by_loop(labels)
+    assert build_first_occurrence_lookup(labels) == lookup
+    assert list(build_first_occurrence_lookup(labels)) == list(lookup)
+    if len(labels):
+        adata = ad.AnnData(X=np.zeros((1, len(labels))), var=pd.DataFrame({"name": labels}))
+        space = resolve_feature_space(adata, "name")
+        assert space.duplicated_labels == repeated and space.has_duplicates == bool(repeated)

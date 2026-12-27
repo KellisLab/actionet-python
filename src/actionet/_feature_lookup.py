@@ -34,24 +34,22 @@ class FeatureSpace:
     """Set of label strings that appear more than once."""
 
 
+def _label_strings(labels: Sequence) -> tuple[pd.Index, np.ndarray]:
+    """The labels as strings, without the missing ones, and their positions."""
+    values = labels if isinstance(labels, np.ndarray) else pd.Series(list(labels), dtype=object).to_numpy()
+    positions = np.flatnonzero(~pd.isna(values))
+    return pd.Index([str(label) for label in values[positions]], dtype=object), positions
+
+
 def build_first_occurrence_lookup(labels: Sequence) -> dict:
     """Return ``{str(label): first_index}`` for *labels* (skipping NaN entries).
 
     Mirrors :func:`resolve_feature_space` semantics without requiring an
     ``AnnData`` container. Useful when only a raw label array is available.
     """
-    lookup: dict = {}
-    for idx, lab in enumerate(labels):
-        try:
-            is_null = pd.isna(lab)
-        except (TypeError, ValueError):
-            is_null = False
-        if is_null:
-            continue
-        lab_str = str(lab)
-        if lab_str not in lookup:
-            lookup[lab_str] = idx
-    return lookup
+    names, positions = _label_strings(labels)
+    first = ~names.duplicated()
+    return dict(zip(names[first], positions[first].tolist()))
 
 
 def resolve_feature_space(
@@ -82,25 +80,14 @@ def resolve_feature_space(
             raise ValueError(f"Column '{features_use}' not found in adata.var")
         labels = adata.var[features_use].to_numpy()
 
-    lookup = build_first_occurrence_lookup(labels)
-    seen_once: set = set()
-    dup_set: set = set()
-    for lab in labels:
-        try:
-            is_null = pd.isna(lab)
-        except (TypeError, ValueError):
-            is_null = False
-        if is_null:
-            continue
-        lab_str = str(lab)
-        if lab_str in seen_once:
-            dup_set.add(lab_str)
-        else:
-            seen_once.add(lab_str)
-
+    names, positions = _label_strings(labels)
+    repeated = names.duplicated()
+    duplicated_labels = frozenset(names[repeated])
     return FeatureSpace(
-        labels=labels, lookup=lookup,
-        has_duplicates=bool(dup_set), duplicated_labels=frozenset(dup_set),
+        labels=labels,
+        lookup=dict(zip(names[~repeated], positions[~repeated].tolist())),
+        has_duplicates=bool(duplicated_labels),
+        duplicated_labels=duplicated_labels,
     )
 
 
