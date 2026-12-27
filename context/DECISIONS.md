@@ -553,7 +553,10 @@ replace.
 
 - The distance took 86% of `build_network`, and `build_network` is the longest step of
   `run_actionet`. With 200k cells, k\*nn falls from 149 to 61 s at 14 threads and from 417 to
-  158 s at 4 (macOS).
+  158 s at 4 (macOS), and from 165 to 63 s at 16 threads and from 81 to 29 s at 48 (Linux).
+- Portable builds are now as fast as `-march=native` ones for `jsd` (63 s each).
+- AVX-512 is preferred over AVX2 by width only: they were equally fast on a Xeon 8581C. Their
+  graphs have edge Jaccard 0.99998 (25k cells).
 - The logarithms of a cell's own values were recomputed for every one of its distances.
 
 **Effect:** T2. At one thread on 25k real cells, the k\*nn graph has edge Jaccard 0.99998 and weight

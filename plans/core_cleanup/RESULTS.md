@@ -819,7 +819,7 @@ Details: [P5_action.md](P5_action.md) ("Results").
 
 ---
 
-## P6 - Network and downstream (2026-12-26, macOS; Linux check open)
+## P6 - Network and downstream (2026-12-26, macOS; Linux 2026-12-27)
 
 - Parent and libactionet: `core-cleanup/p6-network`, from `fbc3e96` / `111f7db`
 - Build: Apple Clang 21, Accelerate, libomp, `-O3`
@@ -859,5 +859,13 @@ Changelog:
 Decisions: `DECISIONS.md` "Jensen-Shannon distance of `build_network`", "Graph weights are float32" and "Network determinism".
 
 Deferred: color orientation (PL.6, with D17); SIMD dispatch for l2 and ip.
+
+- **Linux check (2026-12-27):** passes on GCC 13 and conda-forge GCC 15; CI passes in all 8 jobs.
+  - 200k cells at 1 / 4 / 16 / 48 threads: `build_network` k\*nn 2916 -> 1144, 595 -> 232, 165 -> 63 and 81 -> 29 s, peak 3.9-5.0 -> 2.4 GB;
+    diffusion 2.5-5.6x and centrality 12-15x faster.
+  - The portable build is as fast as `-march=native`. AVX-512 and AVX2 are equally fast here.
+  - T0 against pre-P6 on 25k cells, except diffusion and imputation (T1) and the graph (T2, Jaccard 0.99998).
+  - R rebuilt: testthat 94/94.
+  - Found, not from P6: one ACTION test fails in `-march=native` builds (P6 Results).
 
 Details: [P6_network_downstream.md](P6_network_downstream.md) ("Results").

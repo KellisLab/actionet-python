@@ -4,7 +4,7 @@ Date: 2026-11-30
 Status: in progress. P0 (except the atlas subset profile), P1, P2, P3, P4 and P5 (including P5.B and
 the independent P0-P5 audit) are complete and on `dev` in both repos; `dev-core-cleanup` was
 fast-forwarded into `dev` on 2026-12-26. P6 is implemented on `core-cleanup/p6-network` (2026-12-26);
-its Linux check is open. The 3 known D13 gaps in the two `python`-engine CI legs
+its Linux check and CI pass (2026-12-27). The 3 known D13 gaps in the two `python`-engine CI legs
 (P9.9) carry strict `python_engine_gap` xfails. Results are in [RESULTS.md](RESULTS.md). PL (UMAP
 layout rewrite) was added on 2026-12-13. It runs after P3, alongside P4 and P5, and took over P6's
 layout slice.
