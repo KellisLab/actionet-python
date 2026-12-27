@@ -7,13 +7,8 @@ P7 was developed on arm64 macOS. This check covers what could not be tested ther
    hard T2.
 3. Parity and time against pre-P7 on one machine, and `actionet-r`.
 
-Use the machine of the P5 and P6 checks (Xeon 8581C, 24 cores / 48 threads). Run it after the P6 check, whose build is `old`
-here. Both repos need `core-cleanup/p7-batch-impute` pushed, or a bundle:
-
-```bash
-git bundle create p7_parent.bundle cc4000c..core-cleanup/p7-batch-impute
-git -C src/libactionet bundle create "$PWD/p7_core.bundle" cceccb6..core-cleanup/p7-batch-impute
-```
+Use the machine of the P5 and P6 checks (Xeon 8581C, 24 cores / 48 threads). The `openblas` build of
+the P6 check is `old` here. Both repos have the branch `core-cleanup/p7-batch-impute` on `origin`.
 
 ## 1. Builds
 

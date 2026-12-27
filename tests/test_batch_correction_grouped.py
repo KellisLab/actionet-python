@@ -256,15 +256,15 @@ def test_dominated_cluster_merges_into_nearest_centroid():
     np.testing.assert_array_equal(adata.obs["raw"].astype(str).to_numpy(), cluster)
     assert not np.allclose(D, unmerged)
 
-    # 0.25 is the balanced share of 4 batches; it is floored at 1.5 / 4 like the default.
-    floored = an.build_batch_design(adata, "batch", groups="cluster", max_batch_frac=0.25)
-    np.testing.assert_array_equal(floored, D)
+    # The other clusters hold each batch at exactly 0.25.
+    lower = an.build_batch_design(adata, "batch", groups="cluster", max_batch_frac=0.25)
+    np.testing.assert_array_equal(lower, D)
+    # Nothing exceeds 1.
+    np.testing.assert_array_equal(an.build_batch_design(adata, "batch", groups="cluster", max_batch_frac=1.0), unmerged)
 
     adata.obs["batch"] = np.repeat(["b0", "b1", "b2"], n_per)
-    with pytest.raises(ValueError, match=r"Every group is dominated.* more than 0\.5 .*requested 0\.4\)"):
+    with pytest.raises(ValueError, match=r"Every group is dominated.* max_batch_frac=0\.4 .* 1\.5 times its share"):
         an.build_batch_design(adata, "batch", groups="cluster", max_batch_frac=0.4)
-    with pytest.raises(ValueError, match=r"more than 0\.6 of the cells .*requested 0\.6\)"):
-        an.build_batch_design(adata, "batch", groups="cluster", max_batch_frac=0.6)
     with pytest.raises(ValueError, match=r"in \(0, 1\]"):
         an.build_batch_design(adata, "batch", groups="cluster", max_batch_frac=0.0)
 
@@ -286,9 +286,9 @@ def _two_batch_adata(rng, top_shares):
 
 
 @pytest.mark.filterwarnings("ignore:The cell groups")
-def test_two_batches_merge_only_clusters_beyond_floor():
-    # b0 shares: A balanced, B 70% (below the 0.75 floor for 2 batches), C a single batch.
-    adata, cluster = _two_batch_adata(np.random.default_rng(5), [0.5, 0.7, 1.0])
+def test_two_batches_merge_only_the_batch_driven_cluster():
+    # b0 has 85% of all cells: 75% and 80% of A and B, and all of C.
+    adata, cluster = _two_batch_adata(np.random.default_rng(5), [0.75, 0.8, 1.0])
     with pytest.warns(UserWarning, match="33% of cells are in groups dominated"):
         an.build_batch_design(adata, "batch", groups="cluster", key_added="merged")
     merged = adata.obs["merged"].astype(str).to_numpy()
@@ -296,8 +296,36 @@ def test_two_batches_merge_only_clusters_beyond_floor():
     np.testing.assert_array_equal(merged[cluster != "C"], cluster[cluster != "C"])
 
     adata.obs["batch"] = np.where(cluster == "A", "b0", "b1")
-    with pytest.raises(ValueError, match=r"more than 0\.75 of the cells \(the effective max_batch_frac for 2"):
+    with pytest.raises(ValueError, match="Every group is dominated by one batch"):
         an.build_batch_design(adata, "batch", groups="cluster")
+
+
+def test_dominance_follows_the_share_of_each_batch():
+    from actionet.tools.batch_correction import _dominance_thresholds, _dominated_groups
+
+    np.testing.assert_allclose(_dominance_thresholds(None, np.array([80, 15, 5])), [0.95, 0.3, 0.3])
+    np.testing.assert_allclose(_dominance_thresholds(0.3, np.array([50, 30, 20])), [0.75, 0.45, 0.3])
+    np.testing.assert_allclose(_dominance_thresholds(0.6, np.array([50, 30, 20])), [0.75, 0.6, 0.6])
+    np.testing.assert_allclose(_dominance_thresholds(1.0, np.array([1, 1])), [1.0, 1.0])
+    # Half of a group is much for the second batch, which has 10% of all cells, and not for the first.
+    counts = np.array([[90, 10], [50, 50], [96, 4], [70, 30]])
+    np.testing.assert_array_equal(_dominated_groups(counts, _dominance_thresholds(None, np.array([900, 100]))),
+                                  [False, True, True, False])
+
+
+def test_unequal_batches_in_proportion_are_not_dominated(adata):
+    """One batch with 70% of the cells of every group used to make every group count as dominated."""
+    n = adata.n_obs
+    rank = adata.obs.groupby("cluster", observed=True).cumcount().to_numpy() % 10
+    adata.obs["uneven"] = np.where(rank < 7, "big", np.where(rank < 9, "mid", "small"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        an.correct_batch_effect(adata, batch_key="uneven", groups="cluster")
+    grouped = adata.uns["action_corrected_reduction_params"]["grouped_design"]
+    assert grouped["merged_groups"] == {}
+    share = adata.obs["uneven"].value_counts().sort_index().to_numpy() / n
+    np.testing.assert_allclose(grouped["batch_confounding"]["effective_max_batch_frac"],
+                               np.maximum(0.3, np.minimum(0.95, 1.5 * share)))
 
 
 @pytest.mark.parametrize("n_batches", [2, 3])
@@ -318,7 +346,8 @@ def test_few_batches_use_default_max_batch_frac(adata, n_batches):
     assert grouped["max_batch_frac"] == 0.3
     assert grouped["merged_groups"] == {}
     confounding = grouped["batch_confounding"]
-    assert confounding["effective_max_batch_frac"] == 1.5 / n_batches
+    share = adata.obs["few"].value_counts().sort_index().to_numpy() / adata.n_obs
+    np.testing.assert_allclose(confounding["effective_max_batch_frac"], np.minimum(0.95, 1.5 * share))
     assert confounding["dominated_cell_frac"] == 0.0
     assert confounding["batch_entropy_ratio"] > 0.95
 
@@ -555,4 +584,5 @@ def test_backed_grouped_matches_in_memory(tmp_path):
     assert "action_corrected_groups" in reopened.obs
     params = reopened.uns["action_corrected_reduction_params"]
     assert params["grouped_design"]["depth"] == "log_counts"
+    assert params["grouped_design"]["batch_confounding"]["effective_max_batch_frac"].shape == (12,)
     assert params["grouped_design"]["strata_key"] == "region"

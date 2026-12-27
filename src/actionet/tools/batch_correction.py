@@ -187,26 +187,34 @@ def _strata_codes(adata: AnnData, keys: list[str]) -> tuple[np.ndarray, int]:
 _CONFOUNDED_CELL_FRAC = 0.2
 _CONFOUNDED_ENTROPY_RATIO = 0.7
 
-# 1.5 / n_batches equals the 0.3 default at 5 batches: with the default, the
-# floor only changes the threshold for 2-4 batches.
+# A batch dominates a group when its fraction there exceeds max_batch_frac and 1.5 times its share
+# of all cells, capped so that a batch with most of the cells can still dominate.
 _DEFAULT_MAX_BATCH_FRAC = 0.3
-_BALANCED_SHARE_FACTOR = 1.5
-_MAX_BATCH_FRAC_FLOOR_CAP = 0.95
+_SHARE_FACTOR = 1.5
+_SHARE_THRESHOLD_CAP = 0.95
 
 
-def _effective_max_batch_frac(max_batch_frac: Optional[float], n_batches: int) -> float:
-    """Dominance threshold: ``max_batch_frac`` (0.3 if None), floored at 1.5x
-    the balanced share ``1 / n_batches`` so that a group mixing few batches
-    evenly never counts as dominated."""
+def _dominance_thresholds(max_batch_frac: Optional[float], batch_sizes: np.ndarray) -> np.ndarray:
+    """Fraction of a group above which each batch dominates it.
+
+    ``max_batch_frac`` (0.3 if None), but at least 1.5 times the share of the batch in all cells
+    (up to 0.95), so that groups mixing the batches in proportion to their sizes are not dominated.
+    """
     requested = _DEFAULT_MAX_BATCH_FRAC if max_batch_frac is None else max_batch_frac
-    return max(requested, min(_MAX_BATCH_FRAC_FLOOR_CAP, _BALANCED_SHARE_FACTOR / n_batches))
+    share = batch_sizes / batch_sizes.sum()
+    return np.maximum(requested, np.minimum(_SHARE_THRESHOLD_CAP, _SHARE_FACTOR * share))
 
 
-def _batch_confounding(counts: np.ndarray, max_batch_frac: float) -> dict[str, float]:
+def _dominated_groups(counts: np.ndarray, thresholds: np.ndarray) -> np.ndarray:
+    """Rows of a (groups x batches) cell-count table where a batch exceeds its threshold."""
+    return (counts / counts.sum(axis=1, keepdims=True) > thresholds).any(axis=1)
+
+
+def _batch_confounding(counts: np.ndarray, thresholds: np.ndarray) -> dict[str, float]:
     """Summarize a (groups x batches) cell-count table.
 
-    ``dominated_cell_frac`` is the share of cells in groups where one batch
-    exceeds ``max_batch_frac``. ``batch_entropy_ratio`` is the size-weighted
+    ``dominated_cell_frac`` is the share of cells in groups where a batch
+    exceeds its entry of ``thresholds``. ``batch_entropy_ratio`` is the size-weighted
     mean batch entropy within groups over the batch entropy of all cells: 1
     when every group mixes batches like the whole dataset, 0 when each group
     holds a single batch.
@@ -219,7 +227,7 @@ def _batch_confounding(counts: np.ndarray, max_batch_frac: float) -> dict[str, f
         return -(p * np.log(np.where(p > 0, p, 1.0))).sum(axis=-1)
 
     within = entropy(counts / sizes[:, None])
-    dominated = sizes[counts.max(axis=1) / sizes > max_batch_frac].sum()
+    dominated = sizes[_dominated_groups(counts, thresholds)].sum()
     return {
         "dominated_cell_frac": float(dominated / n),
         "batch_entropy_ratio": float((within * sizes).sum() / n / entropy(counts.sum(axis=0) / n)),
@@ -401,7 +409,7 @@ def _batch_design(
         max_batch_frac = float(max_batch_frac)
         if not 0.0 < max_batch_frac <= 1.0:
             raise ValueError("'max_batch_frac' must be in (0, 1], or None to disable merging.")
-    effective_max_batch_frac = _effective_max_batch_frac(max_batch_frac, n_batches)
+    thresholds = _dominance_thresholds(max_batch_frac, np.bincount(b_codes, minlength=n_batches))
 
     # --- Resolve cluster labels ---
     if groups is None:
@@ -424,12 +432,12 @@ def _batch_design(
     n_clusters = c_names.shape[0]
 
     # --- Check that clusters cut across batches (before strata, which batches may nest in) ---
-    confounding: Optional[dict[str, float]] = None
+    confounding: Optional[dict[str, Any]] = None
     if n_clusters > 1:
         counts = np.bincount(c_codes * n_batches + b_codes, minlength=n_clusters * n_batches)
         counts = counts.reshape(n_clusters, n_batches)
-        confounding = _batch_confounding(counts, effective_max_batch_frac)
-        confounding["effective_max_batch_frac"] = effective_max_batch_frac
+        confounding = _batch_confounding(counts, thresholds)
+        confounding["effective_max_batch_frac"] = thresholds
         if (
             confounding["dominated_cell_frac"] > _CONFOUNDED_CELL_FRAC
             or confounding["batch_entropy_ratio"] < _CONFOUNDED_ENTROPY_RATIO
@@ -453,15 +461,13 @@ def _batch_design(
     # --- Merge batch-dominated clusters into the nearest remaining centroid ---
     merged: dict[str, str] = {}
     if max_batch_frac is not None and n_clusters > 1:
-        top_frac = counts.max(axis=1) / counts.sum(axis=1)
-        kept = np.flatnonzero(top_frac <= effective_max_batch_frac)
-        dominated = np.flatnonzero(top_frac > effective_max_batch_frac)
+        is_dominated = _dominated_groups(counts, thresholds)
+        kept, dominated = np.flatnonzero(~is_dominated), np.flatnonzero(is_dominated)
         if kept.size == 0:
             raise ValueError(
-                "Every group is dominated by one batch: in each group one batch has more than "
-                f"{effective_max_batch_frac:.3g} of the cells (the effective max_batch_frac for "
-                f"{n_batches} batches; requested {max_batch_frac:g}). Lower the clustering "
-                "resolution or raise 'max_batch_frac'."
+                "Every group is dominated by one batch: in each group, a batch has more than "
+                f"max_batch_frac={max_batch_frac:g} of the cells and more than {_SHARE_FACTOR:g} times "
+                "its share of all cells. Lower the clustering resolution or raise 'max_batch_frac'."
             )
         if dominated.size > 0:
             X = np.asarray(adata.obsm[reduction_key], dtype=float)
@@ -580,12 +586,12 @@ def build_batch_design(
         Groups in which a single batch exceeds this fraction of cells are
         merged into the group with the nearest centroid in
         ``obsm[reduction_key]``. Otherwise their batch effect would be kept as
-        if it were biology. Must be in ``(0, 1]``. The threshold used is
-        ``max(max_batch_frac, min(0.95, 1.5 / n_batches))``, so that groups
-        mixing 2-4 batches evenly are not counted as dominated (0.75 for 2
-        batches, 0.5 for 3, 0.375 for 4); it is recorded as
-        ``effective_max_batch_frac``. ``None`` disables merging; the
-        batch-confounding warning then uses 0.3 with the same floor.
+        if it were biology. Must be in ``(0, 1]``. Each batch has its own
+        threshold, ``max(max_batch_frac, min(0.95, 1.5 * share))`` with its
+        share of all cells, so that groups mixing the batches in proportion to
+        their sizes are not counted as dominated. The thresholds are recorded
+        as ``effective_max_batch_frac``. ``None`` disables merging; the
+        batch-confounding warning then uses 0.3.
     reduction_key : str
         Key prefix of the ``reduce_kernel`` output that will be corrected.
     decorrelate_from_reduction : bool
@@ -698,8 +704,8 @@ def correct_batch_effect(
         Requires *batch_key*.
     max_batch_frac : float or None
         Groups dominated by one batch beyond this fraction are merged into the
-        nearest group. The threshold is never below ``1.5 / n_batches``,
-        which matters for 2-4 batches (see :func:`build_batch_design`). Only
+        nearest group. The threshold of a batch is never below 1.5 times its
+        share of all cells (up to 0.95; see :func:`build_batch_design`). Only
         used for within-group correction.
     group_kwargs : dict or None
         Keyword arguments for :func:`estimate_batch_groups` when

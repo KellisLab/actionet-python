@@ -124,6 +124,8 @@ T3 items approved for this program, each landing in its own phase:
     `n_components`. Approved on 2026-12-25.
 14. Batch correction with missing batch labels raises, as grouped correction does (P7.4, D1). Approved on 2026-12-27.
 15. Reproducible correction columns in `varm[*_A]` and `obsm[*_B]` (P7.2, D20). Approved on 2026-12-27.
+16. Dominance threshold of within-group correction relative to each batch's share of cells (P7.8, D21). Approved on
+    2026-12-27.
 
 ## Evidence labels
 

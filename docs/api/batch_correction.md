@@ -25,7 +25,7 @@ means out of the correction:
 | `strata_key` | Batches are compared only within the levels of one or more covariates, so differences between those levels are kept. |
 | `decorrelate_from_reduction=True` | The design is made orthogonal to the reduction's depth-tracking terms (`obsm[f"{reduction_key}_B"]`). Between-batch depth differences, and donor structure tied to them, are kept. Off by default. |
 | `depth` | One extra column removes the sequencing-depth axis within groups, both within and between batches. Experimental. |
-| `max_batch_frac` | Groups in which one batch has more than this fraction of the cells (default 0.3) are merged into the nearest group, so a batch-specific cluster is not kept as biology. The threshold is never below `min(0.95, 1.5 / n_batches)`: 0.75, 0.5 and 0.375 for 2, 3 and 4 batches. |
+| `max_batch_frac` | Groups in which one batch has more than this fraction of the cells (default 0.3) are merged into the nearest group, so a batch-specific cluster is not kept as biology. A batch needs more than 1.5 times its share of all cells for that (capped at 0.95): a batch with 40% of the cells dominates a group above 60%. |
 
 ## Choosing a configuration
 
@@ -120,14 +120,13 @@ column stays, so check `grouped_design` to tell the two apart. The provenance in
 - `dominated_cell_frac`: the share of cells in batch-dominated groups.
 - `batch_entropy_ratio`: within-group batch entropy over overall batch
   entropy, where 1 means the groups mix batches like the whole dataset.
-- `effective_max_batch_frac`: the dominance threshold used for merging and
-  for `dominated_cell_frac`.
+- `effective_max_batch_frac`: the dominance threshold of each batch, in sorted
+  order of the batch labels, used for merging and for `dominated_cell_frac`.
 
-With 2-4 batches of unequal size, groups that mix batches in proportion to
-their sizes can still exceed the threshold, because it is set relative to
-`1 / n_batches` rather than to the observed batch sizes. Check
-`batch_entropy_ratio` before acting on the warning; the `1.5 / n_batches`
-floor is provisional.
+Groups that mix the batches in proportion to their sizes are not dominated. A
+group can be dominated by a small batch even if it mixes batches evenly, because
+it holds much more of that batch than the dataset does. Raise `max_batch_frac`, or
+pass `None`, to keep such groups apart.
 
 All corrections record the number of removed directions as
 `uns[f"{corrected_key}_reduction_params"]["correction_rank"]`. The directions

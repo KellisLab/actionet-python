@@ -38,6 +38,7 @@ libactionet `cceccb6`). It merges into `dev-core-cleanup` after P6.
 - **D20 (user, 2026-12-27):** the stored correction columns become reproducible. T3 for the added columns of
   `varm[*_A]` and `obsm[*_B]` only, in R too.
 - **Item 8 (user, 2026-11-30):** smoothing and PCA imputation of a corrected reduction undo only the centering columns (T3).
+- **D21 (user, 2026-12-27):** the dominance threshold follows each batch's share of all cells (T3).
 - **D11:** the scales of approximate and exact diffusion are documented, not aligned.
 
 ## Constraints (from `context/DECISIONS.md` "Batch correction"; do not re-litigate)
@@ -155,7 +156,7 @@ of the smoothed components is reported, not gated: diffusion over the graph rais
 - Imputation and plotting share one column reader.
 - The feature lookup is vectorized, with the same first-match semantics.
 
-## P7.8 Share-relative dominance threshold (evaluation; T3 if adopted, needs approval)
+## P7.8 Share-relative dominance threshold (T3, D21)
 
 D10 (decided 2026-12-01): the P1.12 floor `min(0.95, 1.5 / n_batches)` is provisional. P1 showed that with 2-4 unequal batches
 it still flags well-mixed label groups (MSN and Scn4b subsets: a warning in 4-81% of subsets, every group dominated in up to
@@ -200,7 +201,7 @@ python tests/core_cleanup/perf_baseline.py --steps batch_correction,imputation -
 
 ## Results (2026-12-27, macOS)
 
-Branch `core-cleanup/p7-batch-impute` in both repos, from `cc4000c` / `cceccb6`. Not pushed. M4 Pro (14 cores), Accelerate,
+Branch `core-cleanup/p7-batch-impute` in both repos, from `cc4000c` / `cceccb6`, with the P6 Linux check merged in. M4 Pro (14 cores), Accelerate,
 libomp. **The Linux check is open:** [linux_mkl/P7_LINUX_CHECK.md](linux_mkl/P7_LINUX_CHECK.md).
 
 Tiers against the pre-P7 build, over 190 outputs on synthetic data and 25k real cells, in memory and backed:
@@ -232,7 +233,7 @@ Tiers against the pre-P7 build, over 190 outputs on synthetic data and 25k real 
 The output of the last two is 3.2 GB, so 2.7 GB is an underestimate; macOS probably compressed idle pages. Corrections did not get faster: since P4.9 the SVD dominates, not the design product.
 Run-to-run drift is about 20%. Few-feature imputation is unchanged.
 
-**Suites:** 1235 passed, 1 skipped; `tests/backed` with the native engine 374 passed, 9 xfailed, with the python engine 381
+**Suites:** 1237 passed, 1 skipped; `tests/backed` with the native engine 374 passed, 9 xfailed, with the python engine 381
 passed, 2 xfailed (as before P7); ctest 15/15. `actionet-r` `bfaf1e8`: testthat 94/94 on both cores; its corrections change only in
 the new columns of `A` and `B`. Golden: `batch_correction` recaptured.
 
@@ -242,19 +243,28 @@ the new columns of `A` and `B`. Golden: `batch_correction` recaptured.
 cell-type labels, or Leiden clusters of the uncorrected reduction at resolutions 0.05 and 0.5. A cluster counts as batch-driven
 if its batch composition differs from the one its cell types predict by a total variation distance of 0.3 or more.
 
-| Groupings | Runs | Warns, current / candidate | Raises, current / candidate |
+| Groupings | Runs | Warns, old / new rule | Raises, old / new rule |
 |---|---|---|---|
 | Cell-type labels | 200 | 47% / 3% | 8% / 0% |
 | Clusters, at most 5% of cells batch-driven | 111 | 54% / 5% | 9% / 0% |
 | Clusters, more than 20% of cells batch-driven | 269 | 100% / 98.5% | 59% / 53% |
 
-- In the last row, the candidate leaves 1.2% of cells in unflagged batch-driven clusters, the current rule 0.3%.
+- In the last row, the new rule leaves 1.2% of cells in unflagged batch-driven clusters, the old one 0.3%.
 - With all batches of at least 300 cells (25 in MSN, 19 in Scn4b), the two rules give the same decisions.
-- MSN's three protocols are the clearest case: the labels mix them almost perfectly (entropy ratio 0.997), yet the current rule
-  flags every label group and refuses to merge, because one protocol has 70% of the cells.
+- MSN's three protocols are the clearest case: the labels mix them almost perfectly (entropy ratio 0.997), yet the old rule
+  flagged every label group and refused to merge, because one protocol has 70% of the cells.
 - Limits: two datasets, subsets of them, and labels that were annotated on corrected data.
 
-**Recommendation:** adopt the candidate. It is T3 and waits for approval (D21).
+**Adopted 2026-12-27 (D21)** as `max(max_batch_frac, min(0.95, 1.5 x share_b))`. The maximum is outside the cap, so
+`max_batch_frac=1` still means that nothing is dominated.
+
+- **Newly flagged groups.** A group can be dominated by a small batch although it mixes batches evenly: with 27% of all cells in one
+  of two batches, a 50/50 group exceeds that batch's threshold of 0.4. In a second run of the evaluation, well-mixed groups that only
+  the new rule flags hold 0.7-1.0% of the cells, all with 2-4 batches.
+- **Variant, not adopted:** requiring the old threshold as well avoids these. False warnings fall from 3% to 1.5% with labels and from
+  5% to 3% with clusters, but unflagged batch-driven clusters rise from 1.2% to 1.5% of cells.
+- **Effect:** the grouped items of the `batch_correction` golden change, because two cell types that are independent of batch are no
+  longer merged. Plain correction is T0. The 26-batch benchmark data makes the same decisions.
 
 ### Findings and deviations
 
@@ -268,5 +278,4 @@ if its batch composition differs from the one its cell types predict by a total 
 ### Open
 
 - The Linux check, in particular the 48-thread case of P7.5 and the strict `A` and `B` goldens.
-- D21.
 - Deleting the stale `obs[f"{key}_groups"]` from backed files (P9.5).

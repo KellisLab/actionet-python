@@ -24,17 +24,17 @@
       "seed": 0
     }
   },
-  "created_utc": "2026-12-27T08:04:22Z",
+  "created_utc": "2026-12-27T09:17:08Z",
   "feed_from": "tests/core_cleanup/goldens/synthetic_small",
   "git": {
     "actionet-python": {
-      "sha": "59e51510b3184eab2eba51914360b44cb9ebcfc7",
+      "sha": "7ebb1cf25ca0b698d3172a6a0aeebe617cf1b8d2",
       "dirty": true,
       "branch": "core-cleanup/p7-batch-impute"
     },
     "libactionet": {
-      "sha": "cc90b3de813b3ab89b0416693243c927ea80b590",
-      "dirty": true,
+      "sha": "20387b8522429cfd26ea1801ff362376bb0faae2",
+      "dirty": false,
       "branch": "core-cleanup/p7-batch-impute"
     }
   },
@@ -150,11 +150,11 @@
     "version": "0.5.0",
     "git": {
       "actionet_python": {
-        "sha": "59e5151",
+        "sha": "792e2bc",
         "dirty": true
       },
       "libactionet": {
-        "sha": "cc90b3d",
+        "sha": "1ec03fc",
         "dirty": true
       }
     },
@@ -253,11 +253,11 @@
       "version": "0.5.0",
       "git": {
         "actionet_python": {
-          "sha": "59e5151",
+          "sha": "792e2bc",
           "dirty": true
         },
         "libactionet": {
-          "sha": "cc90b3d",
+          "sha": "1ec03fc",
           "dirty": true
         }
       },
@@ -331,7 +331,7 @@
     "backed_io_engine": "auto",
     "threads": 1
   },
-  "fingerprint_id": "950573bd8234b4f1",
+  "fingerprint_id": "b599f0254a0d2b37",
   "steps": {
     "reduce_kernel": {
       "file": "reduce_kernel.npz",
@@ -420,15 +420,13 @@
     },
     "batch_correction": {
       "file": "batch_correction.npz",
-      "seconds": 0.785,
+      "seconds": 0.775,
       "n_items": 19,
-      "bytes": 1125203,
-      "warnings": [
-        "UserWarning: The cell groups follow batches: 22% of cells are in groups dominated by one batch, and the within-group batch entropy is 1.00 of the overall batch entropy. Within-group correction then removes little of the batch effect. Pass coarse cell-class labels as 'groups', or correct with 'batch_key' alone."
-      ],
-      "fingerprint_id": "950573bd8234b4f1",
-      "actionet_python_sha": "59e51510b3184eab2eba51914360b44cb9ebcfc7",
-      "libactionet_sha": "cc90b3de813b3ab89b0416693243c927ea80b590",
+      "bytes": 1125589,
+      "warnings": [],
+      "fingerprint_id": "b599f0254a0d2b37",
+      "actionet_python_sha": "7ebb1cf25ca0b698d3172a6a0aeebe617cf1b8d2",
+      "libactionet_sha": "20387b8522429cfd26ea1801ff362376bb0faae2",
       "threads": 1
     },
     "imputation": {

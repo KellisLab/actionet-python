@@ -55,6 +55,9 @@ Evidence: changes only runs with missing labels.
 Item 15 (approved 2026-12-27, D20): reproducible correction columns, P7.2. Section "Batch correction". Evidence: `B A'`,
 sigma, `S_r` and `U` unchanged to rounding; the columns agree between dense and sparse input.
 
+Item 16 (approved 2026-12-27, D21): dominance threshold relative to each batch's share, P7.8. Section "Batch correction".
+Evidence: false warnings 47% -> 3%, batch-driven clusters still flagged in 98.5% of runs.
+
 ### X.1.2 `DECISIONS.md` updates that are not output changes
 
 | Item | Phase | Section |
@@ -117,7 +120,7 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | D16 | Forced `native` engine still uses the Python writer for non-X content that anndata loads into memory (`layers`, `obsp`, `varp`) (added after P0) | P9.3 / P9.4 | Keep until P9.3; count and log it under P9.4's fallback visibility | Raise in native mode (breaks current native-leg passes) |
 | D17 | Orient the SVD in `compute_node_colors` (signs are arbitrary today; `colors_fixed` is T3 between Linux and macOS from a sign flip) (added after the P1 Linux check) | PL.6 (moved from P6.12 on 2026-12-26) | Apply `orient_svd`; T3 for colors on platforms whose sign differs; R follow-up, since the core is shared. PL.6 regenerates the colors goldens anyway | Keep `colors` at `report` in `tolerances.yaml` |
 | D20 | The columns a correction adds to `A` and `B` are an arbitrary basis that rounding rotates, so they differ between platforms and input formats (added in the P7 review) | P7.2 | **Decided 2026-12-27 (user): make them reproducible.** T3 for those columns only, in R too | Keep them; the `batch_correction` goldens stay soft for `A` and `B` |
-| D21 | Replace the dominance threshold `max(max_batch_frac, min(0.95, 1.5 / n_batches))` by one per batch, `clip(1.5 x share_b, max_batch_frac, 0.95)`, with `share_b` the batch's share of all cells (added after P7.8) | P7.8 | **Open. Recommended: adopt (T3 for merging and for the warning).** On 2-8-batch subsets of MSN and Scn4b, cell-type labels warn in 3% of runs instead of 47% and never raise (8%), while runs with batch-driven clusters still warn in 98.5% (100%). With many batches the two rules agree | Keep the 1.5 floor and call it final |
+| D21 | Replace the dominance threshold `max(max_batch_frac, min(0.95, 1.5 / n_batches))` by one per batch, `max(max_batch_frac, min(0.95, 1.5 x share_b))`, with `share_b` the batch's share of all cells (added after P7.8) | P7.8 | **Decided 2026-12-27 (user): adopt.** T3 for merging and for the warning. On 2-8-batch subsets of MSN and Scn4b, cell-type labels warn in 3% of runs instead of 47% and never raise (8%), while runs with batch-driven clusters still warn in 98.5% (100%). With many batches the two rules agree | n/a |
 
 Record each answer here (date, decision, by whom) and then in `DECISIONS.md` if it lands.
 

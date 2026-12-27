@@ -884,6 +884,7 @@ Details: [P6_network_downstream.md](P6_network_downstream.md) ("Results").
 | P7.3 within-group designs from labels | T1 |
 | P7.4 missing batch labels raise | T3 for such input |
 | P7.6 smoothing and PCA imputation of corrected reductions | T3 |
+| P7.8 dominance threshold (D21) | T3 for within-group correction with few or unequal batches |
 
 | Case | Before -> after |
 |---|---|
@@ -892,7 +893,7 @@ Details: [P6_network_downstream.md](P6_network_downstream.md) ("Results").
 | Diffusion imputation, 2,000 features, `scale_200k` | 73.5 -> 56.5 s, 13.2 -> 2.7 GB |
 | PCA imputation, same | 5.1 -> 2.9 s, 7.2 -> 3.2 GB |
 
-Suites: 1235 passed, 1 skipped; `tests/backed` native 374 passed, 9 xfailed, python 381 passed, 2 xfailed; ctest 15/15;
+Suites: 1237 passed, 1 skipped; `tests/backed` native 374 passed, 9 xfailed, python 381 passed, 2 xfailed; ctest 15/15;
 `actionet-r` testthat 94/94.
 
 Changelog:
@@ -901,6 +902,9 @@ Changelog:
   estimate silently.
 - `smooth_kernel` and `impute_features(method="pca")` keep batch and basal corrections. They used to undo them.
 - The columns a correction adds to `varm[*_A]` and `obsm[*_B]` change once, and no longer depend on the platform.
+- Within-group correction judges whether a batch dominates a group by the batch's share of all cells, not by `1 / n_batches`. Groups
+  that mix unequal batches in proportion are no longer merged or warned about.
+  `batch_confounding["effective_max_batch_frac"]` is now an array with one threshold per batch.
 - `basal_genes` and `features` accept a single name. A string used to be split into characters.
 - The basal record lists the genes that were found, and counts the requested and matched ones.
 - A plain correction removes `obs[f"{key}_groups"]` of an earlier grouped one (in memory only).
@@ -914,6 +918,6 @@ Changelog:
 Decisions: `DECISIONS.md` "One correction core, label designs and reproducible history columns", "Corrected-reduction smoothing
 semantics" and "Batch correction".
 
-Deferred: the share-relative dominance threshold (D21, needs approval); deleting stale group labels from backed files (P9.5).
+Deferred: deleting stale group labels from backed files (P9.5).
 
 Details: [P7_batch_correction_imputation.md](P7_batch_correction_imputation.md) ("Results").

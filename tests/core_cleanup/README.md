@@ -190,13 +190,11 @@ macOS), so read it before and after the call.
 
 ## Known library behaviors (not fixed here)
 
-- The synthetic spec passes `max_batch_frac=0.5` to grouped correction. The
-  library default (0.3) is floored at `1.5 / n_batches`, which is the same 0.5
-  for 3 batches; `grouped_default/same_as_grouped` checks the two are bitwise
-  identical. Batch `B2` holds 48% of the synthetic cells, so two cell types
-  exceed a 0.5 top-batch share by chance: they are merged and 22% of cells
-  count as batch-dominated (the recorded warning), although cell type is
-  independent of batch.
+- The synthetic spec passes `max_batch_frac=0.5` to grouped correction. Cell type
+  is independent of batch there, so no group is dominated at 0.5 or at the default,
+  and `grouped_default/same_as_grouped` checks that the two are bitwise identical.
+  Until 2026-12-27 (D21) two cell types were merged by chance, because batch `B2`
+  holds 48% of the cells.
 - The last of the 30 kernel singular values is far below the others (about 29 vs 88
   for the 29th on `synthetic_small`, IRLB and Halko alike).
 - S_r is rounded to a grid (`epsilon = 0.01/sqrt(n)`), so tiny upstream differences

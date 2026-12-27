@@ -199,8 +199,8 @@ DATASETS: Dict[str, DatasetSpec] = {
         batch_key="batch",
         group_key="cell_type",
         strata_key="region",
-        # Equals the default's effective value for 3 batches (1.5 / n_batches); the
-        # grouped_default variant checks that.
+        # No group is dominated at this value or at the default, so both give the same
+        # correction; the grouped_default variant checks that.
         max_batch_frac=0.5,
         backed_formats=("csr", "csc"),
         committed=True,
@@ -1956,7 +1956,7 @@ def _step_batch_correction(r: Runner) -> StepResult:
     ) and np.array_equal(c.obs[f"{key}_groups"].astype(str).to_numpy(), items["grouped/groups"].value)
     items["grouped_default/same_as_grouped"] = Item("flag", np.asarray([bool(same)]))
     items["grouped_default/effective_max_batch_frac"] = Item(
-        "float", np.asarray([float(params["grouped_design"]["batch_confounding"]["effective_max_batch_frac"])]))
+        "float", np.asarray(params["grouped_design"]["batch_confounding"]["effective_max_batch_frac"], dtype=float))
     items["grouped_default/correction_rank"] = Item("labels", np.asarray([int(params["correction_rank"])]))
     items["grouped_default/n_groups"] = Item("labels", np.asarray([int(params["grouped_design"]["n_groups"])]))
     return StepResult("batch_correction", items, params={
