@@ -872,11 +872,11 @@ Details: [P6_network_downstream.md](P6_network_downstream.md) ("Results").
 
 ---
 
-## P7 - Batch correction and imputation (2026-12-27, macOS; Linux check: two targets missed)
+## P7 - Batch correction and imputation (2026-12-27, macOS and Linux)
 
-**Linux check (2026-12-27):** results, goldens, tests and R pass with OpenBLAS, MKL and conda-forge. Two performance targets are missed: small
-and medium corrections at 48 threads with OpenBLAS (thread contention, older than P7), and plain correction, which is about 10% slower
-than before P7 at 200k cells. Not merged. Details: [linux_mkl/P7_LINUX_RESULTS.md](linux_mkl/P7_LINUX_RESULTS.md).
+**Linux check (2026-12-27):** results, goldens, tests and R pass with OpenBLAS, MKL and conda-forge. Plain correction was 10% slower than
+before P7 at 200k cells; since `1925ffb` it is 6-11% faster. Small and medium corrections at 48 threads with pthreads OpenBLAS stay slow
+(thread contention in IRLB, older than P7; D22). Details: [linux_mkl/P7_LINUX_RESULTS.md](linux_mkl/P7_LINUX_RESULTS.md).
 
 - Parent and libactionet: `core-cleanup/p7-batch-impute`, from `cc4000c` / `cceccb6` (P6's branch)
 - Build: Apple Clang 21, Accelerate, libomp, `-O3`

@@ -3,10 +3,12 @@
 Instructions: [P7_LINUX_CHECK.md](P7_LINUX_CHECK.md). Machine: Xeon 8581C, 24 cores / 48 threads. P7 at `d49bc7c` / `865b7ea`, pre-P7
 ("old") at `cc4000c` / `cceccb6` (the P6 check's build). Raw results and scripts: `/data/actionet_p7_linux_check/results/`.
 
-**Outcome: not passed. P7 is not merged.** Results are correct everywhere, but two performance targets are missed:
+**Outcome:** results are correct everywhere. The first run (`d49bc7c`) missed two performance targets:
 
-1. Small corrections at 48 threads with pthreads OpenBLAS are 5-9x slower than at 8 threads (target: about 3x).
-2. Plain correction is about 10% slower than before P7 at 200k cells (target: no step slower).
+1. Small corrections at 48 threads with pthreads OpenBLAS are 5-9x slower than at 8 threads (target: about 3x). **Open,** as a
+   change of its own (D22). It is older than P7, so the user decided on 2026-12-27 to merge P7 without it.
+2. Plain correction was about 10% slower than before P7 at 200k cells (target: no step slower). **Fixed** in `1925ffb`; it is now 6-11%
+   faster than before P7 ("Re-check" below).
 
 ## What passes
 
@@ -48,10 +50,10 @@ One plain correction by matrix size, median of 5, seconds:
   as slow as 48 and 48; 48 and 1 are fast. A sample of the 600 x 300 case is dominated by `sched_yield` and libgomp's wait loop.
 - `reduce_kernel` with IRLB is affected in the same way.
 - **Workaround today:** `OPENBLAS_NUM_THREADS=1` for these calls, MKL, or fewer threads (16 and 24 are fine here).
-- **Candidate fix (not implemented):** run those vector products in blocks on the OpenMP team, as ACTION's kernels already avoid BLAS. It
+- **Candidate fix (D22, not implemented):** run those vector products in blocks on the OpenMP team, as ACTION's kernels already avoid BLAS. It
   changes the last digits of every IRLB result, in R too, so it needs a decision.
 
-## Finding 2: plain correction is slower
+## Finding 2: plain correction is slower (fixed)
 
 200k cells, one OpenBLAS thread, median of 4, seconds:
 
@@ -63,12 +65,28 @@ One plain correction by matrix size, median of 5, seconds:
 - **Cause:** P7.1 makes two calls into `_core` per correction instead of one. Each call runs `held_sparse`, which checks on one thread that all 519M
   indices are in range and sorted (`verify_canonical_sparse`, added in the P0-P5 audit). That takes 1.0 s; the label product itself takes 0.09 s.
 - Within-group correction is not slower, because its label products replace a dense one.
-- **Candidate fix (not implemented):** run the check in parallel. Results do not change, and every binding that takes a sparse matrix gets
-  faster.
+- **Fix (`1925ffb`, T0):** the check runs in parallel, in tasks of about 2^18 entries. One `design_product` call takes 0.13 instead of 1.2 s,
+  and every binding that takes a sparse matrix gains the same.
+
+### Re-check at `1925ffb`
+
+Plain correction, medians of alternating runs (3 rounds of 3 calls at 200k cells, 2 of 5 at 25k), seconds:
+
+| Case | old | P7 |
+|---|---|---|
+| 200k cells, 48 threads, one OpenBLAS thread | 9.7-10.0 | 8.7-8.8 |
+| 200k cells, 16 threads, one OpenBLAS thread | 16.5-16.9 | 15.5-15.8 |
+| 200k cells, 48 threads | 12.8-13.2 | 11.5-12.1 |
+| 25k cells, 48 threads, one OpenBLAS thread | 1.6-1.9 | 1.4-1.5 |
+| 25k cells, 16 threads, one OpenBLAS thread | 2.3-2.4 | 2.2 |
+
+- Correction and imputation of 25k cells are bitwise equal to `d49bc7c`.
+- All suites were run again in the three builds: 1220 passed, 1 skipped; native engine 9 xfailed, python engine 3 xfailed; goldens 20
+  passed, 1 soft xfail. Only the bindings and a test changed, so ctest and R were not repeated.
 
 ## Other timings
 
-200k cells, 4 / 16 / 48 threads, two runs each, old -> P7, seconds. No other step is slower.
+At `d49bc7c`. 200k cells, 4 / 16 / 48 threads, two runs each, old -> P7, seconds. No step but plain correction is slower.
 
 | Step | 4 | 16 | 48 |
 |---|---|---|---|

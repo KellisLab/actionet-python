@@ -202,7 +202,7 @@ python tests/core_cleanup/perf_baseline.py --steps batch_correction,imputation -
 ## Results (2026-12-27, macOS)
 
 Branch `core-cleanup/p7-batch-impute` in both repos, from `cc4000c` / `cceccb6`, with the P6 Linux check merged in. M4 Pro (14 cores), Accelerate,
-libomp. **The Linux check is open:** [linux_mkl/P7_LINUX_CHECK.md](linux_mkl/P7_LINUX_CHECK.md).
+libomp. Linux: [linux_mkl/P7_LINUX_RESULTS.md](linux_mkl/P7_LINUX_RESULTS.md).
 
 Tiers against the pre-P7 build, over 190 outputs on synthetic data and 25k real cells, in memory and backed:
 
@@ -277,5 +277,5 @@ if its batch composition differs from the one its cell types predict by a total 
 
 ### Open
 
-- The Linux check, in particular the 48-thread case of P7.5 and the strict `A` and `B` goldens.
+- Thread contention between IRLB and pthreads OpenBLAS at 48 threads. P7.5 helps only the smallest input (D22).
 - Deleting the stale `obs[f"{key}_groups"]` from backed files (P9.5).
