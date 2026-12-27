@@ -816,3 +816,48 @@ Decisions: `DECISIONS.md` "Parameter records in `uns`", "`k_max` limit, pruning 
 Deferred: deleting stale `C` keys on backed objects (P9.5).
 
 Details: [P5_action.md](P5_action.md) ("Results").
+
+---
+
+## P6 - Network and downstream (2026-12-26, macOS; Linux check open)
+
+- Parent and libactionet: `core-cleanup/p6-network`, from `fbc3e96` / `111f7db`
+- Build: Apple Clang 21, Accelerate, libomp, `-O3`
+
+| Item | Tier |
+|---|---|
+| P6.1, P6.4, P6.6, P6.9-P6.11 | T0 |
+| P6.3 diffusion | T2 (within 6e-15) |
+| P6.5, P6.13 JSD kernel | T2 (Jaccard 0.99998 on 25k cells) |
+| P6.7 float32 weights | T3, dtype only |
+
+| Step | Dataset | Threads | Wall before -> after | Peak dRSS before -> after |
+|---|---|---|---|---|
+| `build_network` k\*nn | `scale_200k` | 4 | 422 -> 158 s | 6.3 -> 2.8 GB |
+| `build_network` k\*nn | `scale_200k` | 14 | 145 -> 61 s | 9.7 -> 2.8 GB |
+| `diffusion` | `scale_200k` | 14 | 3.4 -> 0.8 s | 5.7 -> 0.2 GB |
+| `centrality` | `scale_200k` | 14 | 3.4 -> 0.3 s | 2.1 GB -> 3 MB |
+| `run_actionet` | `scale_200k` | 14 | 281 -> 217 s | |
+
+Suites: 1163 passed, 1 skipped; `tests/backed` with the native engine 374 passed, 9 xfailed (known layer gap), with the python engine
+381 passed, 2 xfailed (D13); ctest 15/15; goldens 21/21. `actionet-r` against the new core: testthat 94/94. ThreadSanitizer: no
+reports in the network code.
+
+Changelog:
+
+- Networks built with `jsd`, the default, change slightly, and layouts amplify that. On x86-64 they also depend on the CPU's SIMD level.
+- `adata.obsp` networks have float32 weights (were float64). Results computed from them are the same.
+- New: `build_network(deterministic=True)`, `run_actionet(network_deterministic=True)`, and `verbose` for `run_actionet`, `run_action`,
+  `build_network`, `run_label_propagation` and `compute_node_colors`. Pipeline messages go to the `actionet.progress` logger if
+  logging is configured, and to stdout otherwise.
+- Ctrl-C stops diffusion, centrality and label propagation.
+- `inplace=False` on backed data raises before the computation in every network function.
+- `compute_archetype_centrality` takes `n_threads`.
+- `build_info()["simd"]["jsd"]` reports the version of the `jsd` distance in use.
+- R: NaN input to `buildNetwork` is an error.
+
+Decisions: `DECISIONS.md` "Jensen-Shannon distance of `build_network`", "Graph weights are float32" and "Network determinism".
+
+Deferred: color orientation (PL.6, with D17); SIMD dispatch for l2 and ip.
+
+Details: [P6_network_downstream.md](P6_network_downstream.md) ("Results").

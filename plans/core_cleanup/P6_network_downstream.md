@@ -241,6 +241,60 @@ python tests/core_cleanup/perf_baseline.py --steps build_network,centrality,diff
 - **The JSD change alters graphs slightly,** and layouts amplify that. It has its own commit, with the comparison recorded.
 - **Vendored patch:** has to be re-applied when hnswlib is upgraded. That is why `VENDORED_PATCHES.md` exists.
 
-## Results
+## Results (2026-12-26, macOS)
 
-To be filled in as the steps land.
+Branch `core-cleanup/p6-network` in both repos, from `fbc3e96` / `111f7db`. Not pushed. M4 Pro (14 cores), Accelerate, libomp.
+**The Linux check is open:** [linux_mkl/P6_LINUX_CHECK.md](linux_mkl/P6_LINUX_CHECK.md).
+
+| Item | Tier | Evidence |
+|---|---|---|
+| P6.1 Index freed early, hnswlib patches, early errors | T0 | 87 reference outputs bitwise equal. ThreadSanitizer reports the generator race before the patch and nothing after |
+| P6.4 Centrality | T0 | Bitwise equal on 25k cells and on asymmetric, CSC and self-loop graphs, at 1, 4 and 8 threads |
+| P6.3 Diffusion | T2 (T1 measured) | Within 6e-15 for all normalizations, both methods, CSR and CSC. Specificity and label propagation are T0 |
+| P6.6, P6.11 Assembly, one query loop | T0 | 18 graphs bitwise equal at one thread; old and new assembly equal on random edges at 1, 3 and 8 threads |
+| P6.5, P6.13 JSD kernel | T2 | 25k cells, one thread: Jaccard 0.99998 (k\*nn) and 0.99992 (30-NN), weight correlation 1.0000 |
+| P6.7 float32 | T3, dtype only | Values bitwise equal; every consumer gives the same bits for both dtypes |
+| P6.9, P6.10 Messages, deterministic build | T0 | `tests/test_network_robustness.py` |
+
+**Time and peak memory**, 200k cells, `perf_baseline.py`, one run each, old and new build in the same session:
+
+| Step | Threads | Wall s | Peak dRSS MB |
+|---|---|---|---|
+| `build_network` k\*nn | 4 | 422 -> 158 | 6288 -> 2758 |
+| | 14 | 145 -> 61 | 9678 -> 2765 |
+| `build_network` 30-NN | 4 | 67.8 -> 22.4 | 928 -> 391 |
+| | 14 | 23.1 -> 8.6 | 1001 -> 392 |
+| `diffusion` | 1 / 4 / 14 | 17.4 / 5.8 / 3.4 -> 4.6 / 1.5 / 0.8 | 5700 -> 150-170 |
+| `centrality` | 1 / 4 / 14 | 3.8 / 3.4 / 3.4 -> 0.7 / 0.3 / 0.3 | 2050 -> 3 |
+| `run_actionet`, in memory | 14 | 281 -> 217 | not measured |
+
+k\*nn on one thread takes 568 s (988 s in P0, on another day). All macOS acceptance targets are met. Most of what is left in
+`run_actionet` is ACTION, the network and the layout, about a third each.
+
+**Suites:** see `RESULTS.md`. Goldens: `build_network`, `centrality`, `diffusion`, `layout`, `colors` and `imputation` recaptured.
+On the committed inputs, `layout` and `centrality` are T0 and the others are in their tiers; one edge of the k\*nn golden changed.
+
+**R:** `actionet-r` `bfaf1e8`, built here against the old and the new core without warnings. testthat passes on both (94
+expectations). ACTION, centrality, coreness, label propagation and the l2 and ip networks are identical, diffusion agrees within
+1e-15, and jsd networks have Jaccard 0.9999 or more.
+
+**Findings and deviations**
+
+- **The kernel gate.** Alone and in cache, the kernel is 4.4x faster. With HNSW's access pattern (one query, random candidates out of
+  200k), it is 1.5x faster on one thread and 2.2x on 14, because memory latency dominates. Requesting the whole candidate at the start of
+  the function raises that to 1.7x and 2.9x, so the function does it. Values are unaffected.
+- **Ties.** One stress case misses the 0.999 gate: a mutual 20-NN graph of 3,000 cells on 20 columns has Jaccard 0.953 with the old one.
+  Many neighbors are tied at the cutoff there. Brute force agrees with the old graph to 0.950 and with the new one to 0.953, and the new
+  graph's worst wrong choice misses the cutoff by 1.9e-6 (old: 2.1e-5).
+- **Identical cells** now have distance exactly 0. The old kernel added the rounding error of each row's sum, up to about 3e-4.
+- Union mode does not use a transpose, as first planned. Missing directions are written through atomic cursors, and their rows sorted.
+- **ThreadSanitizer** cannot follow libomp. The network code ran under a small instrumented runtime instead (scratch code), with
+  a deliberate race and the unpatched hnswlib as positive controls. No reports.
+- `pipeline.py`: the messages of the layout steps use the logger, and those calls pass `verbose`. The rest of the steps is PL's.
+  `run_actionet(verbose=False)` still prints "Optimization finished" on stderr, from the layout code that PL removes.
+- `normalizedGraph` (deferred from P3.7) was not added: nothing needs a normalized copy that does not already own one.
+
+**Open**
+
+- Linux: the AVX-512 kernel has never run, and AVX2 ran only under Rosetta. GCC has compiled the network code for arm64 only.
+- GitHub CI: runs when the branch is pushed.
