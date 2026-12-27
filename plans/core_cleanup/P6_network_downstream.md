@@ -243,8 +243,8 @@ python tests/core_cleanup/perf_baseline.py --steps build_network,centrality,diff
 
 ## Results (2026-12-26, macOS)
 
-Branch `core-cleanup/p6-network` in both repos, from `fbc3e96` / `111f7db`. Not pushed. M4 Pro (14 cores), Accelerate, libomp.
-**The Linux check is open:** [linux_mkl/P6_LINUX_CHECK.md](linux_mkl/P6_LINUX_CHECK.md).
+Branch `core-cleanup/p6-network` in both repos, from `fbc3e96` / `111f7db`. M4 Pro (14 cores), Accelerate, libomp.
+Linux: "Linux check" below.
 
 | Item | Tier | Evidence |
 |---|---|---|
@@ -294,7 +294,47 @@ expectations). ACTION, centrality, coreness, label propagation and the l2 and ip
   `run_actionet(verbose=False)` still prints "Optimization finished" on stderr, from the layout code that PL removes.
 - `normalizedGraph` (deferred from P3.7) was not added: nothing needs a normalized copy that does not already own one.
 
-**Open**
+### Linux check (2026-12-27)
 
-- Linux: the AVX-512 kernel has never run, and AVX2 ran only under Rosetta. GCC has compiled the network code for arm64 only.
-- GitHub CI: runs when the branch is pushed.
+[linux_mkl/P6_LINUX_CHECK.md](linux_mkl/P6_LINUX_CHECK.md), on the machine of the P5 check (Xeon 8581C, 24 cores / 48 threads). P6 at
+`cc4000c` / `cceccb6`, pre-P6 at `fbc3e96` / `111f7db`. Raw results and scripts: `/data/actionet_p6_linux_check/results/`.
+
+- **Builds:** GCC 13 with OpenBLAS, the same with `-march=native`, conda-forge GCC 15, and pre-P6 with and without
+  `-march=native`. No warnings. Every P6 build uses the AVX-512 kernel.
+- **Kernel:** SSE2, AVX2 and AVX-512 pass `test_jsd_distance` with GCC 13, GCC 15 and Clang 18. Largest rounding error at 355
+  columns: 1.7e-6, 1.6e-6 and 2.6e-6, against 8.9e-6 for the old kernel.
+- **Tests:** 1142 passed, 1 skipped on GCC 13 and conda-forge; native engine 9 xfailed (known layer gap), python engine 3 xfailed
+  (D13). Goldens 19 passed, 2 soft xfails (color sign, basis of A and B). ctest 15/15 on all three compilers, also on 4 CPUs.
+- **CI** at `cc4000c`: all 8 jobs pass.
+- **Parity with pre-P6**, 25k cells, one thread, each step on the old build's inputs: T0, except diffusion and imputation (T1, within
+  3e-14) and `build_network` (T2). k\*nn: Jaccard 0.99998; 30-NN: 0.99992; weight correlation above 0.99999999. Against the macOS
+  goldens, `build_network` has the same edges.
+- **R:** `actionet-r` `bfaf1e8` against both cores (R 4.6.1): no warnings, testthat 94/94 on both. ACTION, centrality, coreness, label
+  propagation and the l2 and ip networks are identical, diffusion agrees within 1e-15, jsd networks have Jaccard 0.9999 or more.
+- **ThreadSanitizer** (insertion): the data race is gone. Both versions report lock-order inversions, which macOS does not check. They
+  are by design: a thread waits for `global` while it holds the lock of the cell it inserts, but no other thread can reach that
+  cell before it is linked. The patches do not change the order.
+
+200k cells, portable builds. Median of 3 for new `build_network` at 16 threads and for diffusion and centrality above 1 thread, otherwise
+one run. The one-thread `build_network` runs of all builds ran side by side.
+
+| Step | 1 thread | 4 | 16 | 48 | Peak dRSS |
+|---|---|---|---|---|---|
+| `build_network` k\*nn, s | 2916 -> 1144 | 595 -> 232 | 165 -> 63 | 81 -> 29 | 3.9-5.0 -> 2.4 GB |
+| `build_network` 30-NN, s | 368 -> 137 | 84 -> 29 | 24 -> 8.0 | 11.9 -> 3.8 | 0.7-0.9 -> 0.4 GB |
+| `diffusion`, s | 43 -> 17 | 14.5 -> 4.8 | 7.6 -> 1.5 | 6.0 -> 1.1 | 5.4 -> 0.14 GB |
+| `centrality`, s | 15.6 -> 1.3 | 12.4 -> 0.9 | 11.1 -> 0.8 | 11.0 -> 0.8 | 1.9 GB -> 6 MB |
+
+- **`-march=native` no longer matters for `jsd`.** k\*nn at 1 / 4 / 16 / 48 threads takes 1132 / 229 / 63 / 28 s with it and 1144 / 232 / 63 /
+  29 s without. Before P6 it gave 1.4x on 200k cells and 1.6-1.8x on 25k. The portable P6 build is 1.9x faster than the
+  old `-march=native` build.
+- **AVX-512 is not measurably faster than AVX2 here.** k\*nn, 200k cells: 63.5 s (62.8-65.9) against 60.8 s (60.3-67.2) at 16 threads, 3
+  alternating pairs; 1144 against 1171 s at 1; 28.7 against 27.3 s at 48. The order was left as it is. Graphs of the two versions have
+  Jaccard 0.99998 on 25k cells.
+- All acceptance targets are met.
+
+**Finding outside P6:** in `-march=native` builds, `test_decomp_action_rank_exhaustion_is_clamped[8]` fails, before P6 too. With fused
+multiply-adds, SPA's residual on that constructed input is rounding noise instead of exactly 0, so `k_max` is not lowered to
+the rank. Default builds are not affected. Candidate fix: a relative threshold in `runSPA` (P5.1).
+
+**Open:** nothing for P6.

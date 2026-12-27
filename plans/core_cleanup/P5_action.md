@@ -748,4 +748,7 @@ input.
   D13 failures in the two `python`-engine jobs.
 - Merged into `dev-core-cleanup` in both repos (libactionet `961d8d2`).
 
-**Open:** a rebuild of `actionet-r`.
+`actionet-r` was rebuilt against the audited core on macOS (2026-12-26) and Linux (2026-12-27): no warnings, testthat 94/94.
+
+**Open:** in `-march=native` builds on x86-64, SPA does not detect an exactly exhausted residual
+(`test_decomp_action_rank_exhaustion_is_clamped[8]`; found by the P6 Linux check).
