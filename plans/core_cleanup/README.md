@@ -58,7 +58,7 @@ Both branches are pushed to `origin`. Rules:
 | P5 | [P5_action.md](P5_action.md) | both | ACTION robustness, zero-copy I/O, AA/active-set hygiene, GPU kernel seam |
 | P6 | [P6_network_downstream.md](P6_network_downstream.md) | both | Faster JSD kernel, edge assembly, copy-free diffusion and coreness, float32 graph, deterministic option, pipeline messages (layout and colors moved to PL) |
 | PL | [PL_umap_layout.md](PL_umap_layout.md) | both (+ `actionet-r` glue) | Remove all uwot-derived code; independent UMAP layout on the P3 seams; zero-copy, cancellable, deterministic across thread counts |
-| P7 | [P7_batch_correction_imputation.md](P7_batch_correction_imputation.md) | both | Single orthogonalization core, label products, semantics fixes, imputation caching |
+| P7 | [P7_batch_correction_imputation.md](P7_batch_correction_imputation.md) | both | One orthogonalization core, designs without dense matrices, reproducible history columns, semantics fixes, batched imputation |
 | P8 | [P8_backed_compute_operators.md](P8_backed_compute_operators.md) | both | Exact log1p, decode rewrite, row-parallel kernels, fused Halko, prefetch, selective reads |
 | P9 | [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md) | parent (+ native I/O) | Fix slow subsetting: validation, lazy non-X, persist, filter reads, raw-chunk copies |
 | X | [X_decisions_docs_r_coordination.md](X_decisions_docs_r_coordination.md) | both | `DECISIONS.md` entries, doc updates, R front-end follow-ups |
@@ -85,7 +85,7 @@ Notes on dependencies:
 
 - P1 and P2 can run in parallel once the P0 harness exists. P1 items are independent of each other.
 - P4, P5, P6, P7 and P8 each depend on P3. Each also has a "pre-P3" slice that can land earlier (marked in each file).
-- P7 diffuses its feature batches on P6's `PreparedGraph`. P8's fused Halko uses the unified Halko driver from P4.
+- P7's batched imputation relies on P6's diffusion, which prepares a graph without copying it. P8's fused Halko uses the unified Halko driver from P4.
 - P9 is mostly Python I/O. It depends only on P0 (profiling evidence) and P1 (deferred-persist fix).
 - PL depends only on P3. It shares only a few function regions with P6: the layout steps of
   `pipeline.py`, the `layout_network` regions of `wp_visualization.cpp` and `layout.py`, and the
@@ -120,6 +120,8 @@ T3 items approved for this program, each landing in its own phase:
 12. Halko oversampling 10, was 2 (P4.5, D6). Approved on 2026-12-25.
 13. ACTION `k_max` clamped to the reduction dimension (P5.1). Changes output only for `k_max` above
     `n_components`. Approved on 2026-12-25.
+14. Batch correction with missing batch labels raises, as grouped correction does (P7.4, D1). Approved on 2026-12-27.
+15. Reproducible correction columns in `varm[*_A]` and `obsm[*_B]` (P7.2, D20). Approved on 2026-12-27.
 
 ## Evidence labels
 

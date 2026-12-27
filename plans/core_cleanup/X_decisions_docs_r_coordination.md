@@ -34,7 +34,7 @@ as the change.
 | 5 | Lazy non-X backed elements | P9.3 | New: "Lazy non-X backed open" | Spike findings; opt-in surface |
 | 6 | float32 `obsp` graph weights | P6.7 | New: "Graph weight storage dtype" | Downstream T0 from the same graph; size savings |
 | 7 | `max_batch_frac` semantics | P1.12 | "Batch correction" (the confounding-threshold bullet) | 2/3-batch cases; the three-regime check, or "provisional" |
-| 8 | Smoothing and PCA imputation of corrected reductions undo only the kernel columns | P7.4 | New: "Corrected-reduction smoothing semantics" | Batch-mixing retention test |
+| 8 | Smoothing and PCA imputation of corrected reductions undo only the kernel columns | P7.6 | New: "Corrected-reduction smoothing semantics" | Removed directions absent from the smoothed loadings |
 | 9 | Sign orientation after `perturbedSVD` | P4.4 | "Public SVD surface" | Sign stability across BLAS and thread counts; ACTION T1 |
 | 10 | New UMAP layout (`layout` and `colors` outputs); approved in principle 2026-12-10, final sign-off at the PL.5 gate | PL.5, PL.6 | New: "UMAP layout implemented in libactionet" | PL.5 quality metrics against uwot's seed-to-seed spread; wall time and RSS; bitwise equality across thread counts; independence scan; maintainer sign-off |
 
@@ -49,6 +49,12 @@ Item 13 (approved 2026-12-25, user): ACTION `k_max` clamped to the reduction dim
 numerical decision stability". Evidence: SPA picks past d come from residuals around 1e-16; output is bitwise
 unchanged for `k_max <= d`.
 
+Item 14 (approved 2026-12-27, D1): missing batch labels raise in plain correction too, P7.4. Section "Batch correction".
+Evidence: changes only runs with missing labels.
+
+Item 15 (approved 2026-12-27, D20): reproducible correction columns, P7.2. Section "Batch correction". Evidence: `B A'`,
+sigma, `S_r` and `U` unchanged to rounding; the columns agree between dense and sparse input.
+
 ### X.1.2 `DECISIONS.md` updates that are not output changes
 
 | Item | Phase | Section |
@@ -62,7 +68,7 @@ unchanged for `k_max <= d`.
 | NaN-safe backbone; L1 prenormalization in C++ with a fixed summation order (T1; T0 waived by the user 2026-12-25; T3 if a discrete decision changes). The `k_max` clamp is item 13 above | P5.3, P5.4 | "ACTION numerical decision stability" |
 | `uns["action_params"]` belongs to `run_action`; reduction and correction parameters move to `uns[f"{key}_reduction_params"]`, with a fallback for old files and a migration in `run_action` (user, 2026-12-25) | P5.0, P5.8 | New: "Parameter records in `uns`" |
 | Optional deterministic network build; graphs depend on the CPU's SIMD level (P6.13) | P6.10, P6.13 | New: "Network determinism" |
-| Single orthogonalization core, `CorrectionSpec`, history columns, layer check | P7.1, P7.2 | "Batch correction" |
+| One orthogonalization core with two bindings; label designs; both layers named when the matrix does not match | P7.1, P7.3, P7.4 | "Batch correction" |
 | Metadata-only validation; replace-not-merge persist; visible fallback; identity copies; fsync pacing | P9 | "Native H5AD backed-I/O boundary" |
 | uwot-derived code treated as GPL-3 and removed; provenance protocol; `THIRD_PARTY_NOTICES.md`; `leopold`/`leopold2`/`ai`/`aj` removed; `pcg_rand`/`rng_type`/`grain_size` deprecated | PL.0, PL.2, PL.4 | New: "UMAP layout implemented in libactionet" (with item 10) |
 
@@ -85,13 +91,13 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | Small-scale Halko rank collapse | P4.3 | Zeroed sketch |
 | `annotate_cells(method="actionet")` with `lazy_transform` on backed input | P8.2 | Ran on raw counts |
 | Persist deletions (replace-not-merge) | P9.5 | Deleted keys and columns survived on disk |
-| Basal `basal_genes` as a string | P7.2 | Split into characters |
+| `basal_genes` or `features` as a string | P7.4 | Split into characters |
 
 ### X.1.4 Pending decisions (not approved; do not implement the output-changing variant until approved)
 
 | ID | Question | Phase | Recommendation | Fallback if not approved |
 |---|---|---|---|---|
-| D1 | Missing batch-label policy | P7.2 | `missing="raise"` for both vanilla and grouped (T3 for vanilla runs with NaN labels) | Keep vanilla's ignore, add a warning |
+| D1 | Missing batch-label policy | P7.4 | **Decided 2026-12-27 (user): raise for both vanilla and grouped** (T3 for vanilla runs with NaN labels) | Keep vanilla's ignore, add a warning |
 | D2 | HDF5 file-locking policy | P2.8 | Never touch the environment at import; native read-only opens use `H5Pset_file_locking(true, ignore_when_disabled=true)`. **Decided 2026-12-07 (maintainer): native read-only opens use HDF5's default locking flags (like h5py) and retry once with locking disabled; writers use strict locking; actionet never sets `HDF5_USE_FILE_LOCKING`. Landed in P2 (`DECISIONS.md` "HDF5 version floor and file-locking policy")** | Document only |
 | D3 | HDF5 serialization against h5py on a shared libhdf5 | P8.4 | Hold `h5py._objects.phil` around native HDF5 sections | Keep the GIL during HDF5 calls |
 | D4 | Vendor the LZF filter natively | P9.4 | Only if P0.4 shows LZF inputs are common | Document the single-libhdf5 setup |
@@ -103,13 +109,14 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | D19 | Hold C as indices and values inside ACTION (added in P5.B) | new P5.B6 | **Approved and landed 2026-12-26 (user):** the peak falls to 1.4-1.8 GB at 200k cells. C has about 12 nonzero cells per archetype: 523 MB dense at 200k cells, 0.05 MB sparse. It would remove one of the two full-size matrices everywhere; the public output stays dense | Not implemented |
 | D9 | 3D layout z-jitter when the init has fewer than 3 columns | PL.4 (moved from P6.1 on 2026-12-13) | Seeded 1e-4 jitter (changes output only in that case) | Leave as is; document the flat z |
 | D10 | `max_batch_frac` diagnostic constant (1.5 / n_batches) | P1.12 | Confirm against the three-regime evaluation | Ship as provisional. **Shipped provisional in P1 (2026-11-30).** The evaluation (25-129 batches) can't test it. On 2-4-batch MSN/Scn4b subsets, well-mixed label groups (entropy ratio 0.94-0.99) still warn in 4-81% of subsets and every group counts as dominated in up to 27%, because batch sizes are unequal. Candidate replacement: threshold relative to each batch's overall share (`1.5 x share`, clipped to `[0.3, 0.95]`), which kept the median dominated share at 3% or less; not yet checked on batch-driven clusters. **Decided 2026-12-01 (user): keep 1.5 as provisional; evaluate the share-relative threshold in P7 (P7.8)** |
-| D11 | Approximate vs exact diffusion output scale | P7.5 | Document the difference | Align (T3) |
-| D12 | Delete `tests/new_batch_corr.qmd` (at the repository root until `cfce581`) | P7.7 | Delete, or move to `docs/drafts/` | Keep |
+| D11 | Approximate vs exact diffusion output scale | P7.7 | Document the difference | Align (T3) |
+| D12 | Delete `tests/new_batch_corr.qmd` (at the repository root until `cfce581`) | P7.9 | Delete, or move to `docs/drafts/` | Keep |
 | D13 | Python-engine divergences (CSC rewritten as CSR; dense subset rejects unordered/duplicate selectors): fix the rollback engine, or scope those boundaries to native only? (added after P0) | P9.9 | **Decided 2026-11-30 (user): fix the dense selector bug; scope orientation preservation to the native engine and make the 2 orientation tests engine-aware** | n/a |
 | D14 | Truncation loss in the low-rank updates: the kernel reduction's last component is degenerate, and batch correction loses about `n_batches - 1` more tail components (9/30 more than 5% off with 26 samples). Inherited from the original ACTIONet (added after P0; investigated 2026-11-30, see P4.9) | P4.9, P7.1 | **Decided 2026-12-24 (user): solve the centered or corrected matrix directly for `reduce_kernel` and every correction, backed input included; no stored headroom and no `exact=` flag. Both land in P4. T3 for every reduction; R and `precomputed_svd` keep the Brand update** | Document that the last `1 + (n_batches - 1)` columns are unreliable; recommend a larger `k` |
 | D15 | CI h5py source: conda (one shared HDF5 1.14) or pip (bundled second copy, like local dev) (added after P0) | P0.3 / P2.8 | Conda for the main matrix; add one pip-h5py leg after P2.8/P8.4 land | Conda only |
 | D16 | Forced `native` engine still uses the Python writer for non-X content that anndata loads into memory (`layers`, `obsp`, `varp`) (added after P0) | P9.3 / P9.4 | Keep until P9.3; count and log it under P9.4's fallback visibility | Raise in native mode (breaks current native-leg passes) |
 | D17 | Orient the SVD in `compute_node_colors` (signs are arbitrary today; `colors_fixed` is T3 between Linux and macOS from a sign flip) (added after the P1 Linux check) | PL.6 (moved from P6.12 on 2026-12-26) | Apply `orient_svd`; T3 for colors on platforms whose sign differs; R follow-up, since the core is shared. PL.6 regenerates the colors goldens anyway | Keep `colors` at `report` in `tolerances.yaml` |
+| D20 | The columns a correction adds to `A` and `B` are an arbitrary basis that rounding rotates, so they differ between platforms and input formats (added in the P7 review) | P7.2 | **Decided 2026-12-27 (user): make them reproducible.** T3 for those columns only, in R too | Keep them; the `batch_correction` goldens stay soft for `A` and `B` |
 
 Record each answer here (date, decision, by whom) and then in `DECISIONS.md` if it lands.
 
@@ -150,8 +157,9 @@ commit.
 | P6.3 | `computeNetworkDiffusion` no longer copies the graph; results change in the last digits | Behavior (T2) |
 | P6.5, P6.13 | The JSD kernel changes graphs built with `jsd` slightly, and they depend on the CPU's SIMD level | Behavior (T2) |
 | P6.7 | float32 graph weights (if R reads obsp from h5ad) | Behavior (storage) |
-| P7.1 | Seven orthogonalization entry points become shims over `orthogonalize(...)` | Shim |
-| P7.4 | Smoothing semantics on corrected reductions | Behavior (T3) |
+| P7.1 | The typed `orthogonalize*_Operator` and `_Labels` are replaced by `orthogonalize(S, reduction, Z_raw, ...)`; R does not call them. The field-returning templates stay, on the parallel kernels | Opportunity |
+| P7.2 | The columns a correction adds to `A` and `B` become reproducible | Behavior (T3 for those columns) |
+| P7.6 | Smoothing semantics on corrected reductions | Behavior (T3) |
 | P8.1 | Exact `log1p` in backed lazy transforms (if R uses backed operators) | Behavior (T3) |
 
 Also carry forward the existing open R items (Feng/PRIMME binding removal, per `DECISIONS.md` "Public
@@ -168,7 +176,7 @@ Each phase PR updates, where applicable:
 - `context/PROJECT_CONTEXT.md`: architecture (P3 seams), diagnostics (`build_info()` from P2.9);
 - `docs/api/*.md` for any changed public behavior or new parameters (SVD and kernel metadata P4.8,
   ACTION params P5.8, run_actionet logging P6.9, batch correction P7, backed I/O options P8/P9);
-- `src/libactionet/docs/`: `batch_orthogonalization_algorithm.md` (P7.7),
+- `src/libactionet/docs/`: `batch_orthogonalization_algorithm.md` (P7.9),
   `backed_io_chunking_api.md` (P1.7, P8.14);
 - `src/libactionet/plans/GPU_BACKEND_PLAN.md`: the seam pointers (P3, P4.5, P5.9, P8.14);
 - `plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md`: mark 4.1/4.2/4.3/4.4/4.10 as addressed (P8,

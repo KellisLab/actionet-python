@@ -219,7 +219,7 @@ records the reason; `native` still raises `NativeCapabilityError`.
    - `obs`/`var` are written from the in-memory frame, which is small;
    - deleted mapping keys are deleted on disk.
 
-   This lets P5.8 and P7.2 remove stale keys on backed objects.
+   This lets P5.8 and P7.4 remove stale keys on backed objects.
    - From P5.8: `run_action(return_c_matrices=False)` on a backed object leaves the `C_stacked` and `C_merged` of an
      earlier run in the file, because the writer cannot delete keys. Delete them once it can, and update the
      `run_action` notes and `docs/api/action.md`.
