@@ -2,7 +2,7 @@
 
 import warnings
 from dataclasses import dataclass
-from typing import Any, Callable, Literal, Optional, Sequence, Union
+from typing import Any, Callable, Literal, Mapping, Optional, Sequence, Union
 import numpy as np
 import scipy.linalg
 import scipy.sparse as sp
@@ -11,7 +11,7 @@ import pandas as pd
 
 from .. import _core
 from .._reduction_params import load_reduction_params, reduction_params_key
-from .anndata import anndata_to_matrix
+from .anndata import anndata_to_matrix, require_copyable
 from ..decomposition.svd import (
     _SVD_BACKEND_CPU,
     _SVD_ID_TO_ALGORITHM,
@@ -33,6 +33,7 @@ from ..io.lazy_transform import (
 
 
 def _load_reduction_state(adata: AnnData, reduction_key: str) -> tuple[np.ndarray, ...]:
+    """``S_r, U, A, B, sigma`` of a reduction, in the order of ``_core.orthogonalize``."""
     if reduction_key not in adata.obsm:
         raise ValueError(f"Reduction '{reduction_key}' not found. Run reduce_kernel first.")
 
@@ -51,11 +52,17 @@ def _load_reduction_state(adata: AnnData, reduction_key: str) -> tuple[np.ndarra
     return old_S_r, old_U, old_A, old_B, old_sigma
 
 
+def _matrix_name(layer: Optional[str]) -> str:
+    return "adata.X" if layer is None else f"adata.layers['{layer}']"
+
+
 def _solve_correction(
     adata: AnnData,
     source: MatrixSource,
-    solve: Callable[..., dict],
+    state: tuple[np.ndarray, ...],
+    directions: Callable[[Any], np.ndarray],
     *,
+    reduction_key: str,
     layer: Optional[str],
     context: str,
     lazy_transform: Optional[LazyTransform],
@@ -66,14 +73,29 @@ def _solve_correction(
     allow_compressed: bool,
     backed_n_threads: int,
 ) -> tuple[dict, dict[str, Any]]:
-    """Run ``solve(S_or_operator, algorithm_id)`` on the current storage.
+    """Remove ``directions(S)`` (genes x q) from the reduction *state* of the matrix ``S``.
 
-    Returns the ``_core`` result and the solver and transform provenance for
-    ``uns``.
+    ``S`` is the matrix itself, or its operator if it is backed. Returns the ``_core`` result
+    and the solver and transform provenance for ``uns``.
     """
     if backed_n_threads < 0:
         raise ValueError("`backed_n_threads` must be >= 0")
     algorithm_name = _normalize_algorithm(svd_algorithm, context="svd_algorithm")
+
+    def solve(S, algorithm_id: int) -> dict:
+        Z = directions(S)
+        try:
+            return _core.orthogonalize(S, *state, Z, algorithm_id, max_iter, seed)
+        except ValueError as exc:
+            # Files from earlier versions and from R do not record the layer.
+            computed_from = load_reduction_params(adata, reduction_key).get("layer", layer)
+            if "does not match this matrix" not in str(exc) or computed_from == layer:
+                raise
+            raise ValueError(
+                f"{exc} It was computed from {_matrix_name(computed_from)}; "
+                f"this correction reads {_matrix_name(layer)}."
+            ) from None
+
     if source.is_backed:
         algorithm_id = _select_svd_algorithm_backed(algorithm_name, verbose=False)
         with _open_solver_operator(
@@ -127,8 +149,11 @@ def _factorize_labels(values, name: str, n_obs: int) -> tuple[np.ndarray, np.nda
     else:
         cat = pd.Categorical(values)
         codes = np.asarray(cat.codes, dtype=np.int64)
-    if np.any(codes < 0):
-        raise ValueError(f"{name} contains missing values.")
+    n_missing = int(np.count_nonzero(codes < 0))
+    if n_missing:
+        raise ValueError(
+            f"{name} contains missing values ({n_missing} of {n_obs} cells). Label or remove these cells."
+        )
     return codes, np.asarray(cat.categories)
 
 
@@ -299,7 +324,8 @@ def estimate_batch_groups(
         Leiden resolution. Low values give a few broad groups, which is the
         intended granularity: groups should separate cell classes, not batches.
     distance_metric : {"l2", "ip", "jsd"}
-        Distance used for the kNN search.
+        Distance used for the kNN search. ``"jsd"`` needs nonnegative values, which reductions
+        do not have.
     n_threads : int
         Number of threads for the kNN search (0 = auto).
     random_state : int or None
@@ -318,9 +344,15 @@ def estimate_batch_groups(
 
     if reduction_key not in adata.obsm:
         raise ValueError(f"Reduction '{reduction_key}' not found. Run reduce_kernel first.")
+    embedding = np.asarray(adata.obsm[reduction_key])
+    if distance_metric == "jsd" and (embedding < 0).any():
+        raise ValueError(
+            f"distance_metric='jsd' compares distributions, but obsm['{reduction_key}'] has negative "
+            "values. Use 'l2' or 'ip'."
+        )
 
     graph = _build_network_matrix(
-        adata.obsm[reduction_key],
+        embedding,
         algorithm="knn",
         distance_metric=distance_metric,
         n_threads=n_threads,
@@ -631,8 +663,8 @@ def correct_batch_effect(
     adata : AnnData
         Annotated data matrix with a computed reduction.
     batch_key : str or None
-        Column in ``adata.obs`` containing batch labels (categorical).
-        Mutually exclusive with *design*.
+        Column in ``adata.obs`` containing batch labels (categorical). Every
+        cell needs a label. Mutually exclusive with *design*.
     design : ndarray or None
         Explicit design matrix ``(n_obs, n_covariates)``. Columns may be
         linearly dependent; redundant directions are dropped.
@@ -697,13 +729,18 @@ def correct_batch_effect(
         If ``inplace=True``, returns ``None`` and modifies *adata* in place.
         If ``inplace=False``, returns a new AnnData with corrected results.
         Within-group correction also stores the cluster labels after merging
-        in ``adata.obs[f"{reduction_key}_{corrected_suffix}_groups"]``.
+        in ``adata.obs[f"{reduction_key}_{corrected_suffix}_groups"]``, and its
+        settings as ``"grouped_design"`` in
+        ``adata.uns[f"{reduction_key}_{corrected_suffix}_reduction_params"]``.
+        Other corrections have no ``"grouped_design"`` and remove the labels of
+        an earlier run, except from a backed file, where the column stays.
 
     Raises
     ------
     ValueError
-        If the stored reduction was not computed from this matrix (for example
-        another layer, or data changed since ``reduce_kernel``).
+        If batch, group or stratum labels are missing, or if the stored
+        reduction was not computed from this matrix (for example another layer,
+        or data changed since ``reduce_kernel``).
 
     Warns
     -----
@@ -726,17 +763,15 @@ def correct_batch_effect(
     if group_kwargs is not None and not grouped:
         raise ValueError("'group_kwargs' only applies when groups='auto'.")
 
+    require_copyable(adata, inplace, "correct_batch_effect")
     if not inplace:
         adata = adata.copy()
-
-    if batch_key is not None and batch_key not in adata.obs:
-        raise ValueError(f"Batch key '{batch_key}' not found in adata.obs")
 
     source = MatrixSource(adata, layer=layer)
     # Validate before expensive reduction-state loading or operator setup.
     _validate_lazy_transform(lazy_transform, layer=layer, source=source)
 
-    old_S_r, old_U, old_A, old_B, old_sigma = _load_reduction_state(adata, reduction_key)
+    state = _load_reduction_state(adata, reduction_key)
 
     # directions(S) is S' D, the gene-space directions of the design.
     design_info: Optional[dict[str, Any]] = None
@@ -754,11 +789,10 @@ def correct_batch_effect(
         )
         directions = within_groups.gene_directions
     elif batch_key is not None:
-        batch_series = pd.Series(adata.obs[batch_key].to_numpy()).astype("category")
-        n_batches = len(batch_series.cat.categories)
+        codes, batch_names = _obs_labels(adata, batch_key, "Batch key")
+        n_batches = batch_names.shape[0]
         if n_batches < 2:
             raise ValueError("'batch_key' must have at least 2 categories for correction.")
-        codes = batch_series.cat.codes.to_numpy(dtype=np.int64)
 
         def directions(S) -> np.ndarray:
             return _core.design_product(S, codes[:, None], [n_batches])
@@ -772,15 +806,12 @@ def correct_batch_effect(
         def directions(S) -> np.ndarray:
             return _core.design_product(S, dense=design)
 
-    state = (old_S_r, old_U, old_A, old_B, old_sigma)
-
-    def solve(S, algorithm_id: int) -> dict:
-        return _core.orthogonalize(S, *state, directions(S), algorithm_id, max_iter, seed)
-
     result, solver_params = _solve_correction(
         adata,
         source,
-        solve,
+        state,
+        directions,
+        reduction_key=reduction_key,
         layer=layer,
         context="correct_batch_effect",
         lazy_transform=lazy_transform,
@@ -798,7 +829,7 @@ def correct_batch_effect(
         "n_components_resolved": int(np.size(result["sigma"])),
         "batch_key": batch_key,
         "original_reduction": reduction_key,
-        "correction_rank": int(result["A"].shape[1] - old_A.shape[1]),
+        "correction_rank": int(result["A"].shape[1] - state[2].shape[1]),
         **solver_params,
     }
 
@@ -832,6 +863,9 @@ def correct_batch_effect(
         },
         uns={reduction_params_key(corrected_key): corrected_params},
     )
+    if design_info is None and f"{corrected_key}_groups" in adata.obs:
+        # Left by an earlier grouped run. On a backed file only the object in memory loses it.
+        del adata.obs[f"{corrected_key}_groups"]
     if not inplace:
         return adata
     return None
@@ -839,7 +873,7 @@ def correct_batch_effect(
 
 def correct_basal_expression(
     adata: AnnData,
-    basal_genes: Union[list, np.ndarray],
+    basal_genes: Union[str, Sequence[str], np.ndarray],
     reduction_key: str = "action",
     layer: Optional[str] = None,
     corrected_key: str = "action_basal_corrected",
@@ -862,8 +896,8 @@ def correct_basal_expression(
     ----------
     adata : AnnData
         Annotated data matrix with a computed reduction.
-    basal_genes : list or ndarray
-        Gene names whose basal expression should be removed.
+    basal_genes : str, list or ndarray
+        Name or names of the genes whose basal expression should be removed.
     reduction_key : str
         Key prefix for the existing reduction.
     layer : str or None
@@ -899,6 +933,8 @@ def correct_basal_expression(
     None or AnnData
         If ``inplace=True``, returns ``None`` and modifies *adata* in place.
         If ``inplace=False``, returns a new AnnData with corrected results.
+        ``adata.uns[f"{corrected_key}_reduction_params"]`` records the genes
+        found (``basal_genes``) and how many were requested and matched.
 
     Raises
     ------
@@ -911,6 +947,7 @@ def correct_basal_expression(
     RuntimeWarning
         If IRLB does not converge within ``max_iter`` iterations.
     """
+    require_copyable(adata, inplace, "correct_basal_expression")
     if not inplace:
         adata = adata.copy()
 
@@ -918,30 +955,24 @@ def correct_basal_expression(
     # Validate before expensive reduction-state loading or operator setup.
     _validate_lazy_transform(lazy_transform, layer=layer, source=source)
 
-    old_S_r, old_U, old_A, old_B, old_sigma = _load_reduction_state(adata, reduction_key)
+    state = _load_reduction_state(adata, reduction_key)
 
     from .._feature_lookup import resolve_feature_space, resolve_requested_features
 
     space = resolve_feature_space(adata, features_use=None, context="correct_basal_expression")
-    resolved = resolve_requested_features(
-        list(basal_genes), space, context="correct_basal_expression"
-    )
+    resolved = resolve_requested_features(basal_genes, space, context="correct_basal_expression")
     if resolved.matched_indices.size == 0:
         raise ValueError("None of the specified basal genes found in adata.var_names")
 
     basal = np.zeros((adata.n_vars, 1), dtype=float)
     basal[resolved.matched_indices, 0] = 1.0
-    basal = np.ascontiguousarray(basal)
-
-    state = (old_S_r, old_U, old_A, old_B, old_sigma)
-
-    def solve(S, algorithm_id: int) -> dict:
-        return _core.orthogonalize(S, *state, basal, algorithm_id, max_iter, seed)
 
     result, solver_params = _solve_correction(
         adata,
         source,
-        solve,
+        state,
+        lambda S: basal,
+        reduction_key=reduction_key,
         layer=layer,
         context="correct_basal_expression",
         lazy_transform=lazy_transform,
@@ -957,9 +988,11 @@ def correct_basal_expression(
     corrected_params = {
         "sigma": result["sigma"],
         "n_components_resolved": int(np.size(result["sigma"])),
-        "basal_genes": np.asarray(basal_genes)[np.isin(basal_genes, adata.var_names)].tolist(),
+        "basal_genes": resolved.matched_names,
+        "n_basal_genes_requested": len(resolved.matched_names) + len(resolved.missing_names),
+        "n_basal_genes_matched": len(resolved.matched_names),
         "original_reduction": reduction_key,
-        "correction_rank": int(result["A"].shape[1] - old_A.shape[1]),
+        "correction_rank": int(result["A"].shape[1] - state[2].shape[1]),
         **solver_params,
     }
 

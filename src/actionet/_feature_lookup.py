@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import dataclass
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
@@ -119,7 +119,7 @@ class ResolvedFeatures:
 
 
 def resolve_requested_features(
-    requested: Sequence[str],
+    requested: Union[str, Sequence[str]],
     space: FeatureSpace,
     *,
     context: str = "",
@@ -131,7 +131,7 @@ def resolve_requested_features(
     Parameters
     ----------
     requested
-        User-supplied feature names.
+        User-supplied feature name or names.
     space
         Feature space from :func:`resolve_feature_space`.
     context
@@ -141,6 +141,8 @@ def resolve_requested_features(
     -------
     ResolvedFeatures
     """
+    if isinstance(requested, str):
+        requested = [requested]
     seen: set = set()
     matched_names: list = []
     matched_indices: list = []
