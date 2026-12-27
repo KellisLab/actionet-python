@@ -350,6 +350,32 @@ def test_history_columns_avoid_prior_directions(adata, reference):
         np.testing.assert_allclose(B, -S @ Z, atol=1e-10)
 
 
+@pytest.mark.parametrize("kwargs", [{"batch_key": "donor"}, {"batch_key": "donor8", "groups": "cluster", "depth": "log_counts"}])
+def test_history_columns_are_reproducible(adata, tmp_path, kwargs):
+    """The removed directions are stored as the same columns, not as any basis of their span.
+
+    They used to rotate by up to 0.5 with the last digit of the data, hence between platforms.
+    """
+    stored = []
+    for storage in ("csr", "csc", "dense", "rounding", "backed"):
+        work = adata.copy()
+        if storage == "rounding":
+            work.X = work.X.tocsr()
+            work.X.data = work.X.data * (1 + 2.2e-16 * np.random.default_rng(0).integers(-1, 2, work.X.nnz))
+        elif storage != "backed":
+            work.X = {"csr": work.X.tocsr, "csc": work.X.tocsc, "dense": work.X.toarray}[storage]()
+        else:
+            work.write_h5ad(tmp_path / "x.h5ad")
+            work = ad.read_h5ad(tmp_path / "x.h5ad", backed="r+")
+        an.correct_batch_effect(work, svd_algorithm="irlb", **kwargs)
+        stored.append((np.asarray(work.varm["action_corrected_A"]), np.asarray(work.obsm["action_corrected_B"])))
+        if storage == "backed":
+            work.file.close()
+    for A, B in stored[1:]:
+        np.testing.assert_allclose(A, stored[0][0], atol=1e-10)
+        np.testing.assert_allclose(B, stored[0][1], atol=1e-8)
+
+
 def test_rank_deficient_design_keeps_depth_column(adata, reference):
     """Centred one-hots are rank deficient; the dependent column must not drop later ones."""
     without = an.build_batch_design(adata, "donor8", groups="cluster")

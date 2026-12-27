@@ -119,8 +119,10 @@ def test_policy_resolution(monkeypatch):
     assert plan.mode == "portable"
     assert str(harness.expectation_for("vanilla/correction_rank", plan.policy)) == "T0"
     assert str(harness.expectation_for("vanilla/S_r", plan.policy)) == "T2"
-    assert str(harness.expectation_for("vanilla/A", plan.policy)) == "soft:T2"
+    assert str(harness.expectation_for("vanilla/A", plan.policy)) == "T2"
     assert str(harness.expectation_for("input/counts_sha256", plan.policy)) == "T0"
+    imputation = harness.resolve_expectation("imputation", manifest, 1, tol)
+    assert str(harness.expectation_for("pca/imputed", imputation.policy)) == "soft:T2"
     current = harness.environment_fingerprint(1)
     same = {"fingerprint": current, "fingerprint_id": harness.fingerprint_id(current), "steps": {}}
     assert harness.resolve_expectation("batch_correction", same, 1, tol).mode == "exact"
