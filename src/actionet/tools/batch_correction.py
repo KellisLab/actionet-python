@@ -1,6 +1,7 @@
 """Batch correction and normalization utilities."""
 
 import warnings
+from dataclasses import dataclass
 from typing import Any, Callable, Literal, Optional, Sequence, Union
 import numpy as np
 import scipy.linalg
@@ -113,12 +114,19 @@ _RANK_REL_TOL = 1e-10
 
 
 def _factorize_labels(values, name: str, n_obs: int) -> tuple[np.ndarray, np.ndarray]:
-    """Encode labels as dense int64 codes over the categories actually present."""
-    values = np.asarray(values).reshape(-1)
-    if values.shape[0] != n_obs:
-        raise ValueError(f"{name} has length {values.shape[0]}; expected {n_obs} (adata.n_obs).")
-    cat = pd.Categorical(values).remove_unused_categories()
-    codes = np.asarray(cat.codes, dtype=np.int64)
+    """Encode labels as dense int64 codes over the categories actually present, in sorted order."""
+    categorical = isinstance(getattr(values, "dtype", None), pd.CategoricalDtype)
+    values = pd.Categorical(values) if categorical else np.asarray(values).reshape(-1)
+    if len(values) != n_obs:
+        raise ValueError(f"{name} has length {len(values)}; expected {n_obs} (adata.n_obs).")
+    if categorical:
+        # Keep the codes, but not the order of the categories, which can be any.
+        present = values.remove_unused_categories()
+        cat = pd.Categorical(np.asarray(present.categories))
+        codes = np.append(cat.codes.astype(np.int64), -1)[present.codes]
+    else:
+        cat = pd.Categorical(values)
+        codes = np.asarray(cat.codes, dtype=np.int64)
     if np.any(codes < 0):
         raise ValueError(f"{name} contains missing values.")
     return codes, np.asarray(cat.categories)
@@ -127,7 +135,7 @@ def _factorize_labels(values, name: str, n_obs: int) -> tuple[np.ndarray, np.nda
 def _obs_labels(adata: AnnData, key: str, param: str) -> tuple[np.ndarray, np.ndarray]:
     if key not in adata.obs:
         raise ValueError(f"{param} '{key}' not found in adata.obs")
-    return _factorize_labels(adata.obs[key].to_numpy(), f"adata.obs['{key}']", adata.n_obs)
+    return _factorize_labels(adata.obs[key], f"adata.obs['{key}']", adata.n_obs)
 
 
 def _strata_keys(strata_key: Optional[Union[str, Sequence[str]]]) -> Optional[list[str]]:
@@ -193,13 +201,73 @@ def _batch_confounding(counts: np.ndarray, max_batch_frac: float) -> dict[str, f
     }
 
 
+def _group_sums(codes: np.ndarray, n_groups: int, X: np.ndarray) -> np.ndarray:
+    """Row sums of ``X`` (n x p) within each group code; returns (n_groups x p)."""
+    return np.column_stack(
+        [np.bincount(codes, weights=X[:, j], minlength=n_groups) for j in range(X.shape[1])]
+    )
+
+
 def _group_means(codes: np.ndarray, n_groups: int, X: np.ndarray) -> np.ndarray:
     """Row means of ``X`` (n x p) within each group code; returns (n_groups x p)."""
     sizes = np.bincount(codes, minlength=n_groups).astype(float)
-    sums = np.column_stack(
-        [np.bincount(codes, weights=X[:, j], minlength=n_groups) for j in range(X.shape[1])]
-    )
-    return sums / sizes[:, None]
+    return _group_sums(codes, n_groups, X) / sizes[:, None]
+
+
+@dataclass(frozen=True)
+class _WithinGroupDesign:
+    """Batch one-hots centred within groups, kept as labels.
+
+    With one-hot matrices ``E`` of the batches and the groups, the design is
+    ``D = E_batch - E_group @ batch_frac``, followed by the depth column. If ``basis`` is given,
+    ``D`` is made orthogonal to it. Only :meth:`dense` forms the cells x batches matrix.
+    """
+
+    batch: np.ndarray  # batch code per cell
+    group: np.ndarray  # group code per cell
+    batch_frac: np.ndarray  # share of each batch in each group (groups x batches)
+    depth: Optional[np.ndarray] = None  # per cell, centred within groups
+    basis: Optional[np.ndarray] = None  # orthonormal columns (cells x r)
+
+    @property
+    def n_columns(self) -> int:
+        return self.batch_frac.shape[1] + (self.depth is not None)
+
+    def dense(self) -> np.ndarray:
+        """``D`` (cells x columns)."""
+        n, n_batches = self.batch.shape[0], self.batch_frac.shape[1]
+        D = np.empty((n, self.n_columns), dtype=float)
+        np.negative(self.batch_frac[self.group], out=D[:, :n_batches])
+        D[np.arange(n), self.batch] += 1.0
+        if self.depth is not None:
+            D[:, n_batches] = self.depth
+        if self.basis is not None:
+            D -= self.basis @ (self.basis.T @ D)
+        return D
+
+    def gene_directions(self, S) -> np.ndarray:
+        """``S' D`` (genes x columns) for a matrix or backed operator ``S``."""
+        n_groups, n_batches = self.batch_frac.shape
+        n_labels = n_batches + n_groups
+        dense = [x for x in (self.depth, self.basis) if x is not None]
+        product = _core.design_product(
+            S, np.column_stack([self.batch, self.group]), [n_batches, n_groups],
+            np.column_stack(dense) if dense else None,
+        )
+        Z = np.empty((product.shape[0], self.n_columns), order="F")
+        Z[:, :n_batches] = product[:, :n_batches] - product[:, n_batches:n_labels] @ self.batch_frac
+        if self.depth is not None:
+            Z[:, n_batches] = product[:, n_labels]
+        if self.basis is not None:
+            coef = np.empty((self.basis.shape[1], self.n_columns))  # basis' D before the projection
+            coef[:, :n_batches] = (
+                _group_sums(self.batch, n_batches, self.basis).T
+                - _group_sums(self.group, n_groups, self.basis).T @ self.batch_frac
+            )
+            if self.depth is not None:
+                coef[:, n_batches] = self.basis.T @ self.depth
+            Z -= product[:, -self.basis.shape[1]:] @ coef
+        return Z
 
 
 def estimate_batch_groups(
@@ -283,7 +351,7 @@ def _batch_design(
     reduction_key: str = "action",
     decorrelate_from_reduction: bool = False,
     group_kwargs: Optional[dict] = None,
-) -> tuple[np.ndarray, dict[str, Any]]:
+) -> tuple[_WithinGroupDesign, dict[str, Any]]:
     """Build the within-group batch design and return it with its provenance."""
     n = adata.n_obs
     if reduction_key not in adata.obsm:
@@ -400,14 +468,12 @@ def _batch_design(
 
     gb_counts = np.bincount(g_codes * n_batches + b_codes, minlength=n_groups * n_batches)
     batch_frac = gb_counts.reshape(n_groups, n_batches) / g_sizes[:, None]
-    D = np.empty((n, n_batches + (depth_values is not None)), dtype=float)
-    np.negative(batch_frac[g_codes], out=D[:, :n_batches])
-    D[np.arange(n), b_codes] += 1.0
     if depth_values is not None:
         depth_mean = np.bincount(g_codes, weights=depth_values, minlength=n_groups) / g_sizes
-        D[:, n_batches] = depth_values - depth_mean[g_codes]
+        depth_values = depth_values - depth_mean[g_codes]
 
     # --- Keep the design orthogonal to the reduction's cell-side centring terms ---
+    basis: Optional[np.ndarray] = None
     if decorrelate_from_reduction:
         b_key = f"{reduction_key}_B"
         if b_key not in adata.obsm:
@@ -416,8 +482,7 @@ def _batch_design(
         Q, R, _ = scipy.linalg.qr(C, mode="economic", pivoting=True)
         r_diag = np.abs(np.diag(R))
         rank = int(np.count_nonzero(r_diag > _RANK_REL_TOL * r_diag[0]))
-        Q = Q[:, :rank]
-        D -= Q @ (Q.T @ D)
+        basis = Q[:, :rank]
 
     info = {
         "groups": c_names[c_codes],
@@ -428,7 +493,7 @@ def _batch_design(
         "n_batches": int(n_batches),
         "batch_confounding": confounding,
     }
-    return D, info
+    return _WithinGroupDesign(b_codes, g_codes, batch_frac, depth_values, basis), info
 
 
 def build_batch_design(
@@ -511,7 +576,7 @@ def build_batch_design(
         Design matrix ``(n_obs, n_batches [+ 1])``. It is rank deficient by
         construction; ``correct_batch_effect`` drops redundant directions.
     """
-    D, info = _batch_design(
+    design, info = _batch_design(
         adata,
         batch_key,
         groups=groups,
@@ -524,7 +589,7 @@ def build_batch_design(
     )
     if key_added is not None:
         persist_updates(adata, obs={key_added: pd.Categorical(info["groups"])})
-    return D
+    return design.dense()
 
 
 def correct_batch_effect(
@@ -673,9 +738,10 @@ def correct_batch_effect(
 
     old_S_r, old_U, old_A, old_B, old_sigma = _load_reduction_state(adata, reduction_key)
 
+    # directions(S) is S' D, the gene-space directions of the design.
     design_info: Optional[dict[str, Any]] = None
     if grouped:
-        design, design_info = _batch_design(
+        within_groups, design_info = _batch_design(
             adata,
             batch_key,
             groups=groups,
@@ -686,35 +752,30 @@ def correct_batch_effect(
             decorrelate_from_reduction=decorrelate_from_reduction,
             group_kwargs=group_kwargs,
         )
-
-    # When the user provides batch_key, build a categorical batch vector and capture
-    # integer labels.  These are used directly by the sparse one-hot fast path so we
-    # can avoid materialising a dense (n_obs × n_batches) design matrix.
-    batch_labels: Optional[pd.Categorical] = None
-    if batch_key is not None and not grouped:
-        batch_series = pd.Series(adata.obs[batch_key].to_numpy(), index=adata.obs_names).astype("category")
-        if len(batch_series.cat.categories) < 2:
+        directions = within_groups.gene_directions
+    elif batch_key is not None:
+        batch_series = pd.Series(adata.obs[batch_key].to_numpy()).astype("category")
+        n_batches = len(batch_series.cat.categories)
+        if n_batches < 2:
             raise ValueError("'batch_key' must have at least 2 categories for correction.")
-        batch_labels = batch_series
-        # Lazily build the dense design only when the fast path cannot be used.
-        design = None
+        codes = batch_series.cat.codes.to_numpy(dtype=np.int64)
+
+        def directions(S) -> np.ndarray:
+            return _core.design_product(S, codes[:, None], [n_batches])
     else:
         design = np.asarray(design, dtype=float)
         if design.ndim != 2:
             raise ValueError("'design' must be a 2D matrix (cells x covariates).")
         if design.shape[0] != adata.n_obs:
             raise ValueError("Design matrix does not match number of observations.")
-        design = np.ascontiguousarray(design)
+
+        def directions(S) -> np.ndarray:
+            return _core.design_product(S, dense=design)
 
     state = (old_S_r, old_U, old_A, old_B, old_sigma)
 
     def solve(S, algorithm_id: int) -> dict:
-        if batch_labels is not None:
-            codes = batch_labels.cat.codes.to_numpy(dtype=np.int64)
-            Z = _core.design_product(S, codes[:, None], [len(batch_labels.cat.categories)])
-        else:
-            Z = _core.design_product(S, dense=design)
-        return _core.orthogonalize(S, *state, Z, algorithm_id, max_iter, seed)
+        return _core.orthogonalize(S, *state, directions(S), algorithm_id, max_iter, seed)
 
     result, solver_params = _solve_correction(
         adata,
@@ -752,7 +813,7 @@ def correct_batch_effect(
             "merged_groups": design_info["merged_groups"],
             "n_groups": design_info["n_groups"],
             "n_batches": design_info["n_batches"],
-            "design_columns": int(design.shape[1]),
+            "design_columns": within_groups.n_columns,
         }
         if design_info["batch_confounding"] is not None:
             corrected_params["grouped_design"]["batch_confounding"] = design_info["batch_confounding"]

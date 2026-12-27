@@ -181,6 +181,54 @@ def test_groups_that_follow_batches_warn(adata):
     assert "batch_confounding" not in adata.uns["action_corrected_reduction_params"]["grouped_design"]
 
 
+DESIGNS = {
+    "groups": dict(batch_key="donor", groups="cluster"),
+    "strata": dict(batch_key="donor", groups="cluster", strata_key="region"),
+    "few_batches": dict(batch_key="donor8", strata_key="region"),
+    "depth": dict(batch_key="donor8", groups="cluster", depth="log_counts"),
+    "decorrelated": dict(batch_key="donor", decorrelate_from_reduction=True),
+    "all": dict(batch_key="donor", groups="cluster", strata_key="region", depth="log_counts",
+                decorrelate_from_reduction=True),
+}
+
+
+@pytest.mark.parametrize("name", DESIGNS)
+@pytest.mark.parametrize("storage", ["csr", "dense", "backed"])
+def test_label_design_equals_dense_design(adata, tmp_path, name, storage):
+    """correct_batch_effect builds S' D from labels; D itself must give the same correction and rank."""
+    if storage == "dense":
+        adata.X = adata.X.toarray()
+    if storage == "backed":
+        adata.write_h5ad(tmp_path / "x.h5ad")
+        adata = ad.read_h5ad(tmp_path / "x.h5ad", backed="r+")
+    design = an.build_batch_design(adata, **DESIGNS[name])
+    an.correct_batch_effect(adata, svd_algorithm="irlb", **DESIGNS[name])
+    an.correct_batch_effect(adata, design=design, svd_algorithm="irlb", corrected_suffix="dense")
+    params = [adata.uns[f"action_{k}_reduction_params"] for k in ("corrected", "dense")]
+    assert params[0]["correction_rank"] == params[1]["correction_rank"] > 0
+    assert params[0]["grouped_design"]["design_columns"] == design.shape[1]
+    np.testing.assert_allclose(_sigma(adata), _sigma(adata, "action_dense"), rtol=1e-10)
+    np.testing.assert_allclose(np.asarray(adata.varm["action_corrected_A"]), np.asarray(adata.varm["action_dense_A"]),
+                               atol=1e-9)
+    if storage == "backed":
+        adata.file.close()
+
+
+def test_label_codes_ignore_the_category_order():
+    from actionet.tools.batch_correction import _factorize_labels
+
+    values = np.array(["b", "a", "d", "a", "b"], dtype=object)
+    shuffled = pd.Series(pd.Categorical(values, categories=["d", "unused", "b", "a"]))
+    for labels in (values, shuffled, shuffled.array, pd.Series(values)):
+        codes, names = _factorize_labels(labels, "labels", 5)
+        np.testing.assert_array_equal(codes, [1, 0, 2, 0, 1])
+        assert list(names) == ["a", "b", "d"]
+    numbers = pd.Categorical([10, 2, 10], categories=[10, 2])
+    np.testing.assert_array_equal(_factorize_labels(numbers, "labels", 3)[0], [1, 0, 1])
+    with pytest.raises(ValueError, match="missing values"):
+        _factorize_labels(pd.Categorical(["a", None, "b"]), "labels", 3)
+
+
 @pytest.mark.filterwarnings("ignore:The cell groups")
 def test_dominated_cluster_merges_into_nearest_centroid():
     rng = np.random.default_rng(3)
