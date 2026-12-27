@@ -343,6 +343,10 @@ def smooth_kernel(
     Applies network diffusion to the reduced representation, which can
     improve downstream analysis by leveraging local structure.
 
+    The centering of :func:`reduce_kernel` is undone first, so the smoothed
+    components describe the uncentered matrix. Batch and basal corrections are
+    kept: the smoothed reduction has none of the directions they removed.
+
     Parameters
     ----------
     adata : AnnData
@@ -391,6 +395,18 @@ def smooth_kernel(
 
     if sigma.shape[0] != S_r.shape[1]:
         raise ValueError("Size of 'sigma' does not match number of components in reduction.")
+
+    # The first two columns of A and B center the matrix (reduce_kernel); corrections append
+    # theirs, which must stay.
+    if A.shape[1] >= 2 and (A[:, 1] == 1.0).all():
+        A, B = A[:, :2], B[:, :2]
+    elif A.shape[1] > 0:
+        warnings.warn(
+            f"smooth_kernel: varm['{reduction_key}_A'] does not start with the centering columns of "
+            "reduce_kernel. All its columns are reversed, including those of a correction.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     # A corrected reduction can have fewer nonzero singular values than components.
     nonzero = np.abs(sigma) > np.finfo(float).eps
