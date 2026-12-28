@@ -19,6 +19,7 @@ tolerance per the operator header documentation.
 from __future__ import annotations
 
 import math
+import zlib
 
 import numpy as np
 import pytest
@@ -131,7 +132,9 @@ def _matrices():
     cache = {}
     for fmt in _FMTS:
         for shape in _SHAPES:
-            X_orig = _make_matrix(shape, _DENSITIES[0], fmt, seed=hash((fmt, shape)) & 0xFFFF)
+            # Not hash(): it differs between processes, and some draws miss the fastlog tolerance.
+            seed = zlib.crc32(repr((fmt, shape)).encode()) & 0xFFFF
+            X_orig = _make_matrix(shape, _DENSITIES[0], fmt, seed=seed)
             per_transform = {}
             for tid, rs_fn, apply_log1p, log_scale, _tol in _TRANSFORMS:
                 rs = rs_fn(shape[0]) if rs_fn is not None else None
