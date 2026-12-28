@@ -126,7 +126,7 @@ py::array_t<As> adopt_vector(std::vector<T>&& v) {
     static_assert(sizeof(As) == sizeof(T), "adopt_vector reinterprets the elements");
     if (v.empty()) return py::array_t<As>(0);
     auto owner = std::make_unique<std::vector<T>>(std::move(v));
-    const auto size = static_cast<py::ssize_t>(owner->size());
+    const py::ssize_t size = checked_py_size(owner->size(), "Sparse matrix array length");
     const As* data = reinterpret_cast<const As*>(owner->data());
     py::capsule base(owner.get(), [](void* p) { delete static_cast<std::vector<T>*>(p); });
     owner.release();
@@ -248,12 +248,17 @@ arma::mat materialize_counted(const actionet::DenseView& v) {
     return out;
 }
 
-Held<actionet::DenseView> hold_materialized(const actionet::DenseView& v) {
-    Held<actionet::DenseView> held;
-    auto owned = std::make_shared<arma::mat>(materialize_counted(v));
-    held.view = actionet::view_of(*owned);
-    held.owned = std::move(owned);
-    return held;
+// Convert a 2-D array that dense_view_of() rejected into an aligned float64 array
+// with a populated DenseView, falling back to an explicit np.copyto if needed.
+py::array ensure_float64_view(const py::array& arr, const char* context, actionet::DenseView& v) {
+    py::array out = as_float64(arr);
+    if (!dense_view_of(out, v)) {
+        out = py::array(py::dtype::of<double>(), {arr.shape(0), arr.shape(1)});
+        py::module_::import("numpy").attr("copyto")(out, arr);
+        record_marshal_copy(static_cast<std::size_t>(out.nbytes()));
+        actionet::throw_if(!dense_view_of(out, v), context, ": failed to build dense view");
+    }
+    return out;
 }
 
 // scipy -> views ======================================================================================================
@@ -416,7 +421,16 @@ bool verify_canonical_sparse(const actionet::SparseView& v) {
     const auto first_slice = [&](int64_t task) {
         return outer / n_tasks * task + outer % n_tasks * task / n_tasks;
     };
-    const actionet::ExecutionPolicy pol = actionet::detail::capped_policy_(actionet::ExecutionPolicy{}, n_tasks);
+    // On libgomp, num_threads(k) with 1 < k < max_threads shrinks the cached thread pool;
+    // keep the full team for multi-task scans on GNU/unknown runtimes.
+    actionet::ExecutionPolicy pol;
+    if (n_tasks <= 1) {
+        pol.n_threads = 1;
+    } else {
+#if defined(ACTIONET_OPENMP_RUNTIME_LLVM) || defined(ACTIONET_OPENMP_RUNTIME_INTEL)
+        pol.n_threads = pol.resolved_threads(n_tasks);
+#endif
+    }
     std::atomic<bool> strictly_sorted{true};
     actionet::parallel_for_safe(0, n_tasks, pol, actionet::Schedule::Dynamic(1), [&](std::ptrdiff_t task) {
         bool sorted = true;
@@ -525,19 +539,21 @@ MarshalCounts marshal_counts(bool reset) {
 
 // views ===============================================================================================================
 
+Held<actionet::DenseView> hold_materialized(const actionet::DenseView& v) {
+    Held<actionet::DenseView> held;
+    auto owned = std::make_shared<arma::mat>(materialize_counted(v));
+    held.view = actionet::view_of(*owned);
+    held.owned = std::move(owned);
+    return held;
+}
+
 Held<actionet::DenseView> held_dense_any(py::handle obj, const char* name) {
     bool converted = false;
     py::array arr = as_array_2d(obj, name, converted);
     actionet::DenseView v;
     if (!dense_view_of(arr, v)) {
-        arr = as_float64(arr);
+        arr = ensure_float64_view(arr, name, v);
         converted = true;
-        if (!dense_view_of(arr, v)) {
-            arr = py::array(py::dtype::of<double>(), {arr.shape(0), arr.shape(1)});
-            py::module_::import("numpy").attr("copyto")(arr, obj);
-            record_marshal_copy(static_cast<std::size_t>(arr.nbytes()));
-            actionet::throw_if(!dense_view_of(arr, v), name, ": failed to build dense view");
-        }
     }
     return hold_view(v, std::move(arr), !converted);
 }
@@ -673,13 +689,7 @@ arma::mat numpy_to_arma_mat(const py::array& arr) {
     actionet::DenseView v;
     py::array converted;
     if (!dense_view_of(arr, v)) {
-        converted = as_float64(arr);
-        if (!dense_view_of(converted, v)) {
-            converted = py::array(py::dtype::of<double>(), {arr.shape(0), arr.shape(1)});
-            py::module_::import("numpy").attr("copyto")(converted, arr);
-            record_marshal_copy(static_cast<std::size_t>(converted.nbytes()));
-            actionet::throw_if(!dense_view_of(converted, v), "numpy_to_arma_mat: failed to build dense view");
-        }
+        converted = ensure_float64_view(arr, "numpy_to_arma_mat", v);
     }
     return materialize_counted(v);
 }
@@ -831,10 +841,11 @@ py::object csr_graph_to_scipy(actionet::CSRGraph&& graph) {
     py::array indices, indptr;
     if (fits_sparse_index_type<std::int32_t>(graph)) {
         indptr = convert_vector<std::int32_t>(graph.indptr);
+        std::vector<actionet::CSROffset>().swap(graph.indptr);
         indices = adopt_vector<std::int32_t>(std::move(graph.indices));
     } else {
         indices = convert_vector<std::int64_t>(graph.indices);
-        graph.indices = {};
+        std::vector<actionet::CSRVertexIndex>().swap(graph.indices);
         indptr = adopt_vector<std::int64_t>(std::move(graph.indptr));
     }
     py::object out = py::module_::import("scipy.sparse").attr("csr_matrix")(

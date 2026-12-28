@@ -5,8 +5,8 @@ agrees with itself across the alternate sparse-vs-dense paths, with the
 explicit-design path, and with previously-saved baseline outputs (via
 sign-fixed Frobenius distance comparisons).
 
-Also tests the new `orthogonalize_batch_effect_sparse_labels` fast path
-for end-to-end equivalence with the dense-design path.
+Also tests the label-design fast path (`_core.design_product` /
+`_core.orthogonalize`) for end-to-end equivalence with the dense-design path.
 """
 
 from __future__ import annotations

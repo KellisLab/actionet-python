@@ -353,6 +353,8 @@ def test_few_batches_use_default_max_batch_frac(adata, n_batches):
 
 
 def test_design_validation_errors(adata):
+    from actionet.tools.batch_correction import _factorize_labels
+
     with pytest.raises(ValueError, match="not found in adata.obs"):
         an.build_batch_design(adata, "missing")
     with pytest.raises(ValueError, match="only applies when groups='auto'"):
@@ -363,6 +365,40 @@ def test_design_validation_errors(adata):
     bad_depth[0] = np.nan
     with pytest.raises(ValueError, match="NaN or Inf"):
         an.build_batch_design(adata, "donor", depth=bad_depth)
+
+    # pd.NA in object Series and nullable Float64 / Int64 must raise ValueError (not TypeError).
+    n = adata.n_obs
+    for col, values in (
+        ("depth_obj_na", pd.Series([1.0, pd.NA] + [2.0] * (n - 2), index=adata.obs_names, dtype=object)),
+        ("depth_f64_na", pd.array([1.0, pd.NA] + [2.0] * (n - 2), dtype="Float64")),
+        ("depth_i64_na", pd.array([1, pd.NA] + [2] * (n - 2), dtype="Int64")),
+    ):
+        adata.obs[col] = values
+        with pytest.raises(ValueError, match="NaN or Inf"):
+            an.build_batch_design(adata, "donor", depth=col)
+        with pytest.raises(ValueError, match="NaN or Inf"):
+            an.build_batch_design(adata, "donor", depth=values)
+
+    with pytest.raises(ValueError, match="numeric values"):
+        an.build_batch_design(adata, "donor", depth=["not_a_number"] * n)
+
+    # 2D arrays with >1 column are rejected; (n, 1) column vectors are squeezed and accepted.
+    with pytest.raises(ValueError, match="1D array"):
+        an.build_batch_design(adata, "donor", depth=np.ones((n // 2, 2)))
+    with pytest.raises(ValueError, match="1D array"):
+        an.build_batch_design(adata, "donor", depth=np.ones((n, 2)))
+    with pytest.raises(ValueError, match="1D array"):
+        an.build_batch_design(adata, "donor", groups=np.zeros((n // 2, 2), dtype=int))
+    with pytest.raises(ValueError, match="1D array"):
+        _factorize_labels(np.zeros((n // 2, 2), dtype=int), "'groups'", n)
+
+    col_groups = adata.obs["cluster"].to_numpy()[:, None]
+    col_depth = adata.obs["log_counts"].to_numpy()[:, None]
+    np.testing.assert_allclose(
+        an.build_batch_design(adata, "donor", groups=col_groups, depth=col_depth),
+        an.build_batch_design(adata, "donor", groups="cluster", depth="log_counts"),
+    )
+
     adata.obs.loc[adata.obs_names[0], "cluster"] = np.nan
     with pytest.raises(ValueError, match="missing values"):
         an.build_batch_design(adata, "donor", groups="cluster")
@@ -557,6 +593,39 @@ def test_inplace_false_returns_copy(adata):
     out = an.correct_batch_effect(adata, batch_key="donor", groups="cluster", inplace=False)
     assert "action_corrected" in out.obsm and "action_corrected_groups" in out.obs
     assert "action_corrected" not in adata.obsm
+
+    out_auto = an.correct_batch_effect(
+        adata, batch_key="donor", groups="auto", group_kwargs={"key_added": "auto_raw"}, inplace=False
+    )
+    assert "auto_raw" in out_auto.obs and "auto_raw" not in adata.obs
+
+
+def test_estimate_batch_groups_silent_by_default(adata, capfd):
+    capfd.readouterr()
+    an.estimate_batch_groups(adata)
+    captured = capfd.readouterr()
+    assert captured.out == "" and captured.err == ""
+
+    an.correct_batch_effect(adata, batch_key="donor", groups="auto")
+    captured = capfd.readouterr()
+    assert "Building fixed-degree network" not in captured.out
+
+
+def test_batch_correction_module_reexports_helpers():
+    from actionet.tools import batch_correction as bc
+
+    for name in (
+        "_RANK_REL_TOL",
+        "_factorize_labels",
+        "_dominance_thresholds",
+        "_dominated_groups",
+        "_batch_design",
+        "build_batch_design",
+        "estimate_batch_groups",
+        "correct_batch_effect",
+        "correct_basal_expression",
+    ):
+        assert hasattr(bc, name), f"Missing re-exported symbol {name}"
 
 
 def test_backed_grouped_matches_in_memory(tmp_path):

@@ -23,7 +23,7 @@ from ..io.chunking import (
 )
 from ..io.matrix_source import MatrixSource
 from ..io.persist import persist_updates
-from ..tools.anndata import anndata_to_matrix
+from ..tools.anndata import anndata_to_matrix, require_copyable
 from .svd import (
     _SVD_BACKEND_CPU,
     _SVD_ID_TO_ALGORITHM,
@@ -161,13 +161,7 @@ def reduce_kernel(
     if backed_n_threads < 0:
         raise ValueError("`backed_n_threads` must be >= 0")
 
-    if not inplace:
-        if adata.isbacked:
-            raise ValueError(
-                "`inplace=False` is not supported for backed AnnData. Use `inplace=True`, "
-                "or load the data first with `adata.to_memory()`."
-            )
-        adata = adata.copy()
+    require_copyable(adata, inplace, "reduce_kernel")
 
     source = MatrixSource(adata, layer=layer)
 
@@ -183,6 +177,9 @@ def reduce_kernel(
         )
     use_operator = source.is_backed
     algorithm_name = _normalize_algorithm(svd_algorithm, context="svd_algorithm")
+
+    if not inplace:
+        adata = adata.copy()
 
     if use_operator:
         svd_algorithm_id = (
@@ -377,6 +374,8 @@ def smooth_kernel(
     from ..tools.anndata import norm_method_to_int, resolve_network
 
     norm_method_code = norm_method_to_int(norm_method)
+    if not 0 <= alpha <= 1:
+        raise ValueError(f"'alpha' must be in [0, 1], got {alpha}.")
 
     resolve_network(adata, network_key)
 

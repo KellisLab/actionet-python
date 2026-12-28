@@ -36,7 +36,22 @@ class FeatureSpace:
 
 def _label_strings(labels: Sequence) -> tuple[pd.Index, np.ndarray]:
     """The labels as strings, without the missing ones, and their positions."""
-    values = labels if isinstance(labels, np.ndarray) else pd.Series(list(labels), dtype=object).to_numpy()
+    if isinstance(getattr(labels, "dtype", None), pd.CategoricalDtype):
+        cat = labels.cat if isinstance(labels, pd.Series) else labels
+        codes = np.asarray(cat.codes)
+        positions = np.flatnonzero(codes >= 0)
+        cats = [str(c) for c in cat.categories]
+        return pd.Index([cats[c] for c in codes[positions]], dtype=object), positions
+
+    if (
+        isinstance(labels, (pd.Series, pd.Index, pd.api.extensions.ExtensionArray))
+        and pd.api.types.is_extension_array_dtype(labels.dtype)
+    ):
+        values = labels.to_numpy(dtype=object, na_value=None)
+    elif isinstance(labels, np.ndarray):
+        values = labels
+    else:
+        values = pd.Series(list(labels), dtype=object).to_numpy()
     positions = np.flatnonzero(~pd.isna(values))
     return pd.Index([str(label) for label in values[positions]], dtype=object), positions
 
@@ -74,13 +89,31 @@ def resolve_feature_space(
     FeatureSpace
     """
     if features_use is None:
-        labels = adata.var_names.to_numpy()
+        series = adata.var_names
     else:
         if features_use not in adata.var.columns:
             raise ValueError(f"Column '{features_use}' not found in adata.var")
-        labels = adata.var[features_use].to_numpy()
+        series = adata.var[features_use]
 
-    names, positions = _label_strings(labels)
+    if isinstance(series.dtype, pd.CategoricalDtype):
+        cat = series.cat if isinstance(series, pd.Series) else series
+        codes = np.asarray(cat.codes)
+        positions = np.flatnonzero(codes >= 0)
+        cats = [str(c) for c in cat.categories]
+        names = pd.Index([cats[c] for c in codes[positions]], dtype=object)
+        if positions.size == codes.size:
+            labels = series.to_numpy()
+        else:
+            raw_cats = cat.categories.to_numpy(dtype=object)
+            labels = np.full(codes.size, None, dtype=object)
+            labels[positions] = raw_cats[codes[positions]]
+    elif pd.api.types.is_extension_array_dtype(series.dtype):
+        labels = series.to_numpy(dtype=object, na_value=None)
+        names, positions = _label_strings(labels)
+    else:
+        labels = series.to_numpy()
+        names, positions = _label_strings(labels)
+
     repeated = names.duplicated()
     duplicated_labels = frozenset(names[repeated])
     return FeatureSpace(
@@ -152,7 +185,7 @@ def resolve_requested_features(
         warnings.warn(
             f"Features missing{ctx}: {', '.join(missing_names)}",
             UserWarning,
-            stacklevel=2,
+            stacklevel=3,
         )
 
     if space.has_duplicates:

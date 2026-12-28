@@ -341,9 +341,9 @@ py::object normalize_graph(py::object G, int norm_method = 0) {
     return arma_sparse_to_scipy(G_sp);
 }
 
-// Fused normalize + pre-normalization column-sums extraction. Test-support
-// binding for the two-arg overload; primary in-tree consumer is
-// prepareGraph_() in network_diffusion.cpp (called directly at the C++ layer).
+// Fused normalize + pre-normalization column-sums extraction. Binding for the
+// three-argument actionet::normalizeGraph overload (used by tests and callers
+// that need both the normalized graph and its pre-normalization column sums).
 py::tuple normalize_graph_with_col_sums(py::object G, int norm_method = 0) {
     arma::sp_mat G_sp = scipy_to_arma_sparse(G);
     arma::vec col_sums;

@@ -225,16 +225,16 @@ Halko items of `reduce_kernel` and `reduce_kernel_backed` changed.
 
 **Decision:**
 
-- For sparse and backed input, IRLB does its vector work on the OpenMP team that also runs the matrix products, not in
-  BLAS and LAPACK. Dense input stays in BLAS.
-- `run_svd(algorithm="irlb")` on such input is bitwise the same for every thread count. In the tests, so are
-  `reduce_kernel` and `correct_batch_effect` with IRLB, although their dense steps still use BLAS.
+- For sparse and backed-sparse input, IRLB does its vector work on the OpenMP team that also runs the matrix products,
+  not in BLAS and LAPACK. Dense input (in memory and backed) stays in BLAS.
+- `run_svd(algorithm="irlb")` on sparse and backed-sparse input is bitwise the same for every thread count. In the
+  tests, so are `reduce_kernel` and `correct_batch_effect` with IRLB, although their dense steps still use BLAS.
 - There is still no runtime BLAS-thread guard and no environment requirement. Approved by the user (D22).
 
 **Rationale:** with pthreads OpenBLAS, its thread pool and the OpenMP team waited actively on the same cores. On 48
 hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 25k cells 4.8 s (now 1.2 s).
 
-**Effect:** T1 for every IRLB result on sparse or backed input, in R too. Halko is unchanged.
+**Effect:** T1 for every IRLB result on sparse or backed-sparse input, in R too. Dense input and Halko are unchanged.
 
 **Related:**
 

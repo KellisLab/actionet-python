@@ -17,7 +17,7 @@ py::object build_network(py::object X,
                          bool deterministic = false, bool verbose = true) {
     // float32 and float64 are read row by row where they are; other dtypes become float64.
     Held<actionet::DenseView> input = held_dense_any(X, "H");
-    if (!actionet::is_floating(input.view.dtype)) input = held_dense(X, "H");
+    if (!actionet::is_floating(input.view.dtype)) input = hold_materialized(input.view);
 
     actionet::BuildNetworkParams params;
     params.algorithm = std::move(algorithm);
@@ -43,12 +43,16 @@ py::array_t<double> run_lpa(py::object G, py::array_t<double> labels, double lam
                              double sig_threshold = 3.0, py::object fixed_labels = py::none(), int thread_no = 0,
                              bool verbose = true) {
     arma::sp_mat G_sp = scipy_to_arma_sparse(G);
+    actionet::throw_if(G_sp.n_rows != G_sp.n_cols,
+                       "run_lpa: the graph must be square, got ", G_sp.n_rows, " x ", G_sp.n_cols);
     arma::vec labels_vec = numpy_to_arma_vec(labels);
+    actionet::throw_if(labels_vec.n_elem != G_sp.n_rows,
+                       "run_lpa: labels length (", labels_vec.n_elem, ") must equal the number of graph nodes (",
+                       G_sp.n_rows, ")");
 
     arma::uvec fixed_labels_vec;
     if (!fixed_labels.is_none()) {
-        auto fixed_arr = fixed_labels.cast<py::array_t<int, py::array::forcecast>>();
-        fixed_labels_vec = int_array_to_uvec(fixed_arr, "fixed_labels");
+        fixed_labels_vec = index_array(fixed_labels, "fixed_labels", G_sp.n_rows);
     }
 
     return move_to_numpy(interruptible(make_policy(thread_no, verbose), [&](const actionet::ExecutionPolicy& pol) {
@@ -80,10 +84,13 @@ py::array_t<int> compute_coreness(py::object G, int thread_no = 0) {
     }));
 }
 
-py::array_t<double> compute_archetype_centrality(py::object G, py::array_t<int> sample_assignments,
+py::array_t<double> compute_archetype_centrality(py::object G, py::object sample_assignments,
                                                  int thread_no = 0) {
     const Held<actionet::SparseView> graph = held_sparse(G, "G");
-    const arma::uvec assignments = int_array_to_uvec(sample_assignments, "sample_assignments");
+    actionet::throw_if(graph.view.rows != graph.view.cols,
+                       "compute_archetype_centrality: the graph must be square, got ", graph.view.rows, " x ",
+                       graph.view.cols);
+    const arma::uvec assignments = index_array(sample_assignments, "sample_assignments");
     if (static_cast<int64_t>(assignments.n_elem) != graph.view.rows) {
         throw std::runtime_error(
             "sample_assignments length (" + std::to_string(assignments.n_elem) +

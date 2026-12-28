@@ -91,6 +91,9 @@ Held<actionet::DenseView> held_dense(py::handle obj, const char* name);
 /// Copies only what a view cannot describe (other dtypes, misaligned data), as float64.
 Held<actionet::DenseView> held_dense_any(py::handle obj, const char* name);
 
+/// @brief Materialize any ``DenseView`` into an owned F-contiguous float64 buffer.
+Held<actionet::DenseView> hold_materialized(const actionet::DenseView& v);
+
 /// @brief F-contiguous float64 view of ``obj``, or of its transpose, for ``alias_const``.
 ///
 /// Aliases an array that already has that layout (F-order, or C-order for the
@@ -224,6 +227,7 @@ auto with_operator(py::handle S, bool cache_transpose, F&& f)
     -> decltype(f(std::declval<const actionet::MatrixOperator&>())) {
     if (py::isinstance<actionet::MatrixOperator>(S)) {
         const auto op = S.cast<std::shared_ptr<actionet::MatrixOperator>>();
+        if (!op) throw std::runtime_error("with_operator: operator is null");
         return interruptible([&] { return f(*op); });
     }
     if (is_scipy_sparse(S)) return with_sparse_operator(S, cache_transpose, f);
@@ -279,6 +283,7 @@ py::object arma_sparse_to_scipy(const arma::sp_mat& sp_mat);
 
 // SciPy CSR matrix (float32) that takes over the buffers of a graph. Only the row
 // pointers are converted, or the indices if there are 2^31 edges or more.
+// Marks has_sorted_indices and has_canonical_format true (the contract of assembleGraph).
 py::object csr_graph_to_scipy(actionet::CSRGraph&& graph);
 
 // Convert NumPy vector to Armadillo vector

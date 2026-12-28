@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import anndata as ad
 import numpy as np
 import pandas as pd
@@ -130,3 +132,76 @@ def test_jsd_needs_nonnegative_values(adata):
         an.estimate_batch_groups(adata, distance_metric="jsd", k=10)
     adata.obsm["positive"] = np.abs(adata.obsm["action"])
     assert an.estimate_batch_groups(adata, "positive", distance_metric="jsd", k=10).shape == (120,)
+
+
+def test_estimate_batch_groups_is_silent_by_default(adata, capfd):
+    capfd.readouterr()
+    labels = an.estimate_batch_groups(adata, k=10)
+    captured = capfd.readouterr()
+    assert labels.shape == (adata.n_obs,)
+    assert captured.out == "" and captured.err == ""
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        an.correct_batch_effect(
+            adata, batch_key="batch", groups="auto", max_batch_frac=None, group_kwargs={"k": 10}
+        )
+    captured = capfd.readouterr()
+    assert "Building fixed-degree network" not in captured.out
+
+
+def test_inplace_false_validates_before_copy(adata, monkeypatch):
+    def fail_copy(*args, **kwargs):
+        raise AssertionError("adata.copy() should not be called before validation")
+
+    monkeypatch.setattr(adata, "copy", fail_copy)
+
+    with pytest.raises(ValueError, match="not found in adata.obs"):
+        an.correct_batch_effect(adata, batch_key="nope", inplace=False)
+    with pytest.raises(ValueError, match="2D matrix"):
+        an.correct_batch_effect(adata, design=np.ones(adata.n_obs), inplace=False)
+    with pytest.raises(ValueError, match="number of observations"):
+        an.correct_batch_effect(adata, design=np.ones((adata.n_obs - 1, 2)), inplace=False)
+    with pytest.raises(KeyError, match="missing_layer"):
+        an.correct_batch_effect(adata, batch_key="batch", layer="missing_layer", inplace=False)
+    with pytest.raises(ValueError, match="not found"):
+        an.correct_batch_effect(adata, batch_key="batch", reduction_key="missing_red", inplace=False)
+    with pytest.raises(ValueError, match="Invalid algorithm"):
+        an.correct_batch_effect(adata, batch_key="batch", svd_algorithm="feng", inplace=False)
+    with pytest.raises(ValueError, match="backed_n_threads"):
+        an.correct_batch_effect(adata, batch_key="batch", backed_n_threads=-1, inplace=False)
+    with pytest.raises(TypeError, match="LazyTransform"):
+        an.correct_batch_effect(adata, batch_key="batch", lazy_transform="bad", inplace=False)
+
+    with pytest.raises(KeyError, match="missing_layer"):
+        an.correct_basal_expression(adata, ["g1"], layer="missing_layer", inplace=False)
+    with pytest.raises(ValueError, match="not found"):
+        an.correct_basal_expression(adata, ["g1"], reduction_key="missing_red", inplace=False)
+    with pytest.raises(ValueError, match="None of the specified basal genes"):
+        an.correct_basal_expression(adata, ["no_such_gene"], inplace=False)
+    with pytest.raises(ValueError, match="Invalid algorithm"):
+        an.correct_basal_expression(adata, ["g1"], svd_algorithm="feng", inplace=False)
+    with pytest.raises(TypeError, match="LazyTransform"):
+        an.correct_basal_expression(adata, ["g1"], lazy_transform="bad", inplace=False)
+
+
+def test_depth_nullable_na_and_2d_rejection(adata):
+    n = adata.n_obs
+    for col, values in (
+        ("d_obj", pd.Series([1.0, pd.NA] + [2.0] * (n - 2), index=adata.obs_names, dtype=object)),
+        ("d_f64", pd.array([1.0, pd.NA] + [2.0] * (n - 2), dtype="Float64")),
+        ("d_i64", pd.array([1, pd.NA] + [2] * (n - 2), dtype="Int64")),
+    ):
+        adata.obs[col] = values
+        with pytest.raises(ValueError, match="NaN or Inf"):
+            an.correct_batch_effect(adata, batch_key="batch", depth=col)
+        with pytest.raises(ValueError, match="NaN or Inf"):
+            an.correct_batch_effect(adata, batch_key="batch", depth=values)
+
+    with pytest.raises(ValueError, match="numeric values"):
+        an.correct_batch_effect(adata, batch_key="batch", depth=["bad"] * n)
+
+    with pytest.raises(ValueError, match="1D array"):
+        an.correct_batch_effect(adata, batch_key="batch", depth=np.ones((n // 2, 2)))
+    with pytest.raises(ValueError, match="1D array"):
+        an.correct_batch_effect(adata, batch_key="batch", groups=np.zeros((n // 2, 2), dtype=int))

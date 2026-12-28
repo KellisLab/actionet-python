@@ -46,11 +46,11 @@ py::dict run_aa(py::object A, py::object W0, int max_it = 100, double tol = 1e-6
 // users who bypass the Python wrapper.  See also ``context/DECISIONS.md``.
 
 py::dict decomp_action(py::object S_r, int k_min = 2, int k_max = 30,
-                       int max_it = 100, double tol = 1e-16, int thread_no = 0) {
+                       int max_it = 100, double tol = 1e-16, int thread_no = 0, bool verbose = true) {
     const auto held = held_dense_f(S_r, "S_r", /*transposed=*/true);  // cells x d -> d x cells
     const arma::mat S_r_dxn = actionet::alias_const(held.view);
 
-    actionet::ResACTION trace = interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+    actionet::ResACTION trace = interruptible(make_policy(thread_no, verbose), [&](const actionet::ExecutionPolicy& pol) {
         return actionet::decompACTION(S_r_dxn, k_min, k_max, max_it, tol, pol);
     });
 
@@ -85,13 +85,13 @@ py::dict run_action(py::object S_r, int k_min = 2, int k_max = 30,
 // action_post =========================================================================================================
 
 py::dict collect_archetypes(py::object C_stacked, py::object H_stacked,
-                            double spec_th = -3.0, int min_obs = 3, int thread_no = 0) {
+                            double spec_th = -3.0, int min_obs = 3, int thread_no = 0, bool verbose = true) {
     const auto C_held = held_dense_f(C_stacked, "C_stacked");
     const auto H_held = held_dense_f(H_stacked, "H_stacked");
     const arma::mat C_mat = actionet::alias_const(C_held.view);
     const arma::mat H_mat = actionet::alias_const(H_held.view);
 
-    actionet::ResCollectArch results = interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+    actionet::ResCollectArch results = interruptible(make_policy(thread_no, verbose), [&](const actionet::ExecutionPolicy& pol) {
         return actionet::collectArchetypes(C_mat, H_mat, spec_th, min_obs, pol);
     });
 
@@ -109,14 +109,14 @@ py::dict collect_archetypes(py::object C_stacked, py::object H_stacked,
 }
 
 py::dict merge_archetypes(py::object S_r, py::object C_stacked,
-                          py::array_t<double> H_stacked, int thread_no = 0) {
+                          py::array_t<double> H_stacked, int thread_no = 0, bool verbose = true) {
     const auto S_r_held = held_dense_f(S_r, "S_r", /*transposed=*/true);  // cells x d -> d x cells
     const auto C_held = held_dense_f(C_stacked, "C_stacked");
     const arma::mat S_r_dxn = actionet::alias_const(S_r_held.view);
     const arma::mat C_mat = actionet::alias_const(C_held.view);
     arma::mat H_mat = numpy_to_arma_mat(H_stacked);  // normalized in place, so an owned copy
 
-    actionet::ResMergeArch results = interruptible(thread_no, [&](const actionet::ExecutionPolicy& pol) {
+    actionet::ResMergeArch results = interruptible(make_policy(thread_no, verbose), [&](const actionet::ExecutionPolicy& pol) {
         return actionet::mergeArchetypes(S_r_dxn, C_mat, H_mat, pol);
     });
 
@@ -220,7 +220,8 @@ void init_action(py::module_ &m) {
     // action_decomp
     m.def("decomp_action", &decomp_action, "Decompose ACTION (returns trace)",
           py::arg("S_r"), py::arg("k_min") = 2, py::arg("k_max") = 30,
-          py::arg("max_it") = 100, py::arg("tol") = 1e-16, py::arg("thread_no") = 0);
+          py::arg("max_it") = 100, py::arg("tol") = 1e-16, py::arg("thread_no") = 0,
+          py::arg("verbose") = true);
 
     m.def("run_action", &run_action, "Run ACTION decomposition",
           py::arg("S_r"), py::arg("k_min") = 2, py::arg("k_max") = 30,
@@ -231,10 +232,11 @@ void init_action(py::module_ &m) {
     // action_post
     m.def("collect_archetypes", &collect_archetypes, "Collect and filter archetypes",
           py::arg("C_stacked"), py::arg("H_stacked"), py::arg("spec_th") = -3.0, py::arg("min_obs") = 3,
-          py::arg("thread_no") = 0);
+          py::arg("thread_no") = 0, py::arg("verbose") = true);
 
     m.def("merge_archetypes", &merge_archetypes, "Merge redundant archetypes",
-          py::arg("S_r"), py::arg("C_stacked"), py::arg("H_stacked"), py::arg("thread_no") = 0);
+          py::arg("S_r"), py::arg("C_stacked"), py::arg("H_stacked"), py::arg("thread_no") = 0,
+          py::arg("verbose") = true);
 
     // reduce_kernel
     m.def("reduce_kernel_sparse", &reduce_kernel_sparse, "Reduce kernel (sparse)",

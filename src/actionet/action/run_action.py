@@ -7,6 +7,7 @@ from anndata import AnnData
 from .. import _core
 from .._reduction_params import migrated_reduction_params
 from ..io.persist import is_backed_adata, persist_updates
+from ..tools.anndata import require_copyable
 from .archetypes import _check_aa_settings, _check_k_range, _warn_if_k_max_lowered
 
 
@@ -64,7 +65,9 @@ def run_action(
         If False, store only the ``H`` matrices and assignments, and remove the
         ``C`` matrices of an earlier run (see Notes for backed objects).
     inplace
-        If True, modifies the AnnData object in place. If False, returns a new AnnData object with the results.
+        If True, modifies the AnnData object in place. If False, returns a new
+        AnnData object with the results. ``False`` is not supported for backed
+        AnnData; use ``inplace=True`` or ``adata.to_memory()`` first.
     verbose
         Print progress messages.
 
@@ -133,6 +136,7 @@ def run_action(
     if not np.isfinite(S_r).all():
         raise ValueError(f"Reduction '{reduction_key}' has NaN or infinite values.")
 
+    require_copyable(adata, inplace, "run_action")
     if not inplace:
         adata = adata.copy()
 

@@ -13,12 +13,12 @@ from ..io.persist import persist_updates
 def compute_network_diffusion(
     X: Union[AnnData, sp.spmatrix],
     scores: Union[str, np.ndarray],
-    norm_method: Literal["pagerank", "pagerank_sym"] = "pagerank",
+    norm_method: Union[int, Literal["pagerank", "pagerank_sym"]] = "pagerank",
     alpha: float = 0.85,
     n_threads: int = 0,
     approx: bool = True,
     max_iter: int = 5,
-    tol=1e-8,
+    tol: float = 1e-8,
     network_key: str = "actionet",
     key_added: str = "diffused",
     return_raw: bool = False,
@@ -37,35 +37,49 @@ def compute_network_diffusion(
         Score matrix to diffuse. When ``X`` is an AnnData, this may also be a
         string key into ``X.obsm``; a string is not accepted for a raw matrix
         input.
-    network_key : str
-        Key in ``X.obsp`` containing the graph.
-    alpha : float
+    norm_method : int or {"pagerank", "pagerank_sym"}, default ``"pagerank"``
+        Graph normalization method: ``"pagerank"`` (``0``, column-stochastic),
+        ``1`` (row-stochastic), or ``"pagerank_sym"`` (``2``, symmetric).
+    alpha : float, default 0.85
         Diffusion parameter in [0, 1].
-    approx : bool
+    n_threads : int, default 0
+        Number of threads (0 = auto).
+    approx : bool, default True
         If True, use the Chebyshev-accelerated iteration, which keeps the scale
         of the scores. If False, use the power iteration: each score column is
         first divided by the sum of its absolute values, and the result stays
         on that scale. Rescale before comparing the two.
-    max_iter : int
+    max_iter : int, default 5
         Maximum iterations.
-    n_threads : int
-        Number of threads.
-    key_added : str
+    tol : float, default 1e-8
+        Convergence tolerance for the diffusion iteration.
+    network_key : str, default ``"actionet"``
+        Key in ``X.obsp`` containing the graph.
+    key_added : str, default ``"diffused"``
         Key to store diffused scores in ``X.obsm``. Ignored when
         ``return_raw=True`` or when ``X`` is a sparse matrix.
-    return_raw : bool
+    return_raw : bool, default False
         If ``True``, return the diffused scores array directly instead of
         writing to the AnnData.
-    inplace : bool
-        Modify in place or return a copy.
+    inplace : bool, default True
+        Modify in place or return a copy. ``inplace=False`` is not supported
+        for backed AnnData unless ``return_raw=True``; use ``inplace=True`` or
+        load into memory with ``adata.to_memory()``.
+
+    Returns
+    -------
+    np.ndarray, AnnData, or None
+        Diffused score array when ``X`` is a sparse matrix or ``return_raw=True``;
+        a modified ``AnnData`` copy when ``inplace=False``; otherwise ``None``
+        (with diffused scores written to ``X.obsm[key_added]``).
     """
-    if norm_method not in ("pagerank", "pagerank_sym"):
-        raise ValueError(f"Invalid norm_method '{norm_method}'. Must be 'pagerank' or 'pagerank_sym'.")
+    from ..tools.anndata import norm_method_to_int, require_copyable, resolve_network
+
+    norm_method_code = norm_method_to_int(norm_method)
 
     is_anndata = isinstance(X, AnnData)
 
     if is_anndata:
-        from ..tools.anndata import require_copyable, resolve_network
         require_copyable(X, inplace or return_raw, "compute_network_diffusion")
         G = resolve_network(X, network_key)
     else:
@@ -86,8 +100,6 @@ def compute_network_diffusion(
     if X0.ndim == 1:
         X0 = X0.reshape(-1, 1)
 
-    from ..tools.anndata import norm_method_to_int
-
     X_diffused = _core.compute_network_diffusion(
         G=G,
         X0=X0,
@@ -95,7 +107,7 @@ def compute_network_diffusion(
         max_it=max_iter,
         thread_no=n_threads,
         approx=approx,
-        norm_method=norm_method_to_int(norm_method),
+        norm_method=norm_method_code,
         tol=tol,
     )
 

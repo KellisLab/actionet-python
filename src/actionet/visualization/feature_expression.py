@@ -9,9 +9,10 @@ import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
 
+from .._feature_lookup import FeatureSpace, resolve_feature_space
 from ..network import impute_features
 from ..io.matrix_source import MatrixSource, read_columns
-from ..io.lazy_transform import LazyTransform
+from ..io.lazy_transform import LazyTransform, _validate_lazy_transform
 from .umap import (
     _prepare_umap_context,
     _render_umap_raster,
@@ -21,20 +22,18 @@ from .umap import (
 
 
 def _flatten_features(features: Union[str, Sequence[Union[str, Iterable[str]]]]) -> list[str]:
-    if isinstance(features, str):
-        return [features]
+    if isinstance(features, (str, bytes)) or not isinstance(features, Iterable):
+        return [str(features)]
     out: list[str] = []
     for item in features:
-        if isinstance(item, str):
-            out.append(item)
+        if isinstance(item, (str, bytes)) or not isinstance(item, Iterable):
+            out.append(str(item))
         else:
             out.extend([str(val) for val in item])
     return out
 
 
 def _resolve_feature_labels(adata: AnnData, features_use: Optional[str]) -> np.ndarray:
-    from .._feature_lookup import resolve_feature_space
-
     return resolve_feature_space(adata, features_use).labels
 
 
@@ -43,12 +42,14 @@ def _select_features(
     features: Union[str, Sequence[Union[str, Iterable[str]]]],
     features_use: Optional[str],
     sort_features: bool,
+    *,
+    space: Optional[FeatureSpace] = None,
 ) -> list[str]:
-    feature_labels = _resolve_feature_labels(adata, features_use)
-    feature_set = set(feature_labels.tolist())
+    if space is None:
+        space = resolve_feature_space(adata, features_use, context="plot_feature_expression")
     flat = _flatten_features(features)
-    unique = list(dict.fromkeys(flat))
-    matched = [feat for feat in unique if feat in feature_set]
+    unique = list(dict.fromkeys(str(feat) for feat in flat))
+    matched = [feat for feat in unique if feat in space.lookup]
     if sort_features:
         matched = sorted(matched)
     return matched
@@ -61,24 +62,31 @@ def _extract_expression(
     layer: Optional[str],
     lazy_transform: Optional[LazyTransform] = None,
     backed_chunk_size: int = 8192,
+    n_threads: int = 0,
+    *,
+    space: Optional[FeatureSpace] = None,
 ) -> pd.DataFrame:
-    from .._feature_lookup import resolve_feature_space
+    source = MatrixSource(adata, layer=layer)
+    _validate_lazy_transform(lazy_transform, layer=layer, source=source)
 
-    space = resolve_feature_space(adata, features_use, context="plot_feature_expression")
+    if space is None:
+        space = resolve_feature_space(adata, features_use, context="plot_feature_expression")
+    feature_names = [str(feat) for feat in features]
     feature_indices = np.array(
-        [space.lookup[feat] for feat in features], dtype=np.int64
+        [space.lookup[feat] for feat in feature_names], dtype=np.int64
     )
 
     expr = read_columns(
-        MatrixSource(adata, layer=layer),
+        source,
         feature_indices,
         context="plot_feature_expression",
         chunk_size=backed_chunk_size,
         lazy_transform=lazy_transform,
+        n_threads=n_threads,
     )
     if sp.issparse(expr):
         expr = expr.toarray()
-    return pd.DataFrame(np.asarray(expr), index=adata.obs_names, columns=features)
+    return pd.DataFrame(np.asarray(expr), index=adata.obs_names, columns=feature_names)
 
 
 def _grid_shape(n_plots: int) -> tuple[int, int]:
@@ -110,7 +118,10 @@ def _resolve_feature_profile(
     downstream plotting.  Raises ``ValueError`` when no features match.
     """
     requested = _flatten_features(features)
-    marker_set = _select_features(adata, requested, features_use, sort_features)
+    space = resolve_feature_space(adata, features_use, context="plot_feature_expression")
+    marker_set = _select_features(
+        adata, requested, features_use, sort_features, space=space
+    )
     if len(marker_set) == 0:
         raise ValueError("No features found in 'features_use'.")
 
@@ -118,9 +129,14 @@ def _resolve_feature_profile(
 
     if use_raw:
         expr_profile = _extract_expression(
-            adata, marker_set, features_use, layer,
+            adata,
+            marker_set,
+            features_use,
+            layer,
             lazy_transform=lazy_transform,
             backed_chunk_size=backed_chunk_size,
+            n_threads=n_threads,
+            space=space,
         )
     else:
         expr_profile = impute_features(

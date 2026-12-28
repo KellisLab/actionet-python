@@ -67,25 +67,96 @@ class MatrixChunk:
 
 def read_columns(
     source: MatrixSource,
-    indices: np.ndarray,
+    indices: Sequence[int] | np.ndarray,
     *,
     context: str,
     chunk_size: int = 8192,
     lazy_transform: Optional[LazyTransform] = None,
     n_threads: Optional[int] = None,
     prefer_sparse: bool = False,
+    row_indices: Optional[Sequence[int]] = None,
 ):
     """Columns of a matrix, in memory or backed, in the order of *indices*.
 
-    In-memory data keep their storage and dtype. A backed matrix is read through one operator,
-    with *lazy_transform* applied, into a dense float64 array, or a sparse matrix if
-    *prefer_sparse*.
+    In-memory data (including in-memory layers on backed AnnData objects) keep
+    their storage and dtype. A backed matrix is read through one operator, with
+    *lazy_transform* applied, into a dense float64 array, or a sparse matrix if
+    *prefer_sparse*. Backed AnnData views are resolved against their parent
+    matrix (without *lazy_transform*).
     """
     if not source.is_backed:
-        return source.matrix[:, indices]
+        if row_indices is None:
+            return source.matrix[:, indices]
+        row_arr = np.asarray(row_indices, dtype=np.int64)
+        return source.matrix[row_arr, :][:, indices]
 
     from .. import _core
-    from .operator import open_backed_operator_for
+    from .backed_adapter import BackedAnnDataAdapter, backed_view_selection
+    from .operator import _backed_group_path, open_backed_operator_for
+
+    col_arr = np.asarray(indices, dtype=np.int64)
+    if col_arr.ndim != 1:
+        raise ValueError(f"{context}: indices must be a 1D sequence")
+
+    row_arr: Optional[np.ndarray] = None
+    if row_indices is not None:
+        row_arr = np.asarray(row_indices, dtype=np.int64)
+        if row_arr.ndim != 1:
+            raise ValueError(f"{context}: row_indices must be a 1D sequence")
+
+    if getattr(source.adata, "is_view", False):
+        if lazy_transform is not None:
+            raise ValueError(
+                f"{context}: lazy_transform is not supported on backed AnnData views."
+            )
+        parent, row_idx, col_idx = backed_view_selection(source.adata)
+        parent_cols = col_idx[col_arr]
+        parent_rows = row_idx if row_arr is None else row_idx[row_arr]
+
+        parent_matrix = parent.X if source.layer is None else parent.layers[source.layer]
+        if BackedAnnDataAdapter(parent).matrix_location(
+            parent_matrix, _backed_group_path(source.layer)
+        ) is None:
+            return parent_matrix[parent_rows, :][:, parent_cols]
+
+        if parent_rows.size == 0:
+            if prefer_sparse:
+                return sp.csc_matrix((0, parent_cols.size), dtype=np.float64)
+            return np.empty((0, parent_cols.size), dtype=np.float64)
+
+        is_all_rows = (
+            parent_rows.size == parent.n_obs
+            and np.array_equal(parent_rows, np.arange(parent.n_obs, dtype=np.int64))
+        )
+        with open_backed_operator_for(
+            parent,
+            layer=source.layer,
+            context=context,
+            chunk_size=chunk_size,
+            n_threads=n_threads,
+        ) as op:
+            return _core.backed_take_columns(
+                op,
+                parent_cols,
+                row_indices=None if is_all_rows else parent_rows,
+                prefer_sparse=prefer_sparse,
+            )
+
+    if (
+        source.layer is not None
+        and lazy_transform is None
+        and BackedAnnDataAdapter(source.adata).matrix_location(
+            source.matrix, _backed_group_path(source.layer)
+        ) is None
+    ):
+        if row_arr is None:
+            return source.matrix[:, indices]
+        return source.matrix[row_arr, :][:, indices]
+
+    if row_arr is not None and row_arr.size == 0:
+        if prefer_sparse:
+            return sp.csc_matrix((0, col_arr.size), dtype=np.float64)
+        return np.empty((0, col_arr.size), dtype=np.float64)
 
     with open_backed_operator_for(
         source.adata,
@@ -96,7 +167,12 @@ def read_columns(
         source=source,
         n_threads=n_threads,
     ) as op:
-        return _core.backed_take_columns(op, indices, prefer_sparse=prefer_sparse)
+        return _core.backed_take_columns(
+            op,
+            col_arr,
+            row_indices=row_arr,
+            prefer_sparse=prefer_sparse,
+        )
 
 
 class MatrixSource:
@@ -131,6 +207,18 @@ class MatrixSource:
         self.adata = adata
         self.layer = layer
         self.is_backed = bool(getattr(adata, "isbacked", False))
+
+        if self.is_backed and getattr(adata, "is_view", False):
+            if layer is not None and layer not in adata.layers:
+                raise KeyError(f"Layer '{layer}' not found in adata.layers")
+            from .backed_adapter import backed_view_selection
+
+            parent, _, _ = backed_view_selection(adata)
+            parent_matrix = parent.X if layer is None else parent.layers[layer]
+            self.shape = tuple(int(v) for v in adata.shape)
+            self.n_obs, self.n_vars = self.shape
+            self.is_sparse = _is_sparse_matrix_like(parent_matrix)
+            return
 
         matrix = self.matrix
         self.shape = tuple(int(v) for v in matrix.shape)
@@ -612,25 +700,14 @@ class MatrixSource:
         if feature_indices.ndim != 1:
             raise ValueError("feature_indices must be a 1D sequence")
 
-        from .. import _core
-        from .operator import open_backed_operator_for
-
-        with open_backed_operator_for(
-            self.adata,
-            layer=self.layer,
+        return read_columns(
+            self,
+            feature_indices,
             context="MatrixSource.feature_subset",
             chunk_size=chunk_size,
-        ) as op:
-            row_arr = None
-            if row_indices is not None:
-                row_arr = np.asarray(row_indices, dtype=np.int64)
-
-            return _core.backed_take_columns(
-                op,
-                feature_indices,
-                row_indices=row_arr,
-                prefer_sparse=prefer_sparse if prefer_sparse is not None else self.is_sparse,
-            )
+            prefer_sparse=prefer_sparse if prefer_sparse is not None else self.is_sparse,
+            row_indices=row_indices,
+        )
 
     # ------------------------------------------------------------------
     # Row-wise in-place transform

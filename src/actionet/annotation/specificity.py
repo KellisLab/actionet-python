@@ -15,7 +15,7 @@ from anndata import AnnData
 from .. import _core
 from ..io.persist import persist_updates
 from ..io.matrix_source import MatrixSource
-from ..tools.anndata import anndata_to_matrix, as_plain_labels
+from ..tools.anndata import anndata_to_matrix, as_plain_labels, require_copyable
 from ..io.operator import open_backed_operator_for
 from ..io.lazy_transform import (
     LazyTransform,
@@ -194,6 +194,7 @@ def compute_feature_specificity(
     inplace : bool, default ``True``
         If ``True``, write results into ``adata`` and return ``None``.
         If ``False``, operate on a copy of ``adata`` and return it.
+        ``False`` is not supported for backed AnnData unless ``return_raw=True``.
         Ignored when ``return_raw=True``.
     backed_chunk_size : int, default 8192
         Row chunk size used when streaming a backed (HDF5-on-disk) AnnData.
@@ -219,8 +220,7 @@ def compute_feature_specificity(
     dict
         Raw C++ result dict when ``return_raw=True``.
     """
-    if not inplace and not return_raw:
-        adata = adata.copy()
+    require_copyable(adata, inplace or return_raw, "compute_feature_specificity")
 
     source = MatrixSource(adata, layer=layer)
     _validate_lazy_transform(lazy_transform, layer=layer, source=source)
@@ -273,6 +273,9 @@ def compute_feature_specificity(
 
     if return_raw:
         return result
+
+    if not inplace:
+        adata = adata.copy()
 
     persist_updates(
         adata,
@@ -328,6 +331,7 @@ def compute_archetype_feature_specificity(
     inplace : bool, default ``True``
         If ``True``, write results into ``adata`` and return ``None``.
         If ``False``, operate on a copy of ``adata`` and return it.
+        ``False`` is not supported for backed AnnData unless ``return_raw=True``.
         Ignored when ``return_raw=True``.
     backed_chunk_size : int, default 8192
         Row chunk size used when streaming a backed (HDF5-on-disk) AnnData.
@@ -353,8 +357,7 @@ def compute_archetype_feature_specificity(
     dict
         Raw C++ result dict when ``return_raw=True``.
     """
-    if not inplace and not return_raw:
-        adata = adata.copy()
+    require_copyable(adata, inplace or return_raw, "compute_archetype_feature_specificity")
 
     source = MatrixSource(adata, layer=layer)
     _validate_lazy_transform(lazy_transform, layer=layer, source=source)
@@ -410,6 +413,9 @@ def compute_archetype_feature_specificity(
 
     if return_raw:
         return result
+
+    if not inplace:
+        adata = adata.copy()
 
     persist_updates(
         adata,

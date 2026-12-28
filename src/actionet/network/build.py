@@ -117,7 +117,9 @@ def build_network(
     key_added : str
         Key to store network in ``adata.obsp``.
     inplace : bool
-        Modify in place or return a copy.
+        Modify in place or return a copy. ``False`` is not supported for backed
+        AnnData; use ``inplace=True`` or load into memory with
+        ``adata.to_memory()`` first.
     deterministic : bool
         Give the same network for every number of threads and on every run. Cells
         are then inserted into the search index on one thread, which takes as long
@@ -139,14 +141,8 @@ def build_network(
     ``actionet.build_info()["simd"]``), and C++ standard libraries draw different
     random levels for the index.
     """
-    M = _check_hnsw_param("M", M)
-    ef_construction = _check_hnsw_param("ef_construction", ef_construction)
-    ef = _check_hnsw_param("ef", ef)
-
     from ..tools.anndata import require_copyable
     require_copyable(adata, inplace, "build_network")
-    if not inplace:
-        adata = adata.copy()
     if obsm_key not in adata.obsm:
         raise ValueError(f"Archetype matrix '{obsm_key}' not found. Run run_action first.")
 
@@ -166,6 +162,8 @@ def build_network(
         label=f"obsm['{obsm_key}']",
     )
 
+    if not inplace:
+        adata = adata.copy()
     persist_updates(adata, obsp={key_added: G})
     if not inplace:
         return adata

@@ -64,6 +64,37 @@ class TestResolveFeatureSpace:
         with pytest.raises(ValueError, match="not found"):
             resolve_feature_space(adata, "no_such_col", context="test")
 
+    @pytest.mark.parametrize("dtype", ["Int64", "Int32"])
+    def test_nullable_integer_column_with_na_preserves_integer_keys(self, dtype):
+        adata = ad.AnnData(
+            X=np.zeros((2, 4)),
+            var=pd.DataFrame(
+                {"entrez": pd.array([1, pd.NA, 2, 1], dtype=dtype)},
+                index=["a", "b", "c", "d"],
+            ),
+        )
+        space = resolve_feature_space(adata, "entrez", context="test")
+        assert space.lookup == {"1": 0, "2": 2}
+        assert "1.0" not in space.lookup
+        assert space.has_duplicates
+        assert space.duplicated_labels == frozenset({"1"})
+        assert build_first_occurrence_lookup(space.labels) == space.lookup
+
+    def test_integer_categorical_with_na_preserves_integer_keys(self):
+        adata = ad.AnnData(
+            X=np.zeros((2, 4)),
+            var=pd.DataFrame(
+                {"entrez": pd.Categorical([10, None, 20, 10])},
+                index=["a", "b", "c", "d"],
+            ),
+        )
+        space = resolve_feature_space(adata, "entrez", context="test")
+        assert space.lookup == {"10": 0, "20": 2}
+        assert "10.0" not in space.lookup
+        assert space.has_duplicates
+        assert space.duplicated_labels == frozenset({"10"})
+        assert build_first_occurrence_lookup(space.labels) == space.lookup
+
 
 class TestResolveRequestedFeatures:
     def test_basic_matching(self):
@@ -122,10 +153,15 @@ def _lookup_by_loop(labels):
     np.array([3, 1, 3, 2]),
     np.array([0.1, np.nan, 0.1, 2.0], dtype=np.float32),
     pd.array(["x", None, "x", "y"], dtype="string"),
+    pd.array([3, pd.NA, 1, 3, 2], dtype="Int64"),
     pd.Categorical(["q", None, "p", "q"]),
+    pd.Categorical([3, None, 1, 3, 2]),
     ["a", "b", "a"],
     [],
-], ids=["objects", "mixed", "integers", "float32", "string", "categorical", "list", "empty"])
+], ids=[
+    "objects", "mixed", "integers", "float32", "string",
+    "nullable_int64", "categorical", "int_categorical", "list", "empty",
+])
 def test_lookup_follows_the_rule(labels):
     lookup, repeated = _lookup_by_loop(labels)
     assert build_first_occurrence_lookup(labels) == lookup
@@ -133,4 +169,5 @@ def test_lookup_follows_the_rule(labels):
     if len(labels):
         adata = ad.AnnData(X=np.zeros((1, len(labels))), var=pd.DataFrame({"name": labels}))
         space = resolve_feature_space(adata, "name")
+        assert space.lookup == lookup
         assert space.duplicated_labels == repeated and space.has_duplicates == bool(repeated)

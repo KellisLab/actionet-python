@@ -19,6 +19,7 @@ import actionet as an
 import anndata as ad
 
 adata = ad.read_h5ad("my_data.h5ad")
+an.reduce_kernel(adata)
 an.run_actionet(adata)          # full pipeline
 an.plot_umap(adata, color="assigned_archetype")
 ```

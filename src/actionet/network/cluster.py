@@ -149,16 +149,63 @@ def cluster_network(
     This mirrors ``actionet-r::clusterNetwork()`` behavior while avoiding Scanpy's
     full AnnData-oriented clustering path. The function operates directly on
     ``adata.obsp[network_key]`` and optional initial labels.
+
+    Parameters
+    ----------
+    adata : AnnData
+        Annotated data matrix with a precomputed network in
+        ``adata.obsp[network_key]``.
+    objective_function : {"modularity", "CPM", "cpm"}, default "modularity"
+        Leiden quality function.
+    resolution_parameter : float, default 1.0
+        Leiden resolution parameter (must be > 0).
+    initial_membership : str, np.ndarray, or None, default None
+        Optional starting cluster labels: an ``adata.obs`` column name or a 1D
+        array of length ``adata.n_obs``.
+    n_iterations : int, default 3
+        Number of Leiden iterations (positive integer, or ``-1`` to iterate
+        until convergence).
+    min_size : int, default 3
+        Minimum cluster size; smaller clusters are assigned label ``0``.
+        Retained clusters are numbered ``1..k`` by decreasing size.
+    network_key : str, default "actionet"
+        Key in ``adata.obsp`` containing the cell-cell graph.
+    key_added : str or None, default None
+        Key in ``adata.obs`` for cluster labels; parameters are stored in
+        ``adata.uns[f"{key_added}_params"]``. Defaults to
+        ``f"leiden_{network_key}"``.
+    beta : float, default 0.01
+        Randomness parameter in Leiden's refinement phase.
+    random_state : int or None, default 0
+        Seed for igraph's random number generator (``None`` leaves it unset).
+    return_raw : bool, default False
+        If ``True``, return the 1D int32 cluster label array directly without
+        modifying ``adata`` (``inplace`` is ignored).
+    inplace : bool, default True
+        If ``True``, modify ``adata`` in place and return ``None``. If
+        ``False``, return a modified copy. ``False`` is not supported for
+        backed AnnData unless ``return_raw=True``; use ``inplace=True`` or
+        ``adata.to_memory()``.
+
+    Returns
+    -------
+    None
+        When ``inplace=True`` and ``return_raw=False``.
+    AnnData
+        Modified copy of ``adata`` when ``inplace=False`` and
+        ``return_raw=False``.
+    np.ndarray
+        1D int32 array of cluster assignments when ``return_raw=True``.
     """
     from ..tools.anndata import require_copyable, resolve_network
     require_copyable(adata, inplace or return_raw, "cluster_network")
-    if not inplace and not return_raw:
-        adata = adata.copy()
 
     if resolution_parameter <= 0:
         raise ValueError("`resolution_parameter` must be > 0.")
     if n_iterations == 0:
         raise ValueError("`n_iterations` cannot be 0. Use positive values or -1.")
+    if min_size < 1:
+        raise ValueError("`min_size` must be >= 1")
 
     adjacency = resolve_network(adata, network_key)
     if adjacency.shape != (adata.n_obs, adata.n_obs):
@@ -218,6 +265,9 @@ def cluster_network(
 
     if return_raw:
         return clusters
+
+    if not inplace:
+        adata = adata.copy()
 
     if key_added is None:
         key_added = f"leiden_{network_key}"

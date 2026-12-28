@@ -5,7 +5,7 @@
 #include "wp_to_dict.hpp"
 #include "libactionet.hpp"
 
-#include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -27,7 +27,7 @@ namespace {
     }
 } // namespace
 
-using LabelArray = py::array_t<long long, py::array::f_style | py::array::forcecast>;
+using LabelArray = py::array_t<std::int64_t, py::array::forcecast>;
 
 py::array_t<double> design_product(py::object S, std::optional<LabelArray> labels, std::vector<arma::uword> n_levels,
                                    py::object dense) {
@@ -38,8 +38,18 @@ py::array_t<double> design_product(py::object S, std::optional<LabelArray> label
     arma::imat codes;
     if (labels) {
         if (labels->ndim() != 2) throw std::invalid_argument("design_product: labels must be 2-D (cells x factors)");
-        codes.set_size(static_cast<arma::uword>(labels->shape(0)), static_cast<arma::uword>(labels->shape(1)));
-        std::copy_n(labels->data(), codes.n_elem, codes.memptr());
+        const auto view = labels->unchecked<2>();
+        const py::ssize_t n_rows = view.shape(0);
+        const py::ssize_t n_cols = view.shape(1);
+        codes.set_size(static_cast<arma::uword>(n_rows), static_cast<arma::uword>(n_cols));
+        if (n_rows > 0) {
+            for (py::ssize_t j = 0; j < n_cols; ++j) {
+                arma::sword* dst = codes.colptr(static_cast<arma::uword>(j));
+                for (py::ssize_t i = 0; i < n_rows; ++i) {
+                    dst[i] = static_cast<arma::sword>(view(i, j));
+                }
+            }
+        }
     }
     const arma::uvec levels(n_levels);
     Held<actionet::DenseView> held;

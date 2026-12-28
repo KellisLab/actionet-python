@@ -151,6 +151,17 @@ def test_build_network_interrupt(algorithm, n):
     assert latency < MAX_LATENCY
 
 
+def test_build_network_deterministic_interrupt():
+    X = np.random.default_rng(1).random((20000, 30), dtype=np.float32)
+    latency = _interrupt_latency(
+        _core.build_network, X, algorithm="k*nn", k=10, thread_no=2, deterministic=True, verbose=False
+    )
+    assert latency < MAX_LATENCY
+
+    small = _core.build_network(X[:50], algorithm="k*nn", thread_no=2, deterministic=True, verbose=False)
+    assert small.shape == (50, 50)
+
+
 # ---------------------------------------------------------------------------
 # SVD, kernel reduction and corrections
 # ---------------------------------------------------------------------------
@@ -230,3 +241,46 @@ def test_label_propagation_interrupt():
     G = _big_graph()
     labels = np.random.default_rng(0).integers(0, 10, G.shape[0]).astype(float)
     assert _interrupt_latency(_core.run_lpa, G, labels, iters=100_000, thread_no=2) < MAX_LATENCY
+
+
+@pytest.fixture(scope="module")
+def coreness_graph():
+    """Variable-degree canonical CSR graph large enough that peeling exceeds INTERRUPT_AFTER."""
+    n = 3_000_000
+    max_deg = 48
+    rng = np.random.default_rng(0)
+    deg = rng.integers(2, max_deg + 1, size=n, dtype=np.int32)
+    cols = rng.integers(0, n, size=(n, max_deg), dtype=np.int32)
+    rank = np.arange(max_deg, dtype=np.int32)[None, :]
+    cols[rank >= deg[:, None]] = n
+    cols.sort(axis=1)
+    keep = cols < n
+    keep[:, 1:] &= cols[:, 1:] != cols[:, :-1]
+    indptr = np.empty(n + 1, dtype=np.int32)
+    indptr[0] = 0
+    np.cumsum(keep.sum(axis=1, dtype=np.int32), out=indptr[1:])
+    indices = cols[keep]
+    del cols, keep, deg, rank
+    data = np.ones(indices.size, dtype=np.float32)
+    G = sp.csr_matrix((data, indices, indptr), shape=(n, n))
+    G.has_sorted_indices = True
+    G.has_canonical_format = True
+    return G
+
+
+def test_compute_coreness_interrupt(coreness_graph):
+    latency = _interrupt_latency(_core.compute_coreness, coreness_graph, thread_no=2)
+    assert latency < MAX_LATENCY
+
+    small = _core.compute_coreness(_big_graph(40), thread_no=2)
+    assert small.shape == (40,)
+
+
+def test_compute_archetype_centrality_interrupt(coreness_graph):
+    n = coreness_graph.shape[0]
+    labels = (np.arange(n, dtype=np.int32) >= n // 10).astype(np.int32)
+    latency = _interrupt_latency(_core.compute_archetype_centrality, coreness_graph, labels, thread_no=2)
+    assert latency < MAX_LATENCY
+
+    small = _core.compute_archetype_centrality(_big_graph(40), np.zeros(40, dtype=np.int32), thread_no=2)
+    assert small.shape == (40,)

@@ -453,6 +453,97 @@ def test_design_product(counts, tmp_path, storage):
             _core.close_backed_operator(op)
 
 
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_design_product_backed_lazy_transform(counts, tmp_path, fmt):
+    """Backed `design_product` applies `lazy_transform` identically for CSR and CSC."""
+    from actionet.io.operator import open_backed_operator_for
+
+    S, _ = counts
+    rng = np.random.default_rng(3)
+    n_levels = [4, 7]
+    labels = np.column_stack([rng.integers(0, 4, 40), rng.integers(-1, 6, 40)])
+    extra = rng.normal(size=(40, 3))
+    design = np.zeros((40, 11))
+    for first, codes in zip((0, 4), labels.T):
+        rows = np.flatnonzero(codes >= 0)
+        design[rows, first + codes[rows]] = 1.0
+
+    dense = S.toarray()
+    row_sums = dense.sum(axis=1)
+    scale = np.divide(1e4, row_sums, out=np.zeros_like(row_sums), where=row_sums > 0)
+    log_base = 2.0
+    transformed = np.log1p(dense * scale[:, None]) / np.log(log_base)
+    expected = transformed.T @ np.hstack([design, extra])
+
+    matrix = S.tocsr() if fmt == "csr" else S.tocsc()
+    path = tmp_path / f"lazy_{fmt}.h5ad"
+    ad.AnnData(X=matrix).write_h5ad(path)
+    backed = ad.read_h5ad(path, backed="r")
+    try:
+        lt = actionet.create_lazy_transform(backed, target_sum=1e4, log_base=log_base, backed_chunk_size=7)
+        with open_backed_operator_for(
+            backed,
+            layer=None,
+            context="test_design_product_lazy",
+            chunk_size=7,
+            lazy_transform=lt,
+        ) as op:
+            both = _core.design_product(op, labels, n_levels, extra)
+            # Backed operators use fastlog (~0.3% peak relative error until P8.1); exact match
+            # against dense op.rmatmat verifies identical transform application across paths.
+            via_dense = _core.design_product(op, dense=np.hstack([design, extra]))
+            np.testing.assert_allclose(both, via_dense, rtol=1e-12, atol=1e-12)
+            np.testing.assert_allclose(both, expected, rtol=2e-2, atol=1e-2)
+            only_labels = _core.design_product(op, labels, n_levels)
+            np.testing.assert_array_equal(only_labels, both[:, :11])
+            np.testing.assert_array_equal(only_labels, _core.design_product(op, dense=design))
+    finally:
+        backed.file.close()
+
+
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+@pytest.mark.parametrize("use_lazy", [False, True], ids=["raw", "lazy"])
+def test_design_product_backed_thread_determinism(tmp_path, fmt, use_lazy):
+    """Backed `design_product` is bitwise identical across `n_threads=1` and `n_threads=4`."""
+    rng = np.random.default_rng(11)
+    n_obs, n_vars = 240, 80
+    dense = rng.poisson(0.8, size=(n_obs, n_vars)).astype(np.float64)
+    matrix = sp.csr_matrix(dense) if fmt == "csr" else sp.csc_matrix(dense)
+    path = tmp_path / f"threads_{fmt}_{use_lazy}.h5ad"
+    ad.AnnData(X=matrix).write_h5ad(path)
+
+    n_levels = [6, 9]
+    labels = np.column_stack([rng.integers(0, 6, n_obs), rng.integers(-1, 8, n_obs)])
+    extra = rng.normal(size=(n_obs, 4))
+
+    op_kwargs = {"file_path": str(path), "group_path": "/X", "chunk_size": 32}
+    if use_lazy:
+        row_sums = dense.sum(axis=1)
+        scale = np.divide(1e4, row_sums, out=np.zeros_like(row_sums), where=row_sums > 0)
+        op_kwargs.update(
+            row_scale_factors=scale,
+            apply_log1p=True,
+            log_scale=float(1.0 / np.log(2.0)),
+        )
+
+    op1 = _core.create_backed_operator(**op_kwargs, n_threads=1)
+    try:
+        res1_labels = _core.design_product(op1, labels, n_levels)
+        res1_both = _core.design_product(op1, labels, n_levels, extra)
+    finally:
+        _core.close_backed_operator(op1)
+
+    op4 = _core.create_backed_operator(**op_kwargs, n_threads=4)
+    try:
+        res4_labels = _core.design_product(op4, labels, n_levels)
+        res4_both = _core.design_product(op4, labels, n_levels, extra)
+    finally:
+        _core.close_backed_operator(op4)
+
+    np.testing.assert_array_equal(res4_labels, res1_labels)
+    np.testing.assert_array_equal(res4_both, res1_both)
+
+
 def _misaligned(a):
     """Copy of ``a`` whose data starts one byte off its alignment."""
     buffer = np.zeros(a.nbytes + 1, dtype=np.uint8)

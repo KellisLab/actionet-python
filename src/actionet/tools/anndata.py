@@ -67,16 +67,24 @@ def require_copyable(adata: AnnData, inplace: bool, context: str) -> None:
 def norm_method_to_int(norm_method) -> int:
     """Translate the ``norm_method`` argument into the C++ integer code.
 
-    Accepts ``"pagerank"`` (=> ``0``), ``"pagerank_sym"`` (=> ``2``), or any
-    value that can be cast to :class:`int`; another string is an error. Kept in
-    one place so all diffusion call sites agree on the encoding.
+    Accepts ``"pagerank"`` (=> ``0``), ``"pagerank_sym"`` (=> ``2``), or an
+    integer in ``{0, 1, 2}`` (excluding booleans and floats). Kept in one place
+    so all diffusion call sites agree on the encoding.
     """
     if isinstance(norm_method, str):
         codes = {"pagerank": 0, "pagerank_sym": 2}
         if norm_method not in codes:
-            raise ValueError(f"Invalid norm_method '{norm_method}'. Must be 'pagerank' or 'pagerank_sym'.")
+            raise ValueError(
+                f"Invalid norm_method '{norm_method}'. Must be 'pagerank', 'pagerank_sym', or an integer in {{0, 1, 2}}."
+            )
         return codes[norm_method]
-    return int(norm_method)
+    if isinstance(norm_method, (int, np.integer)) and not isinstance(norm_method, (bool, np.bool_)):
+        code = int(norm_method)
+        if code in (0, 1, 2):
+            return code
+    raise ValueError(
+        f"Invalid norm_method {norm_method!r}. Must be 'pagerank', 'pagerank_sym', or an integer in {{0, 1, 2}}."
+    )
 
 
 def as_plain_labels(labels):

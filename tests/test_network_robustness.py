@@ -30,7 +30,12 @@ ENTRY_POINTS = {
     "run_label_propagation": lambda a: an.run_label_propagation(a, "label", inplace=False),
     "cluster_network": lambda a: an.cluster_network(a, inplace=False),
     "layout_network": lambda a: an.layout_network(a, initial_coords="H_merged", inplace=False),
+    "run_action": lambda a: an.run_action(a, inplace=False),
     "run_actionet": lambda a: an.run_actionet(a, inplace=False),
+    "compute_feature_specificity": lambda a: an.compute_feature_specificity(a, "label", inplace=False),
+    "compute_archetype_feature_specificity": lambda a: an.compute_archetype_feature_specificity(
+        a, "H_merged", inplace=False
+    ),
 }
 
 
@@ -39,25 +44,56 @@ def test_backed_inplace_false_raises_before_computing(name, tmp_path, monkeypatc
     path = tmp_path / "a.h5ad"
     _adata().write_h5ad(path)
     backed = ad.read_h5ad(path, backed="r+")
+    try:
+        from actionet import _core
 
-    from actionet import _core
+        def fail(*args, **kwargs):
+            raise AssertionError("the computation started")
 
-    def fail(*args, **kwargs):
-        raise AssertionError("the computation started")
-
-    for fn in ("build_network", "compute_network_diffusion", "compute_coreness", "run_lpa", "layout_network",
-               "run_action"):
-        monkeypatch.setattr(_core, fn, fail)
-    with pytest.raises(ValueError, match=rf"{name}\(inplace=False\) does not support backed AnnData"):
-        ENTRY_POINTS[name](backed)
+        for fn in (
+            "build_network",
+            "compute_network_diffusion",
+            "compute_coreness",
+            "run_lpa",
+            "layout_network",
+            "run_action",
+            "compute_feature_specificity_backed_dense_operator",
+            "archetype_feature_specificity_backed_dense_operator",
+        ):
+            monkeypatch.setattr(_core, fn, fail)
+        with pytest.raises(ValueError, match=rf"{name}\(inplace=False\) does not support backed AnnData"):
+            ENTRY_POINTS[name](backed)
+    finally:
+        backed.file.close()
 
 
 def test_backed_return_raw_ignores_inplace(tmp_path):
     path = tmp_path / "a.h5ad"
-    _adata().write_h5ad(path)
+    base = _adata()
+    base.X = np.random.default_rng(11).random((60, 3), dtype=np.float32) + np.float32(0.1)
+    base.write_h5ad(path)
     backed = ad.read_h5ad(path, backed="r+")
-    out = an.compute_network_diffusion(backed, "H_merged", return_raw=True, inplace=False)
-    assert out.shape == (60, 4)
+    try:
+        out = an.compute_network_diffusion(backed, "H_merged", return_raw=True, inplace=False)
+        assert out.shape == (60, 4)
+
+        cent = an.compute_network_centrality(backed, return_raw=True, inplace=False)
+        assert cent.shape == (60,)
+
+        prop = an.run_label_propagation(backed, "label", return_raw=True, inplace=False, verbose=False)
+        assert prop.shape == (60,)
+
+        spec = an.compute_feature_specificity(backed, "label", return_raw=True, inplace=False)
+        assert spec["average_profile"].shape == (3, 3)
+
+        arch_spec = an.compute_archetype_feature_specificity(backed, "H_merged", return_raw=True, inplace=False)
+        assert arch_spec["archetypes"].shape == (3, 4)
+
+        pytest.importorskip("igraph")
+        clusters = an.cluster_network(backed, return_raw=True, inplace=False)
+        assert clusters.shape == (60,)
+    finally:
+        backed.file.close()
 
 
 # Centrality ------------------------------------------------------------------------------------
@@ -112,8 +148,46 @@ def test_centrality_does_not_copy_the_graph():
 def test_centrality_rejects_a_rectangular_graph():
     from actionet import _core
 
+    rect = sp.csr_matrix((5, 4))
     with pytest.raises(ValueError, match="must be square"):
-        _core.compute_coreness(sp.csr_matrix((5, 4)))
+        _core.compute_coreness(rect)
+    with pytest.raises(ValueError, match="must be square"):
+        _core.compute_archetype_centrality(rect, np.zeros(4, dtype=np.int32))
+    with pytest.raises(ValueError, match="must be square"):
+        an.compute_network_centrality(rect, algorithm="local_coreness", labels=np.zeros(4, dtype=np.int32))
+
+
+def test_compute_archetype_centrality_accepts_n_threads():
+    adata = _adata(n=90, seed=4)
+    labels = np.random.default_rng(2).integers(0, 4, 90)
+    an.compute_archetype_centrality(adata, labels, key_added="c1", n_threads=1)
+    an.compute_archetype_centrality(adata, labels, key_added="c2", n_threads=2)
+    np.testing.assert_array_equal(adata.obs["c1"].to_numpy(), adata.obs["c2"].to_numpy())
+
+
+def test_run_lpa_rejects_invalid_inputs():
+    from actionet import _core
+
+    G = _adata(n=20, seed=9).obsp["actionet"]
+    labels = (np.arange(20) % 3).astype(float)
+    with pytest.raises(ValueError, match="must be square"):
+        _core.run_lpa(G[:15], labels[:15], verbose=False)
+    with pytest.raises(ValueError, match="labels length"):
+        _core.run_lpa(G, labels[:-1], verbose=False)
+    with pytest.raises(RuntimeError, match="out of bounds"):
+        _core.run_lpa(G, labels, fixed_labels=np.array([0, 20], dtype=np.int64), verbose=False)
+    with pytest.raises(RuntimeError, match="non-negative"):
+        _core.run_lpa(G, labels, fixed_labels=np.array([-1], dtype=np.int64), verbose=False)
+
+
+def test_run_label_propagation_is_silent_without_verbose(capfd):
+    adata = _adata(n=60, seed=8)
+    capfd.readouterr()
+    out = an.run_label_propagation(adata, "label", return_raw=True, verbose=False)
+    captured = capfd.readouterr()
+    assert out.shape == (60,)
+    assert captured.out == ""
+    assert captured.err == ""
 
 
 # Diffusion -------------------------------------------------------------------------------------
@@ -343,6 +417,120 @@ def test_messages_go_to_configured_logging_instead_of_stdout(capsys, caplog):
         report_progress("not this one", verbose=False)
     assert [r.message for r in caplog.records if r.name == "actionet.progress"] == ["a message"]
     assert capsys.readouterr().out == ""
+
+
+def test_progress_honors_basicconfig_warning_and_preimport_levels():
+    import subprocess
+    import sys
+    import textwrap
+
+    code = textwrap.dedent("""
+        import io, logging
+
+        stream = io.StringIO()
+        logging.basicConfig(level=logging.WARNING, stream=stream)
+        from actionet._progress import report_progress
+
+        report_progress("should not appear")
+        assert stream.getvalue() == "", f"unexpected log: {stream.getvalue()!r}"
+
+        logging.getLogger().setLevel(logging.INFO)
+        report_progress("visible via root")
+        assert "visible via root" in stream.getvalue()
+    """)
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == ""
+
+    preimport_code = textwrap.dedent("""
+        import logging
+
+        logging.getLogger("actionet.progress").setLevel(logging.WARNING)
+        from actionet._progress import report_progress
+
+        assert logging.getLogger("actionet.progress").level == logging.WARNING
+        report_progress("muted before import")
+    """)
+    proc2 = subprocess.run([sys.executable, "-c", preimport_code], capture_output=True, text=True, check=False)
+    assert proc2.returncode == 0, proc2.stderr
+    assert proc2.stdout == ""
+
+
+def test_progress_honors_explicit_level_without_handlers(capsys, monkeypatch):
+    import logging
+
+    from actionet._progress import report_progress
+
+    root = logging.getLogger()
+    parent = logging.getLogger("actionet")
+    progress = logging.getLogger("actionet.progress")
+
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(parent, "handlers", [])
+    monkeypatch.setattr(progress, "handlers", [])
+
+    old_parent_level = parent.level
+    old_progress_level = progress.level
+    try:
+        parent.setLevel(logging.NOTSET)
+        progress.setLevel(logging.NOTSET)
+        report_progress("unconfigured prints")
+        assert capsys.readouterr().out.strip() == "unconfigured prints"
+
+        parent.setLevel(logging.WARNING)
+        report_progress("muted by parent")
+        assert capsys.readouterr().out == ""
+
+        progress.setLevel(logging.INFO)
+        report_progress("enabled on child")
+        assert capsys.readouterr().out.strip() == "enabled on child"
+
+        parent.setLevel(logging.NOTSET)
+        progress.setLevel(logging.WARNING)
+        report_progress("muted by child")
+        assert capsys.readouterr().out == ""
+    finally:
+        parent.setLevel(old_parent_level)
+        progress.setLevel(old_progress_level)
+
+
+def test_direct_handler_on_progress_logger_does_not_duplicate_to_stdout(capsys, monkeypatch):
+    import io
+    import logging
+
+    from actionet._progress import report_progress
+
+    root = logging.getLogger()
+    parent = logging.getLogger("actionet")
+    progress = logging.getLogger("actionet.progress")
+
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(parent, "handlers", [])
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    old_level = progress.level
+    progress.addHandler(handler)
+    progress.setLevel(logging.INFO)
+    try:
+        report_progress("direct handler only")
+    finally:
+        progress.removeHandler(handler)
+        progress.setLevel(old_level)
+
+    assert stream.getvalue().strip() == "direct handler only"
+    assert capsys.readouterr().out == ""
+
+
+def test_run_actionet_rejects_missing_layout_init_key(pipeline_input, monkeypatch):
+    from actionet import _core
+
+    def fail(*args, **kwargs):
+        raise AssertionError("the computation started")
+
+    monkeypatch.setattr(_core, "run_action", fail)
+    with pytest.raises(ValueError, match="not found in adata.obsm"):
+        an.run_actionet(pipeline_input, layout_init_key="missing_init", verbose=False)
 
 
 def test_run_actionet_deterministic_network(pipeline_input):

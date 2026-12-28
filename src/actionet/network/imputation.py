@@ -145,7 +145,8 @@ def impute_features(
     resolved = resolve_requested_features(features, space, context="impute_features")
 
     if len(resolved.matched_names) == 0:
-        raise ValueError("None of the specified features found in adata.var_names")
+        source_label = "adata.var_names" if features_use is None else f"adata.var['{features_use}']"
+        raise ValueError(f"None of the specified features found in {source_label}")
 
     matched_features = resolved.matched_names
     feature_indices = resolved.matched_indices
@@ -207,10 +208,12 @@ def impute_features(
         chunk_size=backed_chunk_size,
         lazy_transform=lazy_transform,
         n_threads=n_threads,
-        prefer_sparse=in_batches and source.is_sparse,
+        prefer_sparse=(in_batches or method == "pca") and source.is_sparse,
     )
 
     if method == "pca":
+        original_max = _column_max(columns)
+        del columns
         smooth_out = smooth_kernel(
             adata,
             network_key=network_key,
@@ -222,7 +225,7 @@ def impute_features(
             return_raw=True,
         )
         W = smooth_out["SVD_out"]["u"][feature_indices, :]
-        imputed = _rescale((W @ smooth_out["H"].T).T, _column_max(columns))
+        imputed = _rescale((W @ smooth_out["H"].T).T, original_max)
     else:
         if in_batches:
             imputed = np.empty((adata.n_obs, n_features))

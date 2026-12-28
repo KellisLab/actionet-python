@@ -24,7 +24,7 @@ REQUIRED_KEYS = {
     },
     "openmp": {"runtime", "library", "version", "max_threads", "loaded_runtimes"},
     "armadillo": {"version", "arma_64bit_word", "openmp_threads", "no_debug", "use_openmp"},
-    "simd": {"hnswlib", "jsd"},
+    "simd": {"hnswlib", "jsd", "macros"},
     "hdf5": {"compile_version", "runtime_version", "loaded_libraries"},
 }
 
@@ -102,6 +102,8 @@ def test_build_info_print(capsys):
     out = capsys.readouterr().out
     assert "OpenMP" in out
     assert "HDF5" in out
+    assert "SIMD" in out
+    assert "jsd" in out
     assert isinstance(result, dict)
     assert result["python"]["version"] == platform.python_version()
     assert "build_info" in actionet.__all__

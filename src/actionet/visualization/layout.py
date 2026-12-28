@@ -154,8 +154,6 @@ def layout_network(
 
     from ..tools.anndata import require_copyable, resolve_network
     require_copyable(adata, inplace, "layout_network")
-    if not inplace:
-        adata = adata.copy()
     G = resolve_network(adata, network_key)
     
     # Handle initial_coords
@@ -238,6 +236,8 @@ def layout_network(
         aj=aj_arr,
     )
 
+    if not inplace:
+        adata = adata.copy()
     persist_updates(adata, obsm={key_added: coords})
     if not inplace:
         return adata

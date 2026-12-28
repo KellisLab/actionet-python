@@ -105,6 +105,7 @@ def decompose_action(
     max_iter: int = 100,
     tolerance: float = 1e-16,
     n_threads: int = 0,
+    verbose: bool = True,
 ) -> dict:
     """
     Run ACTION decomposition and return full trace of C and H matrices.
@@ -130,6 +131,8 @@ def decompose_action(
         default, turn early stopping off.
     n_threads
         Number of threads (0=auto).
+    verbose
+        Print progress messages.
 
     Returns
     -------
@@ -157,7 +160,7 @@ def decompose_action(
     _check_k_range(k_min, k_max)
     _check_aa_settings(max_iter, tolerance)
     _check_finite(S_r=S_r)
-    result = _core.decomp_action(S_r, k_min, k_max, max_iter, tolerance, n_threads)
+    result = _core.decomp_action(S_r, k_min, k_max, max_iter, tolerance, n_threads, verbose)
     _warn_if_k_max_lowered(k_max, result["k_max"], S_r)
     return result
 
@@ -168,6 +171,7 @@ def collect_archetypes(
     specificity_threshold: float = -3.0,
     min_observations: int = 3,
     n_threads: int = 0,
+    verbose: bool = True,
 ) -> dict:
     """
     Filter and aggregate multi-level archetypes.
@@ -186,6 +190,8 @@ def collect_archetypes(
     n_threads
         Number of threads (0=auto). It does not limit the correlations between
         archetypes, which use the threads of the BLAS library.
+    verbose
+        Print progress messages.
 
     Returns
     -------
@@ -205,7 +211,7 @@ def collect_archetypes(
         raise ValueError(f"min_observations must be non-negative, got {min_observations}.")
     _check_finite(C_stacked=C_stacked, H_stacked=H_stacked)
     return _core.collect_archetypes(
-        C_stacked, H_stacked, specificity_threshold, min_observations, n_threads
+        C_stacked, H_stacked, specificity_threshold, min_observations, n_threads, verbose
     )
 
 
@@ -214,6 +220,7 @@ def merge_archetypes(
     C_stacked: np.ndarray,
     H_stacked: np.ndarray,
     n_threads: int = 0,
+    verbose: bool = True,
 ) -> dict:
     """
     Identify and merge redundant archetypes.
@@ -228,6 +235,8 @@ def merge_archetypes(
         Stacked H matrix from collect_archetypes.
     n_threads
         Number of threads (0=auto).
+    verbose
+        Print progress messages.
 
     Returns
     -------
@@ -243,7 +252,7 @@ def merge_archetypes(
         If the input has NaN or infinite values, or no archetypes.
     """
     _check_finite(S_r=S_r, C_stacked=C_stacked, H_stacked=H_stacked)
-    return _core.merge_archetypes(S_r, C_stacked, H_stacked, n_threads)
+    return _core.merge_archetypes(S_r, C_stacked, H_stacked, n_threads, verbose)
 
 
 def run_simplex_regression(

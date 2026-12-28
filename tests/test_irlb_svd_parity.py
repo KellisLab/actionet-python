@@ -471,6 +471,63 @@ def test_parity_inmemory_vs_backed_dense_halko(tmp_path):
             h5ad_path.unlink()
 
 
+def test_parity_inmemory_vs_backed_dense_irlb(tmp_path):
+    """Backed dense IRLB matches in-memory dense IRLB cleanly (`products_use_blas() == true`)."""
+    os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
+
+    n_components = 12
+    X_dense = _create_test_matrix(
+        n_obs=250, n_vars=120, density=1.0, rank=25, as_sparse=False, random_state=790
+    )
+
+    result_mem = an.run_svd(
+        X_dense, n_components=n_components, algorithm="irlb", seed=42, verbose=False
+    )
+    adata_mem = ad.AnnData(X=X_dense.copy())
+    an.reduce_kernel(adata_mem, n_components=10, svd_algorithm="irlb", seed=42, verbose=False)
+
+    adata_backed, h5ad_path = _create_backed_anndata(X_dense, tmp_path, "parity_backed_dense_irlb")
+    try:
+        for n_threads in (1, 2):
+            result_backed = an.run_svd(
+                adata_backed,
+                n_components=n_components,
+                algorithm="irlb",
+                seed=42,
+                verbose=False,
+                backed_chunk_size=64,
+                backed_n_threads=n_threads,
+            )
+            _validate_svd_result(result_backed, X_dense, n_components)
+            np.testing.assert_allclose(result_backed["d"], result_mem["d"], rtol=1e-10, atol=1e-10)
+            np.testing.assert_allclose(
+                result_backed["u"].T @ result_backed["u"], np.eye(n_components), atol=1e-10
+            )
+            np.testing.assert_allclose(
+                result_backed["v"].T @ result_backed["v"], np.eye(n_components), atol=1e-10
+            )
+
+        an.reduce_kernel(
+            adata_backed,
+            n_components=10,
+            svd_algorithm="irlb",
+            seed=42,
+            verbose=False,
+            backed_chunk_size=64,
+        )
+        np.testing.assert_allclose(
+            adata_backed.uns["action_reduction_params"]["sigma"],
+            adata_mem.uns["action_reduction_params"]["sigma"],
+            rtol=1e-8,
+            atol=1e-10,
+        )
+    finally:
+        if hasattr(adata_backed, "file") and adata_backed.file is not None:
+            adata_backed.file.close()
+        if h5ad_path.exists():
+            h5ad_path.unlink()
+
+
 # ============================================================================
 # Stress Test: All Combinations
 # ============================================================================
@@ -766,6 +823,76 @@ def test_sparse_irlb_does_not_depend_on_the_thread_count(tmp_path):
     assert len(results[1]) >= 14
     assert results[3] == results[1]
     assert results[8] == results[1]
+
+
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_backed_sparse_irlb_explicit_n_threads_bitwise(tmp_path, fmt):
+    """Backed sparse IRLB with explicit `backed_n_threads=2` matches `backed_n_threads=1` bitwise."""
+    os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
+
+    X_sparse = _create_test_matrix(
+        n_obs=300, n_vars=120, density=0.12, rank=25, as_sparse=True, random_state=901
+    )
+    X_sparse = X_sparse.tocsr() if fmt == "csr" else X_sparse.tocsc()
+    path = tmp_path / f"irlb_threads_{fmt}.h5ad"
+    ad.AnnData(X=X_sparse).write_h5ad(path)
+    adata_backed = ad.read_h5ad(path, backed="r")
+    try:
+        res1 = an.run_svd(
+            adata_backed,
+            n_components=10,
+            algorithm="irlb",
+            seed=0,
+            verbose=False,
+            backed_chunk_size=64,
+            backed_n_threads=1,
+        )
+        res2 = an.run_svd(
+            adata_backed,
+            n_components=10,
+            algorithm="irlb",
+            seed=0,
+            verbose=False,
+            backed_chunk_size=64,
+            backed_n_threads=2,
+        )
+    finally:
+        adata_backed.file.close()
+
+    for key in ("u", "d", "v"):
+        np.testing.assert_array_equal(res2[key], res1[key])
+
+
+def test_sparse_operator_irlb_n_threads_1_vs_2_bitwise():
+    """In-memory `SparseMatrixOperator` IRLB (CSR and CSC) matches bitwise at 1 vs 2 threads."""
+    code = textwrap.dedent(
+        """
+        import hashlib
+        import numpy as np
+        import scipy.sparse as sp
+        import actionet as an
+
+        rng = np.random.default_rng(7)
+        X = sp.random(600, 200, density=0.1, format="csr", random_state=7)
+        X.data = rng.uniform(0.5, 5.0, size=X.nnz)
+        for fmt, mat in (("csr", X.tocsr()), ("csc", X.tocsc())):
+            res = an.run_svd(mat, n_components=12, algorithm="irlb", seed=0, verbose=False)
+            for key in ("u", "d", "v"):
+                digest = hashlib.sha1(np.ascontiguousarray(res[key]).tobytes()).hexdigest()
+                print("bits", fmt, key, digest)
+        """
+    )
+    outputs = {}
+    for threads in (1, 2):
+        env = {**os.environ, "OMP_NUM_THREADS": str(threads)}
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True, text=True, timeout=180, env=env,
+        )
+        assert proc.returncode == 0, proc.stderr
+        outputs[threads] = [line for line in proc.stdout.splitlines() if line.startswith("bits ")]
+    assert len(outputs[1]) == 6
+    assert outputs[2] == outputs[1]
 
 
 # ============================================================================

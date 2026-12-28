@@ -9,6 +9,7 @@ from .action import (
     run_action,
 )
 from .visualization import (
+    compute_node_colors,
     layout_network,
 )
 from .network import (
@@ -18,7 +19,6 @@ from .network import (
 )
 from .tools import scale
 from .tools.anndata import require_copyable
-from .visualization import compute_node_colors
 from .io.checkpoint import checkpoint_backed
 from .io.persist import (
     AUTO_PERSIST_UNS_KEY,
@@ -221,6 +221,10 @@ def run_actionet(
     build_network : Build cell-cell network
     """
     require_copyable(adata, inplace, "run_actionet")
+    if layout_init_key is not None and layout_init_key not in adata.obsm:
+        raise ValueError(
+            f"Layout initial coordinates '{layout_init_key}' not found in adata.obsm."
+        )
     if not inplace:
         adata = adata.copy()
 
@@ -273,8 +277,7 @@ def run_actionet(
         # Step 3: Compute network centrality (parity with R `runACTIONet`).
         # R uses `algorithm = "local_coreness"` keyed on `assigned_archetype`; we
         # mirror that here. Centrality is written to `adata.obs["node_centrality"]`
-        # and is consumed downstream by `compute_node_colors` and external
-        # tooling.
+        # for downstream analysis and visualization.
         report_progress("Computing network centrality...", verbose)
         compute_network_centrality(
             adata,

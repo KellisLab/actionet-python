@@ -16,7 +16,7 @@ from .specificity import (
 from ..io.lazy_transform import LazyTransform, _validate_lazy_transform
 from ..io.operator import open_backed_operator_for
 from .. import _core
-from ..io.matrix_source import MatrixSource
+from ..io.matrix_source import MatrixSource, read_columns
 from ..tools.anndata import as_plain_labels
 
 
@@ -288,6 +288,7 @@ def annotate_cells(
     n_threads: int = 0,
     backed_chunk_size: int = 8192,
     lazy_transform: Optional[LazyTransform] = None,
+    verbose: bool = True,
 ) -> Dict[str, np.ndarray]:
     """
     Infer cell annotations from imputed gene expression for all cells.
@@ -338,11 +339,14 @@ def annotate_cells(
         Ignored for in-memory objects.
     lazy_transform : LazyTransform, optional
         Pre-built lazy logcount transform for backed AnnData inputs.
-        Only applied when ``method="vision"`` and the input is backed.
+        Applied for both ``method="vision"`` and ``method="actionet"`` when the
+        input is backed.
         When provided, the backed operator applies per-row normalization
         and log1p on-the-fly without requiring a persisted ``logcounts``
         layer.  Only valid when ``layer=None``.
         Create with :func:`~actionet.lazy_transform.create_lazy_transform`.
+    verbose : bool, optional (default: True)
+        Print progress messages when ``use_lpa=True``.
 
     Returns
     -------
@@ -382,6 +386,11 @@ def annotate_cells(
     # in memory like with Rcpp. Objects must be translated and passed by copy.
     # Low cost operations that can be done by libactionet are done here because
     # the cost to compute is cheaper than the cost to translate and pass by copy.
+
+    if method not in ("vision", "actionet"):
+        raise ValueError(f"Unknown method: {method}. Must be 'vision' or 'actionet'.")
+    if not 0 <= alpha <= 1:
+        raise ValueError(f"'alpha' must be in [0, 1], got {alpha}.")
 
     # Get feature labels
     from .._feature_lookup import resolve_feature_space
@@ -530,14 +539,15 @@ def annotate_cells(
 
         X_sub = X_markers[required_idx, :]
 
-        if source.is_backed:
-            S_sub = source.feature_subset(
-                required_idx,
-                chunk_size=backed_chunk_size,
-                prefer_sparse=True,
-            )
-        else:
-            S_sub = source.matrix[:, required_idx]
+        S_sub = read_columns(
+            source,
+            required_idx,
+            context="annotate_cells",
+            chunk_size=backed_chunk_size,
+            lazy_transform=lazy_transform,
+            n_threads=n_threads,
+            prefer_sparse=True,
+        )
 
         if not issparse(S_sub):
             S_sub = csr_matrix(np.asarray(S_sub))
@@ -626,6 +636,7 @@ def annotate_cells(
             sig_threshold=3.0,
             fixed_labels=None,
             thread_no=n_threads,
+            verbose=verbose,
         )
 
         result["labels_corrected"] = unique_labels[corrected_numeric.astype(np.intp)]

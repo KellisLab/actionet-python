@@ -63,6 +63,51 @@ def compute_network_centrality(
     standard deviation. Cells with a missing label (NaN/None) get centrality 0,
     belong to no group, and are excluded from every induced subgraph; a
     ``UserWarning`` reports how many there are.
+
+    Parameters
+    ----------
+    X : AnnData or scipy.sparse.spmatrix
+        Annotated data matrix containing a precomputed network in
+        ``X.obsp[network_key]``, or a square sparse adjacency matrix directly.
+        When a sparse matrix is passed, the raw centrality array is always
+        returned and ``network_key``, ``key_added``, ``return_raw``, and
+        ``inplace`` are ignored.
+    algorithm : {"coreness", "pagerank", "local_coreness", "local_pagerank"}, default "coreness"
+        Centrality measure to compute.
+    labels : str, array-like, or None, default None
+        Group labels required for ``"local_coreness"`` and ``"local_pagerank"``.
+        Can be an ``X.obs`` column name (when ``X`` is AnnData) or a 1D array
+        with one entry per node.
+    alpha : float, default 0.9
+        Damping factor for PageRank variants (clipped to ``[0.0, 0.99]``).
+    max_iter : int, default 5
+        Maximum diffusion iterations for PageRank variants.
+    tol : float, default 1e-8
+        Convergence tolerance for PageRank variants.
+    n_threads : int, default 0
+        Number of threads (0 = auto).
+    network_key : str, default "actionet"
+        Key in ``X.obsp`` containing the network (AnnData input only).
+    key_added : str or None, default None
+        Key in ``X.obs`` to store the centrality vector. Defaults to
+        ``f"{algorithm}_{network_key}"``.
+    return_raw : bool, default False
+        If ``True``, return the 1D centrality array directly without modifying
+        ``X`` (``inplace`` is ignored).
+    inplace : bool, default True
+        If ``True``, modify ``X`` in place and return ``None``. If ``False``,
+        return a modified copy. ``False`` is not supported for backed AnnData
+        unless ``return_raw=True``; use ``inplace=True`` or ``X.to_memory()``.
+
+    Returns
+    -------
+    None
+        When ``X`` is AnnData, ``inplace=True``, and ``return_raw=False``.
+    AnnData
+        Modified copy of ``X`` when ``inplace=False`` and ``return_raw=False``.
+    np.ndarray
+        1D array of centrality scores (length ``n_nodes``) when
+        ``return_raw=True`` or when ``X`` is a sparse matrix.
     """
     valid_algorithms = {"coreness", "pagerank", "local_coreness", "local_pagerank"}
     if algorithm not in valid_algorithms:
@@ -79,7 +124,10 @@ def compute_network_centrality(
     else:
         G = X
 
-    n_cells = G.shape[1]
+    if G.ndim != 2 or G.shape[0] != G.shape[1]:
+        raise ValueError(f"Network graph must be square, got shape {G.shape}.")
+
+    n_cells = G.shape[0]
 
     if algorithm in ("local_coreness", "local_pagerank"):
         if labels is None:
