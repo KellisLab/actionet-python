@@ -277,5 +277,6 @@ if its batch composition differs from the one its cell types predict by a total 
 
 ### Open
 
-- Thread contention between IRLB and pthreads OpenBLAS at 48 threads. P7.5 helps only the smallest input (D22).
+- Thread contention between IRLB and pthreads OpenBLAS at 48 threads. P7.5 helps only the smallest input. Fixed by D22 (2026-12-28),
+  which also renamed `work_per_thread` to `min_parallel_work`.
 - Deleting the stale `obs[f"{key}_groups"]` from backed files (P9.5).

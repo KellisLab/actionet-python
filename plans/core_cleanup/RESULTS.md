@@ -925,3 +925,47 @@ semantics" and "Batch correction".
 Deferred: deleting stale group labels from backed files (P9.5).
 
 Details: [P7_batch_correction_imputation.md](P7_batch_correction_imputation.md) ("Results").
+
+## D22 - IRLB without thread contention (2026-12-28, Linux)
+
+- Parent and libactionet: `core-cleanup/d22-irlb-threads`, from `3dd93eb` / `865b7ea`
+- Builds: GCC 13 with OpenBLAS (pthreads), GCC 13 with MKL and Intel OpenMP, conda-forge GCC 15; C++ tests also with Clang and LLVM OpenMP
+- Machine: Xeon 8581C, 24 cores / 48 threads. Raw results and scripts: `/data/actionet_d22_check/results/`
+- **Not tested on macOS.** Accelerate's `gemv` is fast, so a short timing of `reduce_kernel` and `correct_batch_effect` is due there.
+
+| Item | Tier |
+|---|---|
+| IRLB on sparse input, and corrections of it, 25k cells, in all three builds | T1 |
+| `correct_batch_effect`, 25k cells, 16 threads against 1 | T0 |
+| Dense input; Halko | same code path |
+
+Plain correction / `reduce_kernel` with IRLB, 30 components, ms (synthetic) or s (real cells), P7 -> D22:
+
+| Cells x genes | OpenBLAS, 8 threads | OpenBLAS, 48 threads | MKL, 48 threads |
+|---|---|---|---|
+| 600 x 300 | 28 / 20 -> 20 / 14 | 637 / 245 -> 33 / 25 | 29 / 23 -> 24 / 17 |
+| 1,000 x 500 | 52 / 32 -> 44 / 27 | 4028 / 2263 -> 57 / 31 | 52 / 31 -> 35 / 20 |
+| 2,000 x 1,000 | 224 / 390 -> 231 / 409 | 15977 / 28164 -> 137 / 196 | 151 / 263 -> 111 / 181 |
+| 5,000 x 2,000 | 1446 / 706 -> 1510 / 665 | 25807 / 11871 -> 597 / 283 | 669 / 308 -> 561 / 268 |
+| 10,000 x 3,000 | 7598 / 8629 -> 7701 / 8667 | 26332 / 28052 -> 1571 / 1853 | 1524 / 1615 -> 1463 / 1591 |
+| `scale_25k` | | 4.8 / 4.2 -> 1.2 / 0.9 s | |
+| `scale_200k` | | 12.2 / 9.4 -> 8.3 / 6.4 s | |
+
+At 16 threads the real data takes 2.15 / 1.61 -> 1.95 / 1.45 s (25k) and 16.7 / 12.9 -> 14.7 / 11.4 s (200k). At 4 threads (25k) nothing
+changes. Peak memory is the same.
+
+With 100 components, 8 and 16 threads are 5-25% faster than P7. On one thread, C++ solves are 11% slower for 2,000 x 1,000 at 100 components and
+32% slower for 5,000 x 2,000 at 200; at 30 and 50 they are not slower.
+
+Suites, the same in the three builds: 1220 passed, 1 skipped; native engine 9 xfailed, python engine 3 xfailed; goldens 20 passed, 1 xfailed;
+ctest 16/16. The new thread-count test was added after these runs and passes in all three; it fails on P7. `actionet-r` testthat 94/94.
+
+Found on the way: `test_take_columns_dense_unique` failed once, with MKL. Its data came from `hash()`, which differs between processes, and 3 of
+65,536 possible seeds miss the tolerance of the approximate logarithm, on P7 too. The seed is now fixed.
+
+Changelog:
+
+- `reduce_kernel`, `run_svd` and the corrections no longer slow down on machines with many threads and OpenBLAS.
+- IRLB results on sparse and backed input change in the last digits, and no longer depend on the number of threads.
+
+Decisions: `DECISIONS.md` "IRLB on sparse input does not depend on the thread count".

@@ -6,7 +6,8 @@ the independent P0-P5 audit) are complete and on `dev` in both repos; `dev-core-
 fast-forwarded into `dev` on 2026-12-26. P6 is implemented on `core-cleanup/p6-network` (2026-12-26);
 its Linux check and CI pass (2026-12-27). P7 is implemented on `core-cleanup/p7-batch-impute`, cut from
 P6's branch (2026-12-27); its Linux check is done
-([results](linux_mkl/P7_LINUX_RESULTS.md)); thread contention between IRLB and OpenBLAS stays open (D22). The 3 known D13 gaps in the two
+([results](linux_mkl/P7_LINUX_RESULTS.md)). Thread contention between IRLB and OpenBLAS (D22) is fixed on
+`core-cleanup/d22-irlb-threads` (2026-12-28). The 3 known D13 gaps in the two
 `python`-engine CI legs
 (P9.9) carry strict `python_engine_gap` xfails. Results are in [RESULTS.md](RESULTS.md). PL (UMAP
 layout rewrite) was added on 2026-12-13. It runs after P3, alongside P4 and P5, and took over P6's
@@ -127,6 +128,7 @@ T3 items approved for this program, each landing in its own phase:
 15. Reproducible correction columns in `varm[*_A]` and `obsm[*_B]` (P7.2, D20). Approved on 2026-12-27.
 16. Dominance threshold of within-group correction relative to each batch's share of cells (P7.8, D21). Approved on
     2026-12-27.
+17. Last digits of every IRLB result on sparse and backed input (D22). T1. Approved on 2026-12-27.
 
 ## Evidence labels
 

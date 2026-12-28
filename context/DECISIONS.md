@@ -221,6 +221,27 @@ Halko items of `reduce_kernel` and `reduce_kernel_backed` changed.
 **Related:** `src/libactionet/context/DECISIONS.md` "SVD requests, breakdowns and cancellation";
 `tests/test_svd_robustness.py`, `tests/test_parallel_safety.py`.
 
+### IRLB on sparse input does not depend on the thread count (D22, 2026-12-28)
+
+**Decision:**
+
+- For sparse and backed input, IRLB does its vector work on the OpenMP team that also runs the matrix products, not in
+  BLAS and LAPACK. Dense input stays in BLAS.
+- `run_svd(algorithm="irlb")` on such input is bitwise the same for every thread count. In the tests, so are
+  `reduce_kernel` and `correct_batch_effect` with IRLB, although their dense steps still use BLAS.
+- There is still no runtime BLAS-thread guard and no environment requirement. Approved by the user (D22).
+
+**Rationale:** with pthreads OpenBLAS, its thread pool and the OpenMP team waited actively on the same cores. On 48
+hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 25k cells 4.8 s (now 1.2 s).
+
+**Effect:** T1 for every IRLB result on sparse or backed input, in R too. Halko is unchanged.
+
+**Related:**
+
+- `src/libactionet/context/DECISIONS.md` "IRLB runs in one thread pool"; measurements in
+  `plans/core_cleanup/RESULTS.md` (D22).
+- `tests/test_irlb_svd_parity.py` (`test_sparse_irlb_does_not_depend_on_the_thread_count`).
+
 ---
 
 ## Backed SVD algorithm default

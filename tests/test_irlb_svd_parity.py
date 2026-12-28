@@ -19,7 +19,10 @@ Covers:
 """
 
 import os
+import subprocess
+import sys
 import tempfile
+import textwrap
 from pathlib import Path
 from typing import Dict, Tuple
 
@@ -711,6 +714,58 @@ def test_irlb_sparse_accepts_int64_indices():
 
     np.testing.assert_allclose(result32["d"], result64["d"], rtol=1e-10, atol=1e-12)
     _validate_svd_result(result64, X64, n_components)
+
+
+# ============================================================================
+# Thread counts
+# ============================================================================
+
+def test_sparse_irlb_does_not_depend_on_the_thread_count(tmp_path):
+    """IRLB on sparse input, and what is computed from it, has the same bits on every team.
+
+    The team size is fixed when the process starts, hence the subprocesses. The matrix is large
+    enough for all kernels to use the team.
+    """
+    code = textwrap.dedent(
+        f"""
+        import hashlib, sys
+        sys.path.insert(0, {str(Path(__file__).parent)!r})
+        import anndata as ad
+        import numpy as np
+        import actionet as an
+        from test_batch_correction_parity import _make_synthetic_adata
+
+        def show(name, x):
+            print("bits", name, hashlib.sha1(np.ascontiguousarray(x).tobytes()).hexdigest())
+
+        a = _make_synthetic_adata(4000, 900, 6, seed=1)
+        path = sys.argv[1]
+        a.write_h5ad(path)
+        backed = ad.read_h5ad(path, backed="r")
+        for source, X in (("memory", a.X), ("backed", backed)):
+            svd = an.run_svd(X, n_components=20, algorithm="irlb", seed=0, verbose=False)
+            for name in "udv":
+                show(f"{{source}} {{name}}", svd[name])
+        backed.file.close()
+        an.reduce_kernel(a, n_components=20, svd_algorithm="irlb", seed=0, verbose=False)
+        an.correct_batch_effect(a, batch_key="batch")
+        for slot in ("obsm", "varm"):
+            for name in sorted(getattr(a, slot).keys()):
+                show(f"{{slot}} {{name}}", getattr(a, slot)[name])
+        """
+    )
+    results = {}
+    for threads in (1, 3, 8):
+        env = {**os.environ, "OMP_NUM_THREADS": str(threads), "HDF5_USE_FILE_LOCKING": "FALSE"}
+        proc = subprocess.run(
+            [sys.executable, "-c", code, str(tmp_path / f"{threads}.h5ad")],
+            capture_output=True, text=True, timeout=300, env=env,
+        )
+        assert proc.returncode == 0, proc.stderr
+        results[threads] = [line for line in proc.stdout.splitlines() if line.startswith("bits ")]
+    assert len(results[1]) >= 14
+    assert results[3] == results[1]
+    assert results[8] == results[1]
 
 
 # ============================================================================

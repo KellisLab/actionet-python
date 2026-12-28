@@ -6,7 +6,8 @@ Instructions: [P7_LINUX_CHECK.md](P7_LINUX_CHECK.md). Machine: Xeon 8581C, 24 co
 **Outcome:** results are correct everywhere. The first run (`d49bc7c`) missed two performance targets:
 
 1. Small corrections at 48 threads with pthreads OpenBLAS are 5-9x slower than at 8 threads (target: about 3x). **Open,** as a
-   change of its own (D22). It is older than P7, so the user decided on 2026-12-27 to merge P7 without it.
+   change of its own (D22). It is older than P7, so the user decided on 2026-12-27 to merge P7 without it. **Fixed by D22** on
+   2026-12-28 ([RESULTS.md](../RESULTS.md)).
 2. Plain correction was about 10% slower than before P7 at 200k cells (target: no step slower). **Fixed** in `1925ffb`; it is now 6-11%
    faster than before P7 ("Re-check" below).
 
