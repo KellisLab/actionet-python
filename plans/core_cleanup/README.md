@@ -27,7 +27,8 @@ This directory holds the phased plan for a cleanup, bug-fix, speed/memory, and G
 The whole uwot repository is GPL-3, so every uwot-derived file in libactionet is treated as GPL-3,
 whatever its header says (maintainer decision, 2026-12-10). PL removes all of it and replaces it with
 an independent UMAP layout, under a provenance protocol: a cited spec, a fresh implementer, and an
-independence scan.
+independence scan. IRLB has the same problem: it is derived from the GPL-3 R package irlba. Its clean-room
+replacement is a to-do ([PI_irlb_cleanroom.md](PI_irlb_cleanroom.md)).
 
 Each phase file is self-contained so it can be delegated on its own. Each one lists scope, file ownership,
 evidence, work items, tests, validation commands, acceptance criteria, and the `DECISIONS.md` and doc
@@ -62,6 +63,7 @@ Both branches are pushed to `origin`. Rules:
 | P5 | [P5_action.md](P5_action.md) | both | ACTION robustness, zero-copy I/O, AA/active-set hygiene, GPU kernel seam |
 | P6 | [P6_network_downstream.md](P6_network_downstream.md) | both | Faster JSD kernel, edge assembly, copy-free diffusion and coreness, float32 graph, deterministic option, pipeline messages (layout and colors moved to PL) |
 | PL | [PL_umap_layout.md](PL_umap_layout.md) | both (+ `actionet-r` glue) | Remove all uwot-derived code; independent UMAP layout on the P3 seams; zero-copy, cancellable, deterministic across thread counts |
+| PI | [PI_irlb_cleanroom.md](PI_irlb_cleanroom.md) | libactionet | To-do, not scheduled: clean-room replacement for the irlba-derived IRLB |
 | P7 | [P7_batch_correction_imputation.md](P7_batch_correction_imputation.md) | both | One orthogonalization core, designs without dense matrices, reproducible history columns, semantics fixes, batched imputation |
 | P8 | [P8_backed_compute_operators.md](P8_backed_compute_operators.md) | both | Exact log1p, decode rewrite, row-parallel kernels, fused Halko, prefetch, selective reads |
 | P9 | [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md) | parent (+ native I/O) | Fix slow subsetting: validation, lazy non-X, persist, filter reads, raw-chunk copies |

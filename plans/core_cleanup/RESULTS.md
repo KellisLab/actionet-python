@@ -1010,5 +1010,5 @@ Branch `core-cleanup/vendored` in both repos, from `59e4271` / `2080449`. M4 Pro
 - **Time**, Armadillo 15.2.3 against 15.8.1 on `scale_50k`, all threads, mean of 4 alternating runs:
   `reduce_kernel` 2.35 / 2.37 s, `run_action` 14.06 / 13.92 s, `build_network` 5.94 / 5.94 s.
 
-Open: a Linux run (CI covers GCC with OpenBLAS; MKL was not tested), and whether to submit
-[the hnswlib fixes](HNSWLIB_UPSTREAM_PR.md) upstream.
+Open: a check on Linux with MKL (CI covers GCC with OpenBLAS), and [the hnswlib pull request](HNSWLIB_UPSTREAM_PR.md),
+a separate task.

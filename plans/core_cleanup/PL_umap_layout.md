@@ -73,9 +73,8 @@ Also remove `include/extern/pcg/`: only `_uwot_rng.hpp` uses it. Delete the `pcg
 Out of scope:
 - The other vendored libraries: Armadillo, hnswlib, fastapprox, aarand and colorspace. PL.0 adds their
   notices. StatsLib and gcem were unused and are gone (2026-12-28).
-- **Open question for the maintainer: IRLB.** `include/decomposition/svd_irbla.hpp` says it was
-  "Implemented from irlba R package", which is GPL-3. If the implementation derives from that code, removing
-  uwot alone does not make the package MIT/BSD-only. PL does not change IRLB.
+- IRLB, which is derived from the GPL-3 R package irlba (confirmed 2026-12-28). Removing uwot alone therefore does
+  not make the package MIT/BSD-only. Its replacement is a separate to-do: [PI_irlb_cleanroom.md](PI_irlb_cleanroom.md).
 - `actionet-r`: it has no uwot code of its own and gets the cleanup through its `src/libactionet`
   submodule.
 - Git history: earlier commits and tags still contain the uwot files. PL keeps them out of every
