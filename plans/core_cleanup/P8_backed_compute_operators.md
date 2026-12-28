@@ -71,7 +71,9 @@ under `src/libactionet/include/io/backed_h5ad/`.
   unless profiling says otherwise.
 - Vectorize the dense pass with `#pragma omp simd`. Measure the cost against `fastlog` on
   `tests/benchmark_backed_parallel_stage1.py`; the I/O-bound pipeline should hide it.
-- Update the header docs. Remove `fastapprox/fastlog.h` from these headers if nothing else uses it.
+- Update the header docs. Remove `fastapprox/fastlog.h` from these headers.
+- Nothing else includes fastapprox (checked 2026-12-28), so delete `include/extern/fastapprox/` and its entry in
+  `vendor/vendored.toml`. Keep its BSD-3 notice: `src/network/_hnsw_jensen_shannon.hpp` uses its `fasterlog2` formula.
 - This matches a future device `log1p`/`log1pf` exactly (GPU parity).
 
 **Tests:**

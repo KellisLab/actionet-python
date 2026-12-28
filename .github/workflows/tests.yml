@@ -96,6 +96,24 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python -m pytest tests/core_cleanup -q -rfEsxX
 
+  # Third-party files must equal upstream plus the patches in vendor/patches.
+  vendored:
+    name: Vendored code
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check vendored code
+        run: python src/libactionet/vendor/vendor.py check
+
   libactionet-cpp:
     name: libactionet C++ tests
     runs-on: ubuntu-latest

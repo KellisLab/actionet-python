@@ -76,7 +76,7 @@ still resolve.
 **Change:**
 - Destroy the index before the edges are assembled.
 - Vendored patch: a mutex around the level generator, and the entry point read while `templock` is held. Recorded in
-  `include/extern/hnswlib/VENDORED_PATCHES.md`.
+  `src/libactionet/vendor/patches/hnswlib/` (until 2026-12-28 in `include/extern/hnswlib/VENDORED_PATCHES.md`).
 - `require_copyable(adata, inplace, context)`: every network entry point with `inplace` raises `ValueError` at once.
 
 **Tests:** ThreadSanitizer on a parallel insertion, before and after the patch; backed `inplace=False` for each entry point.
@@ -239,7 +239,7 @@ python tests/core_cleanup/perf_baseline.py --steps build_network,centrality,diff
 ## Risks
 
 - **The JSD change alters graphs slightly,** and layouts amplify that. It has its own commit, with the comparison recorded.
-- **Vendored patch:** has to be re-applied when hnswlib is upgraded. That is why `VENDORED_PATCHES.md` exists.
+- **Vendored patch:** has to be re-applied when hnswlib is upgraded. `vendor/vendor.py update hnswlib` does it.
 
 ## Results (2026-12-26, macOS)
 

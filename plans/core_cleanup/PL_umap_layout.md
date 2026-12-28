@@ -67,9 +67,15 @@ Files to remove, all under `src/libactionet/`:
 - `src/visualization/find_ab.cpp` and `include/visualization/find_ab.hpp`: from umappp, which is
   itself a port of uwot.
 
+Also remove `include/extern/pcg/`: only `_uwot_rng.hpp` uses it. Delete the `pcg` and `uwot` entries of
+`vendor/vendored.toml` with the files; `vendor/vendor.py check` then covers everything that is left.
+
 Out of scope:
-- The other vendored libraries: Armadillo, hnswlib, pcg, StatsLib, gcem, fastapprox, aarand and
-  colorspace. They stay, and PL.0 adds their notices.
+- The other vendored libraries: Armadillo, hnswlib, fastapprox, aarand and colorspace. PL.0 adds their
+  notices. StatsLib and gcem were unused and are gone (2026-12-28).
+- **Open question for the maintainer: IRLB.** `include/decomposition/svd_irbla.hpp` says it was
+  "Implemented from irlba R package", which is GPL-3. If the implementation derives from that code, removing
+  uwot alone does not make the package MIT/BSD-only. PL does not change IRLB.
 - `actionet-r`: it has no uwot code of its own and gets the cleanup through its `src/libactionet`
   submodule.
 - Git history: earlier commits and tags still contain the uwot files. PL keeps them out of every
@@ -252,11 +258,10 @@ structure, contracts and parameter surface.
 
 **Change:**
 - Add `THIRD_PARTY_NOTICES.md` in both repos:
-  - one section per vendored library (Armadillo, hnswlib, pcg, StatsLib, gcem, fastapprox, aarand,
-    colorspace) and pybind11, each with its upstream URL, version where known, license name and
-    license text;
-  - the colorspace header states no license, so confirm it upstream; if it can't be confirmed, raise
-    it with the maintainer;
+  - one section per vendored library (Armadillo, hnswlib, pcg until it is removed, fastapprox, aarand,
+    colorspace) and pybind11, each with its upstream URL, version, license name and license text. All of
+    these except pybind11's are in `src/libactionet/vendor/vendored.toml` and next to the vendored files;
+  - Armadillo's `NOTICE.txt`, as Apache-2.0 requires;
   - no entries for uwot or umappp; they are removed before the next release.
 - Ship the file in the sdist and in the wheel's `.dist-info/licenses/`: list it in
   `project.license-files` and in `MANIFEST.in`.

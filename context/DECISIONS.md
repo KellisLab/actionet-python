@@ -967,6 +967,13 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 - `src/actionet/io/_hdf5_runtime.py`
 - `plans/core_cleanup/P2_build_abi_hygiene.md` (P2.8)
 
+### Third-party code is changed only through patch files (2026-12-28)
+
+**Decision:** the vendored libraries of `libactionet` equal their upstream versions plus the patches in
+`src/libactionet/vendor/patches/`. CI checks it. Never edit files under `extern/` directly.
+
+**Related:** `src/libactionet/context/DECISIONS.md` "Third-party code"; `src/libactionet/vendor/vendored.toml`.
+
 ### MKL threading and interface layers selected at import
 
 **Decision:**
@@ -1090,7 +1097,7 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
   (`kernels/sparse_kernels.hpp`) over sparse views. Each output is owned by
   one thread and accumulated in increasing inner index, as in Armadillo's
   serial products. Results are identical for every thread count and bitwise
-  equal to Armadillo 15.2.3, except in the recorded cases (T2): Armadillo's
+  equal to Armadillo 15.8.1, except in the recorded cases (T2): Armadillo's
   BLAS `gemv` branch (within `1e-12`), and column sums against `sum(S, 0)`.
   `SparseMatrixOperator` runs on these kernels.
 - The scatter fallback (per-thread accumulators; T2 and thread-count

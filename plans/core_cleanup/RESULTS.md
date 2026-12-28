@@ -987,3 +987,28 @@ Changelog:
 - IRLB results on sparse and backed input change in the last digits, and no longer depend on the number of threads.
 
 Decisions: `DECISIONS.md` "IRLB on sparse input does not depend on the thread count".
+
+## Vendored code (2026-12-28, macOS)
+
+Branch `core-cleanup/vendored` in both repos, from `59e4271` / `2080449`. M4 Pro, Accelerate, libomp.
+
+| Library | Before | After |
+|---|---|---|
+| Armadillo | 15.2.3 | 15.8.1 |
+| hnswlib | 0.8.0, 3 edits | 0.9.0, the same 3 as patch files |
+| aarand | commit `f61f6b0` (2022-08) | 1.1.0 |
+| colorspace | license text missing | restored |
+| StatsLib 3.4.0, gcem 1.18.0 | unused | removed |
+| pcg (2014), fastapprox | | unchanged; they go with PL and P8 |
+
+- **Outputs:** T0 after every step, against a capture of the starting point: all 11 golden steps on the synthetic data and on
+  `scale_25k`, at 1 thread.
+- **Suites:** after each upgrade, pytest 1290 passed, 1 skipped; ctest 16/16. `actionet-r` `bfaf1e8` with the final core (RcppArmadillo
+  15.4.0): no warnings, testthat 94/94.
+- **Sanitizers** (`test_hnsw_insert.cpp`, hnswlib 0.9.0): ThreadSanitizer reports data races without patch 1 and nothing with all
+  patches. AddressSanitizer on x86-64 (Rosetta) reports a heap-buffer-overflow without patch 3 and nothing with it.
+- **Time**, Armadillo 15.2.3 against 15.8.1 on `scale_50k`, all threads, mean of 4 alternating runs:
+  `reduce_kernel` 2.35 / 2.37 s, `run_action` 14.06 / 13.92 s, `build_network` 5.94 / 5.94 s.
+
+Open: a Linux run (CI covers GCC with OpenBLAS; MKL was not tested), and whether to submit
+[the hnswlib fixes](HNSWLIB_UPSTREAM_PR.md) upstream.
