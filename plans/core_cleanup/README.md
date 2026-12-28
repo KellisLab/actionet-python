@@ -7,7 +7,7 @@ fast-forwarded into `dev` on 2026-12-26. P6 is implemented on `core-cleanup/p6-n
 its Linux check and CI pass (2026-12-27). P7 is implemented on `core-cleanup/p7-batch-impute`, cut from
 P6's branch (2026-12-27); its Linux check is done
 ([results](linux_mkl/P7_LINUX_RESULTS.md)). Thread contention between IRLB and OpenBLAS (D22) is fixed on
-`core-cleanup/d22-irlb-threads` (2026-12-28). The 3 known D13 gaps in the two
+`core-cleanup/d22-irlb-threads` (2026-12-28), with timings on Linux and macOS. The 3 known D13 gaps in the two
 `python`-engine CI legs
 (P9.9) carry strict `python_engine_gap` xfails. Results are in [RESULTS.md](RESULTS.md). PL (UMAP
 layout rewrite) was added on 2026-12-13. It runs after P3, alongside P4 and P5, and took over P6's

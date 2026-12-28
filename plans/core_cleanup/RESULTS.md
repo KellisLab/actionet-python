@@ -926,12 +926,12 @@ Deferred: deleting stale group labels from backed files (P9.5).
 
 Details: [P7_batch_correction_imputation.md](P7_batch_correction_imputation.md) ("Results").
 
-## D22 - IRLB without thread contention (2026-12-28, Linux)
+## D22 - IRLB without thread contention (2026-12-28, Linux and macOS)
 
 - Parent and libactionet: `core-cleanup/d22-irlb-threads`, from `3dd93eb` / `865b7ea`
 - Builds: GCC 13 with OpenBLAS (pthreads), GCC 13 with MKL and Intel OpenMP, conda-forge GCC 15; C++ tests also with Clang and LLVM OpenMP
 - Machine: Xeon 8581C, 24 cores / 48 threads. Raw results and scripts: `/data/actionet_d22_check/results/`
-- **Not tested on macOS.** Accelerate's `gemv` is fast, so a short timing of `reduce_kernel` and `correct_batch_effect` is due there.
+- macOS: timings only (below). The test suites were not run there.
 
 | Item | Tier |
 |---|---|
@@ -957,7 +957,25 @@ changes. Peak memory is the same.
 With 100 components, 8 and 16 threads are 5-25% faster than P7. On one thread, C++ solves are 11% slower for 2,000 x 1,000 at 100 components and
 32% slower for 5,000 x 2,000 at 200; at 30 and 50 they are not slower.
 
-Suites, the same in the three builds: 1220 passed, 1 skipped; native engine 9 xfailed, python engine 3 xfailed; goldens 20 passed, 1 xfailed;
+**macOS timings (2026-12-28):** M4 Pro (10 performance and 4 efficiency cores), Apple Clang 21, Accelerate, libomp. `1e899a0` / `865b7ea` (P7)
+against `f3199e9` / `5b8d87c` (D22), built side by side and run in alternating processes. Median over rounds of the median of 5 calls (3 at 200k
+cells). Plain correction / `reduce_kernel` with IRLB, 30 components, ms (synthetic) or s (real cells), P7 -> D22:
+
+| Cells x genes | 4 threads (2 rounds) | 10 threads (2 rounds) | 14 threads |
+|---|---|---|---|
+| 1,000 x 500 | 50 / 31 -> 49 / 30 | 37 / 24 -> 41 / 26 | 46 / 29 -> 52 / 33 (4 rounds) |
+| 5,000 x 2,000 | 2293 / 1114 -> 2172 / 1032 | 1080 / 501 -> 1177 / 556 | 966 / 456 -> 1034 / 486 (4 rounds) |
+| 10,000 x 3,000 | 6320 / 7343 -> 6412 / 7232 | 3301 / 3592 -> 3365 / 3669 | 2824 / 3039 -> 2879 / 3126 (4 rounds) |
+| `scale_25k` | | | 1.59 / 1.12 -> 1.59 / 1.12 s (3 rounds) |
+| `scale_200k` | | | 13.6 / 10.1 -> 13.6 / 10.1 s (2 rounds) |
+
+- Real data is not slower. The 200k rounds drift by about 15%, so they rule out only a large change.
+- With 10 and 14 threads, D22 is 6-14% slower at 1,000 and 5,000 cells, in every round, and 2-3% slower at 10,000. With 4 threads it is 3-7%
+  faster up to 5,000 cells. The cause was not profiled.
+- On the real data, `S_r`, `B` and sigma of the reduction and the correction agree with P7 within 1e-13 of the largest entry.
+- Raw results and scripts: `data/_p7_scratch/d22_macos/` (local).
+
+Suites, the same in the three Linux builds: 1220 passed, 1 skipped; native engine 9 xfailed, python engine 3 xfailed; goldens 20 passed, 1 xfailed;
 ctest 16/16. The new thread-count test was added after these runs and passes in all three; it fails on P7. `actionet-r` testthat 94/94.
 
 Found on the way: `test_take_columns_dense_unique` failed once, with MKL. Its data came from `hash()`, which differs between processes, and 3 of
