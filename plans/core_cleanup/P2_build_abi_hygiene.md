@@ -1,5 +1,8 @@
 # P2 - Build and ABI hygiene
 
+**Status (2026-12-28):** complete, checked on Linux, in `dev`. P2.15 (`ARMA_NO_DEBUG`) stays deferred. One Linux check was never run: MKL
+layer selection after an MKL-linked numpy ([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 9; blocks nothing).
+
 **Repos:** both. The CMake modules and config header are in the submodule; the top-level CMake,
 bindings, packaging and docs are in the parent.
 **Depends on:** P0.3 CI matrix, so build variants are exercised.
@@ -504,13 +507,13 @@ except P2.15 is done; the goldens are T0. Ledger entry, perf tables, symbol coun
 
 | Item | Status |
 |---|---|
-| P2.1 OpenMP in binding TUs | Done with deviation (macOS link fix). `-Wodr` and libgomp detection pending on Linux |
+| P2.1 OpenMP in binding TUs | Done with deviation (macOS link fix). Checked on Linux 2026-12-07: no `-Wodr`, libgomp found |
 | P2.2 Armadillo configuration | Done with deviation (empty-valued defines) |
 | P2.3 `ARMA_OPENMP_THREADS` | Done |
 | P2.4 Symbol visibility | Done with deviation (3 exported symbols, not 1) |
-| P2.5 LTO | Done with deviation (pybind11's LTO flag). Library LTO stays opt-in on the macOS gate; Linux gate pending |
+| P2.5 LTO | Done with deviation (pybind11's LTO flag). Library LTO stays opt-in: neutral on macOS and on Linux (2026-12-07) |
 | P2.6 Include directories | Done |
-| P2.7 MKL layers | Done with deviation (`LIBACTIONET_INFO_*` properties). Needs a real MKL run on Linux |
+| P2.7 MKL layers | Done with deviation (`LIBACTIONET_INFO_*` properties). Checked with a real `mkl_rt` on Linux 2026-12-07, except after an MKL-linked numpy |
 | P2.8 HDF5 | Done with deviations (floor check, call sites); item 4 decided 2026-12-07 |
 | P2.9 `build_info()` | Done. There is no issue template or `docs/troubleshooting.md`; README asks for the output in bug reports |
 | P2.10 Thread-count helper | Done |

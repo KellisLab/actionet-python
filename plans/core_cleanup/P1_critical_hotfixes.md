@@ -1,5 +1,8 @@
 # P1 - Critical hotfixes
 
+**Status (2026-12-28):** complete, checked on Linux, in `dev`. The provisional threshold of P1.12 was replaced in P7.8 (D21).
+Results: [RESULTS.md](RESULTS.md) ("P1").
+
 **Repos:** both (submodule `src/libactionet` and the parent).
 **Depends on:** P0.1 goldens, so each fix's tier can be verified.
 **Unblocks:** P3 and P9. Most items are independent of each other and can be split into one PR per item.

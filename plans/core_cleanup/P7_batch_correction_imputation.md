@@ -1,5 +1,9 @@
 # P7 - Batch correction and imputation
 
+**Status (2026-12-28):** complete, checked on Linux and in R, merged into `dev-core-cleanup`. Not in `dev` yet. The thread contention found by the
+Linux check is fixed by D22. Corrections now run on PI's Block Lanczos, which has not been timed on Linux
+([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 4).
+
 **Repos:** both.
 **Depends on:** P3 (kernels, held views), P4 (direct solves, `layer` in the reduction record), P5.0
 (`load_reduction_params`), P6 (diffusion without graph copies).
@@ -197,7 +201,8 @@ python tests/core_cleanup/perf_baseline.py --steps batch_correction,imputation -
 - **Rank detection.** `S'E_batch - (S'E_group) P` subtracts large sums. The noise must stay below the relative tolerance of
   1e-10, or a dependent direction would count as new.
 - **P8 rewrites the backed operator.** P7 adds one self-contained method there.
-- **Linux.** The strict `A` and `B` goldens and the thread limit stay provisional until the check passes.
+- **Linux.** The strict `A` and `B` goldens and the thread limit stay provisional until the check passes. (It passed on 2026-12-27; the
+  goldens are strict.)
 
 ## Results (2026-12-27, macOS)
 

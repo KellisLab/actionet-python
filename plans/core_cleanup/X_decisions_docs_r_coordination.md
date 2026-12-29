@@ -58,11 +58,17 @@ sigma, `S_r` and `U` unchanged to rounding; the columns agree between dense and 
 Item 16 (approved 2026-12-27, D21): dominance threshold relative to each batch's share, P7.8. Section "Batch correction".
 Evidence: false warnings 47% -> 3%, batch-driven clusters still flagged in 98.5% of runs.
 
+Item 17 (approved 2026-12-27, D22): last digits of every IRLB result on sparse and backed input, T1. Section "SVD algorithm
+strategy". Evidence: T1 in three Linux builds; bitwise equal across thread counts. Superseded by item 18.
+
 Item 18 (2026-12-28, PI): clean-room Thick-Restart Block Lanczos SVD replacing GPL-3 IRLB (`ALG_IRLB -> ALG_LANCZOS`,
 `svdIRLB -> svdLanczos`, `"irlb" -> "lanczos"`), shared `CpuOperatorBackend`, block-only `MatrixOperator`, deletion of
 `SparseMatrixOperator::cache_transpose()` / `mirror_`, consolidation of 9 pybind SVD/kernel bindings into 3, and removal of
 `orthogonalization.cpp`'s `k_solve = k + 2`. Section "SVD algorithm strategy". Evidence: independence audit in
 `PI_lanczos_spec.md` §10.2, ARPACK accuracy and wall-time/RSS benchmarks in `docs/svd_algorithm_benchmark.md` and `RESULTS.md`.
+
+Item 19 (approved 2026-12-28, user): ACTION `k_max` lowered to the numerical rank, P5 "Rank tolerance". Section "ACTION numerical
+decision stability". Evidence: noise past the rank at most 1.6e-15 against a tolerance of 1e-12; T0 on full-rank input.
 
 ### X.1.2 `DECISIONS.md` updates that are not output changes
 

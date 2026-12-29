@@ -1,6 +1,9 @@
 # PI: clean-room replacement for IRLB
 
 **Status:** complete (2026-12-28). Recorded 2026-12-28; specification in [PI_lanczos_spec.md](PI_lanczos_spec.md); full results in [RESULTS.md](RESULTS.md) ("PI").
+Audited the same day (`core-cleanup/pi-audit`); both are merged into `dev-core-cleanup`, not in `dev` yet.
+**Open:** every timing is from an M4 Pro. On Linux only CI has run the solver; MKL, 48 threads, speed and memory on x86, and `actionet-r` are open
+([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), checks 1, 4 and 6).
 **Topic branch:** `core-cleanup/pi-lanczos-svd`, in both repos.
 
 ## Why

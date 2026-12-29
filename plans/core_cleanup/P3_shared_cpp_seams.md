@@ -1,5 +1,7 @@
 # P3 - Shared C++ seams
 
+**Status (2026-12-28):** complete, checked on Linux and in R, in `dev`.
+
 **Repos:** both. New core headers, kernels and operators are in the submodule; marshalling and debug
 bindings are in the parent.
 **Depends on:**
@@ -752,7 +754,7 @@ Candidates left for the module phases:
     tests, ctest passes, and P3 against P2 is T0 on all 11 golden steps;
   - the R CMake build: done, and it passes (`actionet-r` `bfaf1e8`, Armadillo 15.6.2; testthat 24 tests
     and 94 expectations; smoke outputs bitwise identical to the pre-P3 tip). R CI
-    (`src/libactionet/TODO.md`) is still pending;
+    (`src/libactionet/TODO.md`) can't run: `actionet-r` has no workflows (2026-12-28), so R is checked by hand;
   - the Ctrl-C tests, calibrated at `thread_no=2` on this Mac: they hold on Linux, where the uninterrupted
     calls are 7.7-17.7x longer than the test needs;
   - the 16-thread kernel target, on the Linux server: done. It is met for k >= 30 (lowest 52.9x, or

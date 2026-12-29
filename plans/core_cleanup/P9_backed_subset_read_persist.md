@@ -1,5 +1,8 @@
 # P9 - Backed subset, read and persist (the "subsetting is extremely slow" fix)
 
+**Status (2026-12-28):** not started. P1.11 is done. The atlas run of P0.4 is still missing, so the priorities below are provisional
+([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 10).
+
 **Repos:** mostly the parent (Python I/O layer). The submodule gets the native H5AD transfer and
 HDF5 tuning.
 **Depends on:**

@@ -1,5 +1,9 @@
 # P5 - ACTION
 
+**Status (2026-12-28):** complete, P5.B and the audit included; checked on Linux and in R, in `dev`. A later fix, the SPA rank tolerance ("Rank
+tolerance", at the end), is not in `dev` yet. Open: confirm it in a `-march=native` build
+([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 8).
+
 **Repos:** both.
 **Depends on:**
 - P3: `parallel_for_safe` (already piloted on the k-loop), `ExecutionPolicy`, views and capsule
@@ -750,5 +754,19 @@ input.
 
 `actionet-r` was rebuilt against the audited core on macOS (2026-12-26) and Linux (2026-12-27): no warnings, testthat 94/94.
 
-**Open:** in `-march=native` builds on x86-64, SPA does not detect an exactly exhausted residual
-(`test_decomp_action_rank_exhaustion_is_clamped[8]`; found by the P6 Linux check).
+## Rank tolerance (2026-12-28, macOS)
+
+The P6 Linux check found that `test_decomp_action_rank_exhaustion_is_clamped[8]` fails in `-march=native` builds on x86-64: with fused
+multiply-adds, SPA's residual on that input is rounding noise instead of 0. An x86-64 build with FMA under Rosetta reproduces it.
+
+- **Cause, in every build:** `runSPA` stops only at a residual of exactly 0, which rounding rarely leaves. On 136 generic low-rank inputs, the
+  default build never found the rank.
+- **Fix:** `decomposeLevels` counts the picks whose squared residual exceeds `1e-12` of the first one's (`spa_relative_rank_tolerance`). `runSPA` and
+  the merge are unchanged. Approved by the user.
+- **Margins:** noise past the rank is at most 1.6e-15, the smallest real residual 3.6e-9 on those inputs and 2.3e-3 on 25k cells (k = 30, 50). The rule
+  finds the rank of all 136, with and without FMA.
+- **Tier:** T3 for low-rank reductions with `k_max` above the rank; T0 otherwise (all golden steps, and `run_action` on 25k cells).
+- **Tests:** generic low-rank input in `test_action_decomp.cpp` and `test_action_contract.py`. Suites: 1304 passed, 1 skipped; native backed 374 passed,
+  9 xfailed; ctest 17/17.
+
+**Open:** a real `-march=native` build on Linux, and `actionet-r`.

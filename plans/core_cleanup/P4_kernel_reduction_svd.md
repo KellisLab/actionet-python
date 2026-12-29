@@ -1,5 +1,9 @@
 # P4 - Kernel reduction and SVD
 
+**Status (2026-12-28):** complete, checked on Linux and in R, in `dev`. Later changes supersede parts of this file: D22 moved IRLB's vector
+work off BLAS, and PI ([PI_irlb_cleanroom.md](PI_irlb_cleanroom.md)) replaced IRLB with Block Lanczos and removed the transposed copy.
+Where this file says `irlb`, the code now has `lanczos`. Still open: Halko's iteration count (P8.10).
+
 **Repos:** both.
 **Depends on:**
 - P3: `ExecutionPolicy`, views, kernels, `normal_matmat`, marshalling;

@@ -1,5 +1,8 @@
 # P8 - Backed compute operators
 
+**Status (2026-12-28):** not started. All dependencies are merged into `dev-core-cleanup`. Before starting, run checks 1-7 of
+[linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md). Check 5 is this phase's "before" on Linux and can't be measured on the P8 code.
+
 **Repos:** both. The operators, HDF5 helpers and the specificity walker are in the submodule; the
 Python operator wrapper, annotation and bindings are in the parent.
 **Depends on:**

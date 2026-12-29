@@ -1,5 +1,8 @@
 # P6 - Network construction and downstream (centrality, diffusion, pipeline)
 
+**Status (2026-12-28):** complete, checked on Linux and in R (2026-12-27), merged into `dev-core-cleanup`. Not in `dev` yet. The network code changed
+again after that check: `USE_SSE` guard, `jsd` arithmetic, hnswlib 0.9.0. See "Open" at the end.
+
 **Repos:** both.
 **Depends on:** P3 (`ParallelGuard`, `parallel_for_safe`, views, sparse kernels, marshalling), P1.4, P1.9, P1.11.
 **Unblocks:** P7.5 (imputation batches its features against one `PreparedGraph`).
@@ -337,4 +340,9 @@ one run. The one-thread `build_network` runs of all builds ran side by side.
 multiply-adds, SPA's residual on that constructed input is rounding noise instead of exactly 0, so `k_max` is not lowered to
 the rank. Default builds are not affected. Candidate fix: a relative threshold in `runSPA` (P5.1).
 
-**Open:** nothing for P6.
+**Open:** two x86 changes made after this check have run on Linux only in CI
+([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), checks 2 and 3):
+
+- the bounds on hnswlib's `USE_SSE` prefetches (libactionet `2080449`, now vendor patch 3), which add a branch to the search loops. They pass
+  AddressSanitizer with SSE and AVX2 through Rosetta (2026-12-28); GCC, AVX-512 and the time are open;
+- the integer arithmetic of the `jsd` kernels and the CPU test for AVX-512 (same commit).

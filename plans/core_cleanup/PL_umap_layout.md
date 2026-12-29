@@ -1,5 +1,9 @@
 # PL - UMAP layout rewrite (remove all uwot-derived code; independent implementation)
 
+**Status (2026-12-28):** not started. P3 is done, and P6 has handed over its layout items. With IRLB gone (PI), uwot is the last GPL-3 code. Before
+starting, run checks 1-3, 6 and 7 of [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md). Capture the PL.1 reference at the tip those checks
+pass on: `build_network` feeds it, and its graphs changed in P6.
+
 **Repos:** both, plus the `actionet-r` glue in PL.4.
 **Depends on:** P3 only:
 - `ExecutionPolicy`, `parallel_for_safe` / `ParallelGuard`, cancellation (`core/parallel.hpp`);
@@ -73,8 +77,8 @@ Also remove `include/extern/pcg/`: only `_uwot_rng.hpp` uses it. Delete the `pcg
 Out of scope:
 - The other vendored libraries: Armadillo, hnswlib, fastapprox, aarand and colorspace. PL.0 adds their
   notices. StatsLib and gcem were unused and are gone (2026-12-28).
-- IRLB, which is derived from the GPL-3 R package irlba (confirmed 2026-12-28). Removing uwot alone therefore does
-  not make the package MIT/BSD-only. Its replacement is a separate to-do: [PI_irlb_cleanroom.md](PI_irlb_cleanroom.md).
+- IRLB, which was derived from the GPL-3 R package irlba. PI replaced it on 2026-12-28
+  ([PI_irlb_cleanroom.md](PI_irlb_cleanroom.md)), so removing uwot is the last step to an MIT/BSD-only package.
 - `actionet-r`: it has no uwot code of its own and gets the cleanup through its `src/libactionet`
   submodule.
 - Git history: earlier commits and tags still contain the uwot files. PL keeps them out of every

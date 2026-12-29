@@ -988,6 +988,15 @@ Changelog:
 
 Decisions: `DECISIONS.md` "IRLB on sparse input does not depend on the thread count".
 
+## P6-7 audit (2026-12-28)
+
+- Parent and libactionet: `59e4271` / `2080449`, on `dev-core-cleanup`. Entry added afterwards, from the commits.
+- Changes that matter on x86: hnswlib's `USE_SSE` prefetches stay inside the link lists (now vendor patch 3), the `jsd` kernels use unsigned integer
+  arithmetic, and AVX-512 is chosen only if the CPU also has FMA.
+- CI passes. Not run on the Linux server: [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), checks 2 and 3.
+- AddressSanitizer on `test_hnsw_insert.cpp` at `2d7cf51`, x86-64 through Rosetta, Apple Clang: clean with SSE and with AVX2; a
+  heap-buffer-overflow without patch 3.
+
 ## Vendored code (2026-12-28, macOS)
 
 Branch `core-cleanup/vendored` in both repos, from `59e4271` / `2080449`. M4 Pro, Accelerate, libomp.
@@ -1010,8 +1019,8 @@ Branch `core-cleanup/vendored` in both repos, from `59e4271` / `2080449`. M4 Pro
 - **Time**, Armadillo 15.2.3 against 15.8.1 on `scale_50k`, all threads, mean of 4 alternating runs:
   `reduce_kernel` 2.35 / 2.37 s, `run_action` 14.06 / 13.92 s, `build_network` 5.94 / 5.94 s.
 
-Open: a check on Linux with MKL (CI covers GCC with OpenBLAS), and [the hnswlib pull request](HNSWLIB_UPSTREAM_PR.md),
-a separate task.
+Open: a check on Linux with MKL (CI covers GCC with OpenBLAS; [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 1), and
+[the hnswlib pull request](HNSWLIB_UPSTREAM_PR.md), a separate task.
 
 ---
 
@@ -1130,3 +1139,17 @@ P4's flat matrix was not kept. This one is `scipy.sparse.random(20000, 5000, den
 - **Downstream ARI check** (planned for PI): skipped, decided by the user. ACTION's discrete output is very sensitive to any change in
   the reduction (ARI 0.67-0.77 between k = 29, 30 and 31), so the check cannot separate a good solver from a bad one.
 - **Block-size sweep and the backed solver default:** P8.15. **Backed Lanczos beyond 8 threads:** P8.9.
+- **Linux server and `actionet-r`:** [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), checks 1, 4 and 6. CI passes at `7881320`: 1279 passed
+  on the default engine, ctest 17/17.
+
+---
+
+## SPA rank tolerance (2026-12-28, macOS)
+
+`run_action` and `decompose_action` lower `k_max` to the numerical rank of the reduction. T3 for low-rank reductions, T0 otherwise. Suites: 1304 passed,
+1 skipped; ctest 17/17. Details: [P5_action.md](P5_action.md) ("Rank tolerance").
+
+Changelog:
+
+- Low-rank reductions no longer run levels past their rank, which started from rounding noise. An explicit `k_max` above the rank gives the usual
+  warning, and a `k_min` above it raises `ValueError`. R's `runACTION` changes in the same way.

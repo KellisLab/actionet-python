@@ -1,20 +1,22 @@
 # Core cleanup and optimization program
 
 Date: 2026-11-30
-Status: in progress. P0 (except the atlas subset profile), P1, P2, P3, P4 and P5 (including P5.B and
-the independent P0-P5 audit) are complete and on `dev` in both repos; `dev-core-cleanup` was
-fast-forwarded into `dev` on 2026-12-26. P6 is implemented on `core-cleanup/p6-network` (2026-12-26);
-its Linux check and CI pass (2026-12-27). P7 is implemented on `core-cleanup/p7-batch-impute`, cut from
-P6's branch (2026-12-27); its Linux check is done
-([results](linux_mkl/P7_LINUX_RESULTS.md)). Thread contention between IRLB and OpenBLAS (D22) is fixed on
-`core-cleanup/d22-irlb-threads` (2026-12-28), with timings on Linux and macOS. PI (clean-room
-Thick-Restart Block Lanczos SVD replacing GPL-3 IRLB, plus shared `CpuOperatorBackend`, block-only
-`MatrixOperator`, removal of `cache_transpose()`, and pybind consolidation) is complete on
-`core-cleanup/pi-lanczos-svd` (2026-12-28); its audit follow-ups are on `core-cleanup/pi-audit`.
+Status (2026-12-28): P0-P7 and PI are complete. P8, P9 and PL have not started.
+
+| Phases | State | Branch |
+|---|---|---|
+| P0 (except the atlas subset profile), P1-P5 with P5.B and the P0-P5 audit | Complete, checked on Linux | `dev` (since 2026-12-26) |
+| P6, P7, D22 (no thread contention between the SVD and OpenBLAS) | Complete, checked on Linux | `dev-core-cleanup` |
+| P6-7 audit, vendored-code update, PI and its audit | Complete; on Linux only CI has run them | `dev-core-cleanup` |
+| P8, PL | Next, after the checks below | - |
+| P9 | Needs the atlas subset profile first | - |
+
+**Before P8 and PL:** run [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md). It lists every outstanding check, where it runs and what it
+blocks. Merging `dev-core-cleanup` into `dev` is a separate step that needs approval.
+
 The 3 known D13 gaps in the two `python`-engine CI legs
 (P9.9) carry strict `python_engine_gap` xfails. Results are in [RESULTS.md](RESULTS.md). PL (UMAP
-layout rewrite) was added on 2026-12-13. It runs after P3, alongside P4 and P5, and took over P6's
-layout slice.
+layout rewrite) was added on 2026-12-13 and took over P6's layout slice.
 
 This directory holds the phased plan for a cleanup, bug-fix, speed/memory, and GPU-seam pass over the
 `run_actionet()` core path and the routines around it:
@@ -86,8 +88,10 @@ flowchart TD
     P3 --> P7["P7 Batch correction and imputation"]
     P3 --> P8["P8 Backed compute operators"]
     P3 --> PL["PL UMAP layout rewrite"]
-    P4 --> P8
+    P4 --> PI["PI Clean-room Lanczos"]
+    PI --> P8
     P6 --> P7
+    P6 --> PL
     P1 --> P9["P9 Backed subset, read, persist"]
     P0 --> P9
 ```
@@ -98,9 +102,9 @@ Notes on dependencies:
 - P4, P5, P6, P7 and P8 each depend on P3. Each also has a "pre-P3" slice that can land earlier (marked in each file).
 - P7's batched imputation relies on P6's diffusion, which prepares a graph without copying it. P8's fused Halko uses the unified Halko driver from P4.
 - P9 is mostly Python I/O. It depends only on P0 (profiling evidence) and P1 (deferred-persist fix).
-- PL depends only on P3. It shares only a few function regions with P6: the layout steps of
-  `pipeline.py`, the `layout_network` regions of `wp_visualization.cpp` and `layout.py`, and the
-  `colors` goldens, which both phases regenerate. See the ownership notes in both files.
+- PL's code depends only on P3. It took over P6's layout items, and its reference layouts start from P6's graphs.
+- P8 and PL can run in parallel: they share no source files. Both edit `DECISIONS.md`, `RESULTS.md`, `vendor/vendored.toml` and the C++
+  `tests/CMakeLists.txt`.
 
 ## Parity tiers
 
@@ -140,6 +144,8 @@ T3 items approved for this program, each landing in its own phase:
     `svdIRLB -> svdLanczos`, `"irlb" -> "lanczos"`), shared `CpuOperatorBackend`, block-only
     `MatrixOperator`, and deletion of `cache_transpose()` (PI). T3 for all Lanczos solves; T0 for
     dense Halko. Completed 2026-12-28.
+19. ACTION `k_max` lowered to the numerical rank of the reduction (P5, "Rank tolerance"). Changes output only for low-rank
+    reductions. Approved on 2026-12-28.
 
 ## Evidence labels
 
