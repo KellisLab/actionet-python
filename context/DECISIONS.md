@@ -464,6 +464,10 @@ replace.
   maximum. Python warns when it lowers an explicit value, and records the value
   used as `uns["action_params"]["k_max_effective"]`. Decided by the user.
 - SPA runs once, at `k_max`. Its picks at k are the first k of them.
+- The rank is the number of picks whose squared residual exceeds `1e-12` of the first
+  one's (2026-12-28, approved by the user). Before, only a residual of exactly 0 ended the
+  range. Rounding rarely leaves one, so low-rank reductions ran extra levels that started
+  from noise. The test is in `decomposeLevels`; `runSPA` and the merge are unchanged.
 - An archetype with a constant H row counts as uncorrelated with the others in
   the specificity test. Without any spread in transitivity, no archetype is
   non-specific.
@@ -495,6 +499,9 @@ replace.
 **Effect:**
 
 - T3 for `k_max` above the number of components; bitwise unchanged otherwise.
+- The rank tolerance is T3 for `k_max` above the rank of a low-rank reduction, and an error if
+  `k_min` is above it. Full-rank input is T0 (goldens, 25k real cells). On 136 low-rank inputs,
+  noise past the rank is at most 1.6e-15; on 25k real cells the smallest residual is 2.3e-3.
 - The correlations of the specificity test are summed over blocks of cells, without a
   centered copy of H (2026-12-26, D8, T1).
 - T1 for the normalization: numpy summed pairwise. On the synthetic data and on
@@ -1056,7 +1063,7 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 - Library LTO gate on macOS (`scale_25k`, 4 and 14 threads, `reduce_kernel`,
   `run_action`, `batch_correction`, `imputation`): library-LTO/default median
   ratios 0.98-1.01, with no step faster or slower by the gate rule, so library
-  LTO stays opt-in. The Linux gate is still pending.
+  LTO stays opt-in. The Linux gate (2026-12-07) is neutral too: 0.95-1.04.
 
 **Related:**
 

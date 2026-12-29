@@ -50,9 +50,10 @@ def _warn_if_k_max_lowered(k_max: int, k_max_effective: int, S_r: np.ndarray, st
     """Report that an explicit *k_max* was more than *S_r* (cells x components) supports."""
     if k_max == -1 or k_max_effective >= k_max:
         return
+    rank = f" and rank {k_max_effective}" if k_max_effective < min(S_r.shape) else ""
     warnings.warn(
         f"k_max={k_max} was lowered to {k_max_effective}, the most archetypes a reduction with "
-        f"n_components={S_r.shape[1]} ({S_r.shape[0]} cells) can separate.",
+        f"n_components={S_r.shape[1]}{rank} ({S_r.shape[0]} cells) can separate.",
         UserWarning,
         stacklevel=stacklevel,
     )
@@ -121,8 +122,9 @@ def decompose_action(
         Minimum number of archetypes. Must be at least 2.
     k_max
         Maximum number of archetypes. Must be at least ``k_min``, or ``-1``
-        for the largest possible value: the number of components, or of cells
-        if there are fewer. Larger values are lowered to it, with a warning.
+        for the largest possible value: the rank of the reduction, normally
+        its number of components. Larger values are lowered to it, with a
+        warning.
     max_iter
         Maximum iterations for each number of archetypes (at least 1).
     tolerance

@@ -37,8 +37,8 @@ def run_action(
         Minimum number of archetypes.
     k_max
         Maximum number of archetypes, or ``-1`` for the largest possible value:
-        the number of components of the reduction, or of cells if there are
-        fewer. Larger values are lowered to it, with a warning.
+        the rank of the reduction, normally its number of components. Larger
+        values are lowered to it, with a warning.
     reduction_key
         Key in adata.obsm containing reduced representation.
     prenormalize

@@ -83,8 +83,8 @@ def run_actionet(
     k_min : int, optional (default: 2)
         Minimum number of archetypes.
     k_max : int, optional (default: 30)
-        Maximum number of archetypes. Values above the number of components of
-        the reduction are lowered to it, with a warning.
+        Maximum number of archetypes. Values above the rank of the reduction,
+        normally its number of components, are lowered to it, with a warning.
     reduction_key : str, optional (default: "action")
         Key for storing/retrieving reduced representation in adata.obsm.
     network_key : str, optional (default: "actionet")

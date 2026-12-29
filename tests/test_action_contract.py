@@ -276,6 +276,23 @@ def test_empty_k_range_after_the_clamp_raises():
         an.run_action(_adata(_reduction(50, d=8)), k_min=9, k_max=12, n_threads=1)
 
 
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("rank", [3, 7])
+def test_k_max_is_lowered_to_the_rank_of_the_reduction(rank, dtype):
+    # Generic low-rank input: past the rank, SPA's residual is rounding noise, not exactly 0.
+    rng = np.random.default_rng(rank)
+    S = (_reduction(300, d=rank) @ rng.normal(size=(rank, 12))).astype(dtype)
+    limited, automatic = _adata(S), _adata(S)
+    with pytest.warns(UserWarning, match=rf"k_max=10 was lowered to {rank}.*n_components=12 and rank {rank}"):
+        an.run_action(limited, k_max=10, n_threads=2)
+    an.run_action(automatic, k_max=-1, n_threads=2)
+    assert limited.uns["action_params"]["k_max_effective"] == rank
+    for key, value in _outputs(limited).items():
+        np.testing.assert_array_equal(value, _outputs(automatic)[key], err_msg=key)
+    with pytest.raises(ValueError, match=f"the reduction has rank {rank}"):
+        an.run_action(_adata(S), k_min=rank + 1, k_max=10, n_threads=1)
+
+
 def test_decompose_action_warns_when_k_max_is_lowered():
     with pytest.warns(UserWarning, match="k_max=9 was lowered to 8"):
         assert an.action.decompose_action(_reduction(50, d=8), k_max=9, max_iter=5, n_threads=1)["k_max"] == 8
