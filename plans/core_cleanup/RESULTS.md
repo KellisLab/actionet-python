@@ -1232,3 +1232,26 @@ Changelog:
 - Lazy transforms of backed data use the exact `log1p`; results change by up to 0.05%.
 - Backed views raise `ValueError` instead of silently using the whole file.
 - `actionet.io.BackedFileLockError`; a wrong path or a missing layer fails at once, with HDF5's reason.
+
+### Slice C, first part - block products and the block planner (P8.9, P8.14)
+
+Not yet used by the operators.
+
+- **Block API of the sparse kernels** (`spmm_block`, `group_sum_block`, `sums_block`, `pack_rows`): a matrix processed in
+  consecutive blocks of its outer slices. A same-format block writes its own output rows; a cross-format block adds to the output,
+  in place when the output is stored by row. Blocks in order give the bits of the whole-matrix kernel (T0): 23,976 block sequences
+  compared with `memcmp`, for CSR and CSC, float64, float32 and implicit ones, 1 to 48 threads, partitions from one block to one
+  block per slice.
+- **Existing kernels:** same bits (goldens and suite pass; ctest 18/18, 17/17 without HDF5). Products at 48 threads, 200,000 x
+  30,000 with 1e8 nonzeros: new/base between 0.92 and 1.02 (Reported, measured while another build was running).
+- **Layout changes in the same commit** (not in the plan): the chunk-bounds sample of the cross-format gather is counted by the team;
+  packed rows of `X` and tile buffers start on cache lines; `sparse_kernels.cpp` is compiled with `-falign-loops=64` where the
+  compiler has it. Without them the kernels' speed changed by 25-50% with where code and memory happened to land (Reported).
+- **Checked on an idle machine:** CSR column sums and `group_sum` over rows at 1 thread looked 9-10% slower than the base. With
+  address randomization off, base and new are equal (0.18-0.19 s and 0.41-0.49 s), and the base is then as slow as the slower new
+  runs. The difference comes from memory placement, not from the code.
+- **Whole against blocks,** CSR `A' X`, 25,000 x 30,000 with 60M nonzeros, row-major output, transpose included (Reported): 8 blocks
+  cost 1.00 / 0.98 / 1.03x at 1 thread and 1.01 / 1.18 / 1.17x at 48 threads for 1 / 8 / 40 columns; 64 blocks 1.5-1.9x at 48
+  threads. A cross-format block costs 0.15-0.25 ms of fixed overhead at 48 threads.
+- **`BlockPlanner`** (`block_planner.hpp`, no HDF5): equals the constructor's rule and `next_block_end_` on 3,995 random matrices;
+  adds a limit on the nonzeros of a block (for 32-bit block offsets) and the dense slab rule with chunk alignment.
