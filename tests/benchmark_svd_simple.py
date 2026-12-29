@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""benchmark_irlb_svd_simple.py - Simple benchmark for all SVD variants.
+"""benchmark_svd_simple.py - Simple benchmark for all SVD variants.
 
 Benchmarks all SVD implementations (sparse, dense, in-memory, disk-backed)
 across all supported algorithms (Lanczos, Halko).
 
 Usage:
-    python tests/benchmark_irlb_svd_simple.py [--size small|medium|large] [--output results.csv]
+    python tests/benchmark_svd_simple.py [--size small|medium|large] [--output results.csv]
 """
 
 import argparse

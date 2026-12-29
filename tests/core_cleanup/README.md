@@ -59,7 +59,7 @@ need 10-12 MB.
 ## Steps and the golden-fed chain
 
 `STEPS` holds the canonical names shared with `perf_baseline.py`:
-`reduce_kernel` (normalize, then IRLB `auto` and `halko`), `reduce_kernel_backed`,
+`reduce_kernel` (normalize, then Lanczos `auto` and `halko`), `reduce_kernel_backed`,
 `run_action`, `build_network` (k\*nn default and knn k=30), `centrality`
 (local_coreness), `diffusion` (pagerank, approx), `layout` (run_actionet 2D/3D
 recipe), `colors`, `batch_correction` (vanilla, grouped, and grouped with the
@@ -70,7 +70,7 @@ calls live in the `harness.op_*` functions, used by both the goldens and the per
 runner. Every call uses `seed=0` and the harness thread count on every thread
 parameter.
 
-Prerequisites form a chain (`STATE_CHAIN`): normalized -> reduced (IRLB) -> action
+Prerequisites form a chain (`STATE_CHAIN`): normalized -> reduced (Lanczos) -> action
 -> network (k\*nn) -> diffused -> layout. **In tests, each step's inputs are rebuilt
 from the upstream goldens** (`Runner(feed=golden_dir)`), so a difference is
 attributed to the step that produced it rather than to everything downstream of
@@ -196,7 +196,7 @@ macOS), so read it before and after the call.
   Until 2026-12-27 (D21) two cell types were merged by chance, because batch `B2`
   holds 48% of the cells.
 - The last of the 30 kernel singular values is far below the others (about 29 vs 88
-  for the 29th on `synthetic_small`, IRLB and Halko alike).
+  for the 29th on `synthetic_small`, Lanczos and Halko alike).
 - S_r is rounded to a grid (`epsilon = 0.01/sqrt(n)`), so tiny upstream differences
   can move single S_r entries by one grid step (about 3e-3 here), well above the T2
   rtol.

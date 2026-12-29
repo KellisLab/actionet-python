@@ -90,10 +90,9 @@ def _select_svd_algorithm_inmemory(S: Any, algorithm: str, verbose: bool = True)
 
     Defaults:
 
-    - Sparse inputs -> Lanczos, for accuracy. At its defaults Halko can be
-      faster on real single-cell matrices, but its worst singular value is
-      2-5% off; run long enough to be within 1%, it is no faster. See
-      ``docs/svd_algorithm_benchmark.md``.
+    - Sparse inputs -> Lanczos. It is as fast as Halko at its defaults, or
+      faster, and accurate, while Halko's worst singular value is 1-5% off.
+      See ``docs/svd_algorithm_benchmark.md``.
     - Dense inputs -> Halko.
 
     Sparse ``nnz`` is 64-bit clean because ``libactionet`` force-defines
@@ -134,8 +133,6 @@ def _select_svd_algorithm_backed(algorithm: str, verbose: bool = True) -> int:
             _logger.info("Detected backed matrix: selecting Halko operator path")
         return _SVD_ALGORITHM_TO_ID["halko"]
 
-    if algorithm not in {"halko", "lanczos"}:
-        raise ValueError("Backed matrices support only 'auto', 'halko', or 'lanczos'")
     return _SVD_ALGORITHM_TO_ID[algorithm]
 
 

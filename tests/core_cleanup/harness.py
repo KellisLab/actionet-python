@@ -2073,15 +2073,17 @@ STEP_FUNCS: Dict[str, Callable[[Runner], StepResult]] = {
 
 
 def _feed_reduced(a, items: Mapping[str, Item]) -> None:
-    prefix = "lanczos" if "lanczos/S_r" in items else "irlb"
-    a.obsm[REDUCTION_KEY] = items[f"{prefix}/S_r"].value
-    a.obsm[f"{REDUCTION_KEY}_B"] = items[f"{prefix}/B"].value
-    a.varm[f"{REDUCTION_KEY}_U"] = items[f"{prefix}/U"].value
-    a.varm[f"{REDUCTION_KEY}_A"] = items[f"{prefix}/A"].value
+    if "lanczos/S_r" not in items:
+        raise ValueError("the reduce_kernel goldens have no 'lanczos' items (captured before PI?); recapture them: "
+                         "python tests/core_cleanup/capture_goldens.py --dataset <dataset>")
+    a.obsm[REDUCTION_KEY] = items["lanczos/S_r"].value
+    a.obsm[f"{REDUCTION_KEY}_B"] = items["lanczos/B"].value
+    a.varm[f"{REDUCTION_KEY}_U"] = items["lanczos/U"].value
+    a.varm[f"{REDUCTION_KEY}_A"] = items["lanczos/A"].value
     a.uns[f"{REDUCTION_KEY}_reduction_params"] = {
-        "sigma": items[f"{prefix}/sigma"].value,
-        "n_components": int(items[f"{prefix}/sigma"].value.size),
-        "svd_algorithm": int(items[f"{prefix}/svd_algorithm"].value[0]),
+        "sigma": items["lanczos/sigma"].value,
+        "n_components": int(items["lanczos/sigma"].value.size),
+        "svd_algorithm": int(items["lanczos/svd_algorithm"].value[0]),
     }
 
 
