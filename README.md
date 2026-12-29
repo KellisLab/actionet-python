@@ -67,7 +67,7 @@ pip install .
 
 ### HDF5: use a single libhdf5
 
-The extension links the HDF5 C library found at build time (HDF5 >= 1.10.7, not 1.12.0), while h5py wheels bundle their own copy. Two copies in one process keep separate global state and locks: the native backed-I/O code can't keep its HDF5 calls from running concurrently with h5py's, same-file opens interact only through OS file locks, and filter plugins visible to one copy may be missing in the other. ACTIONet emits an `HDF5RuntimeWarning` on the first backed operation when it detects this. Recommended setups:
+The extension links the HDF5 C library found at build time (HDF5 >= 1.10.7, not 1.12.0), while h5py wheels bundle their own copy. Two copies in one process keep separate global state and locks: the native backed-I/O code and h5py can't share one lock, same-file opens interact only through OS file locks, and filter plugins visible to one copy may be missing in the other. ACTIONet emits an `HDF5RuntimeWarning` on the first backed operation when it detects this. Recommended setups:
 
 - **conda-forge (recommended):** install `h5py` and `hdf5` from conda-forge and build ACTIONet in the same environment, so both use the environment's `libhdf5`:
   ```bash
@@ -77,6 +77,8 @@ The extension links the HDF5 C library found at build time (HDF5 >= 1.10.7, not 
 - **pip:** build h5py from source against the HDF5 the extension links: `HDF5_DIR=<prefix> pip install --no-binary=h5py h5py` (e.g. `<prefix>` = `$(brew --prefix hdf5)` on macOS).
 
 Check with `python -c "import actionet; actionet.build_info(print_=True)"`: the HDF5 section should list one loaded library, with a runtime version equal to `h5py_hdf5_version` in the Python section.
+
+Native HDF5 calls are serialized: only one thread of the process is inside them at a time, so native backed reads started from several Python threads never run inside HDF5 together. With a single libhdf5, ACTIONet also takes h5py's lock around each of its HDF5 sections (one open, one chunk read, one close), so its calls and h5py's never overlap, and h5py waits for one section at a time, not for a whole solve. With two copies there is nothing to share, and each copy is serialized on its own. A native operator object is still used by one thread at a time.
 
 Native read-only opens use HDF5's default file locking, like h5py, so they can share a file AnnData already holds open; if that open fails they retry once with locking disabled. ACTIONet honors `HDF5_USE_FILE_LOCKING` and never sets it. If another handle still holds the file (for example a writer in another process), the open raises `actionet.io.BackedFileLockError`, a `RuntimeError`; backed compute functions retry it a few times first. `HDF5_USE_FILE_LOCKING=TRUE` or `BEST_EFFORT` makes the retry lock as well.
 

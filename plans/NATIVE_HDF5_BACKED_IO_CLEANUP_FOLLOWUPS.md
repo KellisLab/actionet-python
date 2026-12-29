@@ -242,6 +242,11 @@ transaction layer.
 
 ### 4.2 Consolidate `_h5_utils.hpp` as the shared read helper boundary
 
+**Addressed (P8 slice B, 2026-12-29).** `_h5_utils.hpp` holds the one set of readers (`read_1d_slice_raw`,
+`read_indices_slice`, `read_integer_1d`, `read_double_slice`, `read_double_points`, `read_2d_rows_raw`,
+`dataset_shape`); `h5ad_matrix_io.cpp` lost its own copies (`read_integer_1d`, `read_1d_raw`, `read_1d_indices`,
+`read_dense_rows`) and the operators read through `chunk_reader.hpp`, which calls the same helpers.
+
 Add to `src/libactionet/src/io/backed_h5ad/_h5_utils.hpp` (or a sibling
 `_h5_read.hpp`):
 
@@ -260,6 +265,11 @@ bounds. It also enables cleanly landing the HIGH-severity
 `read_data_indices_slice_` fix without duplicating the sign-dispatch logic.
 
 ### 4.3 RAII the compute-operator constructors
+
+**Addressed (P8 slice B, 2026-12-29).** The operators hold their identifiers in a private reader
+(`SparseChunkReader`, `DenseSlabReader`) made of RAII handles: no raw `hid_t` member, no `try`/`catch` in the
+constructors, defaulted moves, `<hdf5.h>` out of the public headers, and one `H5Fopen` per operator. A C++ test
+checks that a throwing constructor leaves no identifier open.
 
 Use `File`/`Group`/`Dataset`/`Space`/`Type` RAII wrappers in
 `BackedSparseMatrixOperator` and `BackedDenseMatrixOperator` constructors and

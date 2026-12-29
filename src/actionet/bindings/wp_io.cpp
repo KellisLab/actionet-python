@@ -1,4 +1,13 @@
 // Pybind11 interface for backed HDF5 matrix operators.
+//
+// GIL and HDF5 (context/DECISIONS.md, "HDF5 calls are serialized"):
+//   - every binding here that reaches HDF5 releases the GIL around the native call. The core
+//     serializes its HDF5 calls itself, in guarded sections (io/h5_guard.hpp);
+//   - an operator that the garbage collector destroys closes its file with the GIL held. That is
+//     allowed: a guarded section never waits for the GIL;
+//   - when h5py shares the libhdf5 of this extension, Python installs h5py's lock as the outer
+//     lock of the guarded sections (set_hdf5_outer_lock below). Order: h5py's lock, then the
+//     core's mutex.
 
 #include "wp_utils.h"
 #include "wp_to_dict.hpp"
@@ -9,6 +18,7 @@
 #include "io/backed_h5ad/create_backed_operator.hpp"
 #include "io/backed_h5ad/file_lock_error.hpp"
 #include "io/backed_h5ad/h5ad_matrix_io.hpp"
+#include "io/h5_guard.hpp"
 #endif
 
 #include <algorithm>
@@ -174,6 +184,102 @@ namespace {
         options.collect_span_stats = collect_span_stats;
         return options;
     }
+
+    // ---- The outer lock of the core's HDF5 sections: a Python lock object ----------------------
+    //
+    // acquire runs before the core takes its mutex and release after it has released it, once per
+    // guarded section, on the section's thread (io/h5_guard.hpp). Each takes the GIL for the call
+    // of the lock's method: h5py's lock must be taken and released with the GIL held, and it
+    // releases the GIL while it waits. The thread holds the core's mutex at neither call, so it
+    // never waits for the GIL with the mutex held.
+
+    // One installed lock. Never freed and its references never dropped: a section of another
+    // thread may still use it, and nothing may run at interpreter shutdown.
+    struct PythonOuterLock {
+        PyObject* lock;
+        PyObject* acquire;  // bound method
+        PyObject* release;  // bound method
+    };
+
+    // Whether this thread holds the outer lock. Only the outermost section of a thread takes it.
+    thread_local bool t_outer_lock_held = false;
+
+    // The lock object installed last, or null (read and written with the GIL held).
+    PyObject* g_installed_outer_lock = nullptr;
+
+    // False once the interpreter is shutting down: taking the GIL then blocks or ends the thread.
+    bool interpreter_usable() noexcept {
+        if (!Py_IsInitialized()) {
+            return false;
+        }
+#if PY_VERSION_HEX >= 0x030D0000
+        return !Py_IsFinalizing();
+#else
+        return !_Py_IsFinalizing();
+#endif
+    }
+
+    // Call a bound method without arguments; an exception it raises is reported as unraisable.
+    // A Python exception that is already set (a destructor can run while one propagates) is kept.
+    bool call_lock_method(PyObject* method) noexcept {
+        PyObject *type = nullptr, *value = nullptr, *trace = nullptr;
+        PyErr_Fetch(&type, &value, &trace);
+        PyObject* result = PyObject_CallNoArgs(method);
+        const bool ok = result != nullptr;
+        if (ok) {
+            Py_DECREF(result);
+        } else {
+            PyErr_WriteUnraisable(method);
+        }
+        PyErr_Restore(type, value, trace);
+        return ok;
+    }
+
+    void outer_lock_acquire(void* context) noexcept {
+        if (!interpreter_usable()) {
+            return;  // the section runs under the core's mutex alone
+        }
+        try {
+            py::gil_scoped_acquire gil;
+            t_outer_lock_held = call_lock_method(static_cast<PythonOuterLock*>(context)->acquire);
+        } catch (...) {
+            t_outer_lock_held = false;
+        }
+    }
+
+    void outer_lock_release(void* context) noexcept {
+        if (!t_outer_lock_held) {
+            return;
+        }
+        t_outer_lock_held = false;
+        if (!interpreter_usable()) {
+            return;  // the process is ending; the lock dies with it
+        }
+        try {
+            py::gil_scoped_acquire gil;
+            call_lock_method(static_cast<PythonOuterLock*>(context)->release);
+        } catch (...) {
+        }
+    }
+
+    void set_hdf5_outer_lock(py::object lock) {
+        py::object acquire = lock.attr("acquire");
+        py::object release = lock.attr("release");
+        if (!PyCallable_Check(acquire.ptr()) || !PyCallable_Check(release.ptr())) {
+            throw py::type_error("set_hdf5_outer_lock: the lock needs callable acquire() and release()");
+        }
+        auto* record = new PythonOuterLock{lock.ptr(), acquire.ptr(), release.ptr()};
+        actionet::h5::set_outer_lock(actionet::h5::OuterLock{&outer_lock_acquire, &outer_lock_release, record});
+        // The record owns the three references from here on, for the life of the process.
+        g_installed_outer_lock = lock.release().ptr();
+        acquire.release();
+        release.release();
+    }
+
+    void clear_hdf5_outer_lock() {
+        actionet::h5::clear_outer_lock();
+        g_installed_outer_lock = nullptr;
+    }
 } // namespace
 
 std::shared_ptr<actionet::MatrixOperator> create_backed_operator(
@@ -204,6 +310,8 @@ std::shared_ptr<actionet::MatrixOperator> create_backed_operator(
 }
 
 void close_backed_operator(const std::shared_ptr<actionet::MatrixOperator>& op) {
+    // Closing releases HDF5 identifiers: a guarded section, taken without the GIL.
+    py::gil_scoped_release release;
     dispatch_backed_op(
         op,
         "close_backed_operator",
@@ -255,6 +363,36 @@ void init_io(py::module_ &m) {
           "Release the HDF5 handles and buffers of a backed matrix operator. Later calls that read the "
           "matrix raise ValueError; closing twice is allowed",
           py::arg("op"));
+
+    m.def("set_hdf5_outer_lock", &set_hdf5_outer_lock,
+          "Install a lock object (acquire()/release(), reentrant or never taken by the calling thread) that the "
+          "core holds around each of its HDF5 sections, outside its own mutex. Private: "
+          "actionet.io._hdf5_runtime installs h5py._objects.phil when h5py shares the libhdf5 of this extension",
+          py::arg("lock"));
+
+    m.def("clear_hdf5_outer_lock", &clear_hdf5_outer_lock,
+          "Remove the lock installed by set_hdf5_outer_lock; sections that are running keep it until they end");
+
+    m.def("hdf5_outer_lock",
+          []() -> py::object {
+              if (g_installed_outer_lock == nullptr || !actionet::h5::has_outer_lock()) {
+                  return py::none();
+              }
+              return py::reinterpret_borrow<py::object>(g_installed_outer_lock);
+          },
+          "The lock object installed by set_hdf5_outer_lock, or None");
+
+    m.def("hdf5_guard_counters",
+          []() {
+              const actionet::h5::GuardCounters counters = actionet::h5::guard_counters();
+              py::dict out;
+              out["guarded_sections"] = counters.guarded_sections;
+              out["outer_lock_sections"] = counters.outer_lock_sections;
+              out["readonly_opens"] = counters.readonly_opens;
+              return out;
+          },
+          "Counters of the core's HDF5 sections since the start of the process, for tests: guarded sections "
+          "entered, those that took the outer lock, and files opened read-only");
 
     m.def("backed_row_stats",
           [](std::shared_ptr<actionet::MatrixOperator> op) -> py::tuple {

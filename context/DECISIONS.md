@@ -425,6 +425,83 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
   `tests/backed/test_memory_regression.py` (Part D).
 - "HDF5 version floor and file-locking policy" below; `plans/core_cleanup/P8_backed_compute_operators.md`.
 
+### HDF5 calls are serialized (P8.4, P8.14, 2026-12-29)
+
+**Decision:**
+
+- **One mutex for native HDF5 calls.** Every sequence of HDF5 calls of `libactionet` runs in a *guarded section*:
+  the lifetime of an `actionet::h5::H5Guard` (`io/h5_guard.hpp`), which holds a process-wide recursive mutex. This
+  covers opening and closing an operator, every read of an operator, and the native transfers (`_core.h5ad_*`).
+  One thread is inside a guarded section at a time. An operator object is still used from one thread at a time;
+  different operators, also on one file, can be used from different threads.
+- **h5py's lock, when libhdf5 is shared.** `check_hdf5_runtime` runs before the first native backed operation. When
+  one libhdf5 is loaded and its version is the one h5py reports, it installs `h5py._objects.phil` as the *outer
+  lock* of the guarded sections (`_core.set_hdf5_outer_lock`). The guard takes the outer lock before the mutex and
+  releases it after, once per section. h5py is blocked for one section at a time: one open, one chunk read, one
+  close. This is decision 4 of P8, confirmed by the user on 2026-12-29.
+- **Two libraries.** No outer lock is installed: each copy has its own state, so only the calls into the same copy
+  have to exclude each other. `HDF5RuntimeWarning` stays as it was.
+- **Lock order:** `phil`, then the mutex; never the reverse. A thread never waits for the GIL while it holds the
+  mutex. `phil` is taken and released with the GIL held, both outside the mutex, and it releases the GIL while it
+  waits. Waiting for the mutex with the GIL held is allowed.
+- **A guarded section holds HDF5 calls only:** no cancellation point, no Python call, no OpenMP region that calls
+  HDF5, and no decode, transform or product. A transfer loop takes one guard per read and per write, never one
+  around the loop. A failed `H5Fopen` and the reading of its error stack are one section.
+- **Bindings.** Every binding that reaches HDF5 releases the GIL around the native call (`close_backed_operator`
+  did not). HDF5 runs with the GIL held in two places: the destruction of an operator by reference counting or by
+  the garbage collector, and the first query of the HDF5 version (`_core.hdf5_version`, `build_info`), which also
+  holds `phil` when h5py is imported and is cached afterwards.
+- **One file open per operator, owned by a reader.** `create_backed_operator` called `H5Fopen` three times (a probe,
+  `inspect_matrix`, the constructor); it now opens once. The HDF5 identifiers belong to a private reader class, so a
+  constructor that throws leaves none open, and the public operator headers no longer include `<hdf5.h>`. The
+  transfer engine and the operators share one set of read helpers (follow-ups 4.2 and 4.3 of
+  `plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md`).
+
+**Rationale:**
+
+- The bindings release the GIL, so two Python threads (or Dask workers) could be inside a libhdf5 that is not
+  thread-safe at the same time. With one shared libhdf5, h5py's lock did not cover native calls, and h5py reads
+  with the GIL released and only `phil` held.
+- A thread that waits for the GIL while it holds the mutex deadlocks with a thread that holds the GIL and waits for
+  the mutex, for example the collector destroying an operator. The cancellation poll of `interruptible()`
+  reacquires the GIL, so it must not run inside a guarded section.
+- Alternatives that were not chosen:
+  - *Hold `phil` in Python for the whole native call.* Every Python entry point that reaches a product (solves,
+    column takes, specificity, guide calling, transfers) would need the context manager, and `phil` would be held
+    for a whole solve: AnnData could not read `obs` from another thread for minutes.
+  - *Keep the GIL during HDF5 calls.* It blocks every Python thread during every read, and it does not exclude
+    h5py's reads, which release the GIL.
+- Cost (conda-forge build, one shared libhdf5 2.3.1, Xeon 8581C; `tests/benchmark_backed_hdf5_guard.py`, one pass
+  with `chunk_size=1`, 40,000 sections of 50 values): a section takes 1.86 us with the mutex alone and 2.07 us with
+  `phil` as the outer lock. The outer lock costs 0.2 us per section: two GIL round trips and two calls of the lock.
+  A pass over `scale_25k` has 14 sections (7 chunks), and its time is unchanged.
+
+**Effect:** T0. All 3,168 reference hashes of `tests/backed/reference_products.py` and the 216 of `scale_25k` are
+unchanged.
+
+**Known edges:**
+
+- **A Python thread that keeps the GIL busy slows the outer lock down.** Each section then waits for the GIL twice,
+  up to the interpreter's switch interval each time (5 ms): 9.8 ms per section, measured with a thread that spins
+  in Python, against 0.2 us when the GIL is free. It applies only with one shared libhdf5, and it scales with the
+  number of sections: 2 per chunk of a sparse pass, 1 per slab of a dense one, 2 per selected row of a column take
+  with at most 4,096 rows. Threads that wait, or that run native code, keep the GIL free and cost nothing.
+- Dense operators now open the file with the 4 KiB data sieve buffer of the sparse operator (HDF5's default is
+  64 KiB): the file is opened before its kind is known. Slab reads are larger than either buffer.
+- While the interpreter shuts down, the outer lock is skipped and only the mutex is taken.
+- A lock object installed through `_core.set_hdf5_outer_lock` lives until the process ends.
+- With two libraries, h5py and the native code still meet through OS file locks ("HDF5 version floor and
+  file-locking policy" below).
+
+**Related:**
+
+- `src/libactionet/include/io/h5_guard.hpp`, `src/libactionet/src/io/backed_h5ad/chunk_reader.hpp`,
+  `src/actionet/bindings/wp_io.cpp`, `src/actionet/io/_hdf5_runtime.py`;
+  `src/libactionet/context/DECISIONS.md` "HDF5 calls run in guarded sections".
+- `tests/backed/test_hdf5_concurrency.py` (with the opt-in 30 s stress test), `tests/backed/test_hdf5_outer_lock.py`,
+  `tests/test_hdf5_runtime.py`, `src/libactionet/tests/test_backed_h5_layer.cpp`.
+- `plans/core_cleanup/P8_backed_compute_operators.md` (P8.4, P8.14, decision 4).
+
 ---
 
 ## In-memory SVD algorithm defaults
@@ -1092,7 +1169,8 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 - `actionet.io.HDF5RuntimeWarning` is emitted once per process, at the first
   native backed operation, when more than one libhdf5 is loaded or the
   versions differ from h5py's. The recommended setups share one libhdf5
-  (`README.md`).
+  (`README.md`). With one shared libhdf5, the same check makes h5py's lock
+  the outer lock of the native HDF5 sections ("HDF5 calls are serialized").
 - Approved by the maintainer on 2026-12-07.
 
 **Rationale:**

@@ -1,10 +1,25 @@
-"""One-time check that h5py and ``actionet._core`` share a single libhdf5."""
+"""One-time check that h5py and ``actionet._core`` share a single libhdf5.
+
+The check also decides how native HDF5 calls are kept apart from h5py's
+(``context/DECISIONS.md``, "HDF5 calls are serialized"):
+
+- ``_core`` serializes its own HDF5 calls with a process-wide mutex, always.
+- With one shared libhdf5, h5py's calls go to the same library, under h5py's
+  own lock, ``h5py._objects.phil``. The check installs that lock as the outer
+  lock of ``_core``'s HDF5 sections, so the two exclude each other.
+- With two libhdf5 copies there is nothing to share: each copy has its own
+  state. No outer lock is installed, and :class:`HDF5RuntimeWarning` is
+  emitted.
+"""
 
 from __future__ import annotations
 
+import threading
 import warnings
 
 _checked = False
+# The first callers of several threads wait here until the check has run and the lock is installed.
+_check_lock = threading.Lock()
 
 
 class HDF5RuntimeWarning(UserWarning):
@@ -12,22 +27,47 @@ class HDF5RuntimeWarning(UserWarning):
 
 
 def check_hdf5_runtime() -> None:
-    """Warn once per process when h5py and ``actionet._core`` use different libhdf5 copies.
+    """Run the HDF5 runtime check once per process, before the first native backed operation.
 
     Warns with :class:`HDF5RuntimeWarning` when more than one core libhdf5 is
-    loaded, or when ``_core``'s HDF5 version differs from h5py's. Called before
-    the first native backed operation, never at import. Never raises.
+    loaded, or when ``_core``'s HDF5 version differs from h5py's. Otherwise
+    h5py and ``_core`` share one libhdf5, and h5py's lock becomes the outer
+    lock of ``_core``'s HDF5 sections. Never called at import. Never raises.
+
+    Every Python path that reaches native HDF5 code calls this first. A second
+    thread that arrives during the first call waits until it has finished.
     """
     global _checked
     if _checked:
         return
-    _checked = True
-    try:
-        message = _mismatch_message()
-    except Exception:  # noqa: BLE001 - a diagnostic must never break a backed operation
-        return
+    with _check_lock:
+        if _checked:
+            return
+        message = None
+        try:
+            message = _mismatch_message()
+            if message is None:
+                _install_h5py_lock()
+        except Exception:  # noqa: BLE001 - a diagnostic must never break a backed operation
+            message = None  # _core's own mutex still holds
+        finally:
+            # Only now: a thread that sees the flag may go straight to native code.
+            _checked = True
     if message is not None:
         warnings.warn(message, HDF5RuntimeWarning, stacklevel=2)
+
+def _install_h5py_lock() -> None:
+    """Make ``h5py._objects.phil`` the outer lock of ``_core``'s HDF5 sections.
+
+    ``_core`` takes it before its own mutex for each HDF5 section (one open,
+    one chunk read, one close) and releases it after, so h5py is blocked for
+    one section at a time. The order is always h5py's lock, then the mutex.
+    """
+    import h5py
+
+    from .. import _core
+
+    _core.set_hdf5_outer_lock(h5py._objects.phil)
 
 
 def _mismatch_message() -> str | None:

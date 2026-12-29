@@ -1233,6 +1233,47 @@ Changelog:
 - Backed views raise `ValueError` instead of silently using the whole file.
 - `actionet.io.BackedFileLockError`; a wrong path or a missing layer fails at once, with HDF5's reason.
 
+### Slice B - HDF5 layer (P8.4, P8.14 in part)
+
+| Item | Result | Tier |
+|---|---|---|
+| P8.4 guard | `H5Guard` (`io/h5_guard.hpp`): a process-wide recursive mutex around every HDF5 call sequence of libactionet, with an optional outer lock taken before it and released after it. | T0 |
+| Decision 4 | With one shared libhdf5, `check_hdf5_runtime` installs `h5py._objects.phil` as the outer lock, per HDF5 section. With two libraries, nothing. | T0 |
+| P8.14 reader | `SparseChunkReader` and `DenseSlabReader` (private) own the HDF5 identifiers. No `<hdf5.h>` and no `hid_t` in the public operator headers; defaulted moves; a throwing constructor leaves nothing open. | T0 |
+| P8.14 one open | `create_backed_operator` calls `H5Fopen` once (was 3). | T0 |
+| Follow-up 4.2 | One set of read helpers in `_h5_utils.hpp`, used by the operators and by `h5ad_matrix_io.cpp`. | T0 |
+
+- **Suite:** 1488 passed, 2 skipped, 1 xfailed; native engine 557 passed, 1 skipped, 9 xfailed; python engine 564
+  passed, 1 skipped, 2 xfailed; goldens 20 passed, 1 xfailed; ctest 19/19, 17/17 without HDF5 (`h5_guard` is not
+  compiled there); 0 compiler warnings. 14 new Python tests and one new C++ test (`backed_h5_layer`); the new skip
+  is the opt-in stress test.
+- **Shared libhdf5** (conda-forge, HDF5 2.3.1, one library): `tests/backed` gives 566 passed, 1 skipped, and
+  both C++ HDF5 tests pass. The outer lock is `phil` there, and is absent in the pip build (two libraries); a test
+  asserts the branch in each environment.
+- **Stress test** (opt-in, 4 threads, 2 operators on one file, h5py reads, 30 s): passes in both environments.
+  `ACTIONET_RUN_HDF5_STRESS=1 python -m pytest tests/backed/test_hdf5_concurrency.py -m stress -q`.
+- **Reference hashes:** all 3,168 cases and the 216 of `scale_25k` are unchanged; no untransformed product differs
+  from the in-memory kernels.
+- **Guarded sections** (Reported): opening an operator takes 6, a pass over `scale_25k` 14 (two per chunk), closing 1.
+- **Cost of the outer lock** (Reported; shared libhdf5, `tests/benchmark_backed_hdf5_guard.py`, `chunk_size=1`, 40,000
+  sections): 1.86 us per section with the mutex alone, 2.07 us with `phil`: 0.2 us more.
+- **Pass time** (Reported), `scale_25k`, against slice A: the median ratio over the 18 cases is 1.03. Reading and decoding are
+  unchanged (1 column at 1 thread: 1.68 and 1.69 s). The case of 40 columns at 1 thread took 5.5 s against 4.4 s in
+  the slice A run and 6.5 s before P8. In one C++ program, the libraries of slice A and slice B both take 4.9 to
+  5.7 s for it: the difference comes from placement, not from this slice.
+- **Found** (Reported): with the outer lock, a Python thread that keeps the GIL busy costs each section two waits of the
+  switch interval: 9.8 ms per section, against 0.2 us with a free GIL. Recorded as a known edge in `DECISIONS.md`.
+  The reader has `read_chunk_native` (one section per chunk instead of two) for the decode rewrite.
+- **Deviation:** dense operators open with the 4 KiB data sieve buffer of the sparse operator, because the file is
+  opened before its kind is known. The direct C++ constructors report a failed open as
+  `BackedSparseMatrixOperator:` or `BackedDenseMatrixOperator:` instead of `inspect_matrix:`.
+
+Changelog:
+
+- Native HDF5 calls are serialized, and share h5py's lock when h5py and ACTIONet use one libhdf5: backed reads
+  from several Python threads no longer run inside HDF5 together.
+- Opening a backed operator opens the file once instead of three times.
+
 ### Slice C, first part - block products and the block planner (P8.9, P8.14)
 
 Not yet used by the operators.

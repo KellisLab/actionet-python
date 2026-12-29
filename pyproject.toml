@@ -80,6 +80,7 @@ python_functions = "test_*"
 markers = [
     "benchmark: opt-in performance benchmark",
     "openblas_smoke: loose runtime smoke test for catastrophic OpenBLAS regressions",
+    "stress: opt-in stress test; skipped unless its environment variable is set (ACTIONET_RUN_HDF5_STRESS=1)",
 ]
 # Local builds often load two libhdf5 copies (the extension's and h5py's wheel copy);
 # tests/test_hdf5_runtime.py covers the warning itself.

@@ -16,6 +16,7 @@
 #include <omp.h>
 #if !defined(LIBACTIONET_NO_HDF5)
 #include <H5public.h>
+#include "io/h5_guard.hpp"
 #endif
 
 #include <dlfcn.h>
@@ -287,15 +288,56 @@ py::dict git_entry(const char* sha, int dirty) {
     return d;
 }
 
+#if !defined(LIBACTIONET_NO_HDF5)
+// The one HDF5 call the bindings make themselves. It is an API call like any other (it enters
+// the library and clears its error stack), so it runs in a guarded section. It can also run
+// before actionet.io installs h5py's lock as the outer lock, and h5py reads with the GIL
+// released: if h5py is imported, hold its lock for the call. Called with the GIL held.
+std::string query_hdf5_runtime_version() {
+    py::object h5py_lock = py::none();
+    try {
+        const py::dict modules = py::module_::import("sys").attr("modules");
+        if (modules.contains("h5py._objects")) {
+            h5py_lock = modules["h5py._objects"].attr("phil");
+        }
+    } catch (const py::error_already_set&) {
+        h5py_lock = py::none();
+    }
+    if (!h5py_lock.is_none()) {
+        h5py_lock.attr("acquire")();
+    }
+    unsigned major = 0, minor = 0, release = 0;
+    herr_t status = -1;
+    {
+        const actionet::h5::H5Guard guard;
+        status = H5get_libversion(&major, &minor, &release);
+    }
+    if (!h5py_lock.is_none()) {
+        h5py_lock.attr("release")();
+    }
+    if (status < 0) {
+        return {};
+    }
+    return std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(release);
+}
+#endif
+
+// Queried once and kept (both variables are read and written with the GIL held): later calls
+// make no HDF5 call.
 std::string hdf5_runtime_version() {
 #if defined(LIBACTIONET_NO_HDF5)
     return {};
 #else
-    unsigned major = 0, minor = 0, release = 0;
-    if (H5get_libversion(&major, &minor, &release) < 0) {
-        return {};
+    static bool known = false;
+    static std::string version;
+    if (!known) {
+        // The query can release the GIL while it waits for h5py's lock; a second thread then
+        // queries too and stores the same value.
+        std::string queried = query_hdf5_runtime_version();
+        version = std::move(queried);
+        known = true;
     }
-    return std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(release);
+    return version;
 #endif
 }
 

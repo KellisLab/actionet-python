@@ -170,6 +170,22 @@ Operators are created only by the library (`open_backed_operator_for`,
 `_core.create_backed_operator`); the operator classes have no constructor.
 A closed operator raises `ValueError` ("operator is closed") when used.
 
+### Threads
+
+Native HDF5 calls are serialized for the whole process: native backed reads
+started from several Python threads, each with its own operator, never run
+inside HDF5 together. The computation between the reads still runs in parallel.
+
+- When h5py and the extension share one libhdf5 (the recommended setup, see
+  "HDF5: use a single libhdf5" in the README), the native code also takes
+  h5py's lock around each of its HDF5 sections: one open, one chunk read, one
+  close. h5py calls in other threads wait for one section at a time.
+- With two libhdf5 copies, each copy is serialized on its own, and
+  `HDF5RuntimeWarning` is emitted once.
+- One native operator is used by one thread at a time. The public functions
+  open their own operator per call, so this only matters for code that calls
+  `_core` directly.
+
 ## Persistence and auto-write
 
 ::: actionet.io.persist

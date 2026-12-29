@@ -1,4 +1,10 @@
-"""HDF5 runtime check: warn once per process when more than one libhdf5 is in use."""
+"""HDF5 runtime check, once per process: warn when more than one libhdf5 is in use; otherwise
+make h5py's lock the outer lock of the core's HDF5 sections.
+
+The library lists and versions are simulated here, and the binding that installs the lock is
+replaced by a recorder, so these tests never change the lock of the test process.
+``tests/backed/test_hdf5_outer_lock.py`` covers the real environment and the real binding.
+"""
 
 import sys
 import warnings
@@ -18,6 +24,14 @@ def reset_once_flag(monkeypatch):
     monkeypatch.setattr(_hdf5_runtime, "_checked", False)
 
 
+@pytest.fixture(autouse=True)
+def installed_locks(monkeypatch):
+    """The lock objects that the check handed to ``_core.set_hdf5_outer_lock``."""
+    installed = []
+    monkeypatch.setattr(_core, "set_hdf5_outer_lock", installed.append)
+    return installed
+
+
 def simulate(monkeypatch, libraries, core_version, h5py_version):
     monkeypatch.setattr(_core, "loaded_hdf5_libraries", lambda: list(libraries))
     monkeypatch.setattr(_core, "hdf5_version", lambda: core_version)
@@ -28,21 +42,25 @@ def hdf5_warnings(record):
     return [w for w in record if issubclass(w.category, HDF5RuntimeWarning)]
 
 
-def test_single_library_with_matching_versions_does_not_warn(monkeypatch):
+def test_single_library_with_matching_versions_does_not_warn(monkeypatch, installed_locks):
     simulate(monkeypatch, SINGLE, "1.14.6", "1.14.6")
     with warnings.catch_warnings():
         warnings.simplefilter("error", HDF5RuntimeWarning)
         _hdf5_runtime.check_hdf5_runtime()
         _hdf5_runtime.check_hdf5_runtime()
+    # One shared libhdf5: h5py's lock becomes the outer lock, once.
+    assert len(installed_locks) == 1 and installed_locks[0] is h5py._objects.phil
 
 
-def test_two_libraries_warn_exactly_once(monkeypatch):
+def test_two_libraries_warn_exactly_once(monkeypatch, installed_locks):
     simulate(monkeypatch, TWO, "2.3.0", "2.0.0")
     with pytest.warns(HDF5RuntimeWarning) as record:
         _hdf5_runtime.check_hdf5_runtime()
     with warnings.catch_warnings():
         warnings.simplefilter("error", HDF5RuntimeWarning)
         _hdf5_runtime.check_hdf5_runtime()
+    # Two copies have separate state: no outer lock.
+    assert installed_locks == []
     caught = hdf5_warnings(record)
     assert len(caught) == 1
     message = str(caught[0].message)
@@ -55,13 +73,23 @@ def test_two_libraries_warn_exactly_once(monkeypatch):
     assert "HDF5: use a single libhdf5" in message
 
 
-def test_version_mismatch_warns(monkeypatch):
+def test_version_mismatch_warns(monkeypatch, installed_locks):
     simulate(monkeypatch, SINGLE, "1.14.6", "1.14.3")
     with pytest.warns(HDF5RuntimeWarning, match=r"1\.14\.6.*1\.14\.3"):
         _hdf5_runtime.check_hdf5_runtime()
+    assert installed_locks == []
 
 
-def test_failures_never_raise(monkeypatch):
+def test_unknown_libraries_with_matching_versions_install_the_lock(monkeypatch, installed_locks):
+    """No library could be listed and the versions agree: treated as shared, the safe side."""
+    simulate(monkeypatch, [], "1.14.6", "1.14.6")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HDF5RuntimeWarning)
+        _hdf5_runtime.check_hdf5_runtime()
+    assert installed_locks == [h5py._objects.phil]
+
+
+def test_failures_never_raise(monkeypatch, installed_locks):
     def broken():
         raise RuntimeError("image enumeration failed")
 
@@ -72,6 +100,18 @@ def test_failures_never_raise(monkeypatch):
 
     monkeypatch.setattr(_hdf5_runtime, "_checked", False)
     monkeypatch.setitem(sys.modules, "h5py", None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _hdf5_runtime.check_hdf5_runtime()
+    assert installed_locks == []
+
+
+def test_failing_lock_installation_never_raises(monkeypatch):
+    def broken(lock):
+        raise RuntimeError("binding failed")
+
+    simulate(monkeypatch, SINGLE, "1.14.6", "1.14.6")
+    monkeypatch.setattr(_core, "set_hdf5_outer_lock", broken)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         _hdf5_runtime.check_hdf5_runtime()
