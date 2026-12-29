@@ -144,7 +144,7 @@ only the centering of `reduce_kernel`.
   `reduce_kernel`: ~6 s in memory (vs ~4 s for `reduce_kernel`) and about
   45–50 s backed for 200,000 cells on a 14-core laptop.
 - `svd_algorithm`, `max_iter` and `seed` work as in `reduce_kernel`. Lanczos
-  (`"lanczos"`, the default for sparse in-memory data) is exact to about `1e-9`–`1e-8`.
+  (`"lanczos"`, the default for sparse in-memory data) gives singular values accurate to about `1e-9`–`1e-8`.
   Halko (`"halko"`, the default for dense and backed data) can be 4-7% off in its weakest
   components; pass `svd_algorithm="lanczos"` when that matters.
 - Use the same data, `layer` and `lazy_transform` as the reduction. Anything

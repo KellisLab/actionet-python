@@ -16,7 +16,8 @@ IRLB was the default for in-memory sparse input in `run_svd`, `reduce_kernel` an
 - Replaced `src/decomposition/svd_irbla.cpp` and `include/decomposition/svd_irbla.hpp` (deleted in `src/libactionet/`).
 - Traced moved code since the first import (`473ce1d`): removed the single-vector broken-arrow helper `svd_lanczos` in
   `utils_internal/utils_decomp.{hpp,cpp}`; retained the in-house MIT helpers (`svd_small` / `svd_bidiagonal_` and `kernels/dense_kernels`, authored in D22 commits `5b8d87c`/`2080449`).
-- Audited `_EXCLUDE/extra/` (updated `_EXCLUDE/extra/r_wrapper_ext.cpp`) and `wrappers_r/` (reference-only copies).
+- Audited `_EXCLUDE/extra/` (updated `_EXCLUDE/extra/r_wrapper_ext.cpp`). *Correction (PI audit, 2026-12-28):* this line also
+  listed `wrappers_r/`. That directory was deleted on 2026-07-21 (`3b71a8b`), before PI, so there was nothing there to audit.
 - Rewriting git history is out of scope, as in PL.
 
 ## Provenance rules
@@ -44,12 +45,15 @@ Followed the protocol in [PL_umap_layout.md](PL_umap_layout.md): a spec with cit
 
 From `context/DECISIONS.md` ("SVD algorithm strategy"):
 
-- **Accuracy:** matches or exceeds retired IRLB across all benchmark matrices (max relative error vs ARPACK: `1.45e-7` on `scale_25k` `run_svd`, `1.25e-8` on `reduce_kernel`, `3.11e-9` on `correct_batch_effect` with `7.7e-15` leakage, `2.09e-9` / `1.39e-9` on synthetic flat spectrum at `k = 30 / 50`).
+- **Accuracy:** singular values within 1e-6 of ARPACK, like retired IRLB. *Correction (PI audit):* not better everywhere. Measured
+  side by side, Lanczos is less accurate on `scale_25k` at `k = 30` (`1.5e-7` vs `5e-9`) and after batch correction (`3.1e-9` vs
+  `7e-13`), equal in the kernel, and more accurate at `k = 50` and on the flat spectrum (max relative error vs ARPACK, as first recorded: `1.45e-7` on `scale_25k` `run_svd`, `1.25e-8` on `reduce_kernel`, `3.11e-9` on `correct_batch_effect` with `7.7e-15` leakage, `2.09e-9` / `1.39e-9` on synthetic flat spectrum at `k = 30 / 50`).
 - **Thread-count determinism (D22):** bitwise identical across thread counts on sparse and backed-sparse operators via `Engine::Team` in `CpuOperatorBackend`, with zero BLAS/LAPACK calls and zero thread-pool contention.
 - **Diagnostics & partial SVD:** `svd_converged`, `svd_n_restarts`, `svd_n_matvec`, `RuntimeWarning`, and valid partial SVD at `max_iter` preserved.
 - **Portability & safety:** seeded `mt19937_64` + `aarand` start blocks, `orient_svd` signs, `CancellationScope` / Ctrl-C, and `check_svd_request` / `check_svd_axis_dimensions` / workspace overflow guards preserved.
 - **Operators:** dense, sparse, backed, and right-filtered operators supported uniformly via `CpuOperatorBackend`.
-- **Speed & memory:** faster and lower-memory than retired IRLB everywhere — e.g. `scale_200k` sparse `run_svd` `3.92-4.10 s` (`+222 MB`, `0.035x`) vs old IRLB `7.98 s` (`+6.5 GB`, `1.05x`), `reduce_kernel` `3.81 s` (`+277 MB`, saving 5.9 GB / 22.3x overhead vs mirror), `correct_batch_effect` `6.03 s` (`+541 MB`) vs `12.4-16.3 s` (`+5.85 GB`), synthetic flat spectrum `18-19x` faster, backed sparse `4.0-4.6x` faster.
+- **Speed & memory:** faster and lower-memory than retired IRLB everywhere — e.g. `scale_200k` sparse `run_svd` `3.92-4.10 s` (`+222 MB`, `0.035x`) vs old IRLB `7.98 s` (`+6.5 GB`, `1.05x`), `reduce_kernel` `3.81 s` (`+277 MB`, saving 5.9 GB / 22.3x overhead vs mirror), `correct_batch_effect` `6.03 s` (`+541 MB`) vs `12.31 s` (`+5.85 GB`), synthetic flat spectrum `1.4-1.5x` faster (first recorded as
+  18-19x, against an outdated IRLB timing), backed sparse `4.1-4.4x` faster. Side-by-side table: [RESULTS.md](RESULTS.md), "PI audit".
 
 ## Results & sign-off
 

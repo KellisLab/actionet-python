@@ -62,4 +62,4 @@
 * annotate_cells enrichment → DataFrame
 * Fixed violin/boxplot alignment
 * Delete PRIMME sources, headers, vendored tree, CMake wiring, `ALG_PRIMME`, and remaining test/wrapper references (see `context/DECISIONS.md` "SVD algorithm strategy").
-* Delete Feng SVD C++ sources (`svd_feng.{cpp,hpp}`), the `ALG_FENG` enum, and Feng switch cases in `runSVD`/`runSVD_Operator`. The `libactionet/wrappers_r/` copies here are reference-only and were intentionally left untouched; a reminder to patch the standalone `actionet-r` package is tracked in `src/libactionet/TODO.md`.
+* Delete Feng SVD C++ sources (`svd_feng.{cpp,hpp}`), the `ALG_FENG` enum, and Feng switch cases in `runSVD`/`runSVD_Operator`. A reminder to patch the standalone `actionet-r` package is tracked in `src/libactionet/TODO.md`.

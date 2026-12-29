@@ -54,6 +54,37 @@ Block Lanczos `block_size = 8`, `w = 64`, no sparse transpose mirror). Errors
 are maximum relative singular value errors against ARPACK
 (`scipy.sparse.linalg.svds`, `tol = 1e-13`).
 
+### Against retired IRLB, side by side
+
+Both builds (IRLB at `78aecec`, the commit before PI) ran in one session, alternating in separate processes.
+Median of 3 runs, one run for the 200k backed case.
+
+| Workload (`k = 30` unless noted) | IRLB | Lanczos | Speedup | Error, IRLB | Error, Lanczos |
+|---|---:|---:|---:|---:|---:|
+| 25k sparse | 1.04 s | 0.58 s | 1.8x | 5.2e-9 | 1.5e-7 |
+| 25k sparse, `k = 50` | 3.30 s | 1.37 s | 2.4x | 6.4e-7 | 4.6e-7 |
+| 25k `reduce_kernel` | 1.17 s | 0.68 s | 1.7x | 1.3e-8 | 1.2e-8 |
+| 25k `correct_batch_effect` | 1.59 s | 0.99 s | 1.6x | 6.6e-13 | 3.1e-9 |
+| 25k dense, filtered | 2.04 s | 1.29 s | 1.6x | - | - |
+| 200k sparse | 7.50 s | 3.76 s | 2.0x | - | - |
+| 200k `reduce_kernel` | 8.69 s | 3.95 s | 2.2x | - | - |
+| 200k `correct_batch_effect` | 12.31 s | 5.94 s | 2.1x | - | - |
+| Flat spectrum | 1.25 s | 0.91 s | 1.4x | 5.0e-9 | 2.0e-9 |
+| Flat spectrum, `k = 50` | 1.69 s | 1.13 s | 1.5x | 5.5e-9 | 1.9e-9 |
+| 25k backed | 32.44 s | 7.92 s | 4.1x | 5.2e-9 | 1.5e-7 |
+| 200k backed | 255.17 s | 58.55 s | 4.4x | - | - |
+
+The flat matrix is 20,000 x 5,000 with 5% standard normal entries (`sigma_1 / sigma_30 = 1.017`). An earlier
+version of this page claimed 10.2x (25k, `k = 50`) and 18-19x (flat spectrum). Those compared against IRLB
+timings of 2026-12-15, before the sparse products were multithreaded.
+
+### Accuracy of the singular vectors
+
+Lanczos stops when every residual is below `1e-5 * sigma_1`. Singular values are then accurate to 1e-6 or better,
+but vectors of small components less so. On 25k cells (filtered and normalized), the worst vector is off by 5e-4 at
+`k = 30` and by 4e-3 at `k = 50` (sine of the angle to ARPACK's). Halko's worst is off by 0.6 and 1.0 at its defaults.
+The error grows with `sigma_1 / sigma_k`. The C++ API takes a tighter tolerance (`tol`); Python doesn't yet.
+
 ### In-memory sparse (`scale_25k` and `scale_200k`)
 
 - **`scale_25k` sparse (`25,000 x 31,728`, 65M nnz, 780 MB f64):**
@@ -61,7 +92,7 @@ are maximum relative singular value errors against ARPACK
 | Operation | Lanczos (`b = 8`, no mirror) | Halko-5 (oversample 10) | Halko-10 | Retired IRLB (with mirror) |
 |---|---|---|---|---|
 | `run_svd` (`k = 30`) | **0.54 s** (CSR) / **0.50 s** (CSC), 3 restarts, 272 matvecs, `+58-86 MB` (`0.07-0.11x`), err `1.45e-7` | `0.58 s`, `+56 MB`, err `1.30%` | `1.08 s` | `0.94 s`, `+1.05x` RAM |
-| `run_svd` (`k = 50`) | **1.52 s** (`10.2x` faster than old IRLB) | — | — | `15.5 s` |
+| `run_svd` (`k = 50`) | **1.37 s** (`2.4x` faster than old IRLB) | — | — | `3.30 s` |
 | `reduce_kernel` (`k = 30`) | **0.66 s**, `+60 MB` (`0.077x` f64) / `+64 MB` (`0.123x` f32), err `1.25e-8` | — | — | `1.0-1.12 s`, `+837 MB` (`1.07x`) |
 | `correct_batch_effect` (`k = 30`) | **0.99 s**, `+142 MB` (`0.18x`), err `3.11e-9`, leakage `7.7e-15` | — | — | `1.3-1.59 s`, `+913 MB` |
 
@@ -70,17 +101,17 @@ are maximum relative singular value errors against ARPACK
 | Operation | Lanczos (`b = 8`, no mirror) | Lanczos (`cache_transpose=true`, deleted) | Halko-5 (oversample 10) | Retired IRLB (with mirror) |
 |---|---|---|---|---|
 | `run_svd` (`k = 30`) | **3.92-4.10 s** (CSR) / **3.87 s** (CSC), 3 restarts, 256 matvecs, `+222 MB` (`0.035x`) | `5.14 s`, `+6.54 GB` | `5.09 s`, `+202 MB`, err `2.9%` | `7.98 s`, `+6.5 GB` (`2.0x` slower) |
-| `reduce_kernel` (`k = 30`) | **3.81 s** (`+277 MB`, `0.044x` f64) / **3.69 s** (`+277 MB`, `0.067x` f32) | — | — | `8.8-10.1 s`, `+6.2 GB` (`2.3-2.6x` slower; **5.9 GB / 22.3x** more overhead) |
-| `correct_batch_effect` (`k = 30`) | **6.03 s** (`+541 MB`, `0.087x`) | — | — | `12.4-16.3 s` (`+5.85 GB`) |
+| `reduce_kernel` (`k = 30`) | **3.81 s** (`+277 MB`, `0.044x` f64) / **3.69 s** (`+277 MB`, `0.067x` f32) | — | — | `8.69 s`, `+6.2 GB` (`2.2x` slower; **5.9 GB / 22.3x** more overhead) |
+| `correct_batch_effect` (`k = 30`) | **6.03 s** (`+541 MB`, `0.087x`) | — | — | `12.31 s` (`+5.85 GB`) |
 
 Because Block Lanczos (`block_size = 8`) amortizes cross-format `spmm_t` in L2
-tiles and same-format `spmm` in `outer_block<8>` registers in ~16 block passes
-instead of 150-200 single-vector passes, building a transposed copy is both
+tiles and same-format `spmm` in `outer_block<8>` registers in 32-34 products of 8
+columns instead of about 144 of one column, building a transposed copy is both
 slower at `200k` (`5.14 s` vs `3.92-4.10 s`) and unnecessary (`+0.04-0.08x` RAM
 overhead vs `+1.03-1.10x`). `SparseMatrixOperator::cache_transpose()`, `mirror_`,
 and pybind `caches_transpose()` were therefore deleted in PI.
 
-**Sparse in-memory conclusion:** Lanczos (`"lanczos"`) is now **both exact and
+**Sparse in-memory conclusion:** Lanczos (`"lanczos"`) is now **both accurate and
 faster than Halko-5** on sparse in-memory data with nearly identical peak
 memory. **Default: Lanczos.**
 
@@ -88,34 +119,36 @@ memory. **Default: Lanczos.**
 
 | `k` | Lanczos (`b = 8`) | Retired IRLB | Speedup | Halko-5 |
 |---:|---|---|---:|---|
-| 30 | **0.73 s**, max rel err `2.09e-9` | `13.9 s` | **19x** | `5.4%` error (`sigma_1` off `3.6%`) |
-| 50 | **0.90 s**, max rel err `1.39e-9` | `16.4 s` | **18x** | — |
+| 30 | **0.91 s**, max rel err `2.0e-9` | `1.25 s` | **1.4x** | `5.4%` error (`sigma_1` off `3.6%`) |
+| 50 | **1.13 s**, max rel err `1.9e-9` | `1.69 s` | **1.5x** | — |
 
 ### In-memory dense (`scale_25k` filtered, `25,000 x 14,764`, 2.95 GB)
 
 | Solver | Wall time | Notes |
 |---|---:|---|
 | **Halko-5** (default) | **0.88 s** | `3.7%` max rel err |
-| **Lanczos (`b = 8`)** | `1.22 s` | `2.2x` faster than retired IRLB (`2.67 s`), faster than Halko-10 (`1.39 s`) |
+| **Lanczos (`b = 8`)** | `1.22 s` | `1.6x` faster than retired IRLB, faster than Halko-10 (`1.39 s`) |
 | Halko-10 | `1.39 s` | — |
-| Retired IRLB | `2.67 s` | historical baseline |
+| Retired IRLB | `2.04 s` | measured side by side with Lanczos at `1.29 s` |
 
 **Dense in-memory conclusion:** Halko-5 remains faster than Lanczos on dense
 in-memory matrices (`0.88 s` vs `1.22 s`), so **Default: Halko.** Pass
-`algorithm="lanczos"` for exact dense results (faster than Halko-10).
+`algorithm="lanczos"` for accurate dense results (faster than Halko-10).
 
 ### Backed HDF5 sparse (`chunk_size = 8192`, `k = 30`)
 
 | Tier | Halko-5 (default) | Lanczos (`b = 8`) | Halko-10 | Retired IRLB | Lanczos vs Halko-5 | Lanczos vs old IRLB |
 |---:|---:|---:|---:|---:|---:|---:|
-| `scale_25k` | **5.39 s** | `7.89 s` | `9.73 s` | `31.37 s` | `1.46x` | **4.0x faster** |
-| `scale_200k` | **42.58 s** | `58.83 s` | `78.40 s` | `272.76 s` | `1.38x` | **4.6x faster** |
+| `scale_25k` | **5.39 s** | `7.92 s` | `9.73 s` | `32.44 s` | `1.47x` | **4.1x faster** |
+| `scale_200k` | **42.58 s** | `58.55 s` | `78.40 s` | `255.17 s` | `1.38x` | **4.4x faster** |
 
-**Backed conclusion:** Block Lanczos cuts backed iterative SVD time by 4.0-4.6x
+**Backed conclusion:** Block Lanczos cuts backed iterative SVD time by 4.1-4.4x
 over retired IRLB and beats Halko-10 at both tiers. **Default remains Halko**
 for its faster default wall time and predictable fixed pass count
 (`2*(iters+1)`, dropping to `iters+1` once P8 fuses `AtA`) regardless of
-matrix conditioning.
+matrix conditioning. These timings use 14 threads. Backed Lanczos cannot use more than 8, and
+up to 4 threads it is the faster of the two (25k: 8.0 s against 8.6 s at 4 threads, 16.4 s against 26.4 s at one).
+The default is reviewed in P8.15.
 
 ---
 
@@ -210,7 +243,7 @@ memory of an in-memory `reduce_kernel` above the input, as a multiple of the inp
 IRLB stays the sparse default, for accuracy. The Linux timings above predate this change.
 
 A matrix with fewer than `k + 10` rows or columns gets a narrower sketch, not fewer components. For
-exact results use Lanczos (formerly IRLB). The number of iterations is revisited with the fused backed passes (P8.10 in
+accurate results use Lanczos (formerly IRLB). The number of iterations is revisited with the fused backed passes (P8.10 in
 `plans/core_cleanup/P8_backed_compute_operators.md`).
 
 ## Historical baselines — in-memory (dense, pre-PI)
@@ -260,7 +293,7 @@ wall-time threshold we require for switching a documented default.
 
 | storage form | matrix form | auto-selected algorithm | benchmark evidence                                                                                                          |
 |:-------------|:------------|:------------------------|:----------------------------------------------------------------------------------------------------------------------------|
-| in-memory    | sparse      | **Lanczos** (`"lanczos"`) | Exact (`1e-9`–`1e-7` rel err) **and** faster than Halko-5 (`3.9-4.1 s` vs `5.09 s` at 200k) with `+0.04-0.08x` RAM (PI)   |
+| in-memory    | sparse      | **Lanczos** (`"lanczos"`) | Accurate (`1e-9`–`1e-6` rel err) **and** faster than Halko-5 (`3.9-4.1 s` vs `5.09 s` at 200k) with `+0.04-0.08x` RAM (PI)   |
 | in-memory    | dense       | **Halko** (`"halko"`)   | Fastest dense option (`0.88 s` vs Lanczos `1.22 s` at 25k filtered; 2-3.6x faster than retired IRLB across 25k-100k)        |
 | backed       | any         | **Halko** (`"halko"`)   | Fastest default (`42.6 s` vs Lanczos `58.8 s` at 200k) with predictable fixed `2*(iters+1)` passes (`iters+1` after P8)     |
 

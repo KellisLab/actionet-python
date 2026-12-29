@@ -5,8 +5,18 @@ Python operator wrapper, annotation and bindings are in the parent.
 **Depends on:**
 - P3: kernels, views, `normal_matmat`, `parallel_for_safe`, `ExecutionPolicy`;
 - P4: the unified Halko driver with `fused_power`;
+- PI: block Lanczos, the shared `CpuOperatorBackend`, and operators with block products only;
 - P1.7 and P1.8: chunk target and walker cap;
 - P2.8: the single-libhdf5 detection.
+
+**Updated 2026-12-28, after the PI audit.** PI changed what this phase starts from:
+- Operators have only `matmat` and `rmatmat`. `matvec` and `rmatvec` are one-column wrappers, so P8.9 has no
+  single-vector kernels to write.
+- Backed Lanczos works in blocks of 8 columns, and today's products run one thread per column. It cannot use more than
+  8 threads (P8.9).
+- Two decisions are deferred to this phase: the default solver for backed input, and the Lanczos block size (P8.15).
+
+Line numbers in P8.1, P8.6 and P8.8-P8.10 were refreshed at libactionet `df5108d`. Re-check the others.
 
 **Unblocks:** the CUDA disk-backed path. It reuses the block planner and decode pipeline, and replaces
 only the product step.
@@ -41,12 +51,14 @@ The block planner and decode pipeline are the streaming boundary that the GPU pl
 | D (fused passes + prefetch + resident) | the sparse and dense operator `normal_matmat` overrides, `src/libactionet/src/action/reduce_kernel.cpp` (first-pass extras), `src/libactionet/include/decomposition/halko_driver.hpp` (backed default), `src/actionet/decomposition/kernel.py` and `svd.py` (options) |
 | E (dense operator) | `src/libactionet/src/io/backed_h5ad/backed_dense_matrix_operator.cpp` (non-transform parts) |
 | F (column takes) | `src/libactionet/src/io/backed_h5ad/backed_sparse_matrix_operator.cpp` (`takeColumnsSparse` only; coordinate with C) |
+| G (solver defaults, P8.15) | `tests/benchmark_backed_svd_algorithm.py`, new `src/libactionet/tests/bench_lanczos_block_size.cpp`, `docs/svd_algorithm_benchmark.md`; only if a default changes: `_select_svd_algorithm_backed` in `src/actionet/decomposition/svd.py`, `LanczosOptions` in `src/libactionet/include/decomposition/lanczos_driver.hpp` |
 
 **Order:**
 1. A, then B.
 2. C (needs B's guard).
 3. D and E (need C).
 4. F any time after C.
+5. G last: it measures the result of C, D and E.
 
 The backed C++ sources are all under `src/libactionet/src/io/backed_h5ad/`, and the public headers
 under `src/libactionet/include/io/backed_h5ad/`.
@@ -56,9 +68,9 @@ under `src/libactionet/include/io/backed_h5ad/`.
 ## P8.1 Exact `log1p` in lazy transforms (T3, approved)
 
 **Evidence (Verified):**
-- Sparse: `backed_sparse_matrix_operator.hpp:150-165`
-  `transform_value_ = fastlog(1.0f + float(value))`.
-- Dense: `backed_dense_matrix_operator.cpp:183-197`, the same, applied to **every element**, including
+- Sparse: `backed_sparse_matrix_operator.hpp:160-178`
+  `transform_value_` and `transform_scaled_` compute `fastlog(1.0f + float(value))`.
+- Dense: `backed_dense_matrix_operator.cpp:162-198`, the same, applied to **every element**, including
   stored zeros.
 - The header docs (`backed_*_operator.hpp:25-39`) state about 0.3% peak relative error and
   `fastlog(1+0) ≈ -1.65e-6` (not 0) on dense zeros.
@@ -151,9 +163,9 @@ with no retry (check timing or the attempt count); a simulated lock error retrie
 ## P8.6 Lifecycle (T0)
 
 **Evidence:**
-- (Reported) `close()` (`backed_sparse_matrix_operator.cpp:215-221`) keeps the decode buffers and the
-  cache alive.
-- (Verified) The direct constructors are exposed to Python (`wp_io.cpp:274, 294`, `py::init<...>`).
+- (Verified) `close()` (`close_handles_`, `backed_sparse_matrix_operator.cpp:219-225`) closes only the HDF5 handles.
+  It keeps the decode buffers and the cache alive.
+- (Verified) The direct constructors are exposed to Python (`wp_io.cpp:218, 239`, `py::init<...>`).
 
 **Change:**
 - `close()` frees the buffers, the cache and the HDF5 handles. Methods called after `close()` throw
@@ -161,7 +173,8 @@ with no retry (check timing or the attempt count); a simulated lock error retrie
 - Remove the `py::init` bindings. Construction goes only through `create_backed_operator` /
   `open_backed_operator_for`. Check `rg -n "BackedSparseMatrixOperator\(" src/actionet tests` first.
 
-**Test:** calling `matvec` after close raises; RSS drops after close (memory regression test).
+**Test:** a product after close raises, for example `_core.run_svd` on the closed operator; RSS drops after close
+(memory regression test).
 
 ## P8.7 Non-canonical CSR handled the same way everywhere (T0)
 
@@ -180,7 +193,7 @@ method as `scipy.sparse.csr_matrix.sum_duplicates()`.
 ## P8.8 Decode rewrite (T0)
 
 **Evidence (Reported):**
-- `backed_sparse_matrix_operator.cpp:299-373` and `_h5_utils.hpp:235-281`: serial decode with 5-7
+- `backed_sparse_matrix_operator.cpp:303-377` and `_h5_utils.hpp:235-281`: serial decode with 5-7
   copies per chunk:
   - `H5Dread` with type conversion into temporaries;
   - int64 index narrowing;
@@ -210,12 +223,27 @@ method as `scipy.sparse.csr_matrix.sum_duplicates()`.
 
 ## P8.9 Row-parallel products on decoded chunks (T2)
 
-**Evidence (Reported):**
-- `matvec` is serial (`backed_sparse_matrix_operator.cpp:460-513`).
-- `matmat` parallelizes over X's columns and re-walks each chunk per thread (`:515-584`).
+**Evidence (Verified, 2026-12-28):**
+- `matmat` and `rmatmat` parallelize over X's columns and re-walk each chunk per thread
+  (`backed_sparse_matrix_operator.cpp:497-653`). The team is at most the number of columns (`threads_use` at `:500`,
+  `:535`, `:587`, `:623`).
+- Halko multiplies 40 columns at the defaults, Lanczos 8 (`LanczosOptions::block_size`). Lanczos therefore stops
+  scaling at 8 threads, on any machine. One-column products, such as the column means in `reduce_kernel`, are serial.
+- `run_svd` on `scale_25k` (raw counts, `k = 30`, seed 0, default chunk size, M4 Pro with 14 threads; median of 2 runs,
+  one run at 1 thread):
+
+  | `backed_n_threads` | Lanczos (s) | Halko (s) |
+  |---:|---:|---:|
+  | 1 | 16.41 | 26.41 |
+  | 4 | 7.98 | 8.58 |
+  | 8 | 6.52 | 5.33 |
+  | 14 | 6.37 | 5.28 |
+
+  Lanczos made 28 products of 8 columns, Halko 12 products of 40. Lanczos is faster up to 4 threads.
 
 **Change:**
-- Every product on a decoded chunk calls the P3 kernels, which are gathers (P3.4):
+- Every product on a decoded chunk calls the P3 kernels, which are gathers (P3.4). They divide rows or tiles, not
+  columns, so the team no longer depends on the block width:
   - CSR files: `A X` is a row-parallel gather; `A^T X` uses column tiles with per-tile row cursors.
   - CSC files: `A^T X` is a column-parallel gather; `A X` uses row tiles with per-tile column cursors.
 - Every kernel is deterministic for every thread count. Chunk contributions are added in chunk order,
@@ -232,18 +260,21 @@ method as `scipy.sparse.csr_matrix.sum_duplicates()`.
   region, to stop within a pass.
 
 **Test:** Ctrl-C during a pass stops the solve within one chunk. Parity at T2 against the current backed products. Results bitwise identical across thread
-counts (T0).
+counts (T0). Repeat the thread sweep above: Lanczos must be faster at 14 threads than at 8, unless I/O and decoding
+dominate by then (record their share).
 
 ## P8.10 Fused backed Halko: fewer passes (T3, approved)
 
 **Evidence:**
 - (Verified) `DECISIONS.md` "Backed operator path": "Halko's matvec count is fixed at `2*(iters+1)`
   passes".
-- (Verified) `reduce_kernel.cpp:106-132`: the kernel perturbation terms add 2 more passes (row means
+- (Verified) `reduce_kernel.cpp:89-118`: the kernel perturbation terms add 2 more passes (column means
   and a projection).
 - (Reported) Total: 14 passes for `reduce_kernel` at the defaults.
 - (P4.9) Corrections are full solves too, 14 passes each. `RightFilteredOperator` forwards
   `normal_matmat`, so a fused override serves both.
+- (PI) Fused passes help only Halko. Lanczos orthonormalizes `A V` before it multiplies by `A'`, so each step still
+  reads the file twice.
 
 **Change:**
 - Backed `normal_matmat(P, Y, Z)` in one pass per chunk:
@@ -288,7 +319,8 @@ the evidence.
 - **Resident mode:** `resident="auto" | True | False`.
   - "auto" caches decoded chunks after the first pass when the total decoded size is at most a budget
     (default 25% of physical RAM, overridable).
-  - Later passes read no I/O. Halko's 6 passes become 1 read plus 5 in-memory passes.
+  - Later passes read no I/O. Halko's 6 passes become 1 read plus 5 in-memory passes. Lanczos gains more: 1 read
+    instead of about 28.
   - Integrate with the existing chunk cache (`load_chunk_cached_`) and its "partial cache" semantics
     (fixed per follow-ups section 1).
 - Expose both through `open_backed_operator_for(..., prefetch=True, resident="auto")` and the
@@ -354,6 +386,35 @@ file scans all `indices` and **all `data`**.
 - C++ `BlockPlanner` unit tests: CSR and CSC budgets, empty rows, a single huge row;
 - the whole backed suite is T0.
 
+## P8.15 Solver defaults after the rewrite (measurement; T3 only if a default changes)
+
+Deferred from the PI audit (2026-12-28). P8.8-P8.11 change the cost of a pass, a product and a thread, so both
+questions are decided once, on the final code.
+
+**Evidence:**
+- (Verified) `auto` selects Halko for backed input. The reasons recorded in `DECISIONS.md` ("Backed operator path: Halko
+  as default") are its wall time and its fixed number of passes. The first holds only above 4 threads (table in P8.9).
+- (Verified) At the defaults, Halko's weakest singular values are a few percent off. Those of Lanczos are within 1e-6
+  (`scale_25k`, `k = 30` and 50).
+- (Verified) PI planned a sweep of the Lanczos block size over {1, 4, 8, 16} but recorded no results. The default of 8
+  matches the kernel width in memory; nothing was measured on backed input.
+
+**Measure**, after slices C, D and E:
+1. *Block size* {1, 4, 8, 16, 24}, on `scale_25k` and `scale_200k`, in memory (CSR and CSC) and backed. Record wall
+   time, peak RSS, restarts, products and the sigma error against ARPACK. `block_size` is a C++ option only, so use a
+   small benchmark program next to `bench_sparse_kernels.cpp`.
+2. *Backed solver*: Lanczos at the best block size against fused Halko at the iteration count chosen in P8.10. Use 1, 4,
+   8 and all threads, with resident mode on and off, for `run_svd` and `reduce_kernel`.
+
+**Decide:**
+- Change a default only if it is at least 10% faster at equal or better accuracy, or removes an accuracy problem at
+  similar cost. This is the threshold `DECISIONS.md` already uses.
+- Changing either default is T3 and needs the user's approval. Present the tables first.
+- If the defaults stay, record the numbers and correct the wall-time argument in `DECISIONS.md`.
+
+**Tests:** none if the defaults stay. Otherwise update `tests/test_svd_robustness.py`,
+`tests/test_lanczos_svd_parity.py` and the affected goldens.
+
 ---
 
 ## Validation
@@ -381,13 +442,16 @@ python tests/core_cleanup/perf_baseline.py --steps reduce_kernel_backed,run_acti
 - Backed `reduce_kernel` pass count and wall time recorded (target 14 to 7 passes, with the default
   changed only after the P8.10 evidence).
 - Prefetch and resident speedups recorded. Peak RSS is within budget.
+- Backed Lanczos scales past 8 threads (P8.9). The block-size and backed-solver tables are recorded, and both defaults
+  are confirmed or changed with the user's approval (P8.15).
 - Goldens: T0, except the P8.1 transform (T3), P8.9 and P8.13 accumulation order (T2), and P8.10
   fused Halko (T3).
 
 ## Docs and `DECISIONS.md`
 
 - New entries: exact `log1p` lazy transform; HDF5 serialization policy (P8.4 decision); fused backed
-  Halko pass model (P8.10, replacing the "`2*(iters+1)` passes" wording).
+  Halko pass model (P8.10, replacing the "`2*(iters+1)` passes" wording); the backed solver default and the Lanczos
+  block size, with their evidence (P8.15).
 - `plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md`: mark 4.2, 4.3 and 4.10 as addressed. Record the
   RAII and reader consolidation.
 - `src/libactionet/plans/GPU_BACKEND_PLAN.md`: name `BlockPlanner` and `for_each_block` as the

@@ -1043,23 +1043,90 @@ a separate task.
 
 ### Benchmarks (Apple M4 Pro, 14 threads, `k = 30`, `seed = 0`, `tol = 1e-5`)
 
+*Corrected by the PI audit below: four "Old IRLB" timings were outdated, so the speedups of those rows were too high. The
+rows now hold the side-by-side numbers for IRLB; the Lanczos numbers are the original ones.*
+
 | Workload | Dataset | Old IRLB (with mirror) | Halko-5 (oversample 10) | PI Block Lanczos (`b = 8`, no mirror) | Accuracy / Notes |
 |---|---|---|---|---|---|
 | `run_svd` (sparse CSR/CSC) | `scale_25k` (`780 MB` f64) | `0.94 s`, `+1.05x` RAM | `0.58 s`, `+56 MB` (`1.30%` err) | **0.54 s** CSR / **0.50 s** CSC, `+58-86 MB` (`0.07-0.11x`) | 3 restarts, 272 matvecs, err `1.45e-7`; Halko-10 `1.08 s` |
-| `run_svd` (`k = 50`, sparse) | `scale_25k` | `15.5 s` | — | **1.52 s** | **10.2x** faster than old IRLB |
+| `run_svd` (`k = 50`, sparse) | `scale_25k` | `3.30 s` | — | **1.52 s** | **2.4x** faster than old IRLB (was: 10.2x, against `15.5 s`) |
 | `reduce_kernel` (sparse) | `scale_25k` | `1.0-1.12 s`, `+837 MB` (`1.07x`) | — | **0.66 s**, `+60 MB` (`0.077x` f64) / `+64 MB` (`0.123x` f32) | Max rel err `1.25e-8` |
 | `correct_batch_effect` (sparse) | `scale_25k` | `1.3-1.59 s`, `+913 MB` | — | **0.99 s**, `+142 MB` (`0.18x`) | Max rel err `3.11e-9`, leakage `7.7e-15` |
 | `run_svd` (sparse CSR/CSC) | `scale_200k` (`6.23 GB` f64) | `7.98 s`, `+6.5 GB` | `5.09 s`, `+202 MB` (`2.9%` err) | **3.92-4.10 s** CSR / **3.87 s** CSC, `+222 MB` (`0.035x`) | 3 restarts, 256 matvecs; faster than `cache_transpose=true` (`5.14 s`, `+6.54 GB`) |
-| `reduce_kernel` (sparse) | `scale_200k` | `8.8-10.1 s`, `+6.2 GB` | — | **3.81 s** (`+277 MB`, `0.044x` f64) / **3.69 s** (`0.067x` f32) | **2.3-2.6x** faster, **5.9 GB (22.3x)** less RAM overhead |
-| `correct_batch_effect` (sparse) | `scale_200k` | `12.4-16.3 s`, `+5.85 GB` | — | **6.03 s** (`+541 MB`, `0.087x`) | **2.1-2.7x** faster, `>5.3 GB` less RAM |
-| Synthetic flat spectrum (`k = 30 / 50`) | `20,000 x 5,000` (`s1/s30 = 1.0168`) | `13.9 s` / `16.4 s` | `5.4%` err (`s1` off `3.6%`) | **0.73 s** / **0.90 s** | **19x / 18x** faster; err `2.09e-9` / `1.39e-9` |
-| `run_svd` (in-memory dense) | `scale_25k` filtered (`2.95 GB`) | `2.67 s` | **0.88 s** (`3.7%` err) | `1.22 s` | `2.2x` faster than old IRLB, faster than Halko-10 (`1.39 s`); Halko stays dense default |
-| `run_svd` (backed HDF5 sparse, `chunk_size = 8192`) | `scale_25k` / `scale_200k` | `31.37 s` / `272.76 s` | **5.39 s** / **42.58 s** | `7.89 s` / `58.83 s` | **4.0x / 4.6x** faster than old IRLB; faster than Halko-10 (`9.73 s` / `78.40 s`); Halko stays backed default (`1.38-1.46x` faster, fixed passes) |
+| `reduce_kernel` (sparse) | `scale_200k` | `8.8-10.1 s`, `+6.2 GB` | — | **3.81 s** (`+277 MB`, `0.044x` f64) / **3.69 s** (`0.067x` f32) | **2.2x** faster, **5.9 GB (22.3x)** less RAM overhead |
+| `correct_batch_effect` (sparse) | `scale_200k` | `12.4-16.3 s`, `+5.85 GB` | — | **6.03 s** (`+541 MB`, `0.087x`) | **2.1x** faster, `>5.3 GB` less RAM |
+| Synthetic flat spectrum (`k = 30 / 50`) | `20,000 x 5,000` (`s1/s30 = 1.0168`) | `1.25 s` / `1.69 s` | `5.4%` err (`s1` off `3.6%`) | **0.73 s** / **0.90 s** | **1.4x / 1.5x** faster (was: 19x / 18x, against `13.9 s` / `16.4 s`); err `2.09e-9` / `1.39e-9` |
+| `run_svd` (in-memory dense) | `scale_25k` filtered (`2.95 GB`) | `2.04 s` | **0.88 s** (`3.7%` err) | `1.22 s` | `1.6x` faster than old IRLB (was: 2.2x, against `2.67 s`), faster than Halko-10 (`1.39 s`); Halko stays dense default |
+| `run_svd` (backed HDF5 sparse, `chunk_size = 8192`) | `scale_25k` / `scale_200k` | `32.44 s` / `255.17 s` | **5.39 s** / **42.58 s** | `7.89 s` / `58.83 s` | **4.1x / 4.4x** faster than old IRLB; faster than Halko-10 (`9.73 s` / `78.40 s`); Halko stays backed default (`1.38-1.46x` faster, fixed passes) |
 
 Changelog:
 
 - GPL-3 `irlba`-derived IRLB is removed and replaced by clean-room Thick-Restart Block Lanczos (`algorithm="lanczos"`, `ALG_LANCZOS = 0`, `svdLanczos`). Passing `algorithm="irlb"` raises `ValueError`.
-- Sparse in-memory SVD, `reduce_kernel`, and `correct_batch_effect` are 2.0-2.7x faster at `200k` cells (10-19x faster on `k = 50` and flat spectra) and use `+0.04-0.08x` RAM overhead instead of `+1.03-1.10x` (saving 5.9 GB on `200k` `reduce_kernel`).
+- Sparse in-memory SVD, `reduce_kernel`, and `correct_batch_effect` are 2.0-2.2x faster at `200k` cells (2.4x at 25k with `k = 50`, 1.4-1.5x on flat spectra) and use `+0.04-0.08x` RAM overhead instead of `+1.03-1.10x` (saving 5.9 GB on `200k` `reduce_kernel`).
 - `_core`: `run_svd`, `reduce_kernel`, and `reduce_kernel_from_svd` replace the nine `*_sparse` / `*_dense` / `*_backed_operator` bindings, and `caches_transpose()` is removed.
 
 Decisions: `DECISIONS.md` "Public SVD surface: Lanczos, Halko" and "Clean-room Block Lanczos SVD & module consolidation (PI, 2026-12-28)" (both repos). R follow-ups (`ALG_IRLB -> ALG_LANCZOS`, `svdIRLB -> svdLanczos`, `"irlb" -> "lanczos"`) logged in `src/libactionet/TODO.md`. Details: [PI_irlb_cleanroom.md](PI_irlb_cleanroom.md), [PI_lanczos_spec.md](PI_lanczos_spec.md), [docs/svd_algorithm_benchmark.md](../../docs/svd_algorithm_benchmark.md).
+
+---
+
+## PI audit (2026-12-28)
+
+- Branch: `core-cleanup/pi-audit` in both repos, from `ccfa79b` / `df5108d`.
+- The audit found no correctness bugs. This phase adds one C++ option, removes and merges code, and corrects the records.
+- Every code change is T0 at the default tolerance.
+
+### Work items
+
+| Item | Tier | Evidence |
+|---|---|---|
+| Lanczos tolerance in the C++ API (`svdLanczos`, `runSVD_InMemory`, `runSVD_Operator`, `reduceKernel_Operator`, `orthogonalize`) | T0 at the default | New tests in `test_svd_lanczos.cpp` and `test_kernel_correction.cpp`. Not in Python or R, decided by the user |
+| Removed `gemv_t`, `spmv`, `spmv_t`, `SparseMatrixOperator::policy()`, the unused arguments of `project_out`, and an unreachable check in `svd.py` | T0 | No production caller here or in `actionet-r`. The one-column paths are still tested through `spmm` and `spmm_t` |
+| One triangular solve, one scratch-tile loop and one safe division in `dense_kernels`, instead of copies in `utils_decomp.cpp` and the Lanczos driver | T0 | Direct tests in `test_dense_kernels.cpp` |
+| `svd_small` moved out of `utils_decomp.cpp` (989 to 510 lines) | T0 | |
+| `scale_25k` local goldens recaptured; the harness no longer falls back to IRLB items | - | They dated from 2026-12-01 |
+
+T0 was checked in two ways. Captures before and after agree bit for bit on all 11 synthetic steps and on four `scale_25k` steps
+(`reduce_kernel`, `reduce_kernel_backed`, `batch_correction`, `imputation`), at one thread. A scratch program hashed 88 solver
+outputs that goldens don't reach (rank-deficient, zero, tiny and huge input, non-converged solves, unusual `work` and block sizes,
+1 and 4 threads); all 88 are identical.
+
+Suites: pytest 1301 passed, 1 skipped; backed suite with the native engine 374 passed, 9 xfailed; ctest 17/17. `run_svd` on
+`scale_25k` is unchanged: 0.53 s at `k = 30`, 1.32 s at `k = 50`.
+
+### Retired IRLB against Lanczos, side by side
+
+IRLB from `78aecec`, built without opening its source. Same flags, BLAS and dependencies, 14 threads, alternating processes, seed 0.
+Median of 3 runs, one for the 200k backed case. Error is the largest relative singular value error against ARPACK (`tol = 1e-13`).
+
+| Workload (`k = 30` unless noted) | IRLB (s) | Lanczos (s) | Speedup | Error, IRLB | Error, Lanczos |
+|---|---:|---:|---:|---:|---:|
+| 25k sparse | 1.04 | 0.58 | 1.8x | 5.2e-9 | 1.5e-7 |
+| 25k sparse, `k = 50` | 3.30 | 1.37 | 2.4x | 6.4e-7 | 4.6e-7 |
+| 25k `reduce_kernel` | 1.17 | 0.68 | 1.7x | 1.3e-8 | 1.2e-8 |
+| 25k `correct_batch_effect` | 1.59 | 0.99 | 1.6x | 6.6e-13 | 3.1e-9 |
+| 25k dense, filtered | 2.04 | 1.29 | 1.6x | - | - |
+| 25k backed | 32.44 | 7.92 | 4.1x | 5.2e-9 | 1.5e-7 |
+| 200k sparse | 7.50 | 3.76 | 2.0x | - | - |
+| 200k `reduce_kernel` | 8.69 | 3.95 | 2.2x | - | - |
+| 200k `correct_batch_effect` | 12.31 | 5.94 | 2.1x | - | - |
+| 200k backed | 255.17 | 58.55 | 4.4x | - | - |
+| Flat spectrum | 1.25 | 0.91 | 1.4x | 5.0e-9 | 2.0e-9 |
+| Flat spectrum, `k = 50` | 1.69 | 1.13 | 1.5x | 5.5e-9 | 1.9e-9 |
+
+P4's flat matrix was not kept. This one is `scipy.sparse.random(20000, 5000, density=0.05, random_state=0)` with values from
+`numpy.random.default_rng(0).standard_normal`; `sigma_1 / sigma_30 = 1.017`.
+
+### Corrected claims
+
+- "10.2x" and "18-19x" compared against IRLB timings of 2026-12-15, before the sparse products were multithreaded.
+- Lanczos does not match or exceed IRLB's accuracy everywhere (table above). Both are within 1e-6.
+- "~16 block passes" is 32-34 products of 8 columns.
+- `wrappers_r/` was not audited in PI: it was deleted on 2026-07-21.
+- The Lanczos driver cannot take a CUDA backend yet; Halko's can.
+- `actionet-r` uses only the string `"irlb"`, not `ALG_IRLB` or `svdIRLB`.
+
+### Not done
+
+- **Downstream ARI check** (planned for PI): skipped, decided by the user. ACTION's discrete output is very sensitive to any change in
+  the reduction (ARI 0.67-0.77 between k = 29, 30 and 31), so the check cannot separate a good solver from a bad one.
+- **Block-size sweep and the backed solver default:** P8.15. **Backed Lanczos beyond 8 threads:** P8.9.

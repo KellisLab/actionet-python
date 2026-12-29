@@ -53,7 +53,7 @@ Wired to `ALG_LANCZOS = 0` in `include/decomposition/svd_main.hpp`:
 
 Wrapper behavior in `svd_lanczos.cpp`:
 
-- The `arma::mat` and `arma::sp_mat` overloads delegate to `svdLanczos(as_operator(A), dim, max_it, seed, verbose)`. `SparseMatrixOperator` no longer maintains a transposed sparse mirror (`cache_transpose()` and `mirror_` were deleted in PI): Block Lanczos (`block_size = 8`) amortizes cross-format `spmm_t` in L2 tiles and same-format `spmm` in `outer_block<8>` registers in ~16 block passes, running faster without a mirror (`3.92-4.10 s` vs `5.14 s` at `200k` cells) while eliminating `+1.0x` RAM overhead (`+0.04-0.08x` instead of `+1.03-1.10x`).
+- The `arma::mat` and `arma::sp_mat` overloads delegate to `svdLanczos(as_operator(A), dim, max_it, seed, verbose)`. `SparseMatrixOperator` no longer maintains a transposed sparse mirror (`cache_transpose()` and `mirror_` were deleted in PI): Block Lanczos (`block_size = 8`) amortizes cross-format `spmm_t` in L2 tiles and same-format `spmm` in `outer_block<8>` registers in 32-34 products of 8 columns, running faster without a mirror (`3.92-4.10 s` vs `5.14 s` at `200k` cells) while eliminating `+1.0x` RAM overhead (`+0.04-0.08x` instead of `+1.03-1.10x`).
 - The `MatrixOperator` overload constructs `LanczosOptions`:
   - `opt.k = dim`
   - `opt.max_restarts = (max_it <= 0) ? 1000 : max_it`
@@ -694,7 +694,7 @@ Helper finalize_output(U, V, w_cur, U_B, s_B, V_B, k, transposed, converged, n_r
 #### Python Integration & Performance Gates
 
 1. **Existing robustness & parity tests:** `tests/test_svd_robustness.py`, `tests/test_direct_reduction.py`, `tests/test_parallel_safety.py`, and updated thread-determinism tests pass on dense, sparse, backed, and right-filtered operators.
-2. **Accuracy gate (vs ARPACK `scipy.sparse.linalg.svds`, `tol=1e-13`):** on the matrices of `docs/svd_algorithm_benchmark.md` (`scale_subset_25k`, `scale_subset_50k`, `scale_200k`, synthetic flat spectrum, $k = 30, 50$), maximum relative singular value error is at least as accurate as the recorded baseline in `context/DECISIONS.md` ($\le 10^{-6}$ on flat spectra, $\le 10^{-8}$ on scRNA-seq matrices).
+2. **Accuracy gate (vs ARPACK `scipy.sparse.linalg.svds`, `tol=1e-13`):** on the matrices of `docs/svd_algorithm_benchmark.md` (`scale_subset_25k`, `scale_subset_50k`, `scale_200k`, synthetic flat spectrum, $k = 30, 50$), maximum relative singular value error is at least as accurate as the recorded baseline in `context/DECISIONS.md` ($\le 10^{-6}$ on flat spectra, $\le 10^{-8}$ on scRNA-seq matrices). *Outcome (PI audit, 2026-12-28): the $10^{-8}$ bound was missed on `scale_subset_25k` ($1.5 \times 10^{-7}$ at $k = 30$, $4.6 \times 10^{-7}$ at $k = 50$). Accepted: IRLB missed it too at $k = 50$ ($6.4 \times 10^{-7}$), and `reduce_kernel` rounds the cell vectors to a grid of $0.01 / \sqrt{n}$, which is far coarser.*
 3. **Performance & memory gate:** wall time and peak RSS on `scale_25k` and `scale_200k` at 1, 4, 14 (and HPC 48) threads are no worse than the pre-replacement baseline captured prior to removal, with zero BLAS/OpenMP thread-pool contention.
 
 ---

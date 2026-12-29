@@ -10,7 +10,7 @@ P6's branch (2026-12-27); its Linux check is done
 `core-cleanup/d22-irlb-threads` (2026-12-28), with timings on Linux and macOS. PI (clean-room
 Thick-Restart Block Lanczos SVD replacing GPL-3 IRLB, plus shared `CpuOperatorBackend`, block-only
 `MatrixOperator`, removal of `cache_transpose()`, and pybind consolidation) is complete on
-`core-cleanup/pi-lanczos-svd` (2026-12-28).
+`core-cleanup/pi-lanczos-svd` (2026-12-28); its audit follow-ups are on `core-cleanup/pi-audit`.
 The 3 known D13 gaps in the two `python`-engine CI legs
 (P9.9) carry strict `python_engine_gap` xfails. Results are in [RESULTS.md](RESULTS.md). PL (UMAP
 layout rewrite) was added on 2026-12-13. It runs after P3, alongside P4 and P5, and took over P6's
@@ -68,9 +68,9 @@ Both branches are pushed to `origin`. Rules:
 | P5 | [P5_action.md](P5_action.md) | both | ACTION robustness, zero-copy I/O, AA/active-set hygiene, GPU kernel seam |
 | P6 | [P6_network_downstream.md](P6_network_downstream.md) | both | Faster JSD kernel, edge assembly, copy-free diffusion and coreness, float32 graph, deterministic option, pipeline messages (layout and colors moved to PL) |
 | PL | [PL_umap_layout.md](PL_umap_layout.md) | both (+ `actionet-r` glue) | Remove all uwot-derived code; independent UMAP layout on the P3 seams; zero-copy, cancellable, deterministic across thread counts |
-| PI | [PI_irlb_cleanroom.md](PI_irlb_cleanroom.md) | both | Complete (2026-12-28): clean-room Thick-Restart Block Lanczos SVD (`ALG_LANCZOS`, `"lanczos"`), shared `CpuOperatorBackend`, block-only `MatrixOperator`, `cache_transpose()` deleted, pybind consolidation |
+| PI | [PI_irlb_cleanroom.md](PI_irlb_cleanroom.md) | both | Complete (2026-12-28): clean-room Thick-Restart Block Lanczos SVD (`ALG_LANCZOS`, `"lanczos"`), shared `CpuOperatorBackend`, block-only `MatrixOperator`, `cache_transpose()` deleted, pybind consolidation. Audited the same day: C++ `tol`, cleanup, corrected benchmarks ([RESULTS.md](RESULTS.md), "PI audit") |
 | P7 | [P7_batch_correction_imputation.md](P7_batch_correction_imputation.md) | both | One orthogonalization core, designs without dense matrices, reproducible history columns, semantics fixes, batched imputation |
-| P8 | [P8_backed_compute_operators.md](P8_backed_compute_operators.md) | both | Exact log1p, decode rewrite, row-parallel kernels, fused Halko, prefetch, selective reads |
+| P8 | [P8_backed_compute_operators.md](P8_backed_compute_operators.md) | both | Exact log1p, decode rewrite, row-parallel kernels, fused Halko, prefetch, selective reads; then the backed solver default and Lanczos block size (from the PI audit) |
 | P9 | [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md) | parent (+ native I/O) | Fix slow subsetting: validation, lazy non-X, persist, filter reads, raw-chunk copies |
 | X | [X_decisions_docs_r_coordination.md](X_decisions_docs_r_coordination.md) | both | `DECISIONS.md` entries, doc updates, R front-end follow-ups |
 

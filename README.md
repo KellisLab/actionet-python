@@ -303,7 +303,7 @@ New in OOM v1:
   [backed I/O guide](docs/api/io.md#readcompute-versus-write-chunks).
 
 Available algorithms:
-- **Lanczos** (`'lanczos'`, default for in-memory sparse): Clean-room Thick-Restart Block Golub-Kahan-Lanczos (`block_size = 8`), accurate to about `1e-9`–`1e-7`, bitwise thread-count deterministic on sparse inputs, and faster than Halko-5 on sparse in-memory matrices with `+0.04-0.08x` RAM overhead. Supports sparse `nnz > 2^31 - 1` directly (64-bit clean via Armadillo's `ARMA_64BIT_WORD`).
+- **Lanczos** (`'lanczos'`, default for in-memory sparse): Clean-room Thick-Restart Block Golub-Kahan-Lanczos (`block_size = 8`), singular values accurate to about `1e-9`–`1e-6`, bitwise thread-count deterministic on sparse inputs, and faster than Halko-5 on sparse in-memory matrices with `+0.04-0.08x` RAM overhead. Supports sparse `nnz > 2^31 - 1` directly (64-bit clean via Armadillo's `ARMA_64BIT_WORD`).
 - **Halko** (`'halko'`, default for dense and backed): Randomized SVD (fastest for dense; predictable `2*(iters+1)` matvec count gives NNZ-proportional I/O cost for backed inputs). Its weakest components can be a few percent off; pass `svd_algorithm='lanczos'` when that matters.
 
 Per-axis row/column counts must fit in `INT_MAX` (~2.1B) for all algorithms; requests exceeding this raise a clear error from the SVD entry point.
