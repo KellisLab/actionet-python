@@ -58,6 +58,12 @@ sigma, `S_r` and `U` unchanged to rounding; the columns agree between dense and 
 Item 16 (approved 2026-12-27, D21): dominance threshold relative to each batch's share, P7.8. Section "Batch correction".
 Evidence: false warnings 47% -> 3%, batch-driven clusters still flagged in 98.5% of runs.
 
+Item 18 (2026-12-28, PI): clean-room Thick-Restart Block Lanczos SVD replacing GPL-3 IRLB (`ALG_IRLB -> ALG_LANCZOS`,
+`svdIRLB -> svdLanczos`, `"irlb" -> "lanczos"`), shared `CpuOperatorBackend`, block-only `MatrixOperator`, deletion of
+`SparseMatrixOperator::cache_transpose()` / `mirror_`, consolidation of 9 pybind SVD/kernel bindings into 3, and removal of
+`orthogonalization.cpp`'s `k_solve = k + 2`. Section "SVD algorithm strategy". Evidence: independence audit in
+`PI_lanczos_spec.md` §10.2, ARPACK accuracy and wall-time/RSS benchmarks in `docs/svd_algorithm_benchmark.md` and `RESULTS.md`.
+
 ### X.1.2 `DECISIONS.md` updates that are not output changes
 
 | Item | Phase | Section |
@@ -165,6 +171,7 @@ commit.
 | P7.1 | The typed `orthogonalize*_Operator` and `_Labels` are replaced by `orthogonalize(S, reduction, Z_raw, ...)`; R does not call them. The field-returning templates stay, on the parallel kernels | Opportunity |
 | P7.2 | The columns a correction adds to `A` and `B` become reproducible | Behavior (T3 for those columns) |
 | P7.6 | Smoothing semantics on corrected reductions | Behavior (T3) |
+| PI | Clean-room Block Lanczos replaces GPL-3 IRLB: `ALG_IRLB -> ALG_LANCZOS`, `svdIRLB -> svdLanczos`, `"irlb" -> "lanczos"`; `cache_transpose()` deleted; `matvec`/`rmatvec` are non-virtual 1-column wrappers | **Breaking for direct `ALG_IRLB`/`svdIRLB` refs**; Behavior (T3) for `algorithm = 0` |
 | P8.1 | Exact `log1p` in backed lazy transforms (if R uses backed operators) | Behavior (T3) |
 
 Also carry forward the existing open R items (Feng/PRIMME binding removal, per `DECISIONS.md` "Public

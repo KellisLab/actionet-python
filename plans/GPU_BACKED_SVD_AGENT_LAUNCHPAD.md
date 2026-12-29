@@ -24,16 +24,16 @@ creates a second architecture.
 Python exposes only:
 
 - `algorithm="auto"`
-- `algorithm="irlb"`
+- `algorithm="lanczos"`
 - `algorithm="halko"`
 
 Current auto-selection:
 
-- sparse in-memory: IRLB
+- sparse in-memory: Lanczos
 - dense in-memory: Halko
 - backed dense/sparse: Halko
 
-Do not restore `"primme"` or `"feng"` to the Python API.
+Do not restore `"irlb"`, `"primme"`, or `"feng"` to the Python API.
 
 ## Target And Test Platforms
 
@@ -74,22 +74,19 @@ Important files:
     `svd_backend_requested`, and `svd_backend_resolved`.
 
 - `src/actionet/bindings/wp_decomposition.cpp`
-  - `_core.run_svd_sparse` and `_core.run_svd_dense`.
-  - Validates that Python callers can pass only `ALG_IRLB` or `ALG_HALKO`.
+  - Unified `_core.run_svd` (via `with_operator`, handling sparse, dense, and backed operators).
+  - Validates that Python callers can pass only `ALG_LANCZOS` or `ALG_HALKO`.
 
 - `src/actionet/bindings/wp_action.cpp`
-  - `_core.reduce_kernel_sparse` and `_core.reduce_kernel_dense`.
-  - Validates that Python callers can pass only `ALG_IRLB` or `ALG_HALKO`.
+  - Unified `_core.reduce_kernel` and `_core.reduce_kernel_from_svd` (via `with_operator`, handling sparse, dense, and backed operators).
+  - Validates that Python callers can pass only `ALG_LANCZOS` or `ALG_HALKO`.
 
-- `src/actionet/bindings/wp_io.cpp`
-  - Backed `_core.run_svd_backed_operator` and
-    `_core.reduce_kernel_backed_operator`.
-  - Validates that Python callers can pass only `ALG_IRLB` or `ALG_HALKO`.
+- `src/libactionet/include/decomposition/svd_backend.hpp`
+  - Shared `CpuOperatorBackend` serving both `halko_driver.hpp` (`ALG_HALKO`) and `lanczos_driver.hpp` (`ALG_LANCZOS`).
 
-- `src/libactionet/src/decomposition/svd_halko.cpp`
-  - CPU Halko implementation.
-  - Now explicitly rejects per-axis dimensions above `INT_MAX` before any
-    `int` narrowing.
+- `src/libactionet/src/decomposition/svd_halko.cpp` & `src/libactionet/src/decomposition/svd_lanczos.cpp`
+  - CPU Halko and clean-room Block Lanczos entry points.
+  - Both explicitly reject per-axis dimensions above `INT_MAX` before any `int` narrowing.
 
 - `src/libactionet/include/decomposition/matrix_operator.hpp`
   - CPU host matrix-operator abstraction.
@@ -287,7 +284,7 @@ the intended v1 matrix forms.
 The eventual public surface should preserve:
 
 ```python
-algorithm = "auto" | "irlb" | "halko"
+algorithm = "auto" | "lanczos" | "halko"
 ```
 
 Backend policy should be separate, for example:
@@ -315,7 +312,7 @@ Before exposing GPU SVD publicly:
 - CPU-only tests pass with GPU disabled.
 - macOS remains CPU-only.
 - Direct `_core` calls cannot reach PRIMME/Feng from Python.
-- CPU Halko/IRLB retain current defaults and parity.
+- CPU Halko/Lanczos retain current defaults and parity.
 - GPU tests are gated by build + runtime + computation canary.
 - Dense/sparse in-memory GPU Halko passes parity tests.
 - Dense/sparse backed GPU Halko passes parity tests.

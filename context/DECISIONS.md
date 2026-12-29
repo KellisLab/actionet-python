@@ -89,32 +89,63 @@ This document records **deliberate architectural and operational decisions** for
 
 ## SVD algorithm strategy
 
-### Public SVD surface: IRLB, Halko (PRIMME and Feng removed)
+### Public SVD surface: Lanczos, Halko (IRLB replaced; PRIMME and Feng removed)
 
 **Decision:**
 
-- The public Python SVD API exposes two algorithms: `"irlb"` and `"halko"`.
-- `"auto"` selects IRLB for in-memory sparse inputs, Halko for in-memory dense inputs, and Halko for backed (HDF5-streamed) operator inputs.
+- The public Python SVD API exposes two algorithms: `"lanczos"` (`ALG_LANCZOS = 0`) and `"halko"` (`ALG_HALKO = 1`), plus `"auto"`.
+- `"auto"` selects Lanczos for in-memory sparse inputs, Halko for in-memory dense inputs, and Halko for backed (HDF5-streamed) operator inputs.
+- GPL-3 `irlba`-derived IRLB (`svd_irbla.{hpp,cpp}`, `ALG_IRLB`, `svdIRLB`, `"irlb"`) has been deleted and replaced by a clean-room **Thick-Restart Block Golub-Kahan-Lanczos** solver (see "Clean-room Block Lanczos SVD & module consolidation (PI, 2026-12-28)" below). Requesting `"irlb"`, `"feng"`, or `"primme"` raises `ValueError` from `_normalize_algorithm` listing the allowed set `{auto, halko, lanczos}`.
 - `"primme"` has been removed from the public Python API, from `_SVD_ALGORITHM_TO_ID`, and from every auto-selection heuristic. The C++ sources (`svd_primme.{cpp,hpp}`, `runSVD_PRIMME_Operator`, `ALG_PRIMME`), the vendored `src/libactionet/src/extern/primme/` tree, and the `cmake/ConfigurePRIMME.cmake` module have been deleted.
-- `"feng"` has been removed from the public Python API and from `_SVD_ALGORITHM_TO_ID`. Requesting it raises `ValueError` from `_normalize_algorithm` listing the allowed set `{auto, halko, irlb}`. The C++ sources (`svd_feng.{cpp,hpp}`, `ALG_FENG`) and the Feng switch cases in `runSVD`/`runSVD_Operator` have been deleted.
-- Python pybind `_core` SVD entry points validate raw algorithm IDs and reject anything other than IRLB (`0`) or Halko (`1`), so private `_core` calls cannot bypass the public wrapper policy.
-- The `MatrixOperator::prefer_block_solver_for_irlb()` hint and its two backed overrides have been removed. Backed operators requesting `svd_algorithm="irlb"` now unconditionally use the honest `svdIRLB(MatrixOperator&, ...)` overload; there is no hidden dispatch to any other algorithm.
-- The R-package (`actionet-r`, out-of-tree) still exposes `algorithm=2` (Feng) and `algorithm=3` (PRIMME) bindings and requires a matching cleanup patch. This is tracked in `src/libactionet/TODO.md`. The `wrappers_r/` files inside this repo's submodule are reference-only copies and were intentionally left untouched.
+- `"feng"` has been removed from the public Python API and from `_SVD_ALGORITHM_TO_ID`. The C++ sources (`svd_feng.{cpp,hpp}`, `ALG_FENG`) and the Feng switch cases in `runSVD`/`runSVD_Operator` have been deleted.
+- Python pybind `_core` SVD entry points (`_core.run_svd`, `_core.reduce_kernel`, `_core.reduce_kernel_from_svd`) validate raw algorithm IDs and reject anything other than Lanczos (`0`) or Halko (`1`), so private `_core` calls cannot bypass the public wrapper policy.
+- The `MatrixOperator::prefer_block_solver_for_irlb()` hint and its two backed overrides have been removed. Backed operators requesting `svd_algorithm="lanczos"` unconditionally use the honest `svdLanczos(const MatrixOperator&, ...)` overload; there is no hidden dispatch to any other algorithm.
+- The R-package (`actionet-r`, out-of-tree) still exposes `algorithm=2` (Feng) and `algorithm=3` (PRIMME) bindings and references `ALG_IRLB` / `svdIRLB` / `"irlb"`, and requires a matching cleanup patch. This is tracked in `src/libactionet/TODO.md`. The `wrappers_r/` files inside this repo's submodule are reference-only copies and were intentionally left untouched.
 
 **Rationale:**
 
-- Sparse `nnz > 2^31 - 1` no longer requires PRIMME. `libactionet` force-defines `ARMA_64BIT_WORD`, so `arma::sp_mat` handles 64-bit index arrays directly and IRLB's sparse product path goes through 64-bit-clean Armadillo operators.
-- The backed `IRLB -> PRIMME` fast path was a design leak: users who explicitly requested `"irlb"` on backed inputs silently ran PRIMME's block Lanczos SVD, doubling the maintenance surface and violating the algorithm contract exposed to callers.
+- Sparse `nnz > 2^31 - 1` no longer requires PRIMME. `libactionet` force-defines `ARMA_64BIT_WORD`, so `arma::sp_mat` and `SparseMatrixOperator` handle 64-bit index arrays directly.
+- The backed `IRLB -> PRIMME` fast path was a design leak: users who explicitly requested the iterative solver on backed inputs silently ran PRIMME's block Lanczos SVD, doubling the maintenance surface and violating the algorithm contract exposed to callers.
 - PRIMME's cuBLAS path is a poor fit for the planned GPU work (confirmed by the scrapped July 2026 attempt documented in `plans/GPU_INTEGRATION.md`).
 - PRIMME also introduced persistent ODR/LTO warnings against Armadillo's BLAS/LAPACK prototypes (documented in `plans/openblas_threading_and_odr_findings.md`, removed in `d34d9d6`; see git history), which the deletion obsoletes.
-- Feng was never auto-selected and never wins a default on the benchmark set: 3.8-6.7x slower than IRLB on sparse in-memory, 5-9% slower than Halko on dense in-memory, and within ~5% of Halko on backed data at <=150k cells (13% faster only at 200k, below the repo's 10% wall-time threshold for switching a default). It is numerically indistinguishable from Halko (`sigma_corr >= 0.999998`) and belongs to the same randomized-power-iteration category. Halko is strictly the recommended randomized option; IRLB serves the deterministic/iterative need. Feng added no distinct capability while duplicating Halko's category. Retiring it aligns the public surface with the "one randomized SVD family" direction recorded in `plans/SVD_STRATEGY_REDESIGN_v2.md` (removed in `71a4860`; see git history).
+- Feng was never auto-selected and never wins a default on the benchmark set: 3.8-6.7x slower than IRLB on sparse in-memory, 5-9% slower than Halko on dense in-memory, and within ~5% of Halko on backed data at <=150k cells (13% faster only at 200k, below the repo's 10% wall-time threshold for switching a default). It is numerically indistinguishable from Halko (`sigma_corr >= 0.999998`) and belongs to the same randomized-power-iteration category. Halko is strictly the recommended randomized option; Lanczos serves the deterministic/iterative need. Feng added no distinct capability while duplicating Halko's category. Retiring it aligns the public surface with the "one randomized SVD family" direction recorded in `plans/SVD_STRATEGY_REDESIGN_v2.md` (removed in `71a4860`; see git history).
 
 **Related:**
 
+- `plans/core_cleanup/PI_irlb_cleanroom.md` and `plans/core_cleanup/PI_lanczos_spec.md` for the clean-room Block Lanczos replacement and provenance audit.
 - `plans/GPU_BACKED_SVD_AGENT_LAUNCHPAD.md` for the active GPU-backed SVD implementation context.
 - `plans/GPU_INTEGRATION.md` for the Python-facing GPU roadmap.
 - `src/libactionet/plans/GPU_BACKEND_PLAN.md` for C++/build-side GPU constraints.
-- `docs/svd_algorithm_benchmark.md` for the empirical evidence justifying the Feng retirement.
+- `docs/svd_algorithm_benchmark.md` for the empirical evidence behind defaults and the Feng retirement.
+
+### Clean-room Block Lanczos SVD & module consolidation (PI, 2026-12-28)
+
+**Decision:**
+
+- **Clean-room replacement:** Deleted the GPL-3 `irlba`-derived `src/libactionet/include/decomposition/svd_irbla.hpp` and `src/libactionet/src/decomposition/svd_irbla.cpp`, plus the single-vector broken-arrow helper `svd_lanczos` in `utils_decomp.{hpp,cpp}`. Implemented **Thick-Restart Block Golub-Kahan-Lanczos** (`include/decomposition/lanczos_driver.hpp`, `include/decomposition/svd_lanczos.hpp`, `src/decomposition/svd_lanczos.cpp`) with `block_size = 8` (`w = 64` at `k = 30`), full two-sided per-column DGKS reorthogonalization, scale-invariant breakdown recovery, and non-locked cluster-guarded thick restarts under the PL clean-room firewall (spec authored from 6 published papers `[GK65]`, `[GLO81]`, `[DGKS76]`, `[WS00]`, `[BR05]` published equations, `[HRT08]`; independently audited and signed off before implementation; implemented by a fresh agent from the spec alone after deletion).
+- **Canonical naming:** `ALG_IRLB = 0` -> `ALG_LANCZOS = 0`, `svdIRLB` -> `svdLanczos`, Python `algorithm="irlb"` -> `algorithm="lanczos"` (allowed set `{auto, halko, lanczos}`). Auto-selection policy is unchanged in structure: sparse in-memory -> `"lanczos"`, dense in-memory -> `"halko"`, backed HDF5 -> `"halko"`.
+- **Shared SVD backend:** `CpuOperatorBackend` (`include/decomposition/svd_backend.hpp`) now serves both `lanczos_driver.hpp` (`ALG_LANCZOS`) and `halko_driver.hpp` (`ALG_HALKO`). On sparse and backed-sparse operators (`products_use_blas() == false`), every between-product block operation runs on `kernels::Engine::Team` (zero BLAS/LAPACK calls, bitwise thread-count determinism per D22); on dense operators (`products_use_blas() == true`), operations stay on `kernels::Engine::Blas` (preserving `T0` bitwise parity for dense Halko).
+- **Block-only `MatrixOperator`:** `matvec` and `rmatvec` are now non-virtual 1-column convenience wrappers over `matmat` and `rmatmat`, eliminating 10 single-vector overrides across `DenseMatrixOperator`, `SparseMatrixOperator`, `RightFilteredOperator`, `BackedSparseMatrixOperator`, and `BackedDenseMatrixOperator`. `RightFilteredOperator` block filters honor `Engine::Team`.
+- **No sparse transpose mirror:** Deleted `SparseMatrixOperator::cache_transpose()`, `mirror_`, and pybind `caches_transpose()`.
+- **Consolidated pybind11 SVD/kernel bindings:** Replaced 9 storage-specific pybind11 functions (`run_svd_{sparse,dense,backed_operator}`, `reduce_kernel_{sparse,dense,backed_operator}`, `reduce_kernel_from_svd_{sparse,dense,backed_operator}`) with 3 `with_operator` entry points (`_core.run_svd`, `_core.reduce_kernel`, `_core.reduce_kernel_from_svd`).
+- **No `k + 2` orthogonalization workaround:** Removed `orthogonalization.cpp`'s `k_solve = k + 2` special case because guarded thick restarts (`r >= k + max(8, b)`) natively retain guard Ritz vectors across restarts.
+
+**Rationale:**
+
+- **License compliance:** `svd_irbla.{hpp,cpp}` derived from GPL-3 `irlba`; independent token-shingle review (`plans/core_cleanup/PI_lanczos_spec.md` §10.2) verified clean-room independence against both the original GPL-3 import `5785927:svd_irbla.cpp` (27 shared 5-grams, Jaccard `0.0048`; 2 shared 8-grams, zero algorithmic overlap) and pre-deletion `HEAD` (pooled 5-gram Jaccard `0.0343`, 8-gram `0.0107`, all public API / Armadillo boilerplate or in-house MIT helpers from `5b8d87c`/`2080449`), with zero forbidden-symbol matches in active source.
+- **Performance & memory (Apple M4 Pro, 14 threads, `k = 30`, `seed = 0`, `tol = 1e-5`):**
+  - Block Lanczos (`block_size = 8`) amortizes cross-format `spmm_t` in L2 tiles and same-format `spmm` in `outer_block<8>` registers in ~16 block passes instead of 150-200 single-vector passes. On `scale_200k` sparse (`6.23 GB` f64), `run_svd` without a transpose mirror takes `3.92-4.10 s` (CSR) / `3.87 s` (CSC) with `+222 MB` (`0.035x`) RAM — faster than `cache_transpose=true` (`5.14 s`, `+6.54 GB`), faster than Halko-5 (`5.09 s`, `2.9%` error), and `2.0x` faster than old IRLB (`7.98 s`, `+6.5 GB`).
+  - `scale_200k` `reduce_kernel` drops to `3.81 s` (`+277 MB`, `0.044x` f64; `3.69 s` / `0.067x` f32), saving **5.9 GB (22.3x less overhead)** vs mirroring and running `2.3-2.6x` faster than old IRLB (`8.8-10.1 s`); `correct_batch_effect` drops to `6.03 s` (`+541 MB`, `0.087x`) vs `12.4-16.3 s` (`+5.85 GB`).
+  - On flat/clustered spectra (`20,000 x 5,000`, `sigma_1 / sigma_30 = 1.0168`), Block Lanczos is `18-19x` faster than old IRLB (`0.73 s` at `k = 30`, error `2.09e-9`; `0.90 s` at `k = 50`, error `1.39e-9` vs `13.9 s` / `16.4 s`), and on `scale_25k` at `k = 50` it is `10.2x` faster (`1.52 s` vs `15.5 s`).
+  - On backed HDF5 sparse data (`chunk_size = 8192`), Block Lanczos is `4.0-4.6x` faster than old IRLB (`7.89 s` vs `31.37 s` at `25k`; `58.83 s` vs `272.76 s` at `200k`), while Halko remains the backed default (`5.39 s` / `42.58 s`) for fixed I/O passes.
+
+**Effect:** T3 for every Lanczos (formerly IRLB) solve on dense, sparse, backed, and right-filtered inputs, and for R too; dense Halko is T0. R follow-ups (`ALG_IRLB -> ALG_LANCZOS`, `svdIRLB -> svdLanczos`, `"irlb" -> "lanczos"`) are tracked in `src/libactionet/TODO.md`.
+
+**Related:**
+
+- `plans/core_cleanup/PI_lanczos_spec.md` (specification & §10.2 provenance sign-off), `plans/core_cleanup/PI_irlb_cleanroom.md`, `plans/core_cleanup/RESULTS.md` (PI).
+- `src/libactionet/include/decomposition/svd_backend.hpp`, `lanczos_driver.hpp`, `svd_lanczos.hpp`, `src/libactionet/tests/test_svd_lanczos.cpp`.
+- `docs/svd_algorithm_benchmark.md`.
 
 ### Portable Halko sketch, block orthonormalization and oriented perturbed SVD (2026-12-15)
 
@@ -169,16 +200,16 @@ Halko items of `reduce_kernel` and `reduce_kernel_backed` changed.
 - `src/libactionet/include/decomposition/halko_driver.hpp`, `tests/benchmark_halko_oversampling.py`,
   `tests/test_svd_robustness.py`.
 
-### IRLB diagnostics and the non-convergence warning (2026-12-15)
+### Lanczos (formerly IRLB) diagnostics and the non-convergence warning (2026-12-15; updated in PI, 2026-12-28)
 
 **Decision:**
 
-- Every SVD binding (`_core.run_svd_*`) and every kernel reduction that runs its own SVD (`_core.reduce_kernel_*`) returns `svd_converged`, `svd_n_restarts` and `svd_n_matvec` (products with the matrix or its transpose, counted per vector). Halko reports `converged=True` and 0 restarts.
+- Every SVD binding (`_core.run_svd`; before PI, `_core.run_svd_*`) and every kernel reduction that runs its own SVD (`_core.reduce_kernel`; before PI, `_core.reduce_kernel_*`) returns `svd_converged`, `svd_n_restarts` and `svd_n_matvec` (products with the matrix or its transpose, counted per vector). Halko reports `converged=True` and 0 restarts.
 - `run_svd(..., return_operator_compatible=False)` and `reduce_kernel`'s `uns[f"{key_added}_reduction_params"]` record these three keys. The operator-compatible `run_svd` result stays `{"u", "d", "v"}`, and `reduce_kernel` omits the keys when `precomputed_svd` is supplied.
-- When IRLB stops at `max_iter` without converging, `run_svd` and `reduce_kernel` emit a `RuntimeWarning` that names `max_iter`. The C++ message prints only with `verbose=True`.
-- At the iteration limit, IRLB returns the approximation from its last Lanczos basis, which is a valid partial SVD (orthonormal `U` and `V`, `U' A V = diag(d)`).
-- The Lanczos basis is at most `min(n_obs, n_vars)` wide, so small inputs (for example 10 x 8 with `n_components=5`) are exact.
-- IRLB keeps restarting with at most `n_components` Ritz vectors (the `k > dim` clamp).
+- When Lanczos (previously IRLB) stops at `max_iter` without converging, `run_svd` and `reduce_kernel` emit a `RuntimeWarning` that names `max_iter`. The C++ message prints only with `verbose=True`.
+- At the iteration limit, Lanczos returns the approximation from its last live Krylov basis, which is a valid partial SVD (orthonormal `U` and `V`, `U' A V = diag(d)`).
+- The Krylov basis is at most `min(n_obs, n_vars)` wide, so small inputs (for example 10 x 8 with `n_components=5`) are exact in Cycle 0 (`n_restarts = 0`).
+- *(Historical — superseded by PI, 2026-12-28:)* IRLB previously kept restarting with at most `n_components` Ritz vectors (the `k > dim` clamp). Clean-room Block Lanczos replaces this with guarded thick restarts (`r >= k + max(8, b)`, with cluster-split protection), which achieves both tighter accuracy and 2-19x faster convergence.
 
 **Rationale:**
 
@@ -221,26 +252,24 @@ Halko items of `reduce_kernel` and `reduce_kernel_backed` changed.
 **Related:** `src/libactionet/context/DECISIONS.md` "SVD requests, breakdowns and cancellation";
 `tests/test_svd_robustness.py`, `tests/test_parallel_safety.py`.
 
-### IRLB on sparse input does not depend on the thread count (D22, 2026-12-28)
+### Sparse SVD does not depend on the thread count (D22, 2026-12-28; generalized in PI)
 
 **Decision:**
 
-- For sparse and backed-sparse input, IRLB does its vector work on the OpenMP team that also runs the matrix products,
-  not in BLAS and LAPACK. Dense input (in memory and backed) stays in BLAS.
-- `run_svd(algorithm="irlb")` on sparse and backed-sparse input is bitwise the same for every thread count. In the
-  tests, so are `reduce_kernel` and `correct_batch_effect` with IRLB, although their dense steps still use BLAS.
+- For sparse and backed-sparse input, `CpuOperatorBackend` (`include/decomposition/svd_backend.hpp`, introduced in PI) runs all between-product vector and block work for both Lanczos (formerly IRLB) and Halko on the OpenMP team (`Engine::Team`), not in BLAS and LAPACK. Dense input (in memory and backed) stays in BLAS (`Engine::Blas`).
+- `run_svd(algorithm="lanczos")` (formerly `"irlb"`) on sparse and backed-sparse input is bitwise the same for every thread count. In the
+  tests, so are `reduce_kernel` and `correct_batch_effect` with Lanczos, although their dense steps still use BLAS.
 - There is still no runtime BLAS-thread guard and no environment requirement. Approved by the user (D22).
 
 **Rationale:** with pthreads OpenBLAS, its thread pool and the OpenMP team waited actively on the same cores. On 48
 hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 25k cells 4.8 s (now 1.2 s).
 
-**Effect:** T1 for every IRLB result on sparse or backed-sparse input, in R too. Dense input and Halko are unchanged.
+**Effect:** T1 for D22 on sparse or backed-sparse input, in R too (later superseded by T3 in PI's clean-room Block Lanczos replacement). Dense input and dense Halko are unchanged.
 
 **Related:**
 
-- `src/libactionet/context/DECISIONS.md` "IRLB runs in one thread pool"; measurements in
-  `plans/core_cleanup/RESULTS.md` (D22).
-- `tests/test_irlb_svd_parity.py` (`test_sparse_irlb_does_not_depend_on_the_thread_count`).
+- `src/libactionet/context/DECISIONS.md` "Sparse SVD runs in one thread pool" and "Clean-room Block Lanczos SVD, shared backend & module consolidation"; measurements in `plans/core_cleanup/RESULTS.md` (D22, PI).
+- `tests/test_irlb_svd_parity.py` / `src/libactionet/tests/test_svd_lanczos.cpp`.
 
 ---
 
@@ -251,22 +280,22 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
 **Decision:**
 
 - For backed (HDF5-streamed) operator SVD, `auto` selects **Halko**.
-- IRLB is available as an explicit backed option (pass `svd_algorithm="irlb"`) and now runs the honest `svdIRLB(MatrixOperator&, ...)` overload with no hidden fallback.
+- Lanczos (formerly IRLB) is available as an explicit backed option (pass `svd_algorithm="lanczos"`) and runs the honest `svdLanczos(const MatrixOperator&, ...)` overload with no hidden fallback.
 - Feng is no longer part of the public Python API (see "SVD algorithm strategy" above); the benchmark evidence that informed its retirement remains available.
 
 **Rationale:**
 
-- Halko's matvec count is fixed at `2*(iters+1)` passes regardless of matrix conditioning, giving a predictable NNZ-proportional I/O cost model.
-- IRLB's convergence-driven iteration count adds variance to I/O load that complicates scaling predictions for atlas-size datasets. Empirically, backed IRLB is 6.5-7.3x slower than Halko across every tier we benchmarked (25k-200k cells).
+- Halko's matvec count is fixed at `2*(iters+1)` passes (and `iters+1` once P8 fuses `AtA`) regardless of matrix conditioning, giving a predictable NNZ-proportional I/O cost model.
+- With PI's clean-room Block Lanczos (`block_size = 8`), backed Lanczos is **4.0-4.6x faster** than retired IRLB (M4 Pro, 14 threads, `chunk_size = 8192`, `k = 30`): `7.89 s` vs old IRLB `31.37 s` at `25k` (`1.46x` Halko-5 `5.39 s`; faster than Halko-10 `9.73 s`), and `58.83 s` vs old IRLB `272.76 s` at `200k` (`1.38x` Halko-5 `42.58 s`; faster than Halko-10 `78.40 s`). Halko remains the backed default because of its faster default wall time and predictable fixed pass count regardless of conditioning.
 - Feng tracked Halko to within ~5% median wall time at tiers <=150k and beat Halko by ~13% at 200k, but the crossover point did not clear our 10% wall-time threshold for switching a documented default and it belonged to the same randomized-power-iteration category as Halko without adding a distinct capability.
-- All three algorithms produced correctness-equivalent results (`sigma_corr >= 0.999998`) on the backed benchmark set at the time of Feng's retirement.
+- All benchmarked algorithms produced correctness-equivalent results (`sigma_corr >= 0.999998`) on the backed benchmark set.
 
 **Benchmark reference:**
 
-- `tests/benchmark_backed_svd_algorithm.py` — Halko vs IRLB benchmark on backed data across cell-count tiers.
+- `tests/benchmark_backed_svd_algorithm.py` — Halko vs Lanczos (historically IRLB) benchmark on backed data across cell-count tiers.
 - The benchmark measures wall time, peak RSS, I/O bytes read, singular value correlation (accuracy), and reconstruction error.
 - Results and the full auto-selection table are in `docs/svd_algorithm_benchmark.md`.
-- Reference run: 25k, 50k, 100k, 150k, 200k cell tiers, 2 trials per configuration, `n_components=30`.
+- Reference run: 25k, 50k, 100k, 150k, 200k cell tiers, 2 trials per configuration, `n_components=30`, plus the PI Block Lanczos re-benchmark (2026-12-28).
 
 **Status:** Confirmed. Halko is the auto-default for all backed inputs.
 
@@ -274,32 +303,30 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
 
 ## In-memory SVD algorithm defaults
 
-### Sparse in-memory: IRLB. Dense in-memory: Halko
+### Sparse in-memory: Lanczos. Dense in-memory: Halko
 
 **Decision:**
 
-- For **sparse** in-memory inputs, `auto` selects **IRLB**.
+- For **sparse** in-memory inputs, `auto` selects **Lanczos** (`"lanczos"`, formerly `"irlb"`).
 - For **dense** in-memory inputs, `auto` selects **Halko**.
 - Feng is no longer part of the public Python API (see "SVD algorithm strategy" above); the benchmark evidence that informed its retirement remains available.
 
 **Rationale:**
 
-- **Sparse:** IRLB is kept for accuracy, not speed (re-benchmarked and confirmed by the user on 2026-12-24). Since the sparse products became multithreaded, Halko with its former oversampling of 2 is 1.4-2.6x faster than IRLB on 25k-200k cells, but its worst singular value is 5.5-7.5% off and 3-5 of 30 components are more than 1% off. With the current oversampling of 10 it is 1.8-4.5% off and no faster than IRLB (Linux, 16 threads: 11-15 s against 11 s at 200k). Without the transposed copy, which Halko no longer builds (below), it is 1.4-1.7x faster at 5 iterations and ties IRLB at 10 (macOS, 25k and 200k). Sparse `nnz` is already 64-bit clean under `ARMA_64BIT_WORD`, so IRLB carries no residual size limitation vs the randomized methods.
-- **Dense:** Halko narrowly beats Feng (~5% median wall time) and beats IRLB by roughly 2x at every tier (3.3-3.6x on Linux with oversampling 10, 2026-12-25). Feng never dislodged Halko as a default; retirement follows.
-- All three algorithms produced correctness-equivalent results (`sigma_corr >= 0.999998`) across the in-memory benchmark set at the time of Feng's retirement.
+- **Sparse:** With PI's clean-room Block Lanczos (`block_size = 8`, no transpose mirror; M4 Pro, 14 threads, `k = 30`, `tol = 1e-5`), Lanczos is now both **exact** (max rel error vs ARPACK `1.45e-7` on `scale_25k`, `1.25e-8` on `reduce_kernel`, `3.11e-9` on `correct_batch_effect`, `2.09e-9` on flat spectrum) and **faster than Halko-5** while using comparable memory (`+0.04-0.08x` RAM overhead):
+  - `scale_25k` (`780 MB` f64): Lanczos `0.54 s` CSR / `0.50 s` CSC (`+58-86 MB`) vs Halko-5 `0.58 s` (`+56 MB`, `1.30%` error), Halko-10 `1.08 s`, and old IRLB `0.94 s` (`+1.05x` RAM). At `k = 50`: `1.52 s` vs old IRLB `15.5 s` (`10.2x` faster).
+  - `scale_200k` (`6.23 GB` f64): Lanczos `3.92-4.10 s` CSR / `3.87 s` CSC (`+222 MB`, `0.035x`) vs Halko-5 `5.09 s` (`+202 MB`, `2.9%` error) and old IRLB `7.98 s` (`+6.5 GB`). `reduce_kernel` is `3.81 s` (`+277 MB`, `0.044x` f64) — saving 5.9 GB (22.3x less overhead) vs the deleted transpose mirror and `2.3-2.6x` faster than old IRLB.
+  - Sparse `nnz` is 64-bit clean under `ARMA_64BIT_WORD`, so Lanczos carries no residual size limitation vs randomized methods.
+- **Dense:** Halko remains the fastest dense in-memory algorithm: on `scale_25k` filtered dense (`25,000 x 14,764`, `2.95 GB`), Halko-5 takes `0.88 s` (`3.7%` err) vs Lanczos `1.22 s` (`2.2x` faster than old IRLB's `2.67 s`, faster than Halko-10's `1.39 s`). Feng narrowly trailed Halko (~5%) prior to retirement.
 
-**Transposed copy of sparse input (2026-12-25):** IRLB on in-memory sparse input builds a copy in the other
-sparse format, which makes it 1.7x faster (200k cells: 8.2 s against 14.0 s). The copy keeps the value type and uses
-32-bit indices when they fit, so it is about the size of the input. Halko doesn't build it: it would save 0.1 s at
-25k cells, but cost 4 s (9.3 s against 5.2 s) and 6.2 GB at 200k. Measured on macOS only. Results are bitwise the
-same with or without the copy.
+**Transposed copy of sparse input — removed in PI (2026-12-28):** The P4 audit (2026-12-25) added `SparseMatrixOperator::cache_transpose()` for single-vector IRLB's 150-200 matvecs. PI deleted `cache_transpose()`, `mirror_`, and pybind `caches_transpose()`: Block Lanczos (`block_size = 8`) runs in ~16 block passes, where cross-format `spmm_t` is amortized in L2 tiles and same-format `spmm` in `outer_block<8>` registers, making transpose mirroring both slower at `200k` (`5.14 s` vs `3.92-4.10 s`) and `+6.3 GB` heavier.
 
 **Benchmark reference:**
 
-- `tests/benchmark_svd_inmemory_defaults.py` — sparse and dense IRLB-vs-Halko benchmark across `{25k, 50k, 100k, 150k, 200k}` (dense capped at 100k to fit typical single-node RAM).
-- Full results, ratio tables, and reproduction commands: `docs/svd_algorithm_benchmark.md`.
+- `tests/benchmark_svd_inmemory_defaults.py` — sparse and dense Lanczos-vs-Halko (historically IRLB-vs-Halko) benchmark across `{25k, 50k, 100k, 150k, 200k}` (dense capped at 100k to fit typical single-node RAM).
+- Full results, ratio tables, PI Block Lanczos re-benchmarks, and reproduction commands: `docs/svd_algorithm_benchmark.md`.
 
-**Status:** Confirmed; the sparse default was reviewed on 2026-12-24 (D5 in `plans/core_cleanup/X_decisions_docs_r_coordination.md`).
+**Status:** Confirmed (re-validated in PI, 2026-12-28; original D5 review 2026-12-24).
 
 ---
 
@@ -770,8 +797,7 @@ the new one.
   so the solver works on `S (I + C A')` through `RightFilteredOperator` and
   never forms the dense matrix.
 - Corrections take `svd_algorithm`, `max_iter`, `seed` and
-  `allow_compressed`, with the same `auto` rule as `reduce_kernel`. IRLB asks
-  for two extra components and drops them. The solver, its diagnostics and
+  `allow_compressed`, with the same `auto` rule as `reduce_kernel`. *(Updated in PI, 2026-12-28:)* the earlier `k_solve = k + 2` workaround for IRLB was removed from `orthogonalization.cpp` because Block Lanczos's guarded thick restarts (`r >= k + max(8, b)`) natively retain guard Ritz vectors across restarts. The solver, its diagnostics and
   the layer are recorded in `uns[f"{key}_reduction_params"]`.
 - A correction must be given the matrix its reduction was computed from.
   The stored `B` is checked against it during the `S Z` pass, with relative
@@ -797,9 +823,9 @@ the new one.
   storage 4e-8, lazy against eager log transform 1.2e-4) from wrong data (one
   zeroed cell 5e-3; another log base, target sum or raw counts at least 0.15).
 
-**Cost:** a correction costs about as much as `reduce_kernel`. At 200k cells:
-12-13 s in memory (the kernel takes 9-10 s) and 47-51 s backed (49 s). IRLB
-needs at most 1.3x the kernel's matrix products.
+**Cost:** a correction costs about as much as `reduce_kernel`. At 200k cells
+with PI Block Lanczos: `6.03 s` (`+541 MB`) in memory (the kernel takes `3.81 s`, `+277 MB`;
+down from `12.4-16.3 s` / `8.8-10.1 s` with retired IRLB) and `47-51 s` backed with Halko.
 
 **Limits:**
 
@@ -807,7 +833,7 @@ needs at most 1.3x the kernel's matrix products.
   value is up to 4.1% off in the kernel and 6.6% off after batch correction
   (with oversampling 10; "Halko oversampling is 10" above).
   Halko is the default for dense and backed data. Pass
-  `svd_algorithm="irlb"` for exact results.
+  `svd_algorithm="lanczos"` (formerly `"irlb"`) for exact results.
 - Halko's iteration count is revisited with P8.10.
 
 **Effect:** T3 for every reduction and everything computed from it. Results

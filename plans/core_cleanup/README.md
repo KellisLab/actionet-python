@@ -7,8 +7,11 @@ fast-forwarded into `dev` on 2026-12-26. P6 is implemented on `core-cleanup/p6-n
 its Linux check and CI pass (2026-12-27). P7 is implemented on `core-cleanup/p7-batch-impute`, cut from
 P6's branch (2026-12-27); its Linux check is done
 ([results](linux_mkl/P7_LINUX_RESULTS.md)). Thread contention between IRLB and OpenBLAS (D22) is fixed on
-`core-cleanup/d22-irlb-threads` (2026-12-28), with timings on Linux and macOS. The 3 known D13 gaps in the two
-`python`-engine CI legs
+`core-cleanup/d22-irlb-threads` (2026-12-28), with timings on Linux and macOS. PI (clean-room
+Thick-Restart Block Lanczos SVD replacing GPL-3 IRLB, plus shared `CpuOperatorBackend`, block-only
+`MatrixOperator`, removal of `cache_transpose()`, and pybind consolidation) is complete on
+`core-cleanup/pi-lanczos-svd` (2026-12-28).
+The 3 known D13 gaps in the two `python`-engine CI legs
 (P9.9) carry strict `python_engine_gap` xfails. Results are in [RESULTS.md](RESULTS.md). PL (UMAP
 layout rewrite) was added on 2026-12-13. It runs after P3, alongside P4 and P5, and took over P6's
 layout slice.
@@ -27,8 +30,10 @@ This directory holds the phased plan for a cleanup, bug-fix, speed/memory, and G
 The whole uwot repository is GPL-3, so every uwot-derived file in libactionet is treated as GPL-3,
 whatever its header says (maintainer decision, 2026-12-10). PL removes all of it and replaces it with
 an independent UMAP layout, under a provenance protocol: a cited spec, a fresh implementer, and an
-independence scan. IRLB has the same problem: it is derived from the GPL-3 R package irlba. Its clean-room
-replacement is a to-do ([PI_irlb_cleanroom.md](PI_irlb_cleanroom.md)).
+independence scan. IRLB had the same problem (derived from the GPL-3 R package `irlba`); it has been
+deleted and replaced by a clean-room Thick-Restart Block Golub-Kahan-Lanczos solver in PI
+([PI_irlb_cleanroom.md](PI_irlb_cleanroom.md), [PI_lanczos_spec.md](PI_lanczos_spec.md)), passing its
+token-shingle independence audit on 2026-12-28.
 
 Each phase file is self-contained so it can be delegated on its own. Each one lists scope, file ownership,
 evidence, work items, tests, validation commands, acceptance criteria, and the `DECISIONS.md` and doc
@@ -63,7 +68,7 @@ Both branches are pushed to `origin`. Rules:
 | P5 | [P5_action.md](P5_action.md) | both | ACTION robustness, zero-copy I/O, AA/active-set hygiene, GPU kernel seam |
 | P6 | [P6_network_downstream.md](P6_network_downstream.md) | both | Faster JSD kernel, edge assembly, copy-free diffusion and coreness, float32 graph, deterministic option, pipeline messages (layout and colors moved to PL) |
 | PL | [PL_umap_layout.md](PL_umap_layout.md) | both (+ `actionet-r` glue) | Remove all uwot-derived code; independent UMAP layout on the P3 seams; zero-copy, cancellable, deterministic across thread counts |
-| PI | [PI_irlb_cleanroom.md](PI_irlb_cleanroom.md) | libactionet | To-do, not scheduled: clean-room replacement for the irlba-derived IRLB |
+| PI | [PI_irlb_cleanroom.md](PI_irlb_cleanroom.md) | both | Complete (2026-12-28): clean-room Thick-Restart Block Lanczos SVD (`ALG_LANCZOS`, `"lanczos"`), shared `CpuOperatorBackend`, block-only `MatrixOperator`, `cache_transpose()` deleted, pybind consolidation |
 | P7 | [P7_batch_correction_imputation.md](P7_batch_correction_imputation.md) | both | One orthogonalization core, designs without dense matrices, reproducible history columns, semantics fixes, batched imputation |
 | P8 | [P8_backed_compute_operators.md](P8_backed_compute_operators.md) | both | Exact log1p, decode rewrite, row-parallel kernels, fused Halko, prefetch, selective reads |
 | P9 | [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md) | parent (+ native I/O) | Fix slow subsetting: validation, lazy non-X, persist, filter reads, raw-chunk copies |
@@ -131,6 +136,10 @@ T3 items approved for this program, each landing in its own phase:
 16. Dominance threshold of within-group correction relative to each batch's share of cells (P7.8, D21). Approved on
     2026-12-27.
 17. Last digits of every IRLB result on sparse and backed input (D22). T1. Approved on 2026-12-27.
+18. Clean-room Thick-Restart Block Lanczos SVD replacing GPL-3 IRLB (`ALG_IRLB -> ALG_LANCZOS`,
+    `svdIRLB -> svdLanczos`, `"irlb" -> "lanczos"`), shared `CpuOperatorBackend`, block-only
+    `MatrixOperator`, and deletion of `cache_transpose()` (PI). T3 for all Lanczos solves; T0 for
+    dense Halko. Completed 2026-12-28.
 
 ## Evidence labels
 
@@ -147,7 +156,7 @@ Each finding is tagged with how firm its evidence is:
   starting any phase. Do not re-litigate recorded decisions except through the approved T3 items above.
 - OpenMP is a hard requirement. Builds must work in de-containerized conda/venv environments with
   GCC or Clang.
-- Public SVD algorithms are `irlb` and `halko` only. GPU is an execution backend, not an algorithm.
+- Public SVD algorithms are `lanczos` and `halko` only (`irlb` was replaced by clean-room Block Lanczos in PI). GPU is an execution backend, not an algorithm.
 - Backed I/O safety boundaries (`plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md` section 6):
   - atomic publication;
   - source read-only policy;

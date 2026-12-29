@@ -13,12 +13,13 @@ The C++/build-side durable roadmap lives at
 
 - `pip install .` builds a CPU-only package.
 - No production GPU SVD path exists.
-- The public Python SVD algorithm surface is only `"auto"`, `"irlb"`, and
+- The public Python SVD algorithm surface is only `"auto"`, `"lanczos"`, and
   `"halko"`.
-- `"auto"` selects IRLB for sparse in-memory inputs and Halko for dense
+- `"auto"` selects Lanczos for sparse in-memory inputs and Halko for dense
   in-memory and all backed inputs.
-- PRIMME and Feng have been deleted from the Python surface and the C++ core.
-  They must not be reintroduced as GPU routes.
+- GPL-3 IRLB was replaced by clean-room Block Lanczos (`"lanczos"`) in PI;
+  PRIMME and Feng have been deleted from the Python surface and the C++ core
+  and must not be reintroduced as GPU routes.
 
 ## Platform Scope
 
@@ -56,7 +57,7 @@ even if those paths land internally in stages.
 The algorithm selector remains:
 
 ```python
-algorithm = "auto" | "irlb" | "halko"
+algorithm = "auto" | "lanczos" | "halko"
 ```
 
 GPU work should add backend policy separately. Candidate policy concepts are:

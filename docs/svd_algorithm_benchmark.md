@@ -1,13 +1,13 @@
 # SVD algorithm benchmark
 
-> **PRIMME and Feng have been deleted from the codebase.** The tables and
-> discussion of Feng in this document are retained as the empirical basis
-> for the retirement decision (see
-> [`context/DECISIONS.md`](../context/DECISIONS.md), "SVD algorithm
-> strategy") and to keep the in-memory and backed defaults' rationale
-> reproducible. The Feng C++ paths are no longer available; the benchmark
-> harnesses no longer accept `--include-retired`. `run_svd(...,
-> algorithm="feng")` and `algorithm="primme"` raise `ValueError`.
+> **GPL-3 IRLB, PRIMME, and Feng have been deleted from the codebase.**
+> In PI (2026-12-28), the GPL-3 `irlba`-derived IRLB solver was replaced by a
+> clean-room **Thick-Restart Block Golub-Kahan-Lanczos** solver exposed as
+> `algorithm="lanczos"` (`ALG_LANCZOS = 0`). The earlier tables for IRLB and
+> Feng are retained below as historical baselines for the retirement and
+> replacement decisions (see [`context/DECISIONS.md`](../context/DECISIONS.md),
+> "SVD algorithm strategy"). `run_svd(..., algorithm="irlb")`,
+> `algorithm="feng"`, and `algorithm="primme"` raise `ValueError`.
 
 Empirical basis for the SVD auto-selection routing in
 [`_select_svd_algorithm_inmemory`](../src/actionet/decomposition/svd.py) and
@@ -15,9 +15,9 @@ Empirical basis for the SVD auto-selection routing in
 benchmark harnesses feed this document:
 
 - [`tests/benchmark_svd_inmemory_defaults.py`](../tests/benchmark_svd_inmemory_defaults.py)
-  — sparse and dense in-memory paths across IRLB, Halko, and (historically) Feng.
+  — sparse and dense in-memory paths across Lanczos (historically IRLB), Halko, and (historically) Feng.
 - [`tests/benchmark_backed_svd_algorithm.py`](../tests/benchmark_backed_svd_algorithm.py)
-  — the same three algorithms on backed (HDF5-streamed) input.
+  — the same algorithms on backed (HDF5-streamed) input.
 
 Both harnesses run each `(tier, storage, algorithm, trial)` combination in a
 fresh subprocess so peak RSS is a clean per-case delta.
@@ -47,7 +47,79 @@ Raw JSONL, CSVs, and auto-generated reports live under
 `tests/benchmark_results/svd_backed_full/` and
 `tests/benchmark_results/svd_inmem_full/`.
 
-## Results — in-memory (sparse)
+## Results — PI clean-room Block Lanczos (2026-12-28)
+
+Verified on Apple M4 Pro (14 threads, `k = 30`, `seed = 0`, `tol = 1e-5`,
+Block Lanczos `block_size = 8`, `w = 64`, no sparse transpose mirror). Errors
+are maximum relative singular value errors against ARPACK
+(`scipy.sparse.linalg.svds`, `tol = 1e-13`).
+
+### In-memory sparse (`scale_25k` and `scale_200k`)
+
+- **`scale_25k` sparse (`25,000 x 31,728`, 65M nnz, 780 MB f64):**
+
+| Operation | Lanczos (`b = 8`, no mirror) | Halko-5 (oversample 10) | Halko-10 | Retired IRLB (with mirror) |
+|---|---|---|---|---|
+| `run_svd` (`k = 30`) | **0.54 s** (CSR) / **0.50 s** (CSC), 3 restarts, 272 matvecs, `+58-86 MB` (`0.07-0.11x`), err `1.45e-7` | `0.58 s`, `+56 MB`, err `1.30%` | `1.08 s` | `0.94 s`, `+1.05x` RAM |
+| `run_svd` (`k = 50`) | **1.52 s** (`10.2x` faster than old IRLB) | — | — | `15.5 s` |
+| `reduce_kernel` (`k = 30`) | **0.66 s**, `+60 MB` (`0.077x` f64) / `+64 MB` (`0.123x` f32), err `1.25e-8` | — | — | `1.0-1.12 s`, `+837 MB` (`1.07x`) |
+| `correct_batch_effect` (`k = 30`) | **0.99 s**, `+142 MB` (`0.18x`), err `3.11e-9`, leakage `7.7e-15` | — | — | `1.3-1.59 s`, `+913 MB` |
+
+- **`scale_200k` sparse (`200,000 x 31,728`, 519.5M nnz, 6.23 GB f64):**
+
+| Operation | Lanczos (`b = 8`, no mirror) | Lanczos (`cache_transpose=true`, deleted) | Halko-5 (oversample 10) | Retired IRLB (with mirror) |
+|---|---|---|---|---|
+| `run_svd` (`k = 30`) | **3.92-4.10 s** (CSR) / **3.87 s** (CSC), 3 restarts, 256 matvecs, `+222 MB` (`0.035x`) | `5.14 s`, `+6.54 GB` | `5.09 s`, `+202 MB`, err `2.9%` | `7.98 s`, `+6.5 GB` (`2.0x` slower) |
+| `reduce_kernel` (`k = 30`) | **3.81 s** (`+277 MB`, `0.044x` f64) / **3.69 s** (`+277 MB`, `0.067x` f32) | — | — | `8.8-10.1 s`, `+6.2 GB` (`2.3-2.6x` slower; **5.9 GB / 22.3x** more overhead) |
+| `correct_batch_effect` (`k = 30`) | **6.03 s** (`+541 MB`, `0.087x`) | — | — | `12.4-16.3 s` (`+5.85 GB`) |
+
+Because Block Lanczos (`block_size = 8`) amortizes cross-format `spmm_t` in L2
+tiles and same-format `spmm` in `outer_block<8>` registers in ~16 block passes
+instead of 150-200 single-vector passes, building a transposed copy is both
+slower at `200k` (`5.14 s` vs `3.92-4.10 s`) and unnecessary (`+0.04-0.08x` RAM
+overhead vs `+1.03-1.10x`). `SparseMatrixOperator::cache_transpose()`, `mirror_`,
+and pybind `caches_transpose()` were therefore deleted in PI.
+
+**Sparse in-memory conclusion:** Lanczos (`"lanczos"`) is now **both exact and
+faster than Halko-5** on sparse in-memory data with nearly identical peak
+memory. **Default: Lanczos.**
+
+### Synthetic flat spectrum (`20,000 x 5,000`, `sigma_1 / sigma_30 = 1.0168`)
+
+| `k` | Lanczos (`b = 8`) | Retired IRLB | Speedup | Halko-5 |
+|---:|---|---|---:|---|
+| 30 | **0.73 s**, max rel err `2.09e-9` | `13.9 s` | **19x** | `5.4%` error (`sigma_1` off `3.6%`) |
+| 50 | **0.90 s**, max rel err `1.39e-9` | `16.4 s` | **18x** | — |
+
+### In-memory dense (`scale_25k` filtered, `25,000 x 14,764`, 2.95 GB)
+
+| Solver | Wall time | Notes |
+|---|---:|---|
+| **Halko-5** (default) | **0.88 s** | `3.7%` max rel err |
+| **Lanczos (`b = 8`)** | `1.22 s` | `2.2x` faster than retired IRLB (`2.67 s`), faster than Halko-10 (`1.39 s`) |
+| Halko-10 | `1.39 s` | — |
+| Retired IRLB | `2.67 s` | historical baseline |
+
+**Dense in-memory conclusion:** Halko-5 remains faster than Lanczos on dense
+in-memory matrices (`0.88 s` vs `1.22 s`), so **Default: Halko.** Pass
+`algorithm="lanczos"` for exact dense results (faster than Halko-10).
+
+### Backed HDF5 sparse (`chunk_size = 8192`, `k = 30`)
+
+| Tier | Halko-5 (default) | Lanczos (`b = 8`) | Halko-10 | Retired IRLB | Lanczos vs Halko-5 | Lanczos vs old IRLB |
+|---:|---:|---:|---:|---:|---:|---:|
+| `scale_25k` | **5.39 s** | `7.89 s` | `9.73 s` | `31.37 s` | `1.46x` | **4.0x faster** |
+| `scale_200k` | **42.58 s** | `58.83 s` | `78.40 s` | `272.76 s` | `1.38x` | **4.6x faster** |
+
+**Backed conclusion:** Block Lanczos cuts backed iterative SVD time by 4.0-4.6x
+over retired IRLB and beats Halko-10 at both tiers. **Default remains Halko**
+for its faster default wall time and predictable fixed pass count
+(`2*(iters+1)`, dropping to `iters+1` once P8 fuses `AtA`) regardless of
+matrix conditioning.
+
+---
+
+## Historical baselines — in-memory (sparse, pre-PI)
 
 Wall time (mean of 2 trials, seconds). Ratios are relative to IRLB.
 
@@ -138,10 +210,10 @@ memory of an in-memory `reduce_kernel` above the input, as a multiple of the inp
 IRLB stays the sparse default, for accuracy. The Linux timings above predate this change.
 
 A matrix with fewer than `k + 10` rows or columns gets a narrower sketch, not fewer components. For
-exact results use IRLB. The number of iterations is revisited with the fused backed passes (P8.10 in
+exact results use Lanczos (formerly IRLB). The number of iterations is revisited with the fused backed passes (P8.10 in
 `plans/core_cleanup/P8_backed_compute_operators.md`).
 
-## Results — in-memory (dense)
+## Historical baselines — in-memory (dense, pre-PI)
 
 Wall time (mean of 2 trials, seconds). Ratios are relative to IRLB.
 
@@ -159,7 +231,7 @@ user-proposed `dense = Feng` routing is **not** supported: Feng is
 consistently a step behind Halko on our dense benchmark data.
 **Default: Halko.**
 
-## Results — backed (HDF5-streamed)
+## Historical baselines — backed (HDF5-streamed, pre-PI)
 
 Wall time (mean of 2 trials, seconds). Ratios are relative to Halko.
 
@@ -186,11 +258,11 @@ wall-time threshold we require for switching a documented default.
 
 ## Auto-selection summary
 
-| storage form | matrix form | auto-selected algorithm | benchmark evidence                                                          |
-|:-------------|:------------|:------------------------|:----------------------------------------------------------------------------|
-| in-memory    | sparse      | **IRLB**                | Accurate; Halko is up to 1.7x faster but up to 4.5% off (2026-12-25 update) |
-| in-memory    | dense       | **Halko**               | 2-3.6x faster than IRLB at 25k-100k cells                                   |
-| backed       | any         | **Halko**               | ~5% faster than Feng at <=150k cells; 6.5x faster than IRLB at every tier   |
+| storage form | matrix form | auto-selected algorithm | benchmark evidence                                                                                                          |
+|:-------------|:------------|:------------------------|:----------------------------------------------------------------------------------------------------------------------------|
+| in-memory    | sparse      | **Lanczos** (`"lanczos"`) | Exact (`1e-9`–`1e-7` rel err) **and** faster than Halko-5 (`3.9-4.1 s` vs `5.09 s` at 200k) with `+0.04-0.08x` RAM (PI)   |
+| in-memory    | dense       | **Halko** (`"halko"`)   | Fastest dense option (`0.88 s` vs Lanczos `1.22 s` at 25k filtered; 2-3.6x faster than retired IRLB across 25k-100k)        |
+| backed       | any         | **Halko** (`"halko"`)   | Fastest default (`42.6 s` vs Lanczos `58.8 s` at 200k) with predictable fixed `2*(iters+1)` passes (`iters+1` after P8)     |
 
 ## Reproducing
 

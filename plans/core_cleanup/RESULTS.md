@@ -1012,3 +1012,54 @@ Branch `core-cleanup/vendored` in both repos, from `59e4271` / `2080449`. M4 Pro
 
 Open: a check on Linux with MKL (CI covers GCC with OpenBLAS), and [the hnswlib pull request](HNSWLIB_UPSTREAM_PR.md),
 a separate task.
+
+---
+
+## PI - Clean-room Block Lanczos SVD & module consolidation (2026-12-28)
+
+- Branch: `dev-core-cleanup` in both repos (building on `78aecec` / `c4ca72a`)
+- Build: AppleClang 21, Accelerate, Homebrew libomp, Release `-O3`, Apple M4 Pro (14 threads)
+
+### Clean-room provenance & independence audit
+
+- Deleted GPL-3 `irlba`-derived `src/libactionet/include/decomposition/svd_irbla.hpp` and `src/libactionet/src/decomposition/svd_irbla.cpp`, plus the single-vector broken-arrow helper `svd_lanczos` in `utils_decomp.{hpp,cpp}`.
+- Authored [PI_lanczos_spec.md](PI_lanczos_spec.md) exclusively from 6 published academic papers (`[GK65]`, `[GLO81]`, `[DGKS76]`, `[WS00]`, `[BR05]` published mathematical equations, `[HRT08]`) by an isolated agent; audited and signed off by an independent spec reviewer; implemented from the spec alone (`include/decomposition/lanczos_driver.hpp`, `include/decomposition/svd_lanczos.hpp`, `src/decomposition/svd_lanczos.cpp`, `tests/test_svd_lanczos.cpp`) by a fresh agent after `svd_irbla.{hpp,cpp}` had been deleted.
+- **Independence audit (`PI_lanczos_spec.md` §10.2) — Passed:**
+  - Against original GPL-3 import (`5785927:svd_irbla.cpp`): `lanczos_driver.hpp` shares only 27 5-grams (Jaccard `0.0048`) and 2 8-grams (`i = 0 ; i < n ;`, `std :: min ( m , n )`) — zero algorithmic or non-boilerplate overlap.
+  - Against `HEAD` pre-deletion `{svd_irbla.hpp, svd_irbla.cpp}`: pooled 5-gram Jaccard `0.0343` (209 shared), 8-gram Jaccard `0.0107` (81 shared), every single match accounted for by public `libactionet` API signatures, Armadillo/C++ boilerplate, or in-house MIT helpers from commits `5b8d87c`/`2080449`.
+  - Zero matches for `irlba`, `irbla`, `bwlewis`, `irlb_`, `ALG_IRLB`, `svdIRLB`, `Len_res`, or `svratio` in active source.
+
+### Work items & parity tiers
+
+| Item | Tier | Evidence |
+|---|---|---|
+| Clean-room Thick-Restart Block Golub-Kahan-Lanczos (`block_size = 8`, `w = 64` at `k = 30`, full two-sided per-column DGKS, scale-invariant breakdown recovery, cluster-guarded thick restarts) | T3 | Matches ARPACK (`tol = 1e-13`) to `1.45e-7` (`scale_25k` `run_svd`), `1.25e-8` (`reduce_kernel`), `3.11e-9` (`correct_batch_effect`, leakage `7.7e-15`), `2.09e-9` / `1.39e-9` (flat spectrum `k = 30 / 50`) |
+| Canonical naming (`ALG_IRLB -> ALG_LANCZOS = 0`, `svdIRLB -> svdLanczos`, `"irlb" -> "lanczos"`) | T3 (API rename) | Allowed Python set `{auto, halko, lanczos}`; auto-selection structure unchanged (sparse in-memory -> `"lanczos"`, dense / backed -> `"halko"`) |
+| Shared `CpuOperatorBackend` (`include/decomposition/svd_backend.hpp`) serving both `lanczos_driver.hpp` and `halko_driver.hpp` | T0 dense Halko; T3 Lanczos | Isolates `Engine::Team` (zero BLAS/LAPACK calls, bitwise thread-count determinism) on sparse/backed-sparse operators while preserving `Engine::Blas` (`T0`) on dense operators |
+| Block-only `MatrixOperator` + `Engine::Team` block filters in `RightFilteredOperator` | T0 | `matvec` / `rmatvec` are non-virtual 1-column wrappers over `matmat` / `rmatmat` (10 single-vector overrides deleted across 5 operator classes) |
+| Deleted `SparseMatrixOperator::cache_transpose()`, `mirror_`, and pybind `caches_transpose()` | T0 | Block Lanczos runs faster without mirroring at `200k` (`3.92-4.10 s` vs `5.14 s`) and cuts overhead from `+1.03-1.10x` to `+0.04-0.08x` (saving 5.9 GB / 22.3x overhead on `200k` `reduce_kernel`) |
+| Pybind11 SVD/kernel consolidation | T0 | 9 storage-specific functions (`run_svd_*`, `reduce_kernel_*`, `reduce_kernel_from_svd_*`) consolidated into 3 `with_operator` entry points (`_core.run_svd`, `_core.reduce_kernel`, `_core.reduce_kernel_from_svd`) |
+| Removed `k_solve = k + 2` special case in `orthogonalization.cpp` | T3 (with Lanczos) | Guarded thick restarts (`r >= k + max(8, b)`) natively retain guard Ritz vectors across restarts |
+
+### Benchmarks (Apple M4 Pro, 14 threads, `k = 30`, `seed = 0`, `tol = 1e-5`)
+
+| Workload | Dataset | Old IRLB (with mirror) | Halko-5 (oversample 10) | PI Block Lanczos (`b = 8`, no mirror) | Accuracy / Notes |
+|---|---|---|---|---|---|
+| `run_svd` (sparse CSR/CSC) | `scale_25k` (`780 MB` f64) | `0.94 s`, `+1.05x` RAM | `0.58 s`, `+56 MB` (`1.30%` err) | **0.54 s** CSR / **0.50 s** CSC, `+58-86 MB` (`0.07-0.11x`) | 3 restarts, 272 matvecs, err `1.45e-7`; Halko-10 `1.08 s` |
+| `run_svd` (`k = 50`, sparse) | `scale_25k` | `15.5 s` | — | **1.52 s** | **10.2x** faster than old IRLB |
+| `reduce_kernel` (sparse) | `scale_25k` | `1.0-1.12 s`, `+837 MB` (`1.07x`) | — | **0.66 s**, `+60 MB` (`0.077x` f64) / `+64 MB` (`0.123x` f32) | Max rel err `1.25e-8` |
+| `correct_batch_effect` (sparse) | `scale_25k` | `1.3-1.59 s`, `+913 MB` | — | **0.99 s**, `+142 MB` (`0.18x`) | Max rel err `3.11e-9`, leakage `7.7e-15` |
+| `run_svd` (sparse CSR/CSC) | `scale_200k` (`6.23 GB` f64) | `7.98 s`, `+6.5 GB` | `5.09 s`, `+202 MB` (`2.9%` err) | **3.92-4.10 s** CSR / **3.87 s** CSC, `+222 MB` (`0.035x`) | 3 restarts, 256 matvecs; faster than `cache_transpose=true` (`5.14 s`, `+6.54 GB`) |
+| `reduce_kernel` (sparse) | `scale_200k` | `8.8-10.1 s`, `+6.2 GB` | — | **3.81 s** (`+277 MB`, `0.044x` f64) / **3.69 s** (`0.067x` f32) | **2.3-2.6x** faster, **5.9 GB (22.3x)** less RAM overhead |
+| `correct_batch_effect` (sparse) | `scale_200k` | `12.4-16.3 s`, `+5.85 GB` | — | **6.03 s** (`+541 MB`, `0.087x`) | **2.1-2.7x** faster, `>5.3 GB` less RAM |
+| Synthetic flat spectrum (`k = 30 / 50`) | `20,000 x 5,000` (`s1/s30 = 1.0168`) | `13.9 s` / `16.4 s` | `5.4%` err (`s1` off `3.6%`) | **0.73 s** / **0.90 s** | **19x / 18x** faster; err `2.09e-9` / `1.39e-9` |
+| `run_svd` (in-memory dense) | `scale_25k` filtered (`2.95 GB`) | `2.67 s` | **0.88 s** (`3.7%` err) | `1.22 s` | `2.2x` faster than old IRLB, faster than Halko-10 (`1.39 s`); Halko stays dense default |
+| `run_svd` (backed HDF5 sparse, `chunk_size = 8192`) | `scale_25k` / `scale_200k` | `31.37 s` / `272.76 s` | **5.39 s** / **42.58 s** | `7.89 s` / `58.83 s` | **4.0x / 4.6x** faster than old IRLB; faster than Halko-10 (`9.73 s` / `78.40 s`); Halko stays backed default (`1.38-1.46x` faster, fixed passes) |
+
+Changelog:
+
+- GPL-3 `irlba`-derived IRLB is removed and replaced by clean-room Thick-Restart Block Lanczos (`algorithm="lanczos"`, `ALG_LANCZOS = 0`, `svdLanczos`). Passing `algorithm="irlb"` raises `ValueError`.
+- Sparse in-memory SVD, `reduce_kernel`, and `correct_batch_effect` are 2.0-2.7x faster at `200k` cells (10-19x faster on `k = 50` and flat spectra) and use `+0.04-0.08x` RAM overhead instead of `+1.03-1.10x` (saving 5.9 GB on `200k` `reduce_kernel`).
+- `_core`: `run_svd`, `reduce_kernel`, and `reduce_kernel_from_svd` replace the nine `*_sparse` / `*_dense` / `*_backed_operator` bindings, and `caches_transpose()` is removed.
+
+Decisions: `DECISIONS.md` "Public SVD surface: Lanczos, Halko" and "Clean-room Block Lanczos SVD & module consolidation (PI, 2026-12-28)" (both repos). R follow-ups (`ALG_IRLB -> ALG_LANCZOS`, `svdIRLB -> svdLanczos`, `"irlb" -> "lanczos"`) logged in `src/libactionet/TODO.md`. Details: [PI_irlb_cleanroom.md](PI_irlb_cleanroom.md), [PI_lanczos_spec.md](PI_lanczos_spec.md), [docs/svd_algorithm_benchmark.md](../../docs/svd_algorithm_benchmark.md).

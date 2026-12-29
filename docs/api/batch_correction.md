@@ -141,12 +141,12 @@ only the centering of `reduce_kernel`.
 ## Solver, cost and requirements
 
 - A correction runs a full truncated SVD and takes about as long as
-  `reduce_kernel`: 12-13 s in memory and about 50 s backed for 200,000 cells
-  on a 14-core laptop.
-- `svd_algorithm`, `max_iter` and `seed` work as in `reduce_kernel`. IRLB, the
-  default for sparse in-memory data, is exact to about `1e-8`. Halko, the
-  default for dense and backed data, can be 4-7% off in its weakest
-  components; pass `svd_algorithm="irlb"` when that matters.
+  `reduce_kernel`: ~6 s in memory (vs ~4 s for `reduce_kernel`) and about
+  45–50 s backed for 200,000 cells on a 14-core laptop.
+- `svd_algorithm`, `max_iter` and `seed` work as in `reduce_kernel`. Lanczos
+  (`"lanczos"`, the default for sparse in-memory data) is exact to about `1e-9`–`1e-8`.
+  Halko (`"halko"`, the default for dense and backed data) can be 4-7% off in its weakest
+  components; pass `svd_algorithm="lanczos"` when that matters.
 - Use the same data, `layer` and `lazy_transform` as the reduction. Anything
   else raises a `ValueError`, which names both layers if they differ. Storing the same values as float32, or lazily
   instead of eagerly transformed, is fine.
@@ -154,7 +154,7 @@ only the centering of `reduce_kernel`.
   `allow_compressed=True` to stream it directly.
 - Batch, group and stratum labels need no cells x batches matrix on sparse data. Depth and
   `decorrelate_from_reduction` add one pass over backed data.
-- Corrections can be chained, and their order does not matter with IRLB.
+- Corrections can be chained, and their order does not matter with Lanczos.
 - Results differ from versions before this change, which updated the existing
   reduction. That left removed batch directions in the last components, about
   one per batch.
