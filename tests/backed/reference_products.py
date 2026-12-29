@@ -19,6 +19,14 @@ those of the streaming run:
 
     python tests/backed/reference_products.py --resident --compare base.json
 
+``--fuse-normal on|off`` creates every operator with that ``fuse_normal`` option
+(``default`` leaves the default of the core). With ``on``, Halko runs its fused
+variant on CSR files, so their ``svd_halko`` hashes differ from an unfused
+reference; every other hash, and every hash with ``off``, must be unchanged:
+
+    python tests/backed/reference_products.py --fuse-normal off --compare base.json
+    python tests/backed/reference_products.py --fuse-normal on --compare base.json
+
 Used by the core-cleanup P8 gates (plans/core_cleanup/P8_IMPLEMENTATION_PLAN.md).
 """
 
@@ -144,7 +152,7 @@ RESIDENT_KEEP = 2**64 - 1
 
 
 def run_cases(name, path, memory, *, chunks, threads, widths, heavy, check_memory, results, mismatches,
-              resident=False):
+              resident=False, fuse_normal=None):
     n_obs, n_var = memory.shape
     is_sparse = sp.issparse(memory)
     rng = np.random.default_rng(7)
@@ -164,10 +172,17 @@ def run_cases(name, path, memory, *, chunks, threads, widths, heavy, check_memor
             for nt in threads:
                 op = _core.create_backed_operator(file_path=path, group_path="/X", chunk_size=int(chunk),
                                                   n_threads=int(nt),
-                                                  resident_budget_bytes=RESIDENT_KEEP if resident else 0, **targs)
+                                                  resident_budget_bytes=RESIDENT_KEEP if resident else 0,
+                                                  **({} if fuse_normal is None else {"fuse_normal": fuse_normal}),
+                                                  **targs)
                 key = f"{name}|{tname}|chunk={chunk}|threads={nt}"
                 if resident and is_sparse and not op.resident_capable:
                     mismatches.append(f"{key}: the operator is not resident")
+                # Only a sparse operator on a CSR file can fuse, and only with the option.
+                if fuse_normal is not None and op.normal_matmat_is_fused != (
+                        fuse_normal and bool(getattr(op, "is_csr", False))):
+                    mismatches.append(f"{key}: normal_matmat_is_fused is {op.normal_matmat_is_fused} "
+                                      f"with fuse_normal={fuse_normal}")
                 try:
                     for q in widths:
                         Y = _core.operator_product(op, blocks_fwd[q], "forward")
@@ -237,8 +252,12 @@ def main() -> int:
     parser.add_argument("--strict-keys", action="store_true")
     parser.add_argument("--resident", action="store_true",
                         help="create every operator with resident mode on (kept decoded blocks)")
+    parser.add_argument("--fuse-normal", choices=("default", "on", "off"), default="default",
+                        help="the fuse_normal option of every operator (default: that of the core); "
+                             "with 'on' the svd_halko hashes of CSR files differ from an unfused reference")
     args = parser.parse_args()
     threads = tuple(int(t) for t in args.threads.split(","))
+    fuse_normal = {"default": None, "on": True, "off": False}[args.fuse_normal]
 
     results: dict[str, str] = {}
     mismatches: list[str] = []
@@ -248,7 +267,8 @@ def main() -> int:
         os.makedirs(workdir, exist_ok=True)
         for name, (path, memory) in make_fixtures(workdir).items():
             run_cases(name, path, memory, chunks=SMALL_CHUNKS, threads=threads, widths=WIDTHS, heavy=True,
-                      check_memory=args.memory, results=results, mismatches=mismatches, resident=args.resident)
+                      check_memory=args.memory, results=results, mismatches=mismatches, resident=args.resident,
+                      fuse_normal=fuse_normal)
         if args.large:
             with h5py.File(args.large, "r") as f:
                 g = f["X"]
@@ -257,15 +277,15 @@ def main() -> int:
                 memory = fmt((g["data"][:].astype(np.float64), g["indices"][:], g["indptr"][:]), shape=shape)
             run_cases("large:" + os.path.basename(args.large), args.large, memory, chunks=LARGE_CHUNKS,
                       threads=threads, widths=WIDTHS, heavy=False, check_memory=args.memory, results=results,
-                      mismatches=mismatches, resident=args.resident)
+                      mismatches=mismatches, resident=args.resident, fuse_normal=fuse_normal)
     mode = "resident" if args.resident else "streaming"
-    print(f"{len(results)} cases in {time.perf_counter() - start:.0f} s ({mode})")
+    print(f"{len(results)} cases in {time.perf_counter() - start:.0f} s ({mode}, fuse_normal={args.fuse_normal})")
 
     failed = False
     if mismatches:
         failed = True
-        print(f"{len(mismatches)} checks failed (products against the in-memory kernels, resident operators), "
-              f"e.g. {mismatches[0]}")
+        print(f"{len(mismatches)} checks failed (products against the in-memory kernels, resident operators, "
+              f"fused flags), e.g. {mismatches[0]}")
     if args.write:
         with open(args.write, "w") as f:
             json.dump(results, f, indent=0, sort_keys=True)

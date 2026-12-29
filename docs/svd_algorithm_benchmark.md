@@ -145,7 +145,7 @@ in-memory matrices (`0.88 s` vs `1.22 s`), so **Default: Halko.** Pass
 **Backed conclusion:** Block Lanczos cuts backed iterative SVD time by 4.1-4.4x
 over retired IRLB and beats Halko-10 at both tiers. **Default remains Halko**
 for its faster default wall time and predictable fixed pass count
-(`2*(iters+1)`, dropping to `iters+1` once P8 fuses `AtA`) regardless of
+(`2*(iters+1)`; `iters+1` over a CSR file with the fused pass of P8.10, an operator option that is off by default) regardless of
 matrix conditioning. These timings use 14 threads. Backed Lanczos cannot use more than 8, and
 up to 4 threads it is the faster of the two (25k: 8.0 s against 8.6 s at 4 threads, 16.4 s against 26.4 s at one).
 The default is reviewed in P8.15.
@@ -295,7 +295,7 @@ wall-time threshold we require for switching a documented default.
 |:-------------|:------------|:------------------------|:----------------------------------------------------------------------------------------------------------------------------|
 | in-memory    | sparse      | **Lanczos** (`"lanczos"`) | Accurate (`1e-9`–`1e-6` rel err) **and** faster than Halko-5 (`3.9-4.1 s` vs `5.09 s` at 200k) with `+0.04-0.08x` RAM (PI)   |
 | in-memory    | dense       | **Halko** (`"halko"`)   | Fastest dense option (`0.88 s` vs Lanczos `1.22 s` at 25k filtered; 2-3.6x faster than retired IRLB across 25k-100k)        |
-| backed       | any         | **Halko** (`"halko"`)   | Fastest default (`42.6 s` vs Lanczos `58.8 s` at 200k) with predictable fixed `2*(iters+1)` passes (`iters+1` after P8)     |
+| backed       | any         | **Halko** (`"halko"`)   | Fastest default (`42.6 s` vs Lanczos `58.8 s` at 200k) with predictable fixed `2*(iters+1)` passes (`iters+1` with the fused pass, off by default) |
 
 ## Reproducing
 

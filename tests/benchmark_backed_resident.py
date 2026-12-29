@@ -21,6 +21,10 @@ Four commands, each for one ``.h5ad`` file with a sparse ``/X``:
     reads the matrix once, before the timed call, and raises the peak memory of
     the process by itself).
 
+    ``--fuse on|off`` sets the ``fuse_normal`` option of the operator the solve
+    opens (slice D2): with ``on``, Halko makes one pass per power iteration
+    over a CSR file instead of two. The row reports ``fused`` and the passes.
+
 ``prepare``
     Copy the file to ``--workdir`` and normalize the copy with
     ``normalize_anndata`` (defaults: library-size factors, natural log,
@@ -119,10 +123,13 @@ def solve(args) -> None:
 
     @contextlib.contextmanager
     def recording(*a, **kw):
+        if args.fuse != "default":
+            kw["fuse_normal"] = args.fuse == "on"
         with original(*a, **kw) as op:
             yield op
             profile = _core.backed_block_profile(op)
             opened.append({
+                "fused": bool(op.normal_matmat_is_fused),
                 "resident": bool(op.resident_capable),
                 "decoded_mb": round(op.resident_decoded_bytes / 2**20, 1),
                 "kept_mb": round(op.resident_bytes / 2**20, 1),
@@ -161,7 +168,8 @@ def solve(args) -> None:
     (entry,) = opened
     kind = args.kind if args.kind == "svd" else f"reduce_{args.normalization}"
     _emit({"file": os.path.basename(args.file), "kind": kind, "algorithm": args.algorithm,
-           "threads": args.threads, "backed_resident": args.resident, "wall_s": round(wall, 2),
+           "threads": args.threads, "backed_resident": args.resident, "fuse_normal": args.fuse,
+           "wall_s": round(wall, 2),
            "peak_rss_mb": round(_peak_rss_mb(), 1), "peak_rss_before_mb": round(rss_before, 1), **entry}, args.json)
 
 
@@ -245,6 +253,9 @@ def main() -> None:
     p.add_argument("--algorithm", choices=("halko", "lanczos"), default="halko")
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--resident", choices=("on", "off"), default="on")
+    p.add_argument("--fuse", choices=("default", "on", "off"), default="default",
+                   help="the fuse_normal option of the operator: Halko's fused pass on a CSR file "
+                        "(default: that of the core)")
     p.add_argument("--components", type=int, default=30)
     p.add_argument("--normalization", choices=("persisted", "lazy"), default="persisted")
     p.add_argument("--workdir", default=".")

@@ -289,7 +289,8 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
 
 **Rationale:**
 
-- Halko's matvec count is fixed at `2*(iters+1)` passes (and `iters+1` once P8 fuses `AtA`) regardless of matrix conditioning, giving a predictable NNZ-proportional I/O cost model.
+- Halko's number of passes is fixed, regardless of matrix conditioning, giving a predictable NNZ-proportional I/O cost model. At the defaults (5 power iterations) a solve makes `2*(iters+1)` = 12 products, each one pass over a backed file: 12 passes for `run_svd`, and 13 for `reduce_kernel` and for a correction (one more for the gene means, or for the design product `S' D`; their other setup products ride on the solve since P8.10 and were a 14th pass before).
+- *(P8.10, 2026-12-29:)* A backed sparse operator on a CSR file can fuse the two products of a power iteration into one pass: `iters+1` = 6 passes for `run_svd`, `iters+2` = 7 for `reduce_kernel` and a correction including the setup pass. This is the operator option `fuse_normal`, which is **off by default**: its evidence gate did not pass as written, and turning it on is the user's decision ("Side products ride on the solve; the fused Halko pass is an option" below). CSC files and dense matrices cannot fuse. Lanczos cannot either; it makes one pass per product it needs.
 - With PI's clean-room Block Lanczos (`block_size = 8`), backed Lanczos is **4.1-4.4x faster** than retired IRLB (M4 Pro, 14 threads, `chunk_size = 8192`, `k = 30`): `7.92 s` vs old IRLB `32.44 s` at `25k` (`1.46x` Halko-5 `5.39 s`; faster than Halko-10 `9.73 s`), and `58.55 s` vs old IRLB `255.17 s` at `200k` (`1.38x` Halko-5 `42.58 s`; faster than Halko-10 `78.40 s`). Halko remains the backed default because of its faster default wall time and predictable fixed pass count regardless of conditioning. Its wall time is lower only above 4 threads, because backed Lanczos cannot use more than 8; the choice is reviewed after the backed kernels are rewritten (P8.15).
 - Feng tracked Halko to within ~5% median wall time at tiers <=150k and beat Halko by ~13% at 200k, but the crossover point did not clear our 10% wall-time threshold for switching a documented default and it belonged to the same randomized-power-iteration category as Halko without adding a distinct capability.
 - All benchmarked algorithms produced correctness-equivalent results (`sigma_corr >= 0.999998`) on the backed benchmark set.
@@ -743,6 +744,135 @@ unchanged.
   `tests/benchmark_backed_resident.py`; `src/libactionet/tests/test_backed_resident.cpp`.
 - `docs/api/io.md` ("Keeping the matrix in memory during a solve"); `plans/core_cleanup/RESULTS.md` (P8, slice D1).
 - `plans/core_cleanup/P8_backed_compute_operators.md` (P8.11, decision 1).
+
+### Side products ride on the solve; the fused Halko pass is an option (P8.10, 2026-12-29)
+
+**Decision:**
+
+- **Side products.** On a backed sparse file, `reduce_kernel` and the corrections no longer make a pass of their
+  own for their setup product. The solve operator `S (I + C A')` needs only gene-side matrices; the cell-side
+  products (`S [a1, 1]` of the kernel, `S [Z, C_prior w]` of a correction) are appended to the first forward
+  product of the solve as extra columns (`SideProductOperator` in libactionet). This holds for Halko and Lanczos,
+  for CSR and CSC files, streamed or resident, and does not depend on `fuse_normal`. In-memory input and dense
+  backed files make the separate product as before.
+- **The history check of a correction** on a backed sparse file therefore runs when that first forward product
+  returns, inside the solve: after one pass, or two when the solver starts with the transposed product. It raises
+  the same `ValueError` with the same message. The progress line `Solving for the corrected reduction ...` is
+  then printed, and ended, before the error.
+- **The fused pass.** For a CSR file, the operator computes a normal product (`Y = S P`, `Z = S' Y`) in one pass,
+  with the bits of the two products. It reports this (`normal_matmat_is_fused`) from the storage format and the
+  option alone, never from the resident store or its budget, and `svdHalko` then runs its fused variant: one
+  pass per power iteration.
+- **`fuse_normal` is off by default.** It is an option of the operator only:
+  `_core.create_backed_operator(..., fuse_normal=...)`, `open_backed_operator_for(..., fuse_normal=None)` and
+  `_open_solver_operator(..., fuse_normal=None)`, where `None` is the default of the core
+  (`_core.BACKED_FUSE_NORMAL_DEFAULT`, `backed::kFuseNormalDefault` in libactionet). The public functions have no
+  such parameter. Turning the default on is T3 (item 2 of the program, approved in principle) and waits for the
+  user: the evidence gate of P8.10 did not pass as written (below).
+- CSC files stay unfused (decision 3 of P8). Dense files are unfused and make separate setup products (slice E).
+  Lanczos cannot fuse. Halko's iteration count and the backed solver default are unchanged (slice G).
+
+**Passes** (blocks read over blocks of a streamed operator; 30 components, the defaults; synthetic 1,200 x 1,000
+in 37 blocks; Halko's `run_svd` and `reduce_kernel` read the same numbers of passes on 25,000 and 200,000 cells):
+
+| | `run_svd` | `reduce_kernel` | `S' D` + correction |
+|---|---:|---:|---:|
+| Halko, before | 12 | 14 | 1 + 13 |
+| Halko, now (CSR with the option off; CSC) | 12 | 13 | 1 + 12 |
+| Halko, fused (CSR with the option on) | 6 | 7 | 1 + 6 |
+| Lanczos on the synthetic data, before | 56 | 72 | 1 + 69 |
+| Lanczos on the synthetic data, now | 56 | 71 | 1 + 68 |
+
+**Evidence** (the gate of P8.10; Xeon 8581C, 48 threads, GCC 13, OpenBLAS, libgomp; 30 components; `run_svd` on
+raw counts, `run_svd` with the lazy log-normalization, and `reduce_kernel` on the log-normalized matrix;
+`tests/benchmark_backed_fused_halko.py`):
+
+| Criterion of P8.10 | Result | Verdict |
+|---|---|---|
+| (a) cells >= genes: fused against unfused, sigma within 1e-6 and subspace sines within 1e-4 | `scale_200k` (200,000 x 31,728), seeds 0-4: sigma within 1.6e-14, sines within 1.7e-12. Synthetic (1,200 x 1,000): 6.7e-15 and 1.5e-13. | holds |
+| (b) cells < genes: fused sigma error against a reference no larger than unfused, for every component | `scale_25k` (25,000 x 31,728), against ARPACK (`tol=1e-13`; the library's Lanczos is within 5e-9, 1.5e-7 and 1.2e-8 of it). Seeds 0-4: fused is no worse in 8 to 24 of the 30 components, never in all. | **fails as written** |
+| (c) CSR against CSC file of one matrix | The unfused CSC results are the bits of the unfused CSR ones (synthetic and `scale_25k`). Fused CSR against unfused CSC: 6.7e-15 in sigma on the synthetic data; on `scale_25k` 0.05-0.18% (raw counts) and 1.0-2.8% (log-normalized, kernel) in sigma, with largest sines of 0.1-0.2 and 0.5-1.0. | recorded |
+| (d) `run_action` on the P0 synthetic from the fused and the unfused reduction is T1 | Assignments and both support patterns identical; `C` and `H` within 1.1e-11. | holds |
+| (e) wall time | below | recorded |
+
+What `scale_25k` shows beyond the verdict on (b):
+
+- **The singular values are as accurate.** Seeds 0-4, fused | unfused: worst error 2.9e-3 | 2.0e-3 (raw counts),
+  4.5e-2 | 4.5e-2 (log-normalized), 4.3e-2 | 4.1e-2 (kernel); mean error 1.2e-4 | 1.3e-4, 2.8e-3 | 2.4e-3,
+  3.7e-3 | 3.2e-3. Over 30 seeds the means are 1.42e-4 | 1.67e-4, 2.59e-3 | 2.56e-3 and 3.42e-3 | 3.35e-3, each
+  pair within 1.5 standard errors, and fused is no worse in 51.9%, 47.9% and 49.2% of the 900 comparisons.
+- **The criterion cannot be met by two equally accurate randomized variants.** The fused variant sketches the
+  genes, the unfused one the cells; each component is then better in one or the other by chance. On `scale_200k`,
+  where the two agree to 14 digits, fused is "no worse" in 6 to 19 of 30 components. For the leading dozen
+  components both errors are below 1e-8, and the comparison depends on the last digits of the reference.
+- **The vectors trade sides.** Each variant is more accurate on the side it does not sketch. Against the subspace
+  of Lanczos, for the leading 20 components over 30 seeds, the fused sine is 1.5, 1.6 and 1.7 times the unfused
+  one on the cell side (kernel: 2.1e-2 against 1.3e-2) and 0.56, 0.60 and 0.67 times on the gene side. With
+  cells >= genes both variants sketch the genes and nothing changes.
+- **Fused against unfused is like one seed against another**: two unfused seeds differ by 0.08-0.09% (raw counts)
+  and 1.1-3.3% in sigma, with largest sines of 0.12-0.14 and 0.5-1.0. The weakest of 30 directions is loosely
+  determined at 5 iterations in every regime, fused or not.
+
+Wall time, Halko, seed 0, one run per configuration in its own process, fused pass off -> on (seconds;
+`tests/benchmark_backed_resident.py solve --fuse`):
+
+| | 25k, 8 threads | 25k, 48 threads | 200k, 8 threads | 200k, 48 threads |
+|---|---:|---:|---:|---:|
+| `run_svd`, streamed | 4.29 -> 3.23 | 3.29 -> 2.01 | 33.4 -> 23.6 | 22.5 -> 13.3 |
+| `reduce_kernel`, streamed | 5.59 -> 4.69 | 4.43 -> 3.49 | 37.2 -> 31.2 | 26.7 -> 21.2 |
+| `run_svd`, resident | 2.50 -> 2.52 | 1.12 -> 1.09 | 17.7 -> 17.7 | 7.64 -> 7.36 |
+| `reduce_kernel`, resident | 3.91 -> 4.00 | 2.52 -> 2.52 | 26.2 -> 26.8 | 16.7 -> 16.6 |
+
+Streamed, the read time halves (200k `run_svd`: 17.6 -> 8.7 s); the products, the dense work between passes and,
+for `reduce_kernel`, the rewrite of the file remain. Peak memory is within 40 MB in every pair.
+
+**Rationale:**
+
+- The setup products cost a pass each, and a pass over a streamed file is limited by its serial read. The sparse
+  kernels compute every column of a block on its own, so a wider block gives the same bits: the pass is saved at
+  no change in results. BLAS does not promise that, so dense input keeps its separate product.
+- The decision rule of the gate was: default on only if (a), (b) and (d) hold as written. (b) does not.
+- Beyond the rule, two consequences of fusing with fewer cells than genes weigh against doing it silently: the
+  cell-side vectors, which `S_r` and ACTION use, are about 1.6 times less accurate for the leading components;
+  and the same matrix stored by row and by column then gives Halko results that differ at the percent level,
+  because a CSC file cannot fuse.
+- For files that fit the resident budget, which is the default for solves, fusing saves nothing.
+
+**Effect:**
+
+- T0 at the default: every result is bitwise what it was, for every input kind. 666 hashes of solves, kernel
+  reductions, corrections and their errors agree with the build before the change (Lanczos and Halko; in memory
+  and backed; CSR, CSC and dense input: 514 on the synthetic data, 152 on `scale_25k`), and all 3,168 reference
+  hashes of `tests/backed/reference_products.py` are unchanged, streamed and resident.
+- A backed sparse `reduce_kernel` and a correction read the file once less.
+- With `fuse_normal` on: T3 for Halko on backed CSR files and nothing else. Of the reference hashes, the 72
+  `svd_halko` hashes of the four CSR fixtures change. The `reduce_kernel_backed` goldens would stay in their tier
+  (`csr/S_r`, `csr/U` and `csr/sigma` move by at most 1e-13 absolute, 2.5e-15 relative in `S_r` and `sigma`;
+  `csc/*` not at all).
+
+**Known edges:**
+
+- **Not a parameter of the public functions, and not recorded in `uns`.** If the default is turned on, or a
+  parameter is added, the records should say which variant ran: it changes results.
+- **The first fused pass is wider than it needs to be.** The wrapper appends the side columns to the whole normal
+  product, so `S' (S R)` is computed for them and dropped: `l + 2` columns for the kernel, `l + q + 1` for a
+  correction of `q` directions, in one pass of six.
+- **A correction of other data fails later**: after the first forward product of the solve instead of before the
+  solve.
+- **Not run:** macOS, MKL, LLVM and Intel OpenMP.
+
+**Related:**
+
+- `src/libactionet/include/decomposition/side_product_operator.hpp`, `matrix_operator.hpp`, `svd_halko.hpp`;
+  `src/libactionet/include/io/backed_h5ad/backed_sparse_matrix_operator.hpp`, `backed_options.hpp`;
+  `src/libactionet/context/DECISIONS.md` "Fused normal product and side products".
+- `src/actionet/io/operator.py`, `src/actionet/decomposition/svd.py` (`_open_solver_operator`),
+  `src/actionet/bindings/wp_io.cpp`.
+- `tests/backed/test_backed_fused_normal.py`, `tests/backed/reference_products.py` (`--fuse-normal`);
+  `src/libactionet/tests/test_decomp_utils.cpp`, `test_kernel_correction.cpp`, `test_backed_resident.cpp`.
+- `tests/benchmark_backed_fused_halko.py`, `tests/benchmark_backed_resident.py` (`--fuse`);
+  `docs/api/io.md` ("Passes over the file, and the fused pass"); `plans/core_cleanup/RESULTS.md` (P8, slice D2).
+- `plans/core_cleanup/P8_backed_compute_operators.md` (P8.10, decision 3).
 
 ---
 
@@ -1253,7 +1383,9 @@ the new one.
   the layer are recorded in `uns[f"{key}_reduction_params"]`.
 - A correction must be given the matrix its reduction was computed from.
   The stored `B` is checked against it during the `S Z` pass, with relative
-  tolerance `1e-3`; a mismatch raises `ValueError`.
+  tolerance `1e-3`; a mismatch raises `ValueError`. *(P8.10, 2026-12-29:)* for
+  a backed sparse file that product rides on the first forward product of the
+  solve, so the check runs there, with the same error.
 - `precomputed_svd` keeps the low-rank update and its width, and warns that
   the last component is unreliable. R's field entry points also keep it and
   are bitwise unchanged.

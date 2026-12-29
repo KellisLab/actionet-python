@@ -122,8 +122,12 @@ def _select_svd_algorithm_backed(algorithm: str, verbose: bool = True) -> int:
     """Auto-select an SVD algorithm for a backed (HDF5-streamed) matrix.
 
     For backed inputs, Halko is the unconditional auto-default because its
-    fixed matvec count (``2*(iters+1)`` passes) gives a predictable
-    NNZ-proportional I/O cost model, which is easier to reason about for
+    fixed number of passes gives a predictable NNZ-proportional I/O cost
+    model: ``2*(iters+1)`` for the solve, or ``iters+1`` over a CSR file when
+    the operator is opened with ``fuse_normal`` (off by default; see
+    :func:`~actionet.io.operator.open_backed_operator_for`). A kernel
+    reduction adds one pass, a correction the pass of its design product.
+    That is easier to reason about for
     atlas-scale streaming than Lanczos's convergence-driven iteration count.
     See ``context/DECISIONS.md`` ("Backed SVD algorithm default") and
     ``docs/svd_algorithm_benchmark.md``. Lanczos remains available as an
@@ -252,6 +256,7 @@ def _open_solver_operator(
     verbose: bool = False,
     resident: Any = "auto",
     resident_budget_mb: Optional[float] = None,
+    fuse_normal: Optional[bool] = None,
 ) -> Iterator[Any]:
     """Operator over the backed matrix of ``source``, set up for a solve.
 
@@ -264,6 +269,11 @@ def _open_solver_operator(
       ``backed_resident`` of :func:`run_svd`). This also holds for the
       temporary copy. Results do not depend on it. With ``verbose`` one
       message says which of the two happens.
+
+    ``fuse_normal`` is the option of :func:`open_backed_operator_for`: whether
+    Halko runs its fused variant on a CSR file (one pass per power iteration
+    instead of two). Unlike the resident mode it changes results. ``None``
+    leaves the default of the core.
     """
     resident_mode = normalize_resident(resident, name="backed_resident")
     resident_explicit_bytes = _resident_budget_bytes(resident_budget_mb)
@@ -300,6 +310,7 @@ def _open_solver_operator(
             # The budget is resolved: "auto" takes it as given.
             resident="auto" if resident_budget > 0 else False,
             resident_budget_bytes=resident_budget if resident_budget > 0 else None,
+            fuse_normal=fuse_normal,
         ) as op:
             if verbose:
                 _logger.info(_resident_message(context, op, resident_mode, resident_budget))

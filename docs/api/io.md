@@ -188,9 +188,9 @@ inside HDF5 together. The computation between the reads still runs in parallel.
 
 ## Keeping the matrix in memory during a solve
 
-A solve makes many passes over the matrix: 12 for `run_svd` and 14 for
+A solve makes many passes over the matrix: 12 for `run_svd` and 13 for
 `reduce_kernel` with Halko, 30 to 40 with Lanczos, and as many again for each
-correction. `run_svd`, `reduce_kernel`, `reduce_kernel_from_svd`,
+correction ("Passes over the file, and the fused pass" below). `run_svd`, `reduce_kernel`, `reduce_kernel_from_svd`,
 `correct_batch_effect` and `correct_basal_expression` therefore keep a backed
 **sparse** matrix in memory once the first pass has read it, when it fits a
 memory budget. The other passes then read nothing. This is *resident mode*.
@@ -251,6 +251,45 @@ specificity, `annotate_cells`, guide calling) keep nothing. Code that opens an
 operator itself chooses with
 `open_backed_operator_for(..., resident=False | "auto" | True, resident_budget_bytes=None)`;
 the default there is `False`.
+
+## Passes over the file, and the fused pass
+
+Every product of a solve with a backed sparse matrix is one pass over the file
+(or over the matrix kept in memory). With 30 components and Halko's 5 power
+iterations:
+
+| | `run_svd` | `reduce_kernel` | a correction, with its design product |
+| --- | --- | --- | --- |
+| Halko | 12 | 13 | 13 |
+| Halko with the fused pass (CSR files; off by default) | 6 | 7 | 7 |
+
+- `reduce_kernel` makes one pass for the gene means. Its second setup product,
+  and the one of a correction, are computed along with the first product of
+  the solve, as extra columns, for Halko and for Lanczos. This saves a pass and
+  changes no result. A correction therefore finds out during its solve, not
+  before it, that a reduction was computed from other data; the error is the
+  same.
+- Lanczos makes one pass per product it needs, about 30 to 40, and cannot fuse.
+- **The fused pass** computes `S P` and `S' (S P)` in one pass over a CSR file
+  instead of two, with the same bits, so that Halko needs one pass per power
+  iteration. It is an option of the operator,
+  `open_backed_operator_for(..., fuse_normal=True)`, not of the public
+  functions, and it is off by default:
+    - With at least as many cells as genes, the results equal the unfused ones
+      up to rounding (1e-14 in the singular values on 200,000 cells).
+    - With fewer cells than genes, Halko then starts from a sketch of the
+      genes instead of the cells. The result differs from the unfused one as
+      much as the result of another seed does (1-3% in the weakest singular
+      values). The singular values are as accurate; the cell embedding of the
+      leading components is about 1.6 times less accurate and the gene
+      loadings as much more (25,000 cells, 30 seeds).
+    - A CSC file and a dense matrix cannot fuse and ignore the option, so the
+      same matrix stored by row and by column then gives different Halko
+      results when it has fewer cells than genes.
+    - Streamed, `run_svd` takes 2.0 s instead of 3.3 s on 25,000 cells and
+      13.3 s instead of 22.5 s on 200,000 (48 threads); `reduce_kernel` 3.5 s
+      instead of 4.4 s and 21.2 s instead of 26.7 s. With the matrix kept in
+      memory it makes no difference.
 
 ## Persistence and auto-write
 

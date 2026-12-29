@@ -446,6 +446,22 @@ _RESIDENT_NNZ = 24_000_000
 _RESIDENT_BYTES_PER_NNZ = 12
 
 
+def _release_free_heap():
+    """Return the allocator's free memory to the OS (glibc ``malloc_trim``; a no-op elsewhere).
+
+    Buffers below glibc's mmap threshold (up to 32 MB) come from the heap, which keeps
+    memory that earlier tests freed. A store built from it does not raise the RSS, so
+    a lower bound on the growth needs a heap without free pages.
+    """
+    gc.collect()
+    try:
+        import ctypes
+
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
 def _resident_operator(path, shape, *, n_blocks, budget):
     """Operator on the fixture with ``n_blocks`` blocks of equal size, on one thread."""
     return an._core.create_backed_operator(
@@ -523,6 +539,8 @@ def test_over_budget_auto_streams_at_the_streaming_level(tmp_path, fmt):
         op = _resident_operator(path, shape, n_blocks=n_blocks, budget=budget)
         try:
             assert an._core.backed_block_profile(op)["n_blocks"] == n_blocks
+            # Eight blocks: their buffers (23 and 12 MB) are below the mmap threshold.
+            _release_free_heap()
             peak = _measure_peak_rss(lambda: passes(op))
             return peak, op.resident_capable, op.resident_bytes, op.resident_decoded_bytes
         finally:

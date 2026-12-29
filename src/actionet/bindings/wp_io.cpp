@@ -292,7 +292,8 @@ std::shared_ptr<actionet::MatrixOperator> create_backed_operator(
     size_t io_target_chunk_bytes,
     double io_target_chunk_fraction_of_cap,
     int n_threads,
-    size_t resident_budget_bytes) {
+    size_t resident_budget_bytes,
+    bool fuse_normal) {
     // ``optional_row_scale`` touches Python objects and must run under the
     // GIL; the actual HDF5 open+inspect below can execute without it.
     auto row_scale = optional_row_scale(std::move(row_scale_factors));
@@ -307,7 +308,8 @@ std::shared_ptr<actionet::MatrixOperator> create_backed_operator(
         io_target_chunk_bytes,
         io_target_chunk_fraction_of_cap,
         n_threads,
-        resident_budget_bytes
+        resident_budget_bytes,
+        fuse_normal
     );
 }
 
@@ -326,7 +328,10 @@ void init_io(py::module_ &m) {
     // subclass, so callers that catch RuntimeError keep working; the opener retries only on it.
     py::register_local_exception<actionet::h5::FileLockError>(m, "BackedFileLockError", PyExc_RuntimeError);
 
-    py::class_<actionet::MatrixOperator, std::shared_ptr<actionet::MatrixOperator>>(m, "MatrixOperator");
+    py::class_<actionet::MatrixOperator, std::shared_ptr<actionet::MatrixOperator>>(m, "MatrixOperator")
+        // Whether a normal product (S P, S' S P) is one pass over the data: a sparse operator on a
+        // CSR file created with fuse_normal. Halko then runs its fused variant on the operator.
+        .def_property_readonly("normal_matmat_is_fused", &actionet::MatrixOperator::normal_matmat_is_fused);
 
     // The concrete classes have no Python constructor: create_backed_operator is the only
     // way to make one. They stay registered for isinstance and their read-only properties.
@@ -358,7 +363,11 @@ void init_io(py::module_ &m) {
           "Create an HDF5-backed matrix operator (auto-detects sparse vs dense). resident_budget_bytes: bytes of "
           "decoded blocks a sparse operator may keep in memory; it keeps them when the whole matrix fits "
           "(resident_decoded_bytes <= resident_budget_bytes), and later passes then read nothing. 0 keeps nothing. "
-          "Results do not depend on it. Ignored for a dense matrix",
+          "Results do not depend on it. Ignored for a dense matrix. fuse_normal: a sparse operator on a CSR file "
+          "computes a normal product (S P, S' S P) in one pass, with the bits of the two products, and reports "
+          "normal_matmat_is_fused, so that Halko runs its fused variant on it: half the passes, and results that "
+          "differ from the unfused ones (by rounding where cells >= genes, at the level of Halko's error "
+          "otherwise). CSC files and dense matrices ignore it",
           py::arg("file_path"),
           py::arg("group_path") = "/X",
           py::arg("chunk_size") = 4096,
@@ -368,7 +377,10 @@ void init_io(py::module_ &m) {
           py::arg("io_target_chunk_bytes") = 0,
           py::arg("io_target_chunk_fraction_of_cap") = 0.5,
           py::arg("n_threads") = 0,
-          py::arg("resident_budget_bytes") = 0);
+          py::arg("resident_budget_bytes") = 0,
+          py::arg("fuse_normal") = actionet::backed::kFuseNormalDefault);
+
+    m.attr("BACKED_FUSE_NORMAL_DEFAULT") = actionet::backed::kFuseNormalDefault;
 
     m.def("close_backed_operator", &close_backed_operator,
           "Release the HDF5 handles and buffers of a backed matrix operator. Later calls that read the "

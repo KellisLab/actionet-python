@@ -120,6 +120,7 @@ def _create_backed_operator(
     io_target_chunk_bytes: Optional[int] = None,
     n_threads: Optional[int] = None,
     resident_budget_bytes: Optional[int] = None,
+    fuse_normal: Optional[bool] = None,
 ):
     from .. import _core
 
@@ -140,6 +141,9 @@ def _create_backed_operator(
     if resident_budget_bytes:
         # Bytes of decoded blocks a sparse operator may keep; 0 (the default) keeps none.
         kwargs["resident_budget_bytes"] = int(resident_budget_bytes)
+    if fuse_normal is not None:
+        # None leaves the default of the core (``_core.BACKED_FUSE_NORMAL_DEFAULT``).
+        kwargs["fuse_normal"] = bool(fuse_normal)
 
     return _core.create_backed_operator(**kwargs)
 
@@ -173,6 +177,7 @@ def _open_backed_operator(
     retry_attempts: int = 3,
     retry_backoff_seconds: float = 0.25,
     resident_budget_bytes: int = 0,
+    fuse_normal: Optional[bool] = None,
 ) -> Generator[Any, None, None]:
     """Open a read-only backed operator for the given HDF5 path.
 
@@ -198,7 +203,8 @@ def _open_backed_operator(
 
     ``resident_budget_bytes`` is the number of bytes of decoded blocks a sparse
     operator may keep in memory (0: none); see :func:`open_backed_operator_for`.
-    Closing the operator frees them.
+    Closing the operator frees them. ``fuse_normal`` is the option of the same
+    name there.
 
     The open is retried, with backoff, only when it fails because another
     handle holds the file: :class:`BackedFileLockError`, or an error whose
@@ -230,6 +236,7 @@ def _open_backed_operator(
                     io_target_chunk_bytes=io_target_chunk_bytes,
                     n_threads=n_threads,
                     resident_budget_bytes=resident_budget_bytes,
+                    fuse_normal=fuse_normal,
                 )
                 break
             except Exception as exc:
@@ -279,6 +286,7 @@ def open_backed_operator_for(
     retry_backoff_seconds: float = 0.25,
     resident: Any = False,
     resident_budget_bytes: Optional[int] = None,
+    fuse_normal: Optional[bool] = None,
 ) -> Generator[Any, None, None]:
     """Open a backed operator for the ``.X`` (or a named layer) of ``adata``.
 
@@ -319,6 +327,16 @@ def open_backed_operator_for(
     resident_budget_bytes
         Budget in bytes for ``resident="auto"``, taken as given. ``None`` uses
         the default budget.
+    fuse_normal
+        Whether a sparse operator on a CSR file computes a normal product
+        (``S P`` and ``S' S P``) in one pass over the file instead of two. The
+        product itself has the same bits either way, but Halko then runs its
+        fused variant on the operator (``op.normal_matmat_is_fused``): half
+        the passes, and results that differ from the unfused ones, by rounding
+        when there are at least as many cells as genes and at the level of
+        Halko's own error otherwise. ``None`` (default) leaves the default of
+        the core, ``_core.BACKED_FUSE_NORMAL_DEFAULT``. CSC files and dense
+        matrices ignore the option, and so does Lanczos.
 
     Yields the backed operator handle for use inside a ``with`` block.
 
@@ -378,6 +396,7 @@ def open_backed_operator_for(
         retry_attempts=retry_attempts,
         retry_backoff_seconds=retry_backoff_seconds,
         resident_budget_bytes=budget,
+        fuse_normal=fuse_normal,
     ) as op:
         # Raising here leaves the ``with`` block, which closes the operator.
         operator_shape = tuple(int(v) for v in op.shape)
