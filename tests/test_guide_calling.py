@@ -302,13 +302,20 @@ def test_backed_guide_call_handles_retryable_open_conflict(tmp_path, monkeypatch
 
     import actionet.io.operator as backed_io
 
-    sentinel = object()
+    class _FakeOperator:
+        shape = adata_backed.shape
+
+        def close(self):
+            pass
+
+    sentinel = _FakeOperator()
     create_calls = {"count": 0}
 
     def flaky_create(**kwargs):
         create_calls["count"] += 1
         if create_calls["count"] == 1:
-            raise RuntimeError("createBackedOperator: failed to open h5ad file: simulated lock")
+            raise backed_io.BackedFileLockError(
+                "createBackedOperator: failed to open h5ad file: simulated lock")
         return sentinel
 
     monkeypatch.setattr(backed_io, "_create_backed_operator", flaky_create)

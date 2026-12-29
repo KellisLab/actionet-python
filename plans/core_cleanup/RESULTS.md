@@ -1171,3 +1171,64 @@ Changelog:
 Changelog:
 
 - `reduce_kernel`, `run_svd` and the corrections no longer slow down on small sparse input on machines with many threads (GCC builds).
+
+## P8 - Backed compute operators (in progress, 2026-12-29, Linux)
+
+Spec: [P8_backed_compute_operators.md](P8_backed_compute_operators.md); steps: [P8_IMPLEMENTATION_PLAN.md](P8_IMPLEMENTATION_PLAN.md).
+Branch `core-cleanup/p8-backed-ops` in both repos, base `113020e` / `d4a30cf`. Machine: Xeon 8581C, 48 threads; GCC 13.3, OpenBLAS
+(pthreads), libgomp. Builds, scripts and raw results: `/data/actionet_p8_check/`. Everything here is Verified on that machine unless
+marked Reported. Not yet run: macOS, MKL, CI.
+
+### Setup
+
+- **Reference hashes** (`tests/backed/reference_products.py`): SHA-256 of every operator method (products of 1, 8 and 40 columns in both
+  directions, indicator products, row statistics, column takes, specificity, `run_svd`) for CSR, CSC and dense files with several
+  dtypes, three chunk sizes, 1, 8 and 48 threads, and three transforms; 3,168 cases, plus 216 on `scale_25k`. They reproduce on a
+  second run. On the base, every untransformed sparse product is bitwise equal to the in-memory kernels.
+- **New test bindings:** `_core.operator_product` (one `S X`, `S' X` or normal product) and `_core.backed_row_stats`.
+- **Baseline suite:** 1303 passed, 1 skipped, 1 xfailed; native engine 374 passed, 9 xfailed; python engine 381 passed, 2 xfailed;
+  goldens 20 passed, 1 xfailed; ctest 17/17, 16/16 without HDF5.
+- **One pass before P8** (`tests/benchmark_backed_pass.py`, `S' D`, 48 threads, warm cache):
+
+  | | 25k (65M nonzeros) | 200k (519M nonzeros) |
+  |---|---:|---:|
+  | Raw h5py read of `data` and `indices` | 0.37 s | 2.8 s |
+  | Pass, 1 / 8 / 40 columns | 1.61 / 1.62 / 1.67 s | 14.3 / 17.1 / 17.1 s |
+  | System time and page faults per pass | 1.0 s, 0.5M | 8.5-9 s, 4.1M |
+  | Pass with a lazy transform, 8 columns | 2.04 s | 18.6 s |
+  | Column take, 1-1000 columns, dense output | 0.28-0.99 s | 5.3-7.9 s |
+  | Column take, 1-1000 columns, sparse output | 1.8-2.3 s | 15-20 s |
+
+- A conda-forge environment in which h5py and `_core` share one libhdf5 (2.3.1) builds and passes the backed suite (383 passed). It
+  serves the P8.4 tests.
+
+### Slice A - correctness and lifecycle (P8.1, P8.2, P8.3, P8.5, P8.6)
+
+| Item | Result | Tier |
+|---|---|---|
+| P8.1 exact `log1p` | One function (`lazy_transform.hpp`) for both operators and, at pseudocount 1, the native persisted transform. fastapprox removed; its notice is in `vendor/notices/`. | T3 with a lazy transform; T0 otherwise |
+| P8.2 | Parity tests for `annotate_cells` with a lazy transform (`actionet` and `vision`); the `vision` path passes `n_threads`. | T0 |
+| P8.3 views and shapes | `open_backed_operator_for` rejects views and shape mismatches with `ValueError`. | T0 for valid input |
+| P8.5 lock errors | `BackedFileLockError` from HDF5's error stack; only it is retried; other open errors carry HDF5's reason. | T0 |
+| P8.6 lifecycle | `close()` frees the chunk cache; closed operators raise `ValueError`; no Python constructors. | T0 |
+
+- **Suite:** 1474 passed, 1 skipped, 1 xfailed; native engine 545 passed, 9 xfailed; python engine 552 passed, 2 xfailed; goldens 20
+  passed, 1 xfailed; ctest 17/17, 16/16 without HDF5; 0 compiler warnings. 171 new tests.
+- **Reference hashes:** all 2,256 cases without a transform or with row scaling only are unchanged, `scale_25k` included. All 1,128
+  cases with `log1p` changed.
+- **Size of the change:** transformed values of `scale_25k` change by at most 5.4e-4 relative (Reported). Native persisted values:
+  with float64 output about 2% change by one unit in the last place; with the default float32 output none (Reported). The goldens
+  pass; the harness compares by tier on this machine, so a last-digit change would show only on the capture machine.
+- **Time of a transformed pass,** 25k, 8 columns: 2.04 -> 1.65 s at 48 threads (the transform now runs on the team), 3.03 -> 3.03 s
+  at 1 thread; with 1 column at 1 thread 2.10 -> 2.39 s. Untransformed passes are unchanged.
+- **Deviation:** the transform uses the team only from 2^20 values per chunk. Below that, a whole-team region between products that
+  size their own teams made small chunks up to 100x slower with libgomp (Reported). To be lowered when the products use the whole
+  team (P8.9).
+- **Found:** `HDF5_USE_FILE_LOCKING=TRUE` or `BEST_EFFORT` overrides the unlocked retry of a read-only open, so a file held by a
+  writer then fails with a lock error. Recorded as a known edge in `DECISIONS.md`.
+
+Changelog:
+
+- Lazy transforms of backed data use the exact `log1p`; results change by up to 0.05%.
+- Backed views raise `ValueError` instead of silently using the whole file.
+- `actionet.io.BackedFileLockError`; a wrong path or a missing layer fails at once, with HDF5's reason.

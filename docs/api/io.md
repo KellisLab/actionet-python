@@ -123,11 +123,52 @@ shared and HPC filesystem performance is hardware-dependent.
 that can be composed once and applied streaming (row-block) to backed
 matrices, avoiding materialization of intermediate matrices.
 
+The transform is exact: every value is `log1p(row_scale * x) / ln(base)` in
+double precision, and zeros stay exactly zero. Results on a backed file with
+a lazy transform therefore equal those on the same data normalized with
+`normalize_anndata(..., dtype_out="float64")`, to about `1e-12` relative
+(float32 output, the default of backed normalization, rounds the stored
+values to about `6e-8`).
+
 ::: actionet.io.lazy_transform
     options:
       members:
         - LazyTransform
         - create_lazy_transform
+
+## Backed operators: views, shapes and open errors
+
+Functions that stream a backed matrix (`run_svd`, `reduce_kernel`, the batch
+corrections, feature specificity, `annotate_cells(method="vision")`, guide
+calling) read it through a native operator opened on the file.
+
+- **Views are rejected.** An operator reads the matrix of the file, so a view
+  such as `adata[mask]` of a backed object raises `ValueError` instead of
+  silently using every cell. Materialize the selection first:
+  `an.subset_anndata(adata, obs_idx, var_idx, inplace=False, output_file=...)`
+  writes a backed subset, and `adata[mask].to_memory()` loads it. Functions
+  that only read a few columns (`annotate_cells(method="actionet")`,
+  `impute_features`, the expression plots) accept views.
+- **Shapes are checked.** If the matrix in the file does not have the shape of
+  the AnnData object, the call raises `ValueError`.
+- **Lock errors are retried, other open errors are not.** When another handle
+  holds the file (a writer in another process, or a forced file lock), the
+  native open raises `actionet.io.BackedFileLockError`, a `RuntimeError`
+  subclass. The open is attempted up to three times, with a short backoff;
+  if the file is still held, `BackedFileLockError` is raised with HDF5's
+  reason. Every other failure (missing file or layer, not an HDF5 file,
+  permissions) is raised at once, with HDF5's reason in the message.
+
+```python
+try:
+    an.reduce_kernel(adata)
+except an.io.BackedFileLockError:
+    ...  # another process is writing the file; try again later
+```
+
+Operators are created only by the library (`open_backed_operator_for`,
+`_core.create_backed_operator`); the operator classes have no constructor.
+A closed operator raises `ValueError` ("operator is closed") when used.
 
 ## Persistence and auto-write
 

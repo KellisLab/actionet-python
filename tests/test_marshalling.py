@@ -489,11 +489,12 @@ def test_design_product_backed_lazy_transform(counts, tmp_path, fmt):
             lazy_transform=lt,
         ) as op:
             both = _core.design_product(op, labels, n_levels, extra)
-            # Backed operators use fastlog (~0.3% peak relative error until P8.1); exact match
-            # against dense op.rmatmat verifies identical transform application across paths.
+            # The label columns and the dense columns go through different products of the
+            # operator; both see the same transformed values.
             via_dense = _core.design_product(op, dense=np.hstack([design, extra]))
             np.testing.assert_allclose(both, via_dense, rtol=1e-12, atol=1e-12)
-            np.testing.assert_allclose(both, expected, rtol=2e-2, atol=1e-2)
+            # The lazy transform is the exact log1p, as the numpy reference.
+            np.testing.assert_allclose(both, expected, rtol=1e-12, atol=1e-12)
             only_labels = _core.design_product(op, labels, n_levels)
             np.testing.assert_array_equal(only_labels, both[:, :11])
             np.testing.assert_array_equal(only_labels, _core.design_product(op, dense=design))

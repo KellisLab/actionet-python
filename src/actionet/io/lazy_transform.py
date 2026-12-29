@@ -18,6 +18,12 @@ from .operator import _backed_group_path
 class LazyTransform:
     """Reusable lazy logcount transform state for backed matrix operators.
 
+    The backed operators apply it exactly: each value read from the file becomes
+    ``log1p(row_scale * x) / ln(log_base)`` in double precision, and zeros stay
+    zero. Results equal those on data normalized with
+    :func:`~actionet.normalize_anndata` (``dtype_out="float64"``) to about
+    ``1e-12`` relative.
+
     Notes
     -----
     ``LazyTransform`` operates exclusively on ``.X``.  AnnData does not

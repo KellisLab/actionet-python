@@ -7,6 +7,7 @@ affected by the orientation-unification memory regressions:
 Part A tests assert structural equivalence and contiguity.
 Part B prints peak RSS deltas per stage (informational, always passes).
 Part C bounds the backed sparse operator's automatic NNZ chunk target.
+Part D checks that closing a backed sparse operator frees its chunk cache.
 """
 
 import gc
@@ -356,6 +357,74 @@ class TestBackedSparseAutoChunkTarget:
             path, chunk_size=64, io_target_chunk_bytes=explicit_bytes,
         )
         assert target == explicit_bytes // _BYTES_PER_NNZ
+
+
+# ===================================================================
+# Part D: close() frees the chunk cache
+# ===================================================================
+
+_CACHE_NNZ = 8_000_000  # 64 MB per cached array: large enough that the allocator returns it to the OS
+
+
+def _write_compressible_sparse(path, fmt, *, nnz):
+    """Write a sparse h5ad with ``nnz`` stored ones directly, small on disk.
+
+    Rows (CSR) or columns (CSC) each hold 200 entries at regular positions.
+    """
+    import h5py
+
+    per_major, n_minor = 200, 2_000
+    n_major = nnz // per_major
+    with h5py.File(path, "w") as f:
+        group = f.create_group("X")
+        group.attrs["encoding-type"] = f"{fmt}_matrix"
+        group.attrs["encoding-version"] = "0.1.0"
+        shape = (n_major, n_minor) if fmt == "csr" else (n_minor, n_major)
+        group.attrs["shape"] = np.asarray(shape, dtype=np.int64)
+        opts = dict(compression="gzip", compression_opts=1, shuffle=True, chunks=(1 << 20,))
+        group.create_dataset("data", data=np.ones(nnz, dtype=np.uint8), **opts)
+        indices = np.tile(np.arange(0, n_minor, n_minor // per_major, dtype=np.int32), n_major)
+        group.create_dataset("indices", data=indices, **opts)
+        group.create_dataset("indptr", data=np.arange(0, nnz + 1, per_major, dtype=np.int64))
+    return str(path), shape
+
+
+@requires_ext
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_close_frees_chunk_cache(tmp_path, fmt):
+    """The cached chunk (16 bytes per stored value) leaves the process at ``close()``."""
+    psutil = pytest.importorskip("psutil")
+    process = psutil.Process(os.getpid())
+
+    def rss_mb():
+        return process.memory_info().rss / (1024 * 1024)
+
+    path, shape = _write_compressible_sparse(tmp_path / f"cache_{fmt}.h5ad", fmt, nnz=_CACHE_NNZ)
+    cache_mb = _CACHE_NNZ * _BYTES_PER_NNZ / (1024 * 1024)
+
+    # One chunk holds the whole matrix, so it stays in the cache after the pass.
+    op = an._core.create_backed_operator(
+        file_path=path, group_path="/X", n_threads=1,
+        chunk_size=max(shape), io_target_chunk_bytes=2 * _CACHE_NNZ * _BYTES_PER_NNZ,
+    )
+    try:
+        assert tuple(op.shape) == shape
+        gc.collect()
+        before = rss_mb()
+        row_sum, _, _ = an._core.backed_row_stats(op)
+        assert row_sum.sum() == _CACHE_NNZ
+        del row_sum
+        gc.collect()
+        cached = rss_mb()
+    finally:
+        an._core.close_backed_operator(op)
+    closed = rss_mb()
+
+    # Tolerant bounds: other allocations move by a few MB between the samples.
+    assert cached - before > 0.7 * cache_mb, (
+        f"expected the {cache_mb:.0f} MB chunk in memory after a pass, RSS grew {cached - before:.0f} MB")
+    assert cached - closed > 0.7 * cache_mb, (
+        f"close() freed {cached - closed:.0f} MB of the {cache_mb:.0f} MB chunk cache")
 
 
 # ===================================================================

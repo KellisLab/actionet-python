@@ -1,0 +1,122 @@
+"""Cost of single passes over a backed matrix.
+
+For one ``.h5ad`` file, times
+
+- one product ``S' D`` through a backed operator, for several block widths and
+  thread counts, with and without a lazy transform, reporting wall time, user
+  and system time, and minor page faults;
+- column takes (dense and sparse output) for 1, 10, 100 and 1000 columns;
+- the peak resident memory of the process up to that point;
+- the raw read of the sparse ``data`` and ``indices`` datasets with h5py.
+
+    python tests/benchmark_backed_pass.py FILE [--threads 48,8,1] [--json OUT]
+
+It uses only ``_core.create_backed_operator``, ``_core.design_product`` and
+``_core.backed_take_columns``, so it also runs on builds from before the
+core-cleanup phase P8 and gives that phase's before/after numbers.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import resource
+import statistics
+import time
+
+import h5py
+import numpy as np
+
+import actionet._core as _core
+
+
+def _measure(fn, repeats):
+    rows = []
+    for _ in range(repeats):
+        r0 = resource.getrusage(resource.RUSAGE_SELF)
+        t0 = time.perf_counter()
+        fn()
+        wall = time.perf_counter() - t0
+        r1 = resource.getrusage(resource.RUSAGE_SELF)
+        rows.append((wall, r1.ru_utime - r0.ru_utime, r1.ru_stime - r0.ru_stime, r1.ru_minflt - r0.ru_minflt))
+    wall, user, system, faults = (statistics.median(c) for c in zip(*rows))
+    return {"wall_s": round(wall, 3), "user_s": round(user, 2), "sys_s": round(system, 2), "minor_faults": int(faults)}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("file")
+    parser.add_argument("--group", default="/X")
+    parser.add_argument("--threads", default="48,8,1")
+    parser.add_argument("--widths", default="1,8,40")
+    parser.add_argument("--chunk-size", type=int, default=8192)
+    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--json")
+    args = parser.parse_args()
+    threads = [int(t) for t in args.threads.split(",")]
+    widths = [int(w) for w in args.widths.split(",")]
+    out: dict[str, object] = {"file": args.file, "chunk_size": args.chunk_size}
+
+    with h5py.File(args.file, "r") as f:
+        g = f[args.group]
+        n_obs, n_var = (int(v) for v in g.attrs["shape"])
+        nnz = int(g["data"].shape[0])
+        out.update(shape=[n_obs, n_var], nnz=nnz, encoding=str(g.attrs["encoding-type"]),
+                   data_dtype=str(g["data"].dtype), indices_dtype=str(g["indices"].dtype))
+    print(f"{args.file}: {n_obs} x {n_var}, {nnz} nonzeros, {out['encoding']}, {out['data_dtype']}/{out['indices_dtype']}")
+
+    rng = np.random.default_rng(0)
+    scale = 0.5 + rng.random(n_obs)
+    blocks = {q: np.asfortranarray(rng.standard_normal((n_obs, q))) for q in widths}
+    warm = _core.create_backed_operator(file_path=args.file, group_path=args.group, chunk_size=args.chunk_size,
+                                        n_threads=threads[0])
+    _core.design_product(warm, dense=blocks[widths[0]])  # fills the page cache
+    _core.close_backed_operator(warm)
+    passes = []
+    for label, kwargs in (("raw", {}), ("lognorm", {"row_scale_factors": scale, "apply_log1p": True})):
+        for nt in threads:
+            op = _core.create_backed_operator(file_path=args.file, group_path=args.group, chunk_size=args.chunk_size,
+                                              n_threads=nt, **kwargs)
+            for q in widths:
+                row = {"transform": label, "threads": nt, "columns": q,
+                       **_measure(lambda: _core.design_product(op, dense=blocks[q]), args.repeats)}
+                passes.append(row)
+                print(f"pass {label:8s} threads={nt:2d} columns={q:2d}  {row['wall_s']:7.3f} s  "
+                      f"user {row['user_s']:6.2f}  sys {row['sys_s']:5.2f}  faults {row['minor_faults']}")
+            _core.close_backed_operator(op)
+    out["passes"] = passes
+
+    takes = []
+    op = _core.create_backed_operator(file_path=args.file, group_path=args.group, chunk_size=args.chunk_size,
+                                      n_threads=threads[0])
+    for n_cols in (1, 10, 100, 1000):
+        cols = np.sort(rng.choice(n_var, size=min(n_cols, n_var), replace=False)).astype(np.int64)
+        for sparse in (False, True):
+            row = {"columns": n_cols, "sparse_output": sparse,
+                   **_measure(lambda: _core.backed_take_columns(op, cols, prefer_sparse=sparse), args.repeats)}
+            takes.append(row)
+            print(f"take {n_cols:4d} columns, {'sparse' if sparse else 'dense '} output  {row['wall_s']:7.3f} s  "
+                  f"sys {row['sys_s']:5.2f}  faults {row['minor_faults']}")
+    _core.close_backed_operator(op)
+    out["takes"] = takes
+
+    # Before the raw read below, which holds both datasets in memory.
+    out["peak_rss_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1)
+    print(f"peak RSS {out['peak_rss_mb']} MB")
+
+    with h5py.File(args.file, "r") as f:
+        g = f[args.group]
+
+        def raw_read():
+            g["data"][:]
+            g["indices"][:]
+
+        out["raw_read"] = _measure(raw_read, args.repeats)
+    print(f"raw read of data and indices: {out['raw_read']}")
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(out, f, indent=1)
+
+
+if __name__ == "__main__":
+    main()

@@ -78,7 +78,7 @@ The extension links the HDF5 C library found at build time (HDF5 >= 1.10.7, not 
 
 Check with `python -c "import actionet; actionet.build_info(print_=True)"`: the HDF5 section should list one loaded library, with a runtime version equal to `h5py_hdf5_version` in the Python section.
 
-Native read-only opens use HDF5's default file locking, like h5py, so they can share a file AnnData already holds open; if that open fails they retry once with locking disabled. ACTIONet honors `HDF5_USE_FILE_LOCKING` and never sets it.
+Native read-only opens use HDF5's default file locking, like h5py, so they can share a file AnnData already holds open; if that open fails they retry once with locking disabled. ACTIONet honors `HDF5_USE_FILE_LOCKING` and never sets it. If another handle still holds the file (for example a writer in another process), the open raises `actionet.io.BackedFileLockError`, a `RuntimeError`; backed compute functions retry it a few times first. `HDF5_USE_FILE_LOCKING=TRUE` or `BEST_EFFORT` makes the retry lock as well.
 
 ### Building with Intel MKL
 

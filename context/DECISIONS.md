@@ -304,6 +304,129 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
 
 ---
 
+## Backed compute operators
+
+### Lazy transforms use the exact `log1p` (P8.1, 2026-12-29)
+
+**Decision:**
+
+- The lazy transform of the backed operators is `log1p(row_scale * x) * log_scale` with the C library's `log1p`, in
+  double. It was a float approximation (`fastlog`) with up to 0.3% relative error. One function
+  (`lazy_transform.hpp`) defines it for the sparse and the dense operator.
+- Zeros of a dense file stay exactly 0; they used to become about -1.65e-6. `rowStats` of a dense operator with a
+  lazy transform therefore counts the nonzero entries, as without the transform.
+- The native persisted transform (backed `normalize_anndata`) calls the same function when the pseudocount is exactly
+  1. Other pseudocounts keep `log(x + pseudocount)`.
+- The transform runs on the operator's thread team for chunks of 2^20 values or more, and on the calling thread below
+  that. Results do not depend on the thread count.
+- fastapprox is no longer vendored. Its notice stays in `src/libactionet/vendor/notices/fastapprox.txt`, because the
+  `jsd` distance uses its `fasterlog2` formula.
+- Approved by the user: T3 item 4 of the core-cleanup program, and decision 2 of P8 for the persisted transform
+  (2026-12-29).
+
+**Rationale:**
+
+- Lazy results differed from persisted ones by up to 0.3%. The native engine's `log(x + 1)` also differed from the
+  `log1p` of the Python engine and of in-memory normalization in the last digits, and by more for very small values.
+  Now the lazy and the native persisted values are the same doubles, and both agree with numpy's `log1p` to the last
+  bit or two. Tests compare them at `1e-12`.
+- A device `log1p` gives the same values, which a GPU backend needs.
+- Cost, one pass `S' D` with 8 columns over `scale_25k` (65.0M nonzeros, CSR; Xeon 8581C; median of 3 alternating
+  rounds of 3 warm passes):
+
+  | | `fastlog`, serial transform | `log1p`, transform on the team |
+  |---|---:|---:|
+  | 1 thread | 2.83 s | 2.99 s |
+  | 48 threads | 2.00 s | 1.76 s |
+  | untransformed, 1 / 48 threads | 2.40 / 1.68 s | 2.42 / 1.68 s |
+
+  The transform itself takes 0.57 s on one thread (was 0.43 s) and 0.08 s on 48 (was 0.32 s, serial).
+- The threshold of 2^20 values is high because the products still run on teams of the block width. With GNU OpenMP,
+  a whole-team transform between two such products ends and creates threads: a 3,000 x 2,000 fixture in 22 chunks
+  took 280-820 ms per product at 48 threads with a threshold of 4,096 values, against 3-9 ms untransformed. Below
+  2^20 values (9-13 ms of `log1p`) the serial transform is cheaper. Lower it when the products use the whole team
+  (P8.9).
+
+**Effect:**
+
+- T3 for every result computed through a lazy transform. On `scale_25k` (library-size factors, natural log) the
+  transformed values change by at most 5.4e-4 relative (mean 5.9e-5), and `S' D` for 8 random columns by 5.9e-5 of
+  its column norms.
+- T0 for operators without a transform or with row scaling only: all 2,112 such reference hashes
+  (`tests/backed/reference_products.py`) are unchanged.
+- Native persisted values: with `dtype_out="float64"`, about 2% of the values of a count fixture change by one unit
+  in the last place (at most 2.9e-16 relative). With the default float32 output, none of its 286,810 values changed.
+- The synthetic goldens are unchanged (they use no lazy transform).
+
+**Related:**
+
+- `src/libactionet/include/io/backed_h5ad/lazy_transform.hpp`; `src/libactionet/context/DECISIONS.md` "Backed H5AD
+  operators".
+- `tests/backed/test_lazy_transform_exact.py`, `tests/backed/test_backed_parity.py` (annotation with a lazy
+  transform).
+- `plans/core_cleanup/P8_backed_compute_operators.md` (P8.1, P8.2).
+
+### Open errors, views and lifetime of backed operators (P8.3, P8.5, P8.6, 2026-12-29)
+
+**Decision:**
+
+- **Views are rejected.** `open_backed_operator_for` raises `ValueError` for an AnnData view, and names
+  `subset_anndata` and `to_memory()`. It also raises `ValueError`, after closing the operator, when the matrix in the
+  file does not have the shape of the AnnData object; this covers the decompressed temporary copy of a solve.
+  `read_columns` still accepts views: it passes the parent and the view's own selectors.
+- **Lock errors have a type.** A native read-only open that fails because another handle holds the file raises
+  `actionet.io.BackedFileLockError` (`actionet::h5::FileLockError` in C++), a `RuntimeError` subclass. Every other
+  open failure stays a `RuntimeError`. Both messages keep the prefix `"<context>: failed to open h5ad file: <path>"`
+  and end with HDF5's reason.
+- **Only lock errors are retried.** `_open_backed_operator` retries on `BackedFileLockError`, and on messages that
+  name EAGAIN (errno 11) or "unable to lock file", for errors without the type. After `retry_attempts` (3) it raises
+  `BackedFileLockError` with the last error. The fragments `"createbackedoperator"` and `"failed to open h5ad file"`
+  are gone: they matched every open failure.
+- **What counts as a lock error** (C++, from HDF5's error stacks of the two attempts of `open_h5_readonly`):
+  - the attempt without locking reports a lock that could not be taken, a file that a writer has marked as open, or
+    mismatched locking or SWMR flags of a handle in the same library, or errno EAGAIN or EWOULDBLOCK;
+  - or the attempt with locking found the lock held (EAGAIN) and the attempt without locking failed for any reason.
+- **Lifetime.** `close()` frees the chunk cache and the HDF5 handles. A closed operator raises `ValueError`
+  ("operator is closed") from every binding that reads the matrix; its shape and paths stay readable. The operator
+  classes have no Python constructor: `_core.create_backed_operator` is the only way to create one.
+
+**Rationale:**
+
+- `run_svd` on a 100-cell view of a 400-cell backed object returned `u` with 400 rows, without an error.
+- Every open failure was retried 3 times with backoff, and the message had no reason. A wrong path or a missing layer
+  now fails at once.
+- Measured with HDF5 1.10.10 in `_core` and h5py's HDF5 2.0 (two libraries), on 2026-12-29:
+
+  | Situation | With locking | Without locking | Result |
+  |---|---|---|---|
+  | Missing file, not HDF5, no permission, truncated | fails | fails, same reason | `RuntimeError` with the reason |
+  | Writer holds an OS lock (h5py `r+`, or `flock`) | "unable to lock file, errno = 11" | opens | opens |
+  | The same, with `HDF5_USE_FILE_LOCKING=TRUE` or `BEST_EFFORT` | errno 11 | errno 11 | lock error |
+  | Writer with a version 3 superblock (`libver="latest"`, SWMR), also after it crashed | errno 11, or as on the right | "file is already open for write" | lock error |
+  | Writer that has not flushed a new file yet | errno 11 | "truncated file", "bad object header" | lock error |
+  | Handle in the same library with locking off | "file locking flag values don't match" | opens | opens |
+
+- A closed sparse operator kept its chunk cache (up to 256 MiB with the automatic chunk target) until the Python
+  object was collected, and calls on it failed inside HDF5 with unrelated messages.
+
+**Known edges:**
+
+- `HDF5_USE_FILE_LOCKING=TRUE` and `BEST_EFFORT` override the property list, so the retry without locking locks too.
+  A file that a writer holds then fails with a lock error instead of being read. `FALSE` or no value avoid this.
+- The mark of a version 3 superblock stays after a writer crashed, until `h5clear -s`. Such a file is retried and
+  then fails with a lock error whose message names `h5clear`.
+
+**Related:**
+
+- `src/actionet/io/operator.py`, `src/actionet/bindings/wp_io.cpp`,
+  `src/libactionet/src/io/backed_h5ad/_h5_utils.hpp`,
+  `src/libactionet/include/io/backed_h5ad/file_lock_error.hpp`.
+- `tests/backed/test_backed_open_operator.py`, `tests/backed/test_backed_operator_lifecycle.py`,
+  `tests/backed/test_memory_regression.py` (Part D).
+- "HDF5 version floor and file-locking policy" below; `plans/core_cleanup/P8_backed_compute_operators.md`.
+
+---
+
 ## In-memory SVD algorithm defaults
 
 ### Sparse in-memory: Lanczos. Dense in-memory: Halko

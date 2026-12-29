@@ -180,9 +180,9 @@ class TestBackedVisionLazyTransformParity:
             approx=False, thread_no=1,
         )
 
-        # The backed operator uses fastlog approximation (~0.3% relative error),
-        # so we relax tolerance accordingly.
-        np.testing.assert_allclose(backed, ref, rtol=5e-3, atol=1e-6)
+        # The backed operator applies the exact log1p in double, as the in-memory
+        # reference does; only the last bits can differ.
+        np.testing.assert_allclose(backed, ref, rtol=1e-12, atol=1e-12)
 
 
 # ---------------------------------------------------------------------------

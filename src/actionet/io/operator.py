@@ -12,17 +12,25 @@ from anndata import AnnData
 
 from ._hdf5_runtime import check_hdf5_runtime
 
+try:
+    from .._core import BackedFileLockError
+except ImportError:  # extension not built, or built without HDF5
 
+    class BackedFileLockError(RuntimeError):
+        """A backed H5AD file could not be opened because another handle holds it."""
+
+
+# ``BackedFileLockError`` is the signal for a retry. These fragments cover errors
+# that don't carry the type: extensions built before it existed, and EAGAIN
+# from other layers. Messages that every open failure has (the file path, the
+# name of the opening function) must not be added here: they would retry
+# configuration errors such as a wrong path or a missing layer.
 _LOCK_OPEN_ERROR_FRAGMENTS = (
-    "createbackedoperator",
-    "failed to open h5ad file",
     "resource temporarily unavailable",
     "errno = 11",
     "errno=11",
     "eagain",
     "unable to lock file",
-    "file locking disabled",
-    "file locking failed",
 )
 
 
@@ -46,6 +54,9 @@ def _flush_backed_handle(adata: AnnData, *, context: str) -> None:
 
 
 def _is_lock_open_error(exc: BaseException) -> bool:
+    """Whether a failed open may succeed when retried."""
+    if isinstance(exc, BackedFileLockError):
+        return True
     msg = str(exc).lower()
     return any(fragment in msg for fragment in _LOCK_OPEN_ERROR_FRAGMENTS)
 
@@ -179,11 +190,15 @@ def _open_backed_operator(
     closed. The yielded operator is explicitly closed when the block exits
     and must not be reused afterward, even if the caller retains a reference.
 
-    A short retry loop with backoff is preserved to absorb genuinely
-    transient lock-open failures (e.g. brief NFS unavailability). No file
-    copy or shadow-file fallback is performed: the release-and-reopen
-    protocol above is the primary and only remedy for the observed failure
-    mode.
+    The open is retried, with backoff, only when it fails because another
+    handle holds the file: :class:`BackedFileLockError`, or an error whose
+    message names EAGAIN or a failed file lock. Every other failure (missing
+    file, missing layer, not an HDF5 file, wrong matrix type) is raised at
+    once, unchanged. After ``retry_attempts`` lock failures a
+    :class:`BackedFileLockError` (a ``RuntimeError``) with the last error is
+    raised. No file copy or shadow-file fallback is performed: the
+    release-and-reopen protocol above is the primary and only remedy for the
+    observed failure mode.
     """
     if retry_attempts < 1:
         raise ValueError("retry_attempts must be >= 1")
@@ -219,11 +234,11 @@ def _open_backed_operator(
             primary_err = (
                 str(lock_errors[-1]) if lock_errors else "unknown open error"
             )
-            raise RuntimeError(
+            raise BackedFileLockError(
                 f"{context}: failed to open backed operator for '{file_path}' "
                 f"after {retry_attempts} lock-open retries. Last error: "
                 f"{primary_err}"
-            )
+            ) from (lock_errors[-1] if lock_errors else None)
 
         try:
             yield op
@@ -256,10 +271,12 @@ def open_backed_operator_for(
 
     Consolidates the common preamble used by every backed-operator call site:
 
+    - rejects AnnData views,
     - resolves the HDF5 group path from ``layer``,
     - optionally resolves lazy-transform parameters from ``lazy_transform``
       (overrides any explicit ``row_scale_factors`` / ``apply_log1p`` / ``log_scale``),
-    - opens a lock-safe backed operator via :func:`_open_backed_operator`.
+    - opens a lock-safe backed operator via :func:`_open_backed_operator`,
+    - checks that the operator has the shape of ``adata``.
 
     Parameters
     ----------
@@ -272,7 +289,28 @@ def open_backed_operator_for(
         is not None; passed through to avoid a redundant reconstruction.
 
     Yields the backed operator handle for use inside a ``with`` block.
+
+    Raises
+    ------
+    ValueError
+        If ``adata`` is a view: the operator reads the matrix of the file, so
+        it would silently ignore the view's selection. Also if the matrix in
+        the file does not have the shape of ``adata``; the operator is closed
+        before the error is raised.
+    BackedFileLockError
+        If another handle still holds the file after ``retry_attempts`` opens
+        (see :func:`_open_backed_operator`). A ``RuntimeError`` subclass.
     """
+    if bool(getattr(adata, "is_view", False)):
+        raise ValueError(
+            f"{context}: backed AnnData views are not supported. The operator reads the "
+            f"whole matrix of the file, not the {adata.shape[0]} x {adata.shape[1]} "
+            "selection of the view. Materialize the selection first: "
+            "`actionet.subset_anndata(parent, obs_idx, var_idx, inplace=False, "
+            "output_file=...)` writes a backed subset, and `adata.to_memory()` loads "
+            "the view into memory."
+        )
+
     if lazy_transform is not None:
         from .matrix_source import MatrixSource
         from .lazy_transform import _resolve_lazy_backed_transform
@@ -286,11 +324,13 @@ def open_backed_operator_for(
         )
 
     resolved_file_path = file_path if file_path is not None else str(adata.filename)
+    group_path = _backed_group_path(layer)
+    expected_shape = tuple(int(v) for v in adata.shape)
 
     with _open_backed_operator(
         adata=adata,
         file_path=resolved_file_path,
-        group_path=_backed_group_path(layer),
+        group_path=group_path,
         context=context,
         chunk_size=chunk_size,
         row_scale_factors=row_scale_factors,
@@ -301,4 +341,13 @@ def open_backed_operator_for(
         retry_attempts=retry_attempts,
         retry_backoff_seconds=retry_backoff_seconds,
     ) as op:
+        # Raising here leaves the ``with`` block, which closes the operator.
+        operator_shape = tuple(int(v) for v in op.shape)
+        if operator_shape != expected_shape:
+            raise ValueError(
+                f"{context}: the matrix at '{group_path}' of '{resolved_file_path}' has "
+                f"shape {operator_shape}, but the AnnData object has shape "
+                f"{expected_shape}. The file and the object are out of step; write the "
+                "object to disk or reopen the file."
+            )
         yield op

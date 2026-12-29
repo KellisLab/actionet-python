@@ -7,6 +7,7 @@
 #include "io/backed_h5ad/backed_sparse_matrix_operator.hpp"
 #include "io/backed_h5ad/backed_dense_matrix_operator.hpp"
 #include "io/backed_h5ad/create_backed_operator.hpp"
+#include "io/backed_h5ad/file_lock_error.hpp"
 #include "io/backed_h5ad/h5ad_matrix_io.hpp"
 #endif
 
@@ -211,21 +212,16 @@ void close_backed_operator(const std::shared_ptr<actionet::MatrixOperator>& op) 
 }
 
 void init_io(py::module_ &m) {
+    // A read-only open that failed because another handle holds the file. A RuntimeError
+    // subclass, so callers that catch RuntimeError keep working; the opener retries only on it.
+    py::register_local_exception<actionet::h5::FileLockError>(m, "BackedFileLockError", PyExc_RuntimeError);
+
     py::class_<actionet::MatrixOperator, std::shared_ptr<actionet::MatrixOperator>>(m, "MatrixOperator");
 
+    // The concrete classes have no Python constructor: create_backed_operator is the only
+    // way to make one. They stay registered for isinstance and their read-only properties.
     py::class_<actionet::BackedSparseMatrixOperator, actionet::MatrixOperator,
                std::shared_ptr<actionet::BackedSparseMatrixOperator>>(m, "BackedSparseMatrixOperator")
-        .def(py::init<const std::string&, const std::string&, arma::uword,
-                      const std::vector<double>&, bool, double, size_t, double, int>(),
-             py::arg("file_path"),
-             py::arg("group_path") = "/X",
-             py::arg("chunk_size") = 4096,
-             py::arg("row_scale_factors") = std::vector<double>{},
-             py::arg("apply_log1p") = false,
-             py::arg("log_scale") = 1.0,
-             py::arg("io_target_chunk_bytes") = 0,
-             py::arg("io_target_chunk_fraction_of_cap") = 0.5,
-             py::arg("n_threads") = 0)
         .def_property_readonly("shape", [](const actionet::BackedSparseMatrixOperator& op) {
             return py::make_tuple(op.rows(), op.cols());
         })
@@ -236,16 +232,6 @@ void init_io(py::module_ &m) {
 
     py::class_<actionet::BackedDenseMatrixOperator, actionet::MatrixOperator,
                std::shared_ptr<actionet::BackedDenseMatrixOperator>>(m, "BackedDenseMatrixOperator")
-        .def(py::init<const std::string&, const std::string&, arma::uword,
-                      const std::vector<double>&, bool, double, size_t, int>(),
-             py::arg("file_path"),
-             py::arg("group_path") = "/X",
-             py::arg("chunk_size") = 4096,
-             py::arg("row_scale_factors") = std::vector<double>{},
-             py::arg("apply_log1p") = false,
-             py::arg("log_scale") = 1.0,
-             py::arg("slab_byte_budget") = 256ULL * 1024 * 1024,
-             py::arg("n_threads") = 0)
         .def_property_readonly("shape", [](const actionet::BackedDenseMatrixOperator& op) {
             return py::make_tuple(op.rows(), op.cols());
         })
@@ -266,7 +252,8 @@ void init_io(py::module_ &m) {
           py::arg("n_threads") = 0);
 
     m.def("close_backed_operator", &close_backed_operator,
-          "Release HDF5 resources owned by a backed matrix operator",
+          "Release the HDF5 handles and buffers of a backed matrix operator. Later calls that read the "
+          "matrix raise ValueError; closing twice is allowed",
           py::arg("op"));
 
     m.def("backed_row_stats",

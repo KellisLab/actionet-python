@@ -5,7 +5,7 @@ This subpackage groups all code that manages HDF5-backed AnnData state:
 - :mod:`compression` — compression policy dataclass + h5ad introspection.
 - :mod:`matrix_source` — unified matrix access abstraction (dense/sparse/backed).
 - :mod:`operator` — factory for C++ ``BackedDenseMatrixOperator`` /
-  ``BackedSparseMatrixOperator`` bindings.
+  ``BackedSparseMatrixOperator`` bindings; :class:`BackedFileLockError`.
 - :mod:`lazy_transform` — deferred normalization/scaling wrapper for backed matrices.
 - :mod:`persist` — in-memory + eager disk write of annotation results.
 - :mod:`checkpoint` — explicit flush + optional file compaction.
@@ -25,7 +25,7 @@ from .compression import (
 )
 from ._hdf5_runtime import HDF5RuntimeWarning
 from .matrix_source import MatrixChunk, MatrixSource
-from .operator import open_backed_operator_for
+from .operator import BackedFileLockError, open_backed_operator_for
 from .lazy_transform import LazyTransform, create_lazy_transform
 from .persist import (
     apply_inmemory_updates,
@@ -40,6 +40,7 @@ from .checkpoint import checkpoint_backed, copy_h5_group
 from .subset import materialize_backed, subset_backed_inplace
 
 __all__ = [
+    "BackedFileLockError",
     "CompressionPolicy",
     "HDF5RuntimeWarning",
     "LazyTransform",

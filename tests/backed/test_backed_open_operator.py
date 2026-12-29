@@ -1,7 +1,14 @@
-"""Unit tests for lock-safe backed-operator opener."""
+"""Unit tests for lock-safe backed-operator opener.
+
+Covers the handle release and restore around the native open, the retry rule
+(only lock errors are retried, P8.5), and the view and shape guards of
+``open_backed_operator_for`` (P8.3).
+"""
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import warnings
 
 import pytest
@@ -99,7 +106,8 @@ def test_open_backed_operator_retry_then_success(tmp_path, monkeypatch):
     def fake_create(**kwargs):
         calls.append(kwargs["file_path"])
         if len(calls) == 1:
-            raise RuntimeError("createBackedOperator: failed to open h5ad file: simulated lock")
+            raise backed_io.BackedFileLockError(
+                "createBackedOperator: failed to open h5ad file: simulated lock")
         return sentinel
 
     monkeypatch.setattr(backed_io, "_create_backed_operator", fake_create)
@@ -127,11 +135,17 @@ def test_open_backed_operator_retries_exhausted_raises(tmp_path, monkeypatch):
 
     def fake_create(**kwargs):
         attempts.append(str(kwargs["file_path"]))
-        raise RuntimeError("createBackedOperator: failed to open h5ad file: simulated lock")
+        raise backed_io.BackedFileLockError(
+            "createBackedOperator: failed to open h5ad file: simulated lock")
 
     monkeypatch.setattr(backed_io, "_create_backed_operator", fake_create)
 
-    with pytest.raises(RuntimeError, match=r"failed to open backed operator .* lock-open retries"):
+    # The final error keeps the type, and is a RuntimeError as before.
+    assert issubclass(backed_io.BackedFileLockError, RuntimeError)
+    with pytest.raises(
+        backed_io.BackedFileLockError,
+        match=r"failed to open backed operator .* lock-open retries. Last error: .*simulated lock",
+    ):
         with backed_io._open_backed_operator(
             adata=None,
             file_path=str(src),
@@ -263,7 +277,7 @@ def test_open_backed_operator_closes_native_handles_before_restore(tmp_path):
             np.testing.assert_array_equal(selected[:, 0], matrix[:, 1])
 
         assert adata.file.is_open is True
-        with pytest.raises(RuntimeError):
+        with pytest.raises(ValueError, match="operator is closed"):
             _core.backed_take_columns(
                 op,
                 np.array([1], dtype=np.int64),
@@ -402,3 +416,461 @@ def test_open_backed_operator_does_not_touch_adata_X(tmp_path, monkeypatch):
         pass
 
     assert adata._backed_x_guard_tripped is False
+
+
+# ---------------------------------------------------------------------------
+# Retry rule (P8.5): only lock errors are retried.
+# ---------------------------------------------------------------------------
+
+
+def _count_creates(monkeypatch):
+    """Count the native open attempts, without changing them."""
+    attempts: list[str] = []
+    real_create = backed_io._create_backed_operator
+
+    def counting_create(**kwargs):
+        attempts.append(kwargs["group_path"])
+        return real_create(**kwargs)
+
+    monkeypatch.setattr(backed_io, "_create_backed_operator", counting_create)
+    return attempts
+
+
+def _write_small_h5ad(path, shape=(6, 4)):
+    import anndata as ad
+    import numpy as np
+
+    ad.AnnData(np.arange(shape[0] * shape[1], dtype=np.float64).reshape(shape)).write_h5ad(path)
+    return str(path)
+
+
+@requires_actionet
+def test_lock_error_type_and_export():
+    import actionet
+    from actionet import _core
+
+    assert backed_io.BackedFileLockError is _core.BackedFileLockError
+    assert actionet.io.BackedFileLockError is _core.BackedFileLockError
+    assert "BackedFileLockError" in actionet.io.__all__
+    assert issubclass(_core.BackedFileLockError, RuntimeError)
+    assert backed_io._is_lock_open_error(_core.BackedFileLockError("anything"))
+
+
+@requires_actionet
+@pytest.mark.parametrize(
+    "message",
+    [
+        "unable to lock file, errno = 11, error message = 'Resource temporarily unavailable'",
+        "open failed: errno=11",
+        "read failed with EAGAIN",
+        "Unable to lock file",
+    ],
+)
+def test_message_fallback_retries_lock_messages_without_the_type(tmp_path, monkeypatch, message):
+    """Errors that name EAGAIN or a failed lock are retried even as plain RuntimeError."""
+    calls: list[str] = []
+    sentinel = _FakeOperator()
+
+    def fake_create(**kwargs):
+        calls.append(kwargs["file_path"])
+        if len(calls) == 1:
+            raise RuntimeError(message)
+        return sentinel
+
+    monkeypatch.setattr(backed_io, "_create_backed_operator", fake_create)
+    with backed_io._open_backed_operator(
+        adata=None, file_path=str(tmp_path / "x.h5ad"), group_path="/X", context="unit_fallback",
+        chunk_size=8, retry_attempts=3, retry_backoff_seconds=0.0,
+    ) as op:
+        assert op is sentinel
+    assert len(calls) == 2
+
+
+@requires_actionet
+@pytest.mark.parametrize(
+    "message",
+    [
+        # The message every open failure had before P8.5; it must not be retried any more.
+        "createBackedOperator: failed to open h5ad file: /data/missing.h5ad",
+        "createBackedOperator: path not found: /layers/counts",
+        "BackedSparseMatrixOperator requires a sparse H5AD matrix",
+        "file locking disabled",
+    ],
+)
+def test_generic_open_messages_are_not_retried(tmp_path, monkeypatch, message):
+    calls: list[str] = []
+
+    def fake_create(**kwargs):
+        calls.append(kwargs["file_path"])
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(backed_io, "_create_backed_operator", fake_create)
+    with pytest.raises(RuntimeError) as excinfo:
+        with backed_io._open_backed_operator(
+            adata=None, file_path=str(tmp_path / "x.h5ad"), group_path="/X", context="unit_generic",
+            chunk_size=8, retry_attempts=4, retry_backoff_seconds=0.0,
+        ):
+            pytest.fail("the open must fail")
+    assert str(excinfo.value) == message, "the original error is raised unchanged"
+    assert not isinstance(excinfo.value, backed_io.BackedFileLockError)
+    assert len(calls) == 1
+
+
+@requires_actionet
+def test_missing_layer_fails_at_once(tmp_path, monkeypatch, capfd):
+    import anndata as ad
+
+    path = _write_small_h5ad(tmp_path / "layer.h5ad")
+    attempts = _count_creates(monkeypatch)
+    adata = ad.read_h5ad(path, backed="r")
+    try:
+        with pytest.raises(RuntimeError, match="path not found: /layers/missing") as excinfo:
+            # A long backoff: a retry would make this test take seconds.
+            with backed_io.open_backed_operator_for(
+                adata, layer="missing", context="unit_missing_layer", chunk_size=8,
+                retry_attempts=3, retry_backoff_seconds=5.0,
+            ):
+                pytest.fail("the open must fail")
+        assert not isinstance(excinfo.value, backed_io.BackedFileLockError)
+        assert attempts == ["/layers/missing"], "exactly one open attempt"
+        assert adata.file.is_open, "the AnnData handle is restored"
+    finally:
+        adata.file.close()
+    capfd.readouterr()  # HDF5 prints its error stack for the failed lookup
+
+
+@requires_actionet
+@pytest.mark.parametrize(
+    ("kind", "reason"),
+    [("missing", "No such file or directory"), ("not_hdf5", "file signature not found")],
+)
+def test_unreadable_file_fails_at_once_with_the_hdf5_reason(tmp_path, monkeypatch, capfd, kind, reason):
+    path = tmp_path / f"{kind}.h5ad"
+    if kind == "not_hdf5":
+        path.write_bytes(b"not an HDF5 file " * 64)
+    attempts = _count_creates(monkeypatch)
+
+    with pytest.raises(RuntimeError) as excinfo:
+        with backed_io._open_backed_operator(
+            adata=None, file_path=str(path), group_path="/X", context="unit_unreadable",
+            chunk_size=8, retry_attempts=3, retry_backoff_seconds=5.0,
+        ):
+            pytest.fail("the open must fail")
+
+    message = str(excinfo.value)
+    assert not isinstance(excinfo.value, backed_io.BackedFileLockError)
+    assert message.startswith(f"createBackedOperator: failed to open h5ad file: {path}")
+    assert reason in message, "the message carries HDF5's reason"
+    assert attempts == ["/X"], "exactly one open attempt"
+    capfd.readouterr()  # HDF5 prints its error stack for the unlocked attempt
+
+
+_HOLD_WRITER = """
+import sys, h5py
+f = h5py.File(sys.argv[1], "r+", libver="latest")
+print("ready", flush=True)
+sys.stdin.read()
+f.close()
+"""
+
+
+class _WriterProcess:
+    """Another process that holds ``path`` open for writing, with a version 3 superblock.
+
+    HDF5 marks such a file as open for write, so every read-only open fails
+    until the writer closes it, whatever the locking settings are, and whether
+    or not h5py and ``_core`` share one libhdf5.
+    """
+
+    def __init__(self, path):
+        self._proc = subprocess.Popen(
+            [sys.executable, "-c", _HOLD_WRITER, str(path)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        assert self._proc.stdout.readline().strip() == "ready"
+
+    def release(self):
+        if self._proc.poll() is None:
+            self._proc.communicate(input="", timeout=60)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+
+def _write_latest_h5ad(path, shape=(6, 4)):
+    """A minimal H5AD file with a version 3 superblock (``libver="latest"``)."""
+    import h5py
+    import numpy as np
+    from anndata.io import write_elem
+
+    with h5py.File(path, "w", libver="latest") as f:
+        write_elem(f, "X", np.arange(shape[0] * shape[1], dtype=np.float64).reshape(shape))
+    return str(path)
+
+
+@requires_actionet
+def test_file_held_by_a_writer_raises_lock_error_then_opens(tmp_path, capfd):
+    """A real lock conflict: the native open reports it with its own type."""
+    import numpy as np
+    from actionet import _core
+
+    path = _write_latest_h5ad(tmp_path / "held.h5ad")
+    with _WriterProcess(path) as writer:
+        with pytest.raises(_core.BackedFileLockError, match="already open for write") as excinfo:
+            _core.create_backed_operator(file_path=path, group_path="/X")
+        assert str(excinfo.value).startswith(f"createBackedOperator: failed to open h5ad file: {path}")
+        # The matrix readers open files the same way.
+        with pytest.raises(_core.BackedFileLockError, match="already open for write"):
+            _core.h5ad_inspect_matrix(path, "/X")
+        writer.release()
+
+    op = _core.create_backed_operator(file_path=path, group_path="/X")
+    try:
+        np.testing.assert_array_equal(
+            _core.backed_take_columns(op, np.array([0], dtype=np.int64))[:, 0], np.arange(0.0, 24.0, 4.0))
+    finally:
+        _core.close_backed_operator(op)
+    capfd.readouterr()
+
+
+@requires_actionet
+def test_file_held_by_a_writer_is_retried_until_released(tmp_path, monkeypatch, capfd):
+    path = _write_latest_h5ad(tmp_path / "retried.h5ad")
+    attempts = _count_creates(monkeypatch)
+
+    with _WriterProcess(path) as writer:
+        # Still held after every attempt: the lock error reaches the caller.
+        with pytest.raises(backed_io.BackedFileLockError, match=r"after 2 lock-open retries.*already open for write"):
+            with backed_io._open_backed_operator(
+                adata=None, file_path=path, group_path="/X", context="unit_held",
+                chunk_size=8, retry_attempts=2, retry_backoff_seconds=0.0,
+            ):
+                pytest.fail("the open must fail while the writer holds the file")
+        assert len(attempts) == 2
+
+        # Released after the first failed attempt: the retry succeeds.
+        del attempts[:]
+        counting_create = backed_io._create_backed_operator
+
+        def create_then_release(**kwargs):
+            try:
+                return counting_create(**kwargs)
+            except backed_io.BackedFileLockError:
+                writer.release()
+                raise
+
+        monkeypatch.setattr(backed_io, "_create_backed_operator", create_then_release)
+        with backed_io._open_backed_operator(
+            adata=None, file_path=path, group_path="/X", context="unit_released",
+            chunk_size=8, retry_attempts=3, retry_backoff_seconds=0.01,
+        ) as op:
+            assert tuple(op.shape) == (6, 4)
+        assert len(attempts) == 2
+    capfd.readouterr()
+
+
+_OPEN_UNDER_FORCED_LOCKING = """
+import sys, warnings
+warnings.simplefilter("ignore")
+from actionet import _core
+try:
+    _core.create_backed_operator(file_path=sys.argv[1], group_path="/X")
+except _core.BackedFileLockError as exc:
+    print("LOCK", exc)
+except Exception as exc:
+    print("OTHER", type(exc).__name__, exc)
+else:
+    print("OPENED")
+"""
+
+
+@requires_actionet
+@pytest.mark.parametrize("locking", ["TRUE", "unset"])
+def test_os_lock_reaches_the_caller_only_when_locking_is_forced(tmp_path, locking):
+    """An exclusive OS lock held by another handle.
+
+    The retry without locking reads past it. ``HDF5_USE_FILE_LOCKING=TRUE``
+    overrides that retry, so both attempts fail with EAGAIN: a lock error.
+    """
+    fcntl = pytest.importorskip("fcntl")
+    import os
+
+    path = _write_small_h5ad(tmp_path / "flock.h5ad")
+    env = dict(os.environ)
+    env.pop("HDF5_USE_FILE_LOCKING", None)
+    if locking != "unset":
+        env["HDF5_USE_FILE_LOCKING"] = locking
+
+    with open(path, "r+b") as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        try:
+            out = subprocess.run(
+                [sys.executable, "-c", _OPEN_UNDER_FORCED_LOCKING, path],
+                env=env, capture_output=True, text=True, timeout=300,
+            ).stdout.strip()
+        finally:
+            fcntl.flock(holder, fcntl.LOCK_UN)
+
+    if locking == "TRUE":
+        assert out.startswith("LOCK "), out
+        assert "unable to lock file" in out and "errno = " in out
+    else:
+        assert out == "OPENED", out
+
+
+# ---------------------------------------------------------------------------
+# Views and shapes (P8.3).
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def pipeline_file(tmp_path_factory):
+    """Backed file with everything the public callers below need."""
+    import numpy as np
+    import scipy.sparse as sp
+
+    import actionet as an
+
+    from .conftest import make_test_adata
+
+    adata = make_test_adata(n_cells=96, n_genes=72, sparse_fmt="csr", seed=1)
+    graph = sp.random(96, 96, density=0.1, random_state=np.random.default_rng(0), format="csr")
+    adata.obsp["actionet"] = sp.csr_matrix(graph + graph.T)
+    an.normalize_anndata(adata, target_sum=1e4)
+    an.reduce_kernel(adata, n_components=8, seed=1, inplace=True, verbose=False)
+    path = tmp_path_factory.mktemp("views") / "pipeline.h5ad"
+    adata.write_h5ad(path)
+    return str(path)
+
+
+def _view_callers():
+    import actionet as an
+
+    markers = {f"CT_{c}": [f"G{i}" for i in range(c * 6, c * 6 + 6)] for c in range(3)}
+    return {
+        "run_svd": lambda v: an.run_svd(v, n_components=5, verbose=False),
+        "reduce_kernel": lambda v: an.reduce_kernel(v, n_components=5, inplace=True, verbose=False),
+        "correct_batch_effect": lambda v: an.correct_batch_effect(v, batch_key="batch", inplace=True),
+        "correct_basal_expression": lambda v: an.correct_basal_expression(v, ["G0", "G1"], inplace=True),
+        "compute_feature_specificity": lambda v: an.compute_feature_specificity(
+            v, labels="CellLabel", inplace=True),
+        "compute_feature_specificity[return_raw]": lambda v: an.compute_feature_specificity(
+            v, labels="CellLabel", return_raw=True),
+        "annotate_cells[vision]": lambda v: an.annotate_cells(v, markers, method="vision"),
+        "guide_call_gmm": lambda v: an.guide_call_gmm(v, result_mode="simple", n_threads=1),
+    }
+
+
+@requires_actionet
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "run_svd", "reduce_kernel", "correct_batch_effect", "correct_basal_expression",
+        "compute_feature_specificity", "compute_feature_specificity[return_raw]",
+        "annotate_cells[vision]", "guide_call_gmm",
+    ],
+)
+@pytest.mark.parametrize("selection", ["rows", "columns"])
+def test_backed_view_is_rejected_by_every_operator_caller(pipeline_file, monkeypatch, caller, selection):
+    """An operator reads the file, so a view would silently get the whole matrix."""
+    import anndata as ad
+
+    attempts = _count_creates(monkeypatch)
+    backed = ad.read_h5ad(pipeline_file, backed="r+")
+    try:
+        view = backed[:40] if selection == "rows" else backed[:, :30]
+        assert view.is_view
+        with pytest.raises(ValueError, match="backed AnnData views are not supported") as excinfo:
+            _view_callers()[caller](view)
+        assert "subset_anndata" in str(excinfo.value) and "to_memory()" in str(excinfo.value)
+        assert attempts == [], "no operator is opened for a view"
+        assert backed.file.is_open
+    finally:
+        backed.file.close()
+
+
+@requires_actionet
+def test_views_read_through_read_columns_resolve_their_parent(pipeline_file):
+    """``read_columns`` passes the parent and its own selectors, so views keep working there."""
+    import anndata as ad
+    import numpy as np
+
+    from actionet.io.matrix_source import MatrixSource, read_columns
+
+    backed = ad.read_h5ad(pipeline_file, backed="r")
+    try:
+        full = backed.X[:, :].toarray()
+        rows, cols = np.array([5, 50, 7]), np.array([3, 0, 20])
+        view = backed[10:70, 2:40]
+        got = read_columns(MatrixSource(view), cols, context="unit_view_columns", row_indices=rows)
+        np.testing.assert_array_equal(np.asarray(got), full[10:70, 2:40][np.ix_(rows, cols)])
+    finally:
+        backed.file.close()
+
+
+@requires_actionet
+def test_shape_mismatch_raises_and_closes_the_operator(tmp_path, monkeypatch):
+    import anndata as ad
+    import numpy as np
+    from actionet import _core
+
+    path = _write_small_h5ad(tmp_path / "object.h5ad", shape=(6, 4))
+    other = _write_small_h5ad(tmp_path / "other.h5ad", shape=(5, 4))
+
+    created = []
+    real_create = backed_io._create_backed_operator
+
+    def recording_create(**kwargs):
+        created.append(real_create(**kwargs))
+        return created[-1]
+
+    monkeypatch.setattr(backed_io, "_create_backed_operator", recording_create)
+
+    adata = ad.read_h5ad(path, backed="r")
+    try:
+        with pytest.raises(
+            ValueError,
+            match=r"unit_shape: the matrix at '/X' of '.*other\.h5ad' has shape \(5, 4\), "
+                  r"but the AnnData object has shape \(6, 4\)",
+        ):
+            with backed_io.open_backed_operator_for(
+                adata, layer=None, context="unit_shape", chunk_size=8, file_path=other,
+            ):
+                pytest.fail("a mismatched operator must not be yielded")
+
+        assert len(created) == 1
+        assert tuple(created[0].shape) == (5, 4)
+        with pytest.raises(ValueError, match="operator is closed"):
+            _core.backed_row_stats(created[0])
+        assert adata.file.is_open, "the AnnData handle is restored"
+
+        # The same file opens normally.
+        with backed_io.open_backed_operator_for(
+            adata, layer=None, context="unit_shape", chunk_size=8,
+        ) as op:
+            assert tuple(op.shape) == (6, 4)
+            np.testing.assert_array_equal(_core.backed_row_stats(op)[0], adata.X[:, :].sum(axis=1))
+    finally:
+        adata.file.close()
+
+
+@requires_actionet
+def test_shape_mismatch_of_a_decompressed_copy_raises_in_run_svd(pipeline_file, tmp_path, monkeypatch):
+    """The check also covers the temporary copy a solve streams from."""
+    import anndata as ad
+
+    import actionet as an
+    import actionet.decomposition.svd as svd_module
+
+    wrong_copy = _write_small_h5ad(tmp_path / "wrong_copy.h5ad", shape=(90, 72))
+    monkeypatch.setattr(svd_module, "_maybe_decompress_backed_path", lambda *args, **kwargs: wrong_copy)
+
+    backed = ad.read_h5ad(pipeline_file, backed="r")
+    try:
+        with pytest.raises(ValueError, match=r"has shape \(90, 72\), but the AnnData object has shape \(96, 72\)"):
+            an.run_svd(backed, n_components=5, verbose=False)
+    finally:
+        backed.file.close()

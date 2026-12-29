@@ -11,9 +11,9 @@ Focused regressions for the paths the io/backed_h5ad refactor touches:
 - Independence of those products from the NNZ chunk target, which sets the
   sparse block partition (CSR + CSC).
 
-The `apply_log1p` path uses the Paul Mineiro `fastlog()` approximation,
-so transforms involving log1p are compared with a looser (`rtol=5e-3`)
-tolerance per the operator header documentation.
+The `apply_log1p` path is the exact `std::log1p` in double, so transforms
+with log1p are compared with the float64 numpy reference at `rtol=1e-12`
+(numpy's `log1p` and the C library's can differ in the last bit).
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ import actionet._core as _core
 
 _SHAPES = [(64, 32), (256, 128)]
 _DENSITIES = [0.15]
-_LOG_TOL = dict(rtol=5e-3, atol=5e-6)     # fastlog approximation regime
+_LOG_TOL = dict(rtol=1e-12, atol=1e-12)   # exact log1p; numpy's may differ in the last bit
 _EXACT_TOL = dict(rtol=1e-10, atol=1e-12) # no-log1p paths
 
 
@@ -68,17 +68,15 @@ def _write_h5ad(path, X, fmt):
 
 
 def _apply_transform_reference(X_orig, row_scale, apply_log1p, log_scale):
-    """Reference transform mirroring the operator's lazy transform.
-
-    NOTE: The C++ path uses ``fastlog(1 + x)`` (float precision).  Callers
-    that pass ``apply_log1p=True`` must compare with the loose tolerance.
+    """Reference transform mirroring the operator's lazy transform, in float64:
+    ``log1p(row_scale * x) * log_scale``.
     """
     if sp.issparse(X_orig):
         X = X_orig.copy().astype(np.float64)
         if row_scale is not None:
             X = sp.diags(row_scale, format="csc") @ X
         if apply_log1p:
-            data = np.log1p(X.data.astype(np.float32)).astype(np.float64)
+            data = np.log1p(X.data)
             if log_scale != 1.0:
                 data = data * log_scale
             X = X.copy()
@@ -89,7 +87,7 @@ def _apply_transform_reference(X_orig, row_scale, apply_log1p, log_scale):
         if row_scale is not None:
             X = X * row_scale[:, None]
         if apply_log1p:
-            X = np.log1p(X.astype(np.float32)).astype(np.float64)
+            X = np.log1p(X)
             if log_scale != 1.0:
                 X = X * log_scale
         return X
@@ -132,7 +130,7 @@ def _matrices():
     cache = {}
     for fmt in _FMTS:
         for shape in _SHAPES:
-            # Not hash(): it differs between processes, and some draws miss the fastlog tolerance.
+            # Not hash(): it differs between processes, and the fixtures must be the same in every run.
             seed = zlib.crc32(repr((fmt, shape)).encode()) & 0xFFFF
             X_orig = _make_matrix(shape, _DENSITIES[0], fmt, seed=seed)
             per_transform = {}
@@ -339,8 +337,9 @@ def test_backed_svd_sigma_parity_with_transform(tmp_path, fmt):
 
     s_backed = np.sort(np.asarray(res_backed["d"]).reshape(-1))[::-1]
     s_ref_top = np.sort(s_ref)[::-1][:k]
-    # fastlog approximation: loosen sigma tolerance
-    np.testing.assert_allclose(s_backed[:k], s_ref_top, rtol=1e-2, atol=1e-4)
+    # The transform is exact, and 200 Halko iterations converge to the last digits
+    # (measured: 1.2e-15 relative), so sigma matches the full SVD of the reference.
+    np.testing.assert_allclose(s_backed[:k], s_ref_top, rtol=1e-12, atol=1e-12)
 
 
 # ---------------------------------------------------------------------------

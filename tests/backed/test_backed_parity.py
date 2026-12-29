@@ -143,6 +143,8 @@ def test_annotate_cells_backed_handles_retryable_open_conflict(tmp_path, monkeyp
     markers = _make_markers(36)
 
     class _FakeOperator:
+        shape = adata_backed.shape
+
         def close(self):
             pass
 
@@ -152,7 +154,8 @@ def test_annotate_cells_backed_handles_retryable_open_conflict(tmp_path, monkeyp
     def flaky_create(**kwargs):
         create_calls["count"] += 1
         if create_calls["count"] == 1:
-            raise RuntimeError("createBackedOperator: failed to open h5ad file: simulated lock")
+            raise backed_io.BackedFileLockError(
+                "createBackedOperator: failed to open h5ad file: simulated lock")
         return sentinel
 
     monkeypatch.setattr(backed_io, "_create_backed_operator", flaky_create)
@@ -190,3 +193,77 @@ def test_annotate_cells_backed_handles_retryable_open_conflict(tmp_path, monkeyp
     assert create_calls["count"] >= 2
     assert result["enrichment"].shape[0] == 32
     assert result["enrichment"].shape[1] == len(markers)
+
+
+# ---------------------------------------------------------------------------
+# Lazy transform in annotate_cells (P8.2): a backed file of raw counts with a
+# lazy transform gives the results of the in-memory, persisted transform.
+# ---------------------------------------------------------------------------
+
+
+def _annotation_pair(tmp_path, sparse_fmt):
+    """(in-memory normalized AnnData, backed raw-count AnnData) with one graph."""
+    import actionet as an
+
+    raw = make_test_adata(n_cells=96, n_genes=72, sparse_fmt=sparse_fmt, seed=7)
+    graph = sp.random(96, 96, density=0.08, random_state=np.random.default_rng(3), format="csr")
+    raw.obsp["actionet"] = sp.csr_matrix(graph + graph.T)
+
+    normalized = raw.copy()
+    an.normalize_anndata(normalized, target_sum=1e4, inplace=True)
+    return normalized, open_backed(tmp_path, raw)
+
+
+@requires_ext
+@pytest.mark.parametrize("method", ["actionet", "vision"])
+@pytest.mark.parametrize("sparse_fmt", ["csr", "csc"])
+@pytest.mark.parametrize("use_enrichment", [True, False], ids=["enrichment", "plain"])
+def test_annotate_cells_lazy_transform_equals_persisted(tmp_path, method, sparse_fmt, use_enrichment):
+    import actionet as an
+
+    normalized, backed = _annotation_pair(tmp_path, sparse_fmt)
+    markers = _make_markers(72)
+    kwargs = dict(method=method, use_enrichment=use_enrichment, return_log_pvals=True, n_threads=2)
+    try:
+        expected = an.annotate_cells(normalized, markers, **kwargs)
+        transform = an.create_lazy_transform(backed, target_sum=1e4)
+        lazy = an.annotate_cells(backed, markers, lazy_transform=transform, **kwargs)
+        untransformed = an.annotate_cells(backed, markers, **kwargs)
+    finally:
+        backed.file.close()
+
+    # The transform is exact, so the two paths differ only by the order of their sums.
+    for key in ("enrichment", "log_pvals"):
+        np.testing.assert_allclose(
+            lazy[key].to_numpy(), expected[key].to_numpy(), rtol=1e-12, atol=1e-12,
+            err_msg=f"{method}: {key} of backed + lazy transform differs from in-memory + persisted",
+        )
+    np.testing.assert_array_equal(lazy["labels"], expected["labels"])
+    np.testing.assert_allclose(lazy["confidence"], expected["confidence"], rtol=1e-12, atol=1e-12)
+
+    # The comparison means something only if the transform changes the result.
+    difference = np.abs(untransformed["enrichment"].to_numpy() - expected["enrichment"].to_numpy()).max()
+    assert difference > 1e-3, "raw counts and log-normalized counts give the same enrichment"
+
+
+@requires_ext
+def test_annotate_cells_vision_backed_passes_n_threads(tmp_path, monkeypatch):
+    """The vision branch opens its operator with the caller's thread count."""
+    import actionet as an
+    import actionet.annotation.annotation as an_annotation
+
+    _, backed = _annotation_pair(tmp_path, "csr")
+    seen = []
+    real_open = an_annotation.open_backed_operator_for
+
+    def recording_open(*args, **kwargs):
+        seen.append(kwargs.get("n_threads"))
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(an_annotation, "open_backed_operator_for", recording_open)
+    try:
+        an.annotate_cells(backed, _make_markers(72), method="vision", n_threads=3)
+    finally:
+        backed.file.close()
+    assert seen == [3]
+

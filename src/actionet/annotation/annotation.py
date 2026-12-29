@@ -439,6 +439,7 @@ def annotate_cells(
                 chunk_size=backed_chunk_size,
                 lazy_transform=lazy_transform,
                 source=source,
+                n_threads=n_threads,
             ) as op:
                 if use_enrichment:
                     fused = _core.annotate_cells_vision_backed_fused(
