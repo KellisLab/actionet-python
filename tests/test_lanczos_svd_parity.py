@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""test_irlb_svd_parity.py - Parity tests for IRLB SVD implementations.
+"""test_lanczos_svd_parity.py - Parity tests for Block Lanczos SVD implementations.
 
 Tests all SVD algorithm variants (sparse, dense, in-memory, disk-backed) to verify
 that outputs are consistent across implementations. Validates that:
-  - Singular values are numerically similar
+  - Singular values and subspaces match ``scipy.sparse.linalg.svds`` (ARPACK)
+  - Singular values are numerically similar across algorithms and storage modes
   - Reconstruction error is consistent
   - U, D, V decomposition is valid
 
 Covers:
-  - In-memory sparse (CSR)
+  - In-memory sparse (CSR, CSC)
   - In-memory dense (numpy array)
   - Disk-backed sparse (HDF5)
   - Disk-backed dense (HDF5)
-  - All supported algorithms: IRLB, Halko
-  - Rejection of retired algorithms (Feng, PRIMME) at every API surface
+  - All supported algorithms: Lanczos, Halko
+  - Thread-count bitwise determinism (OMP_NUM_THREADS=1 vs 4 vs 8) on sparse input
+  - Rejection of retired algorithms (IRLB, Feng, PRIMME) at every API surface
   - SVD backend / algorithm provenance metadata attached to ``run_svd``
     results and persisted by ``reduce_kernel``
 """
@@ -21,7 +23,6 @@ Covers:
 import os
 import subprocess
 import sys
-import tempfile
 import textwrap
 from pathlib import Path
 from typing import Dict, Tuple
@@ -29,13 +30,15 @@ from typing import Dict, Tuple
 import anndata as ad
 import numpy as np
 import pytest
+import scipy.linalg
 import scipy.sparse as sp
+import scipy.sparse.linalg as spla
 
 import actionet as an
 from actionet import _core
 
 
-# Tolerance settings for comparing DIFFERENT algorithms (IRLB vs Halko)
+# Tolerance settings for comparing DIFFERENT algorithms (Lanczos vs Halko)
 # These are intentionally relaxed because different algorithms produce slightly different results
 SIGMA_RTOL = 0.05      # 5% relative tolerance for singular values (cross-algorithm)
 SIGMA_ATOL = 1e-3      # Absolute tolerance for singular values
@@ -46,7 +49,7 @@ SIGMA_CORR_THRESHOLD = 0.999  # Pearson correlation threshold for sigma vectors 
 # single-cell matrices where spectra decay quickly. On the small full-rank
 # synthetic matrices used here the tail singular values have not converged
 # after 5 iterations, so the cross-algorithm parity checks below pass
-# ``max_iter=HALKO_SYNTHETIC_MAX_IT`` to give Halko room to match IRLB.
+# ``max_iter=HALKO_SYNTHETIC_MAX_IT`` to give Halko room to match Lanczos.
 # The single-algorithm smoke tests keep the default max_iter=0 so the
 # public default is still exercised.
 HALKO_SYNTHETIC_MAX_IT = 20
@@ -112,11 +115,7 @@ def _validate_svd_result(
     d = np.asarray(result["d"]).ravel()
     v = np.asarray(result["v"])
 
-    # Check shapes
-    if sp.issparse(X):
-        n_obs, n_vars = X.shape
-    else:
-        n_obs, n_vars = X.shape
+    n_obs, n_vars = X.shape
 
     assert u.shape == (n_obs, n_components), f"U shape mismatch: {u.shape}"
     assert d.shape == (n_components,), f"D shape mismatch: {d.shape}"
@@ -177,11 +176,79 @@ def _compare_svd_results(
         )
 
 
+def _assert_matches_arpack(result: Dict[str, np.ndarray], X, n_components: int) -> None:
+    """Verify Lanczos singular values and subspaces match ARPACK (scipy.sparse.linalg.svds)."""
+    u_ref, s_ref, vt_ref = spla.svds(X, k=n_components, tol=1e-13, random_state=0)
+    order = np.argsort(s_ref)[::-1]
+    u_ref = u_ref[:, order]
+    s_ref = s_ref[order]
+    v_ref = vt_ref[order].T
+
+    u = np.asarray(result["u"])
+    d = np.asarray(result["d"]).ravel()
+    v = np.asarray(result["v"])
+
+    np.testing.assert_allclose(d, s_ref, rtol=1e-6, atol=1e-10)
+    np.testing.assert_allclose(u.T @ u, np.eye(n_components), atol=1e-10)
+    np.testing.assert_allclose(v.T @ v, np.eye(n_components), atol=1e-10)
+    assert float(np.sin(scipy.linalg.subspace_angles(u, u_ref)).max()) < 1e-4
+    assert float(np.sin(scipy.linalg.subspace_angles(v, v_ref)).max()) < 1e-4
+
+
+# ============================================================================
+# Test Cases: Parity vs scipy.sparse.linalg.svds (ARPACK)
+# ============================================================================
+
+@pytest.mark.parametrize("storage", ["sparse_csr", "sparse_csc", "dense", "backed_sparse", "backed_dense"])
+def test_lanczos_parity_vs_arpack(storage, tmp_path):
+    """Block Lanczos matches ARPACK (scipy.sparse.linalg.svds) across all storage modes."""
+    os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
+    n_components = 10
+    rng = np.random.default_rng(101)
+    # Well-separated spectrum so the top-k subspace is uniquely defined.
+    U0, _ = np.linalg.qr(rng.standard_normal((240, 20)))
+    V0, _ = np.linalg.qr(rng.standard_normal((120, 20)))
+    sigma0 = np.geomspace(100.0, 2.0, 20)
+    X_dense = (U0 * sigma0) @ V0.T
+    X_sparse = sp.csr_matrix(
+        np.where(np.abs(X_dense) > np.quantile(np.abs(X_dense), 0.6), X_dense, 0.0)
+    )
+
+    if storage == "sparse_csr":
+        res = an.run_svd(X_sparse, n_components=n_components, algorithm="lanczos", seed=0, verbose=False)
+        _assert_matches_arpack(res, X_sparse, n_components)
+    elif storage == "sparse_csc":
+        X_csc = X_sparse.tocsc()
+        res = an.run_svd(X_csc, n_components=n_components, algorithm="lanczos", seed=0, verbose=False)
+        _assert_matches_arpack(res, X_csc, n_components)
+    elif storage == "dense":
+        res = an.run_svd(X_dense, n_components=n_components, algorithm="lanczos", seed=0, verbose=False)
+        _assert_matches_arpack(res, X_dense, n_components)
+    else:
+        X_src = X_sparse if storage == "backed_sparse" else X_dense
+        adata_backed, h5ad_path = _create_backed_anndata(X_src, tmp_path, f"arpack_{storage}")
+        try:
+            res = an.run_svd(
+                adata_backed,
+                n_components=n_components,
+                algorithm="lanczos",
+                seed=0,
+                verbose=False,
+                backed_chunk_size=64,
+            )
+            _assert_matches_arpack(res, X_src, n_components)
+        finally:
+            if hasattr(adata_backed, "file") and adata_backed.file is not None:
+                adata_backed.file.close()
+            if h5ad_path.exists():
+                h5ad_path.unlink()
+
+
 # ============================================================================
 # Test Cases: In-Memory
 # ============================================================================
 
-@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("algorithm", ["lanczos", "halko"])
 def test_inmemory_sparse_svd_algorithms(algorithm):
     """Test in-memory sparse SVD for all algorithms."""
     n_components = 10
@@ -200,7 +267,7 @@ def test_inmemory_sparse_svd_algorithms(algorithm):
     _validate_svd_result(result, X_sparse, n_components)
 
 
-@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("algorithm", ["lanczos", "halko"])
 def test_inmemory_dense_svd_algorithms(algorithm):
     """Test in-memory dense SVD for all algorithms."""
     n_components = 10
@@ -219,15 +286,15 @@ def test_inmemory_dense_svd_algorithms(algorithm):
     _validate_svd_result(result, X_dense, n_components)
 
 
-def test_inmemory_sparse_parity_irlb_vs_halko():
-    """Verify IRLB and Halko produce consistent results for in-memory sparse."""
+def test_inmemory_sparse_parity_lanczos_vs_halko():
+    """Verify Lanczos and Halko produce consistent results for in-memory sparse."""
     n_components = 15
     X_sparse = _create_test_matrix(
         n_obs=300, n_vars=150, density=0.1, rank=30, as_sparse=True, random_state=123
     )
 
-    result_irlb = an.run_svd(
-        X_sparse, n_components=n_components, algorithm="irlb", seed=42, verbose=False
+    result_lanczos = an.run_svd(
+        X_sparse, n_components=n_components, algorithm="lanczos", seed=42, verbose=False
     )
     result_halko = an.run_svd(
         X_sparse,
@@ -238,20 +305,20 @@ def test_inmemory_sparse_parity_irlb_vs_halko():
         max_iter=HALKO_SYNTHETIC_MAX_IT,
     )
 
-    _validate_svd_result(result_irlb, X_sparse, n_components)
+    _validate_svd_result(result_lanczos, X_sparse, n_components)
     _validate_svd_result(result_halko, X_sparse, n_components)
-    _compare_svd_results(result_irlb, result_halko, "IRLB", "Halko")
+    _compare_svd_results(result_lanczos, result_halko, "Lanczos", "Halko")
 
 
-def test_inmemory_dense_parity_irlb_vs_halko():
-    """Verify IRLB and Halko produce consistent results for in-memory dense."""
+def test_inmemory_dense_parity_lanczos_vs_halko():
+    """Verify Lanczos and Halko produce consistent results for in-memory dense."""
     n_components = 15
     X_dense = _create_test_matrix(
         n_obs=300, n_vars=150, density=1.0, rank=30, as_sparse=False, random_state=123
     )
 
-    result_irlb = an.run_svd(
-        X_dense, n_components=n_components, algorithm="irlb", seed=42, verbose=False
+    result_lanczos = an.run_svd(
+        X_dense, n_components=n_components, algorithm="lanczos", seed=42, verbose=False
     )
     result_halko = an.run_svd(
         X_dense,
@@ -262,16 +329,16 @@ def test_inmemory_dense_parity_irlb_vs_halko():
         max_iter=HALKO_SYNTHETIC_MAX_IT,
     )
 
-    _validate_svd_result(result_irlb, X_dense, n_components)
+    _validate_svd_result(result_lanczos, X_dense, n_components)
     _validate_svd_result(result_halko, X_dense, n_components)
-    _compare_svd_results(result_irlb, result_halko, "IRLB", "Halko")
+    _compare_svd_results(result_lanczos, result_halko, "Lanczos", "Halko")
 
 
 # ============================================================================
 # Test Cases: Disk-Backed
 # ============================================================================
 
-@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("algorithm", ["lanczos", "halko"])
 def test_backed_sparse_svd_algorithms(algorithm, tmp_path):
     """Test backed sparse SVD for all algorithms."""
     os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
@@ -301,7 +368,7 @@ def test_backed_sparse_svd_algorithms(algorithm, tmp_path):
             h5ad_path.unlink()
 
 
-@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("algorithm", ["lanczos", "halko"])
 def test_backed_dense_svd_algorithms(algorithm, tmp_path):
     """Test backed dense SVD for all algorithms."""
     os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
@@ -331,8 +398,8 @@ def test_backed_dense_svd_algorithms(algorithm, tmp_path):
             h5ad_path.unlink()
 
 
-def test_backed_sparse_parity_irlb_vs_halko(tmp_path):
-    """Verify IRLB and Halko produce consistent results for backed sparse."""
+def test_backed_sparse_parity_lanczos_vs_halko(tmp_path):
+    """Verify Lanczos and Halko produce consistent results for backed sparse."""
     os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
     n_components = 15
@@ -341,12 +408,12 @@ def test_backed_sparse_parity_irlb_vs_halko(tmp_path):
     )
 
     # Create two separate backed files (avoid file locking issues)
-    adata_irlb, h5ad_irlb = _create_backed_anndata(X_sparse, tmp_path, "backed_sparse_irlb")
+    adata_lanczos, h5ad_lanczos = _create_backed_anndata(X_sparse, tmp_path, "backed_sparse_lanczos")
     adata_halko, h5ad_halko = _create_backed_anndata(X_sparse, tmp_path, "backed_sparse_halko")
 
     try:
-        result_irlb = an.run_svd(
-            adata_irlb, n_components=n_components, algorithm="irlb", seed=42, verbose=False
+        result_lanczos = an.run_svd(
+            adata_lanczos, n_components=n_components, algorithm="lanczos", seed=42, verbose=False
         )
         result_halko = an.run_svd(
             adata_halko,
@@ -357,19 +424,19 @@ def test_backed_sparse_parity_irlb_vs_halko(tmp_path):
             max_iter=HALKO_SYNTHETIC_MAX_IT,
         )
 
-        _validate_svd_result(result_irlb, X_sparse, n_components)
+        _validate_svd_result(result_lanczos, X_sparse, n_components)
         _validate_svd_result(result_halko, X_sparse, n_components)
-        _compare_svd_results(result_irlb, result_halko, "IRLB-backed", "Halko-backed")
+        _compare_svd_results(result_lanczos, result_halko, "Lanczos-backed", "Halko-backed")
     finally:
-        for adata, path in [(adata_irlb, h5ad_irlb), (adata_halko, h5ad_halko)]:
+        for adata, path in [(adata_lanczos, h5ad_lanczos), (adata_halko, h5ad_halko)]:
             if hasattr(adata, "file") and adata.file is not None:
                 adata.file.close()
             if path.exists():
                 path.unlink()
 
 
-def test_backed_dense_parity_irlb_vs_halko(tmp_path):
-    """Verify IRLB and Halko produce consistent results for backed dense."""
+def test_backed_dense_parity_lanczos_vs_halko(tmp_path):
+    """Verify Lanczos and Halko produce consistent results for backed dense."""
     os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
     n_components = 15
@@ -378,12 +445,12 @@ def test_backed_dense_parity_irlb_vs_halko(tmp_path):
     )
 
     # Create two separate backed files
-    adata_irlb, h5ad_irlb = _create_backed_anndata(X_dense, tmp_path, "backed_dense_irlb")
+    adata_lanczos, h5ad_lanczos = _create_backed_anndata(X_dense, tmp_path, "backed_dense_lanczos")
     adata_halko, h5ad_halko = _create_backed_anndata(X_dense, tmp_path, "backed_dense_halko")
 
     try:
-        result_irlb = an.run_svd(
-            adata_irlb, n_components=n_components, algorithm="irlb", seed=42, verbose=False
+        result_lanczos = an.run_svd(
+            adata_lanczos, n_components=n_components, algorithm="lanczos", seed=42, verbose=False
         )
         result_halko = an.run_svd(
             adata_halko,
@@ -394,11 +461,11 @@ def test_backed_dense_parity_irlb_vs_halko(tmp_path):
             max_iter=HALKO_SYNTHETIC_MAX_IT,
         )
 
-        _validate_svd_result(result_irlb, X_dense, n_components)
+        _validate_svd_result(result_lanczos, X_dense, n_components)
         _validate_svd_result(result_halko, X_dense, n_components)
-        _compare_svd_results(result_irlb, result_halko, "IRLB-backed", "Halko-backed")
+        _compare_svd_results(result_lanczos, result_halko, "Lanczos-backed", "Halko-backed")
     finally:
-        for adata, path in [(adata_irlb, h5ad_irlb), (adata_halko, h5ad_halko)]:
+        for adata, path in [(adata_lanczos, h5ad_lanczos), (adata_halko, h5ad_halko)]:
             if hasattr(adata, "file") and adata.file is not None:
                 adata.file.close()
             if path.exists():
@@ -409,8 +476,8 @@ def test_backed_dense_parity_irlb_vs_halko(tmp_path):
 # Cross-Implementation Parity: In-Memory vs Backed
 # ============================================================================
 
-def test_parity_inmemory_vs_backed_sparse_irlb(tmp_path):
-    """Verify in-memory and backed sparse produce consistent IRLB results."""
+def test_parity_inmemory_vs_backed_sparse_lanczos(tmp_path):
+    """Verify in-memory and backed sparse produce consistent Lanczos results."""
     os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
     n_components = 12
@@ -420,19 +487,19 @@ def test_parity_inmemory_vs_backed_sparse_irlb(tmp_path):
 
     # In-memory
     result_mem = an.run_svd(
-        X_sparse, n_components=n_components, algorithm="irlb", seed=42, verbose=False
+        X_sparse, n_components=n_components, algorithm="lanczos", seed=42, verbose=False
     )
 
     # Backed
     adata_backed, h5ad_path = _create_backed_anndata(X_sparse, tmp_path, "parity_backed_sparse")
     try:
         result_backed = an.run_svd(
-            adata_backed, n_components=n_components, algorithm="irlb", seed=42, verbose=False
+            adata_backed, n_components=n_components, algorithm="lanczos", seed=42, verbose=False
         )
 
         _validate_svd_result(result_mem, X_sparse, n_components)
         _validate_svd_result(result_backed, X_sparse, n_components)
-        _compare_svd_results(result_mem, result_backed, "In-Memory-IRLB", "Backed-IRLB")
+        _compare_svd_results(result_mem, result_backed, "In-Memory-Lanczos", "Backed-Lanczos")
     finally:
         if hasattr(adata_backed, "file") and adata_backed.file is not None:
             adata_backed.file.close()
@@ -471,8 +538,8 @@ def test_parity_inmemory_vs_backed_dense_halko(tmp_path):
             h5ad_path.unlink()
 
 
-def test_parity_inmemory_vs_backed_dense_irlb(tmp_path):
-    """Backed dense IRLB matches in-memory dense IRLB cleanly (`products_use_blas() == true`)."""
+def test_parity_inmemory_vs_backed_dense_lanczos(tmp_path):
+    """Backed dense Lanczos matches in-memory dense Lanczos cleanly (`products_use_blas() == true`)."""
     os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
     n_components = 12
@@ -481,18 +548,18 @@ def test_parity_inmemory_vs_backed_dense_irlb(tmp_path):
     )
 
     result_mem = an.run_svd(
-        X_dense, n_components=n_components, algorithm="irlb", seed=42, verbose=False
+        X_dense, n_components=n_components, algorithm="lanczos", seed=42, verbose=False
     )
     adata_mem = ad.AnnData(X=X_dense.copy())
-    an.reduce_kernel(adata_mem, n_components=10, svd_algorithm="irlb", seed=42, verbose=False)
+    an.reduce_kernel(adata_mem, n_components=10, svd_algorithm="lanczos", seed=42, verbose=False)
 
-    adata_backed, h5ad_path = _create_backed_anndata(X_dense, tmp_path, "parity_backed_dense_irlb")
+    adata_backed, h5ad_path = _create_backed_anndata(X_dense, tmp_path, "parity_backed_dense_lanczos")
     try:
         for n_threads in (1, 2):
             result_backed = an.run_svd(
                 adata_backed,
                 n_components=n_components,
-                algorithm="irlb",
+                algorithm="lanczos",
                 seed=42,
                 verbose=False,
                 backed_chunk_size=64,
@@ -510,7 +577,7 @@ def test_parity_inmemory_vs_backed_dense_irlb(tmp_path):
         an.reduce_kernel(
             adata_backed,
             n_components=10,
-            svd_algorithm="irlb",
+            svd_algorithm="lanczos",
             seed=42,
             verbose=False,
             backed_chunk_size=64,
@@ -537,7 +604,7 @@ def test_all_combinations_consistency(tmp_path):
     os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
     n_components = 8
-    algorithms = ["irlb", "halko"]
+    algorithms = ["lanczos", "halko"]
 
     # Generate test data
     X_sparse = _create_test_matrix(
@@ -602,113 +669,78 @@ def test_all_combinations_consistency(tmp_path):
     # Cross-validate all sparse results
     sparse_keys = [k for k in results if "sparse" in k]
     for i, key_a in enumerate(sparse_keys):
-        for key_b in sparse_keys[i+1:]:
+        for key_b in sparse_keys[i + 1:]:
             _compare_svd_results(results[key_a], results[key_b], key_a, key_b)
 
     # Cross-validate all dense results
     dense_keys = [k for k in results if "dense" in k]
     for i, key_a in enumerate(dense_keys):
-        for key_b in dense_keys[i+1:]:
+        for key_b in dense_keys[i + 1:]:
             _compare_svd_results(results[key_a], results[key_b], key_a, key_b)
 
-    print(f"\nAll {len(results)} combinations validated successfully!")
-
 
 # ============================================================================
-# Regression tests: PRIMME removal and 64-bit sparse support (Phases 1 & 2)
+# Regression tests: Retired algorithms and 64-bit sparse support
 # ============================================================================
 
 
-@pytest.mark.parametrize("algorithm", ["primme", "PRIMME", "Primme"])
-def test_primme_algorithm_rejected(algorithm):
-    """Requesting the removed `primme` algorithm must raise ValueError.
-
-    PRIMME was removed from the public Python SVD API. The C++ sources
-    remain compiled for one release cycle but are unreachable from Python
-    (see context/DECISIONS.md - "SVD algorithm strategy"). Any request for
-    "primme" (in any casing) must fail during `_normalize_algorithm`.
-    """
-    X = _create_test_matrix(n_obs=32, n_vars=24, density=0.3, as_sparse=True, random_state=0)
-    with pytest.raises(ValueError, match=r"Invalid algorithm"):
-        an.run_svd(X, n_components=4, algorithm=algorithm, verbose=False)
-
-
-def test_reduce_kernel_rejects_primme():
-    """`reduce_kernel` must also refuse `svd_algorithm="primme"`."""
-    X = _create_test_matrix(n_obs=32, n_vars=24, density=0.3, as_sparse=True, random_state=1)
-    adata = ad.AnnData(X=X)
-    with pytest.raises(ValueError, match=r"Invalid algorithm") as excinfo:
-        an.reduce_kernel(adata, n_components=4, svd_algorithm="primme", verbose=False)
-
-    message = str(excinfo.value)
-    for name in ("auto", "halko", "irlb"):
-        assert name in message, f"Expected {name!r} in allowed set of error message: {message}"
-
-
-@pytest.mark.parametrize("algorithm", ["feng", "FENG", "Feng"])
-def test_feng_algorithm_rejected(algorithm):
-    """Requesting the removed `feng` algorithm must raise ValueError.
-
-    Feng was retired from the public Python SVD API. The C++ sources remain
-    compiled for one release cycle but are unreachable from Python (see
-    context/DECISIONS.md - "SVD algorithm strategy update: Feng retired
-    from public API"). Any request for "feng" (in any casing) must fail
-    during `_normalize_algorithm` with a message listing the allowed set
-    ``{auto, halko, irlb}``.
-    """
+@pytest.mark.parametrize("algorithm", ["irlb", "IRLB", "Irlb", "primme", "PRIMME", "Primme", "feng", "FENG", "Feng"])
+def test_retired_algorithms_rejected(algorithm):
+    """Requesting a removed algorithm (`irlb`, `primme`, `feng`) must raise ValueError."""
     X = _create_test_matrix(n_obs=32, n_vars=24, density=0.3, as_sparse=True, random_state=0)
     with pytest.raises(ValueError, match=r"Invalid algorithm") as excinfo:
         an.run_svd(X, n_components=4, algorithm=algorithm, verbose=False)
     message = str(excinfo.value)
-    for name in ("auto", "halko", "irlb"):
+    for name in ("auto", "halko", "lanczos"):
         assert name in message, f"Expected {name!r} in allowed set of error message: {message}"
 
 
-def test_reduce_kernel_rejects_feng():
-    """`reduce_kernel` must also refuse `svd_algorithm="feng"`."""
+@pytest.mark.parametrize("algorithm", ["irlb", "primme", "feng"])
+def test_reduce_kernel_rejects_retired_algorithms(algorithm):
+    """`reduce_kernel` must also refuse retired algorithm names."""
     X = _create_test_matrix(n_obs=32, n_vars=24, density=0.3, as_sparse=True, random_state=1)
     adata = ad.AnnData(X=X)
     with pytest.raises(ValueError, match=r"Invalid algorithm") as excinfo:
-        an.reduce_kernel(adata, n_components=4, svd_algorithm="feng", verbose=False)
+        an.reduce_kernel(adata, n_components=4, svd_algorithm=algorithm, verbose=False)
 
     message = str(excinfo.value)
-    for name in ("auto", "halko", "irlb"):
+    for name in ("auto", "halko", "lanczos"):
         assert name in message, f"Expected {name!r} in allowed set of error message: {message}"
 
 
 @pytest.mark.parametrize("algorithm_id", [2, 3])
 def test_core_run_svd_rejects_retired_algorithm_ids(algorithm_id):
-    """Private `_core.run_svd_*` calls must not bypass Python SVD policy."""
+    """Private `_core.run_svd` calls must not bypass Python SVD policy."""
     X_sparse = _create_test_matrix(
         n_obs=32, n_vars=24, density=0.3, as_sparse=True, random_state=2
     ).tocsr()
     X_dense = X_sparse.toarray()
 
     with pytest.raises(RuntimeError, match=r"unsupported SVD algorithm id"):
-        _core.run_svd_sparse(X_sparse, 4, 0, 0, algorithm_id, False)
+        _core.run_svd(X_sparse, 4, 0, 0, algorithm_id, False)
 
     with pytest.raises(RuntimeError, match=r"unsupported SVD algorithm id"):
-        _core.run_svd_dense(X_dense, 4, 0, 0, algorithm_id, False)
+        _core.run_svd(X_dense, 4, 0, 0, algorithm_id, False)
 
 
 @pytest.mark.parametrize("algorithm_id", [2, 3])
 def test_core_reduce_kernel_rejects_retired_algorithm_ids(algorithm_id):
-    """Private `_core.reduce_kernel_*` calls must also reject retired SVD IDs."""
+    """Private `_core.reduce_kernel` calls must also reject retired SVD IDs."""
     X_sparse = _create_test_matrix(
         n_obs=32, n_vars=24, density=0.3, as_sparse=True, random_state=3
     ).tocsr()
     X_dense = X_sparse.toarray()
 
     with pytest.raises(RuntimeError, match=r"unsupported SVD algorithm id"):
-        _core.reduce_kernel_sparse(X_sparse, 4, algorithm_id, 0, 0, False)
+        _core.reduce_kernel(X_sparse, 4, algorithm_id, 0, 0, False)
 
     with pytest.raises(RuntimeError, match=r"unsupported SVD algorithm id"):
-        _core.reduce_kernel_dense(X_dense, 4, algorithm_id, 0, 0, False)
+        _core.reduce_kernel(X_dense, 4, algorithm_id, 0, 0, False)
 
 
 @pytest.mark.parametrize("algorithm_id", [2, 3])
 def test_core_backed_operator_rejects_retired_algorithm_ids(tmp_path, algorithm_id):
-    """Backed `_core` SVD entry points expose only IRLB/Halko to Python."""
+    """Backed `_core` SVD entry points expose only Lanczos/Halko to Python."""
     os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
     X_sparse = _create_test_matrix(
@@ -718,9 +750,6 @@ def test_core_backed_operator_rejects_retired_algorithm_ids(tmp_path, algorithm_
         X_sparse, tmp_path, prefix=f"core_retired_{algorithm_id}"
     )
 
-    # Close the anndata `r+` handle before the C++ side opens the same file,
-    # otherwise HDF5 refuses to co-open the file on Linux even with locking
-    # disabled at the environment level.
     if hasattr(adata_backed, "file") and adata_backed.file is not None:
         adata_backed.file.close()
 
@@ -728,30 +757,17 @@ def test_core_backed_operator_rejects_retired_algorithm_ids(tmp_path, algorithm_
         op = _core.create_backed_operator(str(h5ad_path), "/X", 16)
 
         with pytest.raises(RuntimeError, match=r"unsupported SVD algorithm id"):
-            _core.run_svd_backed_operator(op, 4, 0, 0, algorithm_id, False)
+            _core.run_svd(op, 4, 0, 0, algorithm_id, False)
 
         with pytest.raises(RuntimeError, match=r"unsupported SVD algorithm id"):
-            _core.reduce_kernel_backed_operator(op, 4, algorithm_id, 0, 0, False)
+            _core.reduce_kernel(op, 4, algorithm_id, 0, 0, False)
     finally:
         if h5ad_path.exists():
             h5ad_path.unlink()
 
 
-def test_irlb_sparse_accepts_int64_indices():
-    """IRLB on scipy CSR with int64 `indices`/`indptr` completes correctly.
-
-    Phase 2 documents that sparse ``nnz > 2^31 - 1`` is supported end-to-end.
-    Materializing such a matrix in CI is impractical, but the plumbing that
-    would enable it is: ``scipy_to_arma_sparse`` reads ``indices``/``indptr``
-    as ``py::ssize_t`` (int64), and Armadillo's ``sp_mat`` uses 64-bit
-    ``uword`` under ``ARMA_64BIT_WORD``. This test exercises the plumbing at
-    a small scale by forcing a scipy CSR to use int64 index arrays and
-    verifying IRLB produces the same singular values as the int32-indexed
-    equivalent.
-
-    scipy downcasts index arrays to int32 whenever the shape/nnz allow it,
-    so we assign int64 arrays post-construction to preserve them.
-    """
+def test_lanczos_sparse_accepts_int64_indices():
+    """Lanczos on scipy CSR with int64 `indices`/`indptr` completes correctly."""
     X32 = _create_test_matrix(
         n_obs=200, n_vars=120, density=0.15, as_sparse=True, random_state=7
     )
@@ -766,8 +782,8 @@ def test_irlb_sparse_accepts_int64_indices():
     assert X64.indptr.dtype == np.int64
 
     n_components = 10
-    result32 = an.run_svd(X32, n_components=n_components, algorithm="irlb", seed=42, verbose=False)
-    result64 = an.run_svd(X64, n_components=n_components, algorithm="irlb", seed=42, verbose=False)
+    result32 = an.run_svd(X32, n_components=n_components, algorithm="lanczos", seed=42, verbose=False)
+    result64 = an.run_svd(X64, n_components=n_components, algorithm="lanczos", seed=42, verbose=False)
 
     np.testing.assert_allclose(result32["d"], result64["d"], rtol=1e-10, atol=1e-12)
     _validate_svd_result(result64, X64, n_components)
@@ -777,8 +793,8 @@ def test_irlb_sparse_accepts_int64_indices():
 # Thread counts
 # ============================================================================
 
-def test_sparse_irlb_does_not_depend_on_the_thread_count(tmp_path):
-    """IRLB on sparse input, and what is computed from it, has the same bits on every team.
+def test_sparse_lanczos_does_not_depend_on_the_thread_count(tmp_path):
+    """Lanczos on sparse input, and what is computed from it, has the same bits on every team.
 
     The team size is fixed when the process starts, hence the subprocesses. The matrix is large
     enough for all kernels to use the team.
@@ -800,11 +816,11 @@ def test_sparse_irlb_does_not_depend_on_the_thread_count(tmp_path):
         a.write_h5ad(path)
         backed = ad.read_h5ad(path, backed="r")
         for source, X in (("memory", a.X), ("backed", backed)):
-            svd = an.run_svd(X, n_components=20, algorithm="irlb", seed=0, verbose=False)
+            svd = an.run_svd(X, n_components=20, algorithm="lanczos", seed=0, verbose=False)
             for name in "udv":
                 show(f"{{source}} {{name}}", svd[name])
         backed.file.close()
-        an.reduce_kernel(a, n_components=20, svd_algorithm="irlb", seed=0, verbose=False)
+        an.reduce_kernel(a, n_components=20, svd_algorithm="lanczos", seed=0, verbose=False)
         an.correct_batch_effect(a, batch_key="batch")
         for slot in ("obsm", "varm"):
             for name in sorted(getattr(a, slot).keys()):
@@ -812,7 +828,7 @@ def test_sparse_irlb_does_not_depend_on_the_thread_count(tmp_path):
         """
     )
     results = {}
-    for threads in (1, 3, 8):
+    for threads in (1, 4, 8):
         env = {**os.environ, "OMP_NUM_THREADS": str(threads), "HDF5_USE_FILE_LOCKING": "FALSE"}
         proc = subprocess.run(
             [sys.executable, "-c", code, str(tmp_path / f"{threads}.h5ad")],
@@ -821,50 +837,50 @@ def test_sparse_irlb_does_not_depend_on_the_thread_count(tmp_path):
         assert proc.returncode == 0, proc.stderr
         results[threads] = [line for line in proc.stdout.splitlines() if line.startswith("bits ")]
     assert len(results[1]) >= 14
-    assert results[3] == results[1]
+    assert results[4] == results[1]
     assert results[8] == results[1]
 
 
 @pytest.mark.parametrize("fmt", ["csr", "csc"])
-def test_backed_sparse_irlb_explicit_n_threads_bitwise(tmp_path, fmt):
-    """Backed sparse IRLB with explicit `backed_n_threads=2` matches `backed_n_threads=1` bitwise."""
+def test_backed_sparse_lanczos_explicit_n_threads_bitwise(tmp_path, fmt):
+    """Backed sparse Lanczos with explicit `backed_n_threads=4` matches `backed_n_threads=1` bitwise."""
     os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
     X_sparse = _create_test_matrix(
         n_obs=300, n_vars=120, density=0.12, rank=25, as_sparse=True, random_state=901
     )
     X_sparse = X_sparse.tocsr() if fmt == "csr" else X_sparse.tocsc()
-    path = tmp_path / f"irlb_threads_{fmt}.h5ad"
+    path = tmp_path / f"lanczos_threads_{fmt}.h5ad"
     ad.AnnData(X=X_sparse).write_h5ad(path)
     adata_backed = ad.read_h5ad(path, backed="r")
     try:
         res1 = an.run_svd(
             adata_backed,
             n_components=10,
-            algorithm="irlb",
+            algorithm="lanczos",
             seed=0,
             verbose=False,
             backed_chunk_size=64,
             backed_n_threads=1,
         )
-        res2 = an.run_svd(
+        res4 = an.run_svd(
             adata_backed,
             n_components=10,
-            algorithm="irlb",
+            algorithm="lanczos",
             seed=0,
             verbose=False,
             backed_chunk_size=64,
-            backed_n_threads=2,
+            backed_n_threads=4,
         )
     finally:
         adata_backed.file.close()
 
     for key in ("u", "d", "v"):
-        np.testing.assert_array_equal(res2[key], res1[key])
+        np.testing.assert_array_equal(res4[key], res1[key])
 
 
-def test_sparse_operator_irlb_n_threads_1_vs_2_bitwise():
-    """In-memory `SparseMatrixOperator` IRLB (CSR and CSC) matches bitwise at 1 vs 2 threads."""
+def test_sparse_operator_lanczos_n_threads_1_vs_4_bitwise():
+    """In-memory `SparseMatrixOperator` Lanczos (CSR and CSC) matches bitwise at 1 vs 4 threads."""
     code = textwrap.dedent(
         """
         import hashlib
@@ -876,14 +892,14 @@ def test_sparse_operator_irlb_n_threads_1_vs_2_bitwise():
         X = sp.random(600, 200, density=0.1, format="csr", random_state=7)
         X.data = rng.uniform(0.5, 5.0, size=X.nnz)
         for fmt, mat in (("csr", X.tocsr()), ("csc", X.tocsc())):
-            res = an.run_svd(mat, n_components=12, algorithm="irlb", seed=0, verbose=False)
+            res = an.run_svd(mat, n_components=12, algorithm="lanczos", seed=0, verbose=False)
             for key in ("u", "d", "v"):
                 digest = hashlib.sha1(np.ascontiguousarray(res[key]).tobytes()).hexdigest()
                 print("bits", fmt, key, digest)
         """
     )
     outputs = {}
-    for threads in (1, 2):
+    for threads in (1, 4):
         env = {**os.environ, "OMP_NUM_THREADS": str(threads)}
         proc = subprocess.run(
             [sys.executable, "-c", code],
@@ -892,11 +908,11 @@ def test_sparse_operator_irlb_n_threads_1_vs_2_bitwise():
         assert proc.returncode == 0, proc.stderr
         outputs[threads] = [line for line in proc.stdout.splitlines() if line.startswith("bits ")]
     assert len(outputs[1]) == 6
-    assert outputs[2] == outputs[1]
+    assert outputs[4] == outputs[1]
 
 
 # ============================================================================
-# Regression tests: SVD backend / algorithm provenance metadata (Phase 2)
+# Regression tests: SVD backend / algorithm provenance metadata
 # ============================================================================
 
 
@@ -908,7 +924,7 @@ _SVD_METADATA_KEYS = (
 )
 
 
-@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("algorithm", ["lanczos", "halko"])
 def test_run_svd_emits_backend_metadata_inmemory_sparse(algorithm):
     """`run_svd` must attach backend/algorithm provenance on the non-operator path."""
     X = _create_test_matrix(
@@ -926,13 +942,13 @@ def test_run_svd_emits_backend_metadata_inmemory_sparse(algorithm):
     for key in _SVD_METADATA_KEYS:
         assert key in result, f"expected {key!r} in run_svd result, got {sorted(result)}"
 
-    assert result["svd_algorithm"] == (0 if algorithm == "irlb" else 1)
+    assert result["svd_algorithm"] == (0 if algorithm == "lanczos" else 1)
     assert result["svd_algorithm_name"] == algorithm
     assert result["svd_backend_requested"] == "cpu"
     assert result["svd_backend_resolved"] == "cpu"
 
 
-@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("algorithm", ["lanczos", "halko"])
 def test_run_svd_emits_backend_metadata_inmemory_dense(algorithm):
     """Dense in-memory path must also emit backend/algorithm provenance."""
     X = _create_test_matrix(
@@ -952,7 +968,7 @@ def test_run_svd_emits_backend_metadata_inmemory_dense(algorithm):
     assert result["svd_algorithm_name"] == algorithm
 
 
-@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("algorithm", ["lanczos", "halko"])
 def test_run_svd_emits_backend_metadata_backed(algorithm, tmp_path):
     """Backed streaming path must emit the same provenance keys as in-memory."""
     os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
@@ -993,7 +1009,7 @@ def test_run_svd_operator_compatible_omits_backend_metadata():
     result = an.run_svd(
         X,
         n_components=5,
-        algorithm="irlb",
+        algorithm="lanczos",
         seed=42,
         verbose=False,
         return_operator_compatible=True,
@@ -1002,7 +1018,7 @@ def test_run_svd_operator_compatible_omits_backend_metadata():
 
 
 def test_reduce_kernel_persists_backend_metadata_inmemory():
-    """`reduce_kernel` writes backend/algorithm provenance into ``uns[<key>_params]``."""
+    """`reduce_kernel` writes backend/algorithm provenance into ``uns[<key>_reduction_params]``."""
     X = _create_test_matrix(
         n_obs=64, n_vars=32, density=0.25, as_sparse=True, random_state=25
     )
@@ -1031,7 +1047,7 @@ def test_reduce_kernel_precomputed_svd_marks_algorithm_none():
     X = _create_test_matrix(
         n_obs=64, n_vars=32, density=0.25, as_sparse=True, random_state=27
     )
-    svd = an.run_svd(X, n_components=6, algorithm="irlb", seed=42, verbose=False)
+    svd = an.run_svd(X, n_components=6, algorithm="lanczos", seed=42, verbose=False)
 
     adata = ad.AnnData(X=X)
     an.reduce_kernel(
@@ -1053,10 +1069,6 @@ def test_reduce_kernel_precomputed_svd_marks_algorithm_none():
 def test_reduce_kernel_persists_backend_metadata_backed(tmp_path):
     """Backed `reduce_kernel` writes the same provenance keys as in-memory,
     and reports ``operator_mode=True``.
-
-    Locks in that the streaming branch of ``reduce_kernel`` funnels into the
-    same ``params`` dict as the in-memory branch and preserves the full
-    backend/algorithm contract exposed by Phase 2.
     """
     os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
@@ -1096,16 +1108,15 @@ def test_reduce_kernel_precomputed_svd_marks_algorithm_none_backed(tmp_path):
     """Backed ``reduce_kernel(precomputed_svd=...)`` also records
     ``svd_algorithm=None`` / ``svd_algorithm_name="none"``.
 
-    The backed precomputed-SVD short-circuit runs a different C++ entry point
-    (``_core.reduce_kernel_from_svd_backed_operator``) than the in-memory
-    variant; this test guards its provenance contract explicitly.
+    The backed precomputed-SVD short-circuit dispatches ``_core.reduce_kernel_from_svd``
+    over a backed operator; this test guards its provenance contract explicitly.
     """
     os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
     X = _create_test_matrix(
         n_obs=80, n_vars=48, density=0.2, as_sparse=True, random_state=31
     )
-    svd = an.run_svd(X, n_components=6, algorithm="irlb", seed=42, verbose=False)
+    svd = an.run_svd(X, n_components=6, algorithm="lanczos", seed=42, verbose=False)
 
     adata_backed, h5ad_path = _create_backed_anndata(
         X, tmp_path, prefix="reduce_kernel_backed_precomputed"
@@ -1130,11 +1141,6 @@ def test_reduce_kernel_precomputed_svd_marks_algorithm_none_backed(tmp_path):
     assert params["operator_mode"] is True
     assert params["svd_backend_requested"] == "cpu"
     assert params["svd_backend_resolved"] == "cpu"
-    # ``svd_algorithm`` is written as ``None`` for the precomputed path but
-    # AnnData's HDF5 writer drops ``None`` entries from ``uns`` on backed
-    # persistence; either "absent" or "None" is acceptable for the backed
-    # contract. Assert the *absence* of a numeric algorithm id so the
-    # provenance stays honest.
     assert params.get("svd_algorithm") is None
 
 

@@ -202,8 +202,8 @@ def test_label_design_equals_dense_design(adata, tmp_path, name, storage):
         adata.write_h5ad(tmp_path / "x.h5ad")
         adata = ad.read_h5ad(tmp_path / "x.h5ad", backed="r+")
     design = an.build_batch_design(adata, **DESIGNS[name])
-    an.correct_batch_effect(adata, svd_algorithm="irlb", **DESIGNS[name])
-    an.correct_batch_effect(adata, design=design, svd_algorithm="irlb", corrected_suffix="dense")
+    an.correct_batch_effect(adata, svd_algorithm="lanczos", **DESIGNS[name])
+    an.correct_batch_effect(adata, design=design, svd_algorithm="lanczos", corrected_suffix="dense")
     params = [adata.uns[f"action_{k}_reduction_params"] for k in ("corrected", "dense")]
     assert params[0]["correction_rank"] == params[1]["correction_rank"] > 0
     assert params[0]["grouped_design"]["design_columns"] == design.shape[1]
@@ -412,8 +412,10 @@ def test_design_validation_errors(adata):
 def _assert_exact(adata, reference, design):
     sigma, S_r, U = _corrected_svd(reference, adata.X.toarray(), design, reference["red_sigma"].size)
     np.testing.assert_allclose(_sigma(adata), sigma, rtol=1e-8)
-    assert _signed_frob_diff(S_r, adata.obsm["action_corrected"]) < 1e-5
-    assert _signed_frob_diff(U, adata.varm["action_corrected_U"]) < 1e-5
+    # Lanczos default residual tolerance is 1e-5; closely spaced tail singular values
+    # (e.g. sigma[7..9] ~ 12.53, 12.50, 12.46) admit O(1e-5) vector error while sigma is O(1e-10).
+    assert _signed_frob_diff(S_r, adata.obsm["action_corrected"]) < 5e-5
+    assert _signed_frob_diff(U, adata.varm["action_corrected_U"]) < 5e-5
 
 
 @pytest.mark.parametrize("batch_key", ["donor", "donor8"])
@@ -480,7 +482,7 @@ def test_history_columns_are_reproducible(adata, tmp_path, kwargs):
         else:
             work.write_h5ad(tmp_path / "x.h5ad")
             work = ad.read_h5ad(tmp_path / "x.h5ad", backed="r+")
-        an.correct_batch_effect(work, svd_algorithm="irlb", **kwargs)
+        an.correct_batch_effect(work, svd_algorithm="lanczos", **kwargs)
         stored.append((np.asarray(work.varm["action_corrected_A"]), np.asarray(work.obsm["action_corrected_B"])))
         if storage == "backed":
             work.file.close()
@@ -641,7 +643,7 @@ def test_backed_grouped_matches_in_memory(tmp_path):
     try:
         an.correct_batch_effect(
             backed, batch_key="donor", groups="auto", strata_key="region", depth="log_counts",
-            backed_chunk_size=64, svd_algorithm="irlb",
+            backed_chunk_size=64, svd_algorithm="lanczos",
         )
         np.testing.assert_allclose(_sigma(backed), _sigma(adata), rtol=1e-8)
         assert _signed_frob_diff(adata.obsm["action_corrected"], np.asarray(backed.obsm["action_corrected"])) < 1e-6

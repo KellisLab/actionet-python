@@ -23,10 +23,10 @@ from actionet.io.matrix_source import MatrixSource
 
 from .conftest import make_test_adata, open_backed
 
-_has_run_svd_backed_operator = hasattr(_core, "run_svd_backed_operator")
+_has_backed_svd = hasattr(_core, "run_svd") and hasattr(_core, "create_backed_operator")
 requires_rebuilt_ext = pytest.mark.skipif(
-    not _has_run_svd_backed_operator,
-    reason="C++ extension needs rebuild to expose run_svd_backed_operator",
+    not _has_backed_svd,
+    reason="C++ extension needs rebuild to expose run_svd / create_backed_operator",
 )
 native_gap_backed_layer = pytest.mark.native_gap(
     "backed layer normalization (AnnData backed mode loads layers into memory, "

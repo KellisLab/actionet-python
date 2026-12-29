@@ -301,7 +301,7 @@ def _assert_only_results_copied(results):
     assert _stats() == {"bytes_copied": sum(r.nbytes for r in results), "passes": len(results)}
 
 
-@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("algorithm", ["lanczos", "halko"])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("fmt", ["csr", "csc"])
 def test_run_svd_does_not_copy_sparse_input(fmt, dtype, algorithm):
@@ -311,7 +311,7 @@ def test_run_svd_does_not_copy_sparse_input(fmt, dtype, algorithm):
     _assert_only_results_copied([out["u"], out["v"]])
 
 
-@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("algorithm", ["lanczos", "halko"])
 @pytest.mark.parametrize("order", ["F", "C"])
 def test_run_svd_does_not_copy_dense_input(order, algorithm):
     m = np.asarray(np.random.default_rng(6).normal(size=(120, 60)), order=order)
@@ -320,12 +320,12 @@ def test_run_svd_does_not_copy_dense_input(order, algorithm):
     _assert_only_results_copied([out["u"], out["v"]])
 
 
-@pytest.mark.parametrize("algorithm", [0, 1], ids=["irlb", "halko"])
+@pytest.mark.parametrize("algorithm", [0, 1], ids=["lanczos", "halko"])
 @pytest.mark.parametrize("fmt", ["csr", "csc"])
 def test_reduce_kernel_does_not_copy_sparse_input(fmt, algorithm):
     m = _random_sparse(fmt, shape=(120, 60), seed=7)
     _stats()
-    out = _core.reduce_kernel_sparse(m, 5, algorithm, 0, 0, False)
+    out = _core.reduce_kernel(m, 5, algorithm, 0, 0, False)
     _assert_only_results_copied([out["S_r"], out["U"], out["A"], out["B"]])
 
 
@@ -371,15 +371,15 @@ def counts():
 
 def test_reduction_layouts(counts):
     S, dense = counts
-    sparse_out = _core.reduce_kernel_sparse(S, 6, 0, 0, 0, False)
+    sparse_out = _core.reduce_kernel(S, 6, 0, 0, 0, False)
     _assert_dict_layout(sparse_out, REDUCTION_WITH_SVD)
-    _assert_dict_layout(_core.reduce_kernel_dense(dense, 6, 0, 0, 0, False), REDUCTION_WITH_SVD)
+    _assert_dict_layout(_core.reduce_kernel(dense, 6, 0, 0, 0, False), REDUCTION_WITH_SVD)
 
-    svd = _core.run_svd_sparse(S, 6, 0, 0, 0, False)
+    svd = _core.run_svd(S, 6, 0, 0, 0, False)
     _assert_dict_layout(svd, SVD)
-    _assert_dict_layout(_core.run_svd_dense(dense, 6, 0, 0, 0, False), SVD)
-    _assert_dict_layout(_core.reduce_kernel_from_svd_sparse(S, svd["u"], svd["d"], svd["v"], False), REDUCTION)
-    _assert_dict_layout(_core.reduce_kernel_from_svd_dense(dense, svd["u"], svd["d"], svd["v"], False), REDUCTION)
+    _assert_dict_layout(_core.run_svd(dense, 6, 0, 0, 0, False), SVD)
+    _assert_dict_layout(_core.reduce_kernel_from_svd(S, svd["u"], svd["d"], svd["v"], False), REDUCTION)
+    _assert_dict_layout(_core.reduce_kernel_from_svd(dense, svd["u"], svd["d"], svd["v"], False), REDUCTION)
 
     rng = np.random.default_rng(1)
     A, B = rng.random((40, 2)), rng.random((30, 2))
@@ -401,10 +401,10 @@ def test_backed_operator_layouts(counts, tmp_path):
     ad.AnnData(X=S).write_h5ad(path)
     op = _core.create_backed_operator(file_path=str(path), group_path="/X")
     try:
-        svd = _core.run_svd_backed_operator(op, 6, 0, 0, 1, False)
+        svd = _core.run_svd(op, 6, 0, 0, 1, False)
         _assert_dict_layout(svd, SVD)
-        _assert_dict_layout(_core.reduce_kernel_backed_operator(op, 6, 1, 0, 0, False), REDUCTION_WITH_SVD)
-        reduction = _core.reduce_kernel_from_svd_backed_operator(op, svd["u"], svd["d"], svd["v"], False)
+        _assert_dict_layout(_core.reduce_kernel(op, 6, 1, 0, 0, False), REDUCTION_WITH_SVD)
+        reduction = _core.reduce_kernel_from_svd(op, svd["u"], svd["d"], svd["v"], False)
         _assert_dict_layout(reduction, REDUCTION)
         old = [reduction[k] for k in ("S_r", "U", "A", "B", "sigma")]
         design = np.column_stack([np.ones(40), np.arange(40) % 2]).astype(np.float64)
@@ -571,7 +571,7 @@ def test_misaligned_input_is_copied(dtype):
 
 def test_action_trace_layout(counts):
     S, _ = counts
-    S_r = _core.reduce_kernel_sparse(S, 6, 0, 0, 0, False)["S_r"]
+    S_r = _core.reduce_kernel(S, 6, 0, 0, 0, False)["S_r"]
     trace = _core.decomp_action(S_r, 2, 4, 50, 1e-16, 1)
     assert list(trace.keys()) == ["k_min", "k_max", "selected_cols", "C", "H", "C_stacked", "H_stacked"]
     assert (trace["k_min"], trace["k_max"]) == (2, 4)

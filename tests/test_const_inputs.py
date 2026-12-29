@@ -101,7 +101,7 @@ def _call_and_check(fn, *args, **kwargs):
 
 def _reduction_prior(S, order):
     """(old_S_r, old_U, old_A, old_B, old_sigma) from a sparse kernel reduction."""
-    red = _core.reduce_kernel_sparse(S, k=5, svd_alg=0, seed=0, verbose=False)
+    red = _core.reduce_kernel(S, k=5, svd_alg=0, seed=0, verbose=False)
     mats = [_dense(red[key], order) for key in ("S_r", "U", "A", "B")]
     return (*mats, np.array(red["sigma"], dtype=np.float64))
 
@@ -157,8 +157,8 @@ def test_feature_stats_vision_from_stats(fmt, order):
 def test_reduce_kernel(fmt, order):
     S = _expression(fmt)
     kw = dict(k=5, svd_alg=0, max_it=0, seed=0, verbose=False)
-    _call_and_check(_core.reduce_kernel_sparse, S, **kw)
-    _call_and_check(_core.reduce_kernel_dense, _dense(S.toarray(), order), **kw)
+    _call_and_check(_core.reduce_kernel, S, **kw)
+    _call_and_check(_core.reduce_kernel, _dense(S.toarray(), order), **kw)
 
 
 def test_orthogonalization(fmt, order):

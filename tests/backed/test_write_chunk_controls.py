@@ -119,7 +119,7 @@ def test_run_svd_routes_compute_and_write_chunks(
 
     monkeypatch.setattr(svd_module, "_maybe_decompress_backed_path", fake_decompress)
     monkeypatch.setattr(svd_module, "open_backed_operator_for", fake_open)
-    monkeypatch.setattr(svd_module._core, "run_svd_backed_operator", fake_run)
+    monkeypatch.setattr(svd_module._core, "run_svd", fake_run)
 
     svd_module.run_svd(
         backed,
@@ -169,7 +169,7 @@ def test_reduce_kernel_routes_compute_and_write_chunks(
 
     monkeypatch.setattr(svd_module, "_maybe_decompress_backed_path", fake_decompress)
     monkeypatch.setattr(svd_module, "open_backed_operator_for", fake_open)
-    monkeypatch.setattr(kernel_module._core, "reduce_kernel_backed_operator", fake_reduce)
+    monkeypatch.setattr(kernel_module._core, "reduce_kernel", fake_reduce)
     monkeypatch.setattr(kernel_module, "persist_updates", lambda *args, **kwargs: None)
 
     kernel_module.reduce_kernel(

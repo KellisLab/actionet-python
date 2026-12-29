@@ -300,7 +300,7 @@ def test_pca_imputation_zero_and_negative_sparse_columns(adata, tmp_path, storag
 
     mem_dense = adata.copy()
     mem_dense.X = X
-    an.reduce_kernel(mem_dense, n_components=8, svd_algorithm="irlb", verbose=False)
+    an.reduce_kernel(mem_dense, n_components=8, svd_algorithm="lanczos", verbose=False)
     ref = an.impute_features(mem_dense, ["g0", "g1", "g2", "g5"], method="pca")
 
     work = mem_dense.copy()

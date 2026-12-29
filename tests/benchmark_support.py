@@ -86,7 +86,7 @@ N_THREADS = 44
 # Halko (randomised power iteration) is used throughout the benchmark. For
 # scale evaluation the critical property is that matvec count is fixed at
 # 2*(iters+1) passes regardless of matrix conditioning, giving a clean
-# NNZ-proportional I/O cost model. IRLB's adaptive convergence would
+# NNZ-proportional I/O cost model. Lanczos's adaptive convergence would
 # introduce iteration-count variance that contaminates the backed-vs-in-memory
 # signal and makes the scaling curve non-monotone.
 SVD_ALGORITHM = "halko"

@@ -102,7 +102,7 @@ def cmd_prep(args: argparse.Namespace) -> int:
 
     an.reduce_kernel(
         adata, n_components=args.n_components, key_added="action",
-        svd_algorithm="halko" if args.backed else "irlb",
+        svd_algorithm="halko" if args.backed else "lanczos",
         seed=42, backed_chunk_size=args.chunk, verbose=False, inplace=True,
     )
     if args.backed:

@@ -190,9 +190,7 @@ inline actionet::ExecutionPolicy make_policy(int thread_no, bool verbose) {
 /// @brief Run ``f(op)`` on a zero-copy operator over a dense array or scipy sparse matrix.
 ///
 /// Runs through ``interruptible``: the GIL is released and Ctrl-C stops the solve at its next
-/// cancellation point.  For sparse input, ``cache_transpose`` first builds the
-/// operator's copy in the other format, which repays its cost in IRLB
-/// (``caches_transpose``).
+/// cancellation point.
 template <class F>
 auto with_dense_operator(py::handle S, F&& f) {
     const Held<actionet::DenseView> held = held_dense(S, "S");
@@ -200,19 +198,11 @@ auto with_dense_operator(py::handle S, F&& f) {
     return interruptible([&] { return f(actionet::DenseMatrixOperator(oriented)); });
 }
 
-/// @brief Whether a solve repays the operator's copy in the other format.
-///
-/// IRLB does, with 150 or more single-vector products (1.7x faster at 25k and 200k cells). Halko
-/// multiplies 12 blocks: the copy saves 0.1 s at 25k cells, but costs 4 s and the size of the
-/// input at 200k.
-inline bool caches_transpose(int svd_algorithm) { return svd_algorithm == actionet::ALG_IRLB; }
-
 template <class F>
-auto with_sparse_operator(py::handle S, bool cache_transpose, F&& f) {
+auto with_sparse_operator(py::handle S, F&& f) {
     const Held<actionet::SparseView> held = held_sparse(S);
     return interruptible([&] {
-        actionet::SparseMatrixOperator op(held.view);
-        if (cache_transpose) op.cache_transpose();
+        const actionet::SparseMatrixOperator op(held.view);
         return f(op);
     });
 }
@@ -223,29 +213,31 @@ bool is_scipy_sparse(py::handle obj);
 /// @brief Run ``f(op)`` on whatever holds the matrix: a backed operator as it is, else
 /// ``with_sparse_operator`` or ``with_dense_operator``. Runs through ``interruptible``.
 template <class F>
-auto with_operator(py::handle S, bool cache_transpose, F&& f)
+auto with_operator(py::handle S, F&& f)
     -> decltype(f(std::declval<const actionet::MatrixOperator&>())) {
+#ifndef LIBACTIONET_NO_HDF5
     if (py::isinstance<actionet::MatrixOperator>(S)) {
         const auto op = S.cast<std::shared_ptr<actionet::MatrixOperator>>();
         if (!op) throw std::runtime_error("with_operator: operator is null");
         return interruptible([&] { return f(*op); });
     }
-    if (is_scipy_sparse(S)) return with_sparse_operator(S, cache_transpose, f);
+#endif
+    if (is_scipy_sparse(S)) return with_sparse_operator(S, f);
     return with_dense_operator(S, f);
 }
 
 /// @brief Validate SVD algorithm IDs accepted by the Python extension.
 ///
-/// The Python API exposes only IRLB and Halko. Keep this guard in pybind
+/// The Python API exposes only Lanczos and Halko. Keep this guard in pybind
 /// entry points so private ``actionet._core`` calls cannot bypass the public
 /// Python wrapper's string validation.
 inline void validate_python_svd_algorithm(int algorithm, const char* context) {
-    if (algorithm == actionet::ALG_IRLB || algorithm == actionet::ALG_HALKO) {
+    if (algorithm == actionet::ALG_LANCZOS || algorithm == actionet::ALG_HALKO) {
         return;
     }
     throw std::runtime_error(
         std::string(context) + ": unsupported SVD algorithm id " +
-        std::to_string(algorithm) + "; valid IDs: 0 (IRLB), 1 (Halko)");
+        std::to_string(algorithm) + "; valid IDs: 0 (Lanczos), 1 (Halko)");
 }
 
 // Owned float64 copy of a 2-D NumPy array, in one pass for any dtype and layout.

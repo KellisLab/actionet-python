@@ -1407,7 +1407,7 @@ def internal_run_case(args: argparse.Namespace) -> int:
                 adata,
                 n_components=30,
                 key_added="action",
-                svd_algorithm="halko" if spec.mode == BACKED_MODE else "irlb",
+                svd_algorithm="halko" if spec.mode == BACKED_MODE else "lanczos",
                 seed=42,
                 backed_chunk_size=spec.backed_chunk_size,
                 verbose=False,

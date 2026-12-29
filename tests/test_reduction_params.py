@@ -33,7 +33,7 @@ def _raw_adata():
 @pytest.fixture(scope="module")
 def reduced():
     a = _raw_adata()
-    an.reduce_kernel(a, n_components=N_COMPONENTS, svd_algorithm="irlb", verbose=False)
+    an.reduce_kernel(a, n_components=N_COMPONENTS, svd_algorithm="lanczos", verbose=False)
     an.run_action(a, k_max=5, n_threads=1)
     an.build_network(a, n_threads=1)
     return a
@@ -77,8 +77,8 @@ def test_reduce_action_correct_smooth(reduced, backed, tmp_path):
     sigma = _sigma(a, "action")
     an.run_action(a, k_max=4, n_threads=1)
     np.testing.assert_array_equal(_sigma(a, "action"), sigma)
-    an.correct_batch_effect(a, batch_key=BATCH_KEY, svd_algorithm="irlb")
-    an.correct_basal_expression(a, ["g1", "g2"], svd_algorithm="irlb")
+    an.correct_batch_effect(a, batch_key=BATCH_KEY, svd_algorithm="lanczos")
+    an.correct_basal_expression(a, ["g1", "g2"], svd_algorithm="lanczos")
     an.smooth_kernel(a, n_threads=1)
     an.smooth_kernel(a, reduction_key="action_corrected", key_added="corrected_smoothed", n_threads=1)
     assert a.obsm["action_smoothed"].shape == a.obsm["corrected_smoothed"].shape == (a.n_obs, N_COMPONENTS)
@@ -87,7 +87,7 @@ def test_reduce_action_correct_smooth(reduced, backed, tmp_path):
 @pytest.mark.parametrize("run_action_first", [False, True])
 def test_old_slot_is_read_and_migrated(reduced, backed, run_action_first, tmp_path):
     reference = reduced.copy()
-    an.correct_batch_effect(reference, batch_key=BATCH_KEY, svd_algorithm="irlb")
+    an.correct_batch_effect(reference, batch_key=BATCH_KEY, svd_algorithm="lanczos")
     an.smooth_kernel(reference, n_threads=1)
 
     a = _storage(_to_old_layout(reduced.copy()), backed, tmp_path)
@@ -102,7 +102,7 @@ def test_old_slot_is_read_and_migrated(reduced, backed, run_action_first, tmp_pa
             np.testing.assert_array_equal(_sigma(on_disk, "action"), sigma)
             a = ad.read_h5ad(path, backed="r+")
 
-    an.correct_batch_effect(a, batch_key=BATCH_KEY, svd_algorithm="irlb")
+    an.correct_batch_effect(a, batch_key=BATCH_KEY, svd_algorithm="lanczos")
     an.smooth_kernel(a, n_threads=1)
     np.testing.assert_allclose(_sigma(a, "action_corrected"), _sigma(reference, "action_corrected"), rtol=1e-8)
     np.testing.assert_allclose(a.obsm["action_smoothed"], reference.obsm["action_smoothed"], rtol=1e-8, atol=1e-10)

@@ -60,7 +60,7 @@ THREAD_ENV_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
 CHAINED_STEPS = ("reduce_kernel_backed", "run_actionet", "run_actionet_backed")
 
 STEP_VARIANTS: Dict[str, Tuple[str, ...]] = {
-    "reduce_kernel": ("normalize", "irlb", "halko"),
+    "reduce_kernel": ("normalize", "lanczos", "halko"),
     "reduce_kernel_backed": ("normalize", "reduce_auto"),
     "run_action": ("default",),
     "build_network": ("kstar", "knn30"),
@@ -274,8 +274,8 @@ def _v_rk_normalize(ctx: Ctx):
     return lambda: harness.op_normalize(a)
 
 
-@variant("reduce_kernel", "irlb")
-def _v_rk_irlb(ctx: Ctx):
+@variant("reduce_kernel", "lanczos")
+def _v_rk_lanczos(ctx: Ctx):
     a = ctx.normalized()
     return lambda: harness.op_reduce(a, "auto", ctx.threads)
 

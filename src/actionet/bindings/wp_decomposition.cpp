@@ -55,7 +55,7 @@ py::array_t<double> design_product(py::object S, std::optional<LabelArray> label
     Held<actionet::DenseView> held;
     if (has_dense) held = held_dense_f(dense, "dense");
 
-    return move_to_numpy(with_operator(S, false, [&](const actionet::MatrixOperator& op) {
+    return move_to_numpy(with_operator(S, [&](const actionet::MatrixOperator& op) {
         arma::mat Z;
         if (labels) op.rmatmat_indicator(codes, levels, Z);
         if (has_dense) {
@@ -77,7 +77,7 @@ py::dict orthogonalize(py::object S, py::array_t<double> old_S_r, py::array_t<do
     const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
     const arma::mat Z_raw = numpy_to_arma_mat(Z);
     return kernel_reduction_with_svd_to_dict(
-        with_operator(S, caches_transpose(svd_alg), [&](const actionet::MatrixOperator& op) {
+        with_operator(S, [&](const actionet::MatrixOperator& op) {
             return actionet::orthogonalize(op, reduction, Z_raw, svd_alg, max_it, seed);
         }));
 }
@@ -104,18 +104,10 @@ py::dict perturbed_svd(py::array_t<double> u, py::array_t<double> d, py::array_t
 
 // svd_main ============================================================================================================
 
-py::dict run_svd_sparse(py::object A, int k = 30, int max_it = 0, int seed = 0,
-                        int algorithm = 0, bool verbose = true) {
-    validate_python_svd_algorithm(algorithm, "run_svd_sparse");
-    return svd_to_dict(with_sparse_operator(A, caches_transpose(algorithm), [&](const actionet::MatrixOperator& op) {
-        return actionet::runSVD_Operator(op, k, max_it, seed, algorithm, verbose);
-    }));
-}
-
-py::dict run_svd_dense(py::object A, int k = 30, int max_it = 0, int seed = 0,
-                       int algorithm = 0, bool verbose = true) {
-    validate_python_svd_algorithm(algorithm, "run_svd_dense");
-    return svd_to_dict(with_dense_operator(A, [&](const actionet::MatrixOperator& op) {
+py::dict run_svd(py::object A, int k = 30, int max_it = 0, int seed = 0,
+                 int algorithm = actionet::ALG_LANCZOS, bool verbose = true) {
+    validate_python_svd_algorithm(algorithm, "run_svd");
+    return svd_to_dict(with_operator(A, [&](const actionet::MatrixOperator& op) {
         return actionet::runSVD_Operator(op, k, max_it, seed, algorithm, verbose);
     }));
 }
@@ -140,11 +132,8 @@ void init_decomposition(py::module_ &m) {
     m.def("perturbed_svd", &perturbed_svd, "Compute perturbed SVD",
           py::arg("u"), py::arg("d"), py::arg("v"), py::arg("A"), py::arg("B"));
 
-    m.def("run_svd_sparse", &run_svd_sparse, "Run SVD (sparse)",
+    m.def("run_svd", &run_svd,
+          "Run truncated SVD on a scipy sparse matrix, dense array, or backed operator",
           py::arg("A"), py::arg("k") = 30, py::arg("max_it") = 0, py::arg("seed") = 0,
-          py::arg("algorithm") = 0, py::arg("verbose") = true);
-
-    m.def("run_svd_dense", &run_svd_dense, "Run SVD (dense)",
-          py::arg("A"), py::arg("k") = 30, py::arg("max_it") = 0, py::arg("seed") = 0,
-          py::arg("algorithm") = 0, py::arg("verbose") = true);
+          py::arg("algorithm") = actionet::ALG_LANCZOS, py::arg("verbose") = true);
 }

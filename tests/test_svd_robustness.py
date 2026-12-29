@@ -36,8 +36,8 @@ def _halko(X, k: int, seed: int = 0) -> dict:
     return an.run_svd(X, n_components=k, algorithm="halko", seed=seed, verbose=False)
 
 
-def _irlb(X, k: int, max_iter: int = 0) -> dict:
-    return an.run_svd(X, n_components=k, algorithm="irlb", max_iter=max_iter, verbose=False,
+def _lanczos(X, k: int, max_iter: int = 0) -> dict:
+    return an.run_svd(X, n_components=k, algorithm="lanczos", max_iter=max_iter, verbose=False,
                       return_operator_compatible=False)
 
 
@@ -116,41 +116,41 @@ def test_halko_seed_changes_sketch():
 
 @pytest.mark.parametrize("fmt", ["dense", "sparse"])
 @pytest.mark.parametrize("max_iter", [1, 3])
-def test_irlb_iteration_limit_gives_valid_partial_svd(fmt, max_iter):
+def test_lanczos_iteration_limit_gives_valid_partial_svd(fmt, max_iter):
     X = _as_format(_sparse_test_matrix(300, 200, seed=2), fmt)
 
-    with pytest.warns(RuntimeWarning, match="did not converge"):
-        res = _irlb(X, k=10, max_iter=max_iter)
+    with pytest.warns(RuntimeWarning, match="Lanczos did not converge"):
+        res = _lanczos(X, k=10, max_iter=max_iter)
 
     assert res["svd_converged"] is False
-    assert res["svd_n_restarts"] == max_iter - 1
+    assert res["svd_n_restarts"] == max_iter
     _assert_valid_partial_svd(X, res, k=10)
 
 
 @pytest.mark.parametrize("fmt", ["dense", "sparse"])
 @pytest.mark.parametrize("shape", [(10, 8), (8, 10)])
-def test_irlb_basis_wider_than_input(fmt, shape):
+def test_lanczos_basis_wider_than_input(fmt, shape):
     rng = np.random.default_rng(4)
     A = rng.standard_normal(shape)
     X = _as_format(A, fmt)
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
-        res = _irlb(X, k=5)
+        res = _lanczos(X, k=5)
 
     assert res["svd_converged"] is True
-    # IRLB's 1e-5 relative residual tolerance leaves Ritz values accurate to about its square.
+    # Lanczos's 1e-5 relative residual tolerance leaves Ritz values accurate to about its square.
     np.testing.assert_allclose(np.asarray(res["d"]).ravel(), np.linalg.svd(A, compute_uv=False)[:5],
                                rtol=1e-8)
     _assert_valid_partial_svd(X, res, k=5)
 
 
 @pytest.mark.parametrize("fmt", ["dense", "sparse"])
-def test_irlb_rank_deficient_input(fmt):
+def test_lanczos_rank_deficient_input(fmt):
     sigma_true = np.array([10.0, 5.0, 2.0])
     X = _as_format(_matrix_with_spectrum(200, 80, sigma_true, seed=3), fmt)
 
-    res = _irlb(X, k=10)
+    res = _lanczos(X, k=10)
 
     d = np.asarray(res["d"]).ravel()
     np.testing.assert_allclose(d[:3], sigma_true, rtol=1e-10)
@@ -163,9 +163,9 @@ def test_irlb_rank_deficient_input(fmt):
 def test_svd_diagnostics_in_results_and_uns():
     X = _sparse_test_matrix(300, 200, seed=6)
 
-    irlb = _irlb(X, k=8)
-    assert irlb["svd_converged"] is True
-    assert irlb["svd_n_restarts"] >= 0 and irlb["svd_n_matvec"] > 0
+    lanczos = _lanczos(X, k=8)
+    assert lanczos["svd_converged"] is True
+    assert lanczos["svd_n_restarts"] >= 0 and lanczos["svd_n_matvec"] > 0
 
     halko = an.run_svd(X, n_components=8, algorithm="halko", verbose=False,
                        return_operator_compatible=False)
@@ -173,23 +173,32 @@ def test_svd_diagnostics_in_results_and_uns():
     assert halko["svd_n_matvec"] == (2 * 5 + 2) * (8 + 10)
 
     adata = ad.AnnData(X=X)
-    an.reduce_kernel(adata, n_components=8, svd_algorithm="irlb", verbose=False)
+    an.reduce_kernel(adata, n_components=8, svd_algorithm="lanczos", verbose=False)
     params = adata.uns["action_reduction_params"]
     assert params["svd_converged"] is True
-    kernel = _core.reduce_kernel_sparse(X, 8, 0, 0, 0, False)  # solves the centered matrix, not X
+    kernel = _core.reduce_kernel(X, 8, 0, 0, 0, False)  # solves the centered matrix, not X
     assert params["svd_n_restarts"] == kernel["svd_n_restarts"]
     assert params["svd_n_matvec"] == kernel["svd_n_matvec"] > 0
 
-    with pytest.warns(RuntimeWarning, match="reduce_kernel: IRLB did not converge"):
-        an.reduce_kernel(adata, n_components=8, svd_algorithm="irlb", max_iter=1, verbose=False)
+    with pytest.warns(RuntimeWarning, match="reduce_kernel: Lanczos did not converge in 1 restarts"):
+        an.reduce_kernel(adata, n_components=8, svd_algorithm="lanczos", max_iter=1, verbose=False)
     assert adata.uns["action_reduction_params"]["svd_converged"] is False
+    assert adata.uns["action_reduction_params"]["svd_n_restarts"] == 1
 
     an.reduce_kernel(adata, n_components=8, verbose=False,
-                     precomputed_svd={"u": irlb["u"], "d": irlb["d"], "v": irlb["v"]})
+                     precomputed_svd={"u": lanczos["u"], "d": lanczos["d"], "v": lanczos["v"]})
     assert "svd_converged" not in adata.uns["action_reduction_params"]
 
 
-@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+def test_irlb_algorithm_is_rejected():
+    X = _sparse_test_matrix(60, 40, seed=7)
+    with pytest.raises(ValueError, match="Invalid algorithm"):
+        an.run_svd(X, n_components=4, algorithm="irlb", verbose=False)
+    with pytest.raises(ValueError, match="Invalid algorithm"):
+        an.reduce_kernel(ad.AnnData(X), n_components=4, svd_algorithm="irlb", verbose=False)
+
+
+@pytest.mark.parametrize("algorithm", ["lanczos", "halko"])
 @pytest.mark.parametrize("fmt", ["dense", "sparse"])
 def test_requests_without_a_result_are_rejected(algorithm, fmt):
     X = _as_format(_sparse_test_matrix(60, 40, seed=7), fmt)
@@ -205,11 +214,11 @@ def test_requests_without_a_result_are_rejected(algorithm, fmt):
 
 @pytest.mark.parametrize("fmt", ["dense", "sparse"])
 @pytest.mark.parametrize("scale", [1e-12, 1e-14, 1e-20, 1e6])
-def test_irlb_does_not_depend_on_scale(fmt, scale):
-    """The breakdown bound was absolute: at 1e-14 IRLB was 100% off and reported convergence."""
+def test_lanczos_does_not_depend_on_scale(fmt, scale):
+    """Lanczos breakdown threshold scales with matrix norm down to 1e-20."""
     A = _sparse_test_matrix(300, 200, seed=2).toarray()
 
-    res = _irlb(_as_format(A * scale, fmt), k=8)
+    res = _lanczos(_as_format(A * scale, fmt), k=8)
 
     assert res["svd_converged"] is True
     np.testing.assert_allclose(np.asarray(res["d"]).ravel() / scale, np.linalg.svd(A, compute_uv=False)[:8],
@@ -217,9 +226,9 @@ def test_irlb_does_not_depend_on_scale(fmt, scale):
 
 
 @pytest.mark.parametrize("scale", [1.0, 1e-14])
-def test_irlb_small_scale_rank_deficient_input(scale):
+def test_lanczos_small_scale_rank_deficient_input(scale):
     sigma = np.array([10.0, 5.0, 2.0])
-    res = _irlb(_matrix_with_spectrum(200, 80, sigma, seed=3) * scale, k=10)
+    res = _lanczos(_matrix_with_spectrum(200, 80, sigma, seed=3) * scale, k=10)
     d = np.asarray(res["d"]).ravel() / scale
     np.testing.assert_allclose(d[:3], sigma, rtol=1e-10)
     assert np.all(np.abs(d[3:]) < 1e-10 * d[0])
@@ -243,16 +252,16 @@ def test_halko_reports_qr_fallbacks_when_verbose(capfd):
 
 
 @pytest.mark.parametrize("shape,k", [((6, 100), 5), ((31, 160), 29), ((31, 160), 30)])
-def test_irlb_converges_on_wide_matrices_near_rank_cap(shape, k):
+def test_lanczos_converges_on_wide_matrices_near_rank_cap(shape, k):
     rng = np.random.default_rng(19)
     X = rng.standard_normal(shape)
-    res = _irlb(X, k=k)
+    res = _lanczos(X, k=k)
     assert res["svd_converged"] is True
     assert res["svd_n_restarts"] <= 3
     np.testing.assert_allclose(np.asarray(res["d"]).ravel(), np.linalg.svd(X, compute_uv=False)[:k], rtol=1e-7)
 
 
-@pytest.mark.parametrize("algorithm", ["irlb", "halko"])
+@pytest.mark.parametrize("algorithm", ["lanczos", "halko"])
 @pytest.mark.parametrize("fmt", ["dense", "sparse"])
 def test_all_zero_matrix_returns_zero_singular_values(algorithm, fmt):
     X = _as_format(np.zeros((20, 10), dtype=np.float64), fmt)
@@ -270,7 +279,7 @@ def test_row_centered_matrix_batch_correction_passes_history_check():
     X = rng.standard_normal((120, 50))
     X -= X.mean(axis=1, keepdims=True)
     adata = ad.AnnData(X=X, obs=pd.DataFrame({"batch": [f"b{i % 3}" for i in range(120)]}))
-    an.reduce_kernel(adata, n_components=8, svd_algorithm="irlb", verbose=False)
-    an.correct_batch_effect(adata, batch_key="batch", svd_algorithm="irlb")
+    an.reduce_kernel(adata, n_components=8, svd_algorithm="lanczos", verbose=False)
+    an.correct_batch_effect(adata, batch_key="batch", svd_algorithm="lanczos")
     assert adata.obsm["action_corrected"].shape == (120, 8)
 

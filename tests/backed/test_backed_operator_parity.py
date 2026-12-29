@@ -7,7 +7,7 @@ Focused regressions for the paths the io/backed_h5ad refactor touches:
 - BackedDenseMatrixOperator::takeColumnsDense / takeColumnsSparse
   (dense path via the same public binding) — same matrix.
 - Matvec/rmatvec/matmat/rmatmat semantics — exercised indirectly by
-  ``run_svd_backed_operator`` versus in-memory ``run_svd``.
+  ``_core.run_svd`` versus in-memory ``run_svd``.
 - Independence of those products from the NNZ chunk target, which sets the
   sparse block partition (CSR + CSC).
 
@@ -291,7 +291,7 @@ def test_backed_svd_sigma_parity(tmp_path, fmt):
         file_path=path, group_path="/X", chunk_size=32, n_threads=1,
     )
     k = 10
-    res_backed = _core.run_svd_backed_operator(
+    res_backed = _core.run_svd(
         op, k=k, max_it=200, seed=1, algorithm=1, verbose=False,  # 1 = Halko
     )
 
@@ -327,7 +327,7 @@ def test_backed_svd_sigma_parity_with_transform(tmp_path, fmt):
         n_threads=1,
     )
     k = 10
-    res_backed = _core.run_svd_backed_operator(
+    res_backed = _core.run_svd(
         op, k=k, max_it=200, seed=1, algorithm=1, verbose=False,  # 1 = Halko
     )
 
@@ -379,10 +379,10 @@ def test_backed_products_independent_of_chunk_target(tmp_path, fmt):
             io_target_chunk_bytes=target_bytes, n_threads=1,
         )
         resolved[name] = op.target_chunk_nnz
-        svd = _core.run_svd_backed_operator(
+        svd = _core.run_svd(
             op, k=k, max_it=0, seed=1, algorithm=1, verbose=False,  # 1 = Halko
         )
-        kernel = _core.reduce_kernel_backed_operator(
+        kernel = _core.reduce_kernel(
             op, k=k, svd_alg=1, max_it=0, seed=1, verbose=False,
         )
         results[name] = {

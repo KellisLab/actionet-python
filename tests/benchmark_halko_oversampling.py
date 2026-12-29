@@ -6,7 +6,7 @@ The library fixes the oversampling at 10. Halko returns the leading columns of o
 asking for ``k + p - 10`` components and keeping the first ``k``. The 2026-12-25 sweep, which
 includes 2 and 5, ran at b08aefb, where the library's value was 2.
 
-Targets, each with IRLB at rank ``k`` as the reference:
+Targets, each with Lanczos at rank ``k`` as the reference:
   svd        run_svd on the normalized matrix
   kernel     reduce_kernel
   corrected  correct_batch_effect (batch only) on the reduction of the same width
@@ -99,14 +99,14 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
 
     rows = []
-    lines = ["| dataset | target | iterations | oversampling | worst error | components > 1% off | median s | IRLB s |",
+    lines = ["| dataset | target | iterations | oversampling | worst error | components > 1% off | median s | Lanczos s |",
              "|---|---|---|---|---|---|---|---|"]
     print("\n".join(lines), flush=True)
     for name in args.datasets:
         adata, batch_key = load(name)
         for target in args.targets:
-            solve(adata, batch_key, target, "irlb", args.k, 0, 0)  # warm-up
-            ref_runs = [solve(adata, batch_key, target, "irlb", args.k, 0, 0) for _ in args.seeds]
+            solve(adata, batch_key, target, "lanczos", args.k, 0, 0)  # warm-up
+            ref_runs = [solve(adata, batch_key, target, "lanczos", args.k, 0, 0) for _ in args.seeds]
             ref = ref_runs[0][0]
             ref_s = float(np.median([s for _, s in ref_runs]))
             for iters in args.iters:
@@ -119,7 +119,7 @@ def main() -> None:
                         seconds.append(s)
                     row = dict(dataset=name, target=target, iters=iters, oversample=over, k=args.k, seeds=args.seeds,
                                worst=float(np.max(errors)), n_over_1pct=int(max((e > 0.01).sum() for e in errors)),
-                               median_s=float(np.median(seconds)), irlb_s=ref_s,
+                               median_s=float(np.median(seconds)), lanczos_s=ref_s,
                                errors=[e.tolist() for e in errors])
                     rows.append(row)
                     lines.append(f"| {name} | {target} | {iters} | {over} | {100 * row['worst']:.2f}% | "

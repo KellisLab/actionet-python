@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """benchmark_svd_inmemory_defaults.py -- In-memory SVD algorithm comparison.
 
-Benchmarks run_svd() with algorithm in {irlb, halko} across the two
+Benchmarks run_svd() with algorithm in {lanczos, halko} across the two
 in-memory storage forms (sparse CSR and dense float64) using the same
 tier-subset datasets the backed benchmark consumes. Purpose: settle the
 sparse-in-mem and dense-in-mem defaults in
@@ -10,7 +10,7 @@ sparse-in-mem and dense-in-mem defaults in
 Metrics per (dataset, storage_form, algorithm, trial):
   - wall_s              : wall-clock seconds
   - peak_rss_mb         : peak RSS increase (MB) during the SVD call
-  - sigma_corr          : Pearson correlation of singular values vs IRLB reference
+  - sigma_corr          : Pearson correlation of singular values vs Lanczos reference
   - reconstruction_err  : relative Frobenius reconstruction error ||A - U D V'||_F / ||A||_F
                           estimated on a random 500-row probe
 
@@ -67,7 +67,7 @@ if not Path(PYTHON_EXE).exists():
 os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
 DEFAULT_TIERS = ["25k", "50k", "100k", "150k", "200k"]
-ALGORITHMS = ["irlb", "halko"]
+ALGORITHMS = ["lanczos", "halko"]
 STORAGE_FORMS = ["sparse", "dense"]
 DEFAULT_N_COMPONENTS = 30
 DEFAULT_TRIALS = 2
@@ -145,7 +145,7 @@ class BenchRow:
     trial: int
     wall_s: float
     peak_rss_mb: float
-    sigma_corr: float          # vs IRLB reference; NaN for IRLB itself
+    sigma_corr: float          # vs Lanczos reference; NaN for Lanczos itself
     reconstruction_err: float
     status: str
     failure_reason: Optional[str]
@@ -279,7 +279,7 @@ def run_one_in_process(
     algorithm: str,
     trial: int,
     n_components: int,
-    ref_sigma: Optional[np.ndarray],  # IRLB reference for sigma_corr (passed as list from parent)
+    ref_sigma: Optional[np.ndarray],  # Lanczos reference for sigma_corr (passed as list from parent)
     output_jsonl: str,
 ) -> None:
     """Full benchmark run for one (tier, storage, algorithm, trial) combo.
@@ -378,7 +378,7 @@ def collect_reference_sigma(
     storage_form: str,
     n_components: int,
 ) -> Optional[np.ndarray]:
-    """Run IRLB once in-process for a (tier, storage_form) to get a reference sigma."""
+    """Run Lanczos once in-process for a (tier, storage_form) to get a reference sigma."""
     import actionet as an
     try:
         X_sparse, _, _, _ = _prepare_sparse_matrix(tier_label, verbose=False)
@@ -391,7 +391,7 @@ def collect_reference_sigma(
         result = an.run_svd(
             X,
             n_components=n_components,
-            algorithm="irlb",
+            algorithm="lanczos",
             seed=42,
             verbose=False,
         )
@@ -416,7 +416,7 @@ def _child_main(kwargs_json: str) -> None:
 
 
 def _child_ref_main(kwargs_json: str) -> None:
-    """Collect IRLB reference sigma in a subprocess and write it to a JSON file."""
+    """Collect Lanczos reference sigma in a subprocess and write it to a JSON file."""
     kw = json.loads(kwargs_json)
     out_path = kw.pop("out_path")
     sigma = collect_reference_sigma(**kw)
@@ -486,7 +486,7 @@ def dispatch_ref_child(
     scratch_dir: Path,
     timeout_s: float = 7200.0,
 ) -> Optional[np.ndarray]:
-    """Compute reference IRLB sigma in a subprocess (avoids parent RSS bloat)."""
+    """Compute reference Lanczos sigma in a subprocess (avoids parent RSS bloat)."""
     import subprocess
 
     out_path = scratch_dir / f"_ref_sigma_{tier_label}_{storage_form}.json"
@@ -581,7 +581,7 @@ def generate_report(output_dir: Path, jsonl_path: Path) -> None:
 
     report_path = output_dir / "svd_inmemory_benchmark.md"
     lines = [
-        "# In-Memory SVD Algorithm Benchmark: IRLB vs Halko",
+        "# In-Memory SVD Algorithm Benchmark: Lanczos vs Halko",
         "",
         f"Generated: {time.strftime('%Y-%m-%d %H:%M:%S')}",
         "",
@@ -590,7 +590,7 @@ def generate_report(output_dir: Path, jsonl_path: Path) -> None:
         f"- n_components: {int(ok['n_components'].iloc[0])}",
         f"- trials per config: {int(ok.groupby(['dataset','storage_form','algorithm'])['trial'].nunique().max())}",
         f"- reconstruction probe rows: {PROBE_ROWS}",
-        f"- reference algorithm for sigma_corr: IRLB",
+        "- reference algorithm for sigma_corr: Lanczos",
         "",
     ]
 
@@ -605,7 +605,7 @@ def generate_report(output_dir: Path, jsonl_path: Path) -> None:
     )
     lines += ["## Summary (mean across trials)", "", summary.to_markdown(index=False), ""]
 
-    # Per storage-form ratio tables (wall time and RSS), each vs IRLB reference.
+    # Per storage-form ratio tables (wall time and RSS), each vs Lanczos reference.
     for storage in STORAGE_FORMS:
         sub = ok[ok["storage_form"] == storage]
         if sub.empty:
@@ -613,25 +613,25 @@ def generate_report(output_dir: Path, jsonl_path: Path) -> None:
         lines += [f"## {storage.title()} in-memory", ""]
 
         pivot_wall = sub.groupby(["dataset", "algorithm"])["wall_s"].mean().unstack("algorithm")
-        if "irlb" in pivot_wall.columns:
-            for alg in [c for c in pivot_wall.columns if c != "irlb"]:
-                pivot_wall[f"{alg}_vs_irlb"] = pivot_wall[alg] / pivot_wall["irlb"]
-        lines += ["### Wall time (s), ratios vs IRLB", "", pivot_wall.to_markdown(), ""]
+        if "lanczos" in pivot_wall.columns:
+            for alg in [c for c in pivot_wall.columns if c != "lanczos"]:
+                pivot_wall[f"{alg}_vs_lanczos"] = pivot_wall[alg] / pivot_wall["lanczos"]
+        lines += ["### Wall time (s), ratios vs Lanczos", "", pivot_wall.to_markdown(), ""]
 
         pivot_mem = sub.groupby(["dataset", "algorithm"])["peak_rss_mb"].mean().unstack("algorithm")
-        if "irlb" in pivot_mem.columns:
-            for alg in [c for c in pivot_mem.columns if c != "irlb"]:
-                pivot_mem[f"{alg}_vs_irlb"] = pivot_mem[alg] / pivot_mem["irlb"]
-        lines += ["### Peak RSS (MB), ratios vs IRLB", "", pivot_mem.to_markdown(), ""]
+        if "lanczos" in pivot_mem.columns:
+            for alg in [c for c in pivot_mem.columns if c != "lanczos"]:
+                pivot_mem[f"{alg}_vs_lanczos"] = pivot_mem[alg] / pivot_mem["lanczos"]
+        lines += ["### Peak RSS (MB), ratios vs Lanczos", "", pivot_mem.to_markdown(), ""]
 
-        acc = sub[sub["algorithm"] != "irlb"][
+        acc = sub[sub["algorithm"] != "lanczos"][
             ["dataset", "n_obs", "algorithm", "sigma_corr", "reconstruction_err"]
         ]
         if not acc.empty:
             lines += [
-                "### Accuracy (vs IRLB reference)",
+                "### Accuracy (vs Lanczos reference)",
                 "",
-                "> `sigma_corr`: Pearson correlation of singular values vs IRLB.",
+                "> `sigma_corr`: Pearson correlation of singular values vs Lanczos.",
                 "> `reconstruction_err`: relative Frobenius error on a random 500-row probe.",
                 "",
             ]
@@ -648,7 +648,7 @@ def generate_report(output_dir: Path, jsonl_path: Path) -> None:
 
     # Recommendations per storage form
     lines += ["## Recommendations", ""]
-    current_defaults = {"sparse": "irlb", "dense": "halko"}
+    current_defaults = {"sparse": "lanczos", "dense": "halko"}
     acc_threshold = 0.9999
 
     for storage in STORAGE_FORMS:
@@ -662,15 +662,15 @@ def generate_report(output_dir: Path, jsonl_path: Path) -> None:
         for alg in sub["algorithm"].unique():
             wall_medians[alg] = float(sub[sub["algorithm"] == alg]["wall_s"].dropna().median())
             rss_medians[alg] = float(sub[sub["algorithm"] == alg]["peak_rss_mb"].dropna().median())
-            if alg == "irlb":
+            if alg == "lanczos":
                 corr_medians[alg] = float("inf")
             else:
                 corr_medians[alg] = float(sub[sub["algorithm"] == alg]["sigma_corr"].dropna().median())
 
-        # Accuracy filter: keep algs whose median sigma_corr vs IRLB > 0.9999
+        # Accuracy filter: keep algs whose median sigma_corr vs Lanczos > 0.9999
         candidates = {
             alg: w for alg, w in wall_medians.items()
-            if alg == "irlb" or corr_medians.get(alg, 0.0) > acc_threshold
+            if alg == "lanczos" or corr_medians.get(alg, 0.0) > acc_threshold
         }
 
         cur = current_defaults[storage]
@@ -698,7 +698,7 @@ def generate_report(output_dir: Path, jsonl_path: Path) -> None:
                         f"Winner median wall={winner_wall:.3f}s vs current {cur.upper()} "
                         f"median wall={cur_wall:.3f}s ({wall_gain*100:.1f}% faster). "
                         f"Peak RSS ratio winner/current = {rss_ratio:.2f}. "
-                        f"Winner sigma_corr vs IRLB median = "
+                        f"Winner sigma_corr vs Lanczos median = "
                         f"{corr_medians[winner] if corr_medians[winner] != float('inf') else float('nan')}."
                     )
                 else:
@@ -784,7 +784,7 @@ def run_benchmark(
                 continue
 
             print(f"\n  storage_form: {storage_form}", flush=True)
-            print(f"  Collecting IRLB reference sigma for {tier_label}/{storage_form} ...", flush=True)
+            print(f"  Collecting Lanczos reference sigma for {tier_label}/{storage_form} ...", flush=True)
             ref_sigma = dispatch_ref_child(
                 tier_label=tier_label,
                 storage_form=storage_form,
@@ -793,7 +793,7 @@ def run_benchmark(
             )
             if ref_sigma is None:
                 print(
-                    f"  WARNING: could not collect IRLB reference sigma for {tier_label}/{storage_form}.",
+                    f"  WARNING: could not collect Lanczos reference sigma for {tier_label}/{storage_form}.",
                     flush=True,
                 )
 
@@ -811,8 +811,8 @@ def run_benchmark(
                         f"\n  Running: {tier_label} {storage_form} {algorithm} trial={trial}",
                         flush=True,
                     )
-                    # IRLB is its own reference (sigma_corr = NaN); others compare against it.
-                    ref = ref_sigma if algorithm != "irlb" else None
+                    # Lanczos is its own reference (sigma_corr = NaN); others compare against it.
+                    ref = ref_sigma if algorithm != "lanczos" else None
                     status = dispatch_child(
                         tier_label=tier_label,
                         storage_form=storage_form,
@@ -839,7 +839,7 @@ def run_benchmark(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Benchmark in-memory SVD: IRLB vs Halko (sparse and dense)",
+        description="Benchmark in-memory SVD: Lanczos vs Halko (sparse and dense)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(

@@ -76,11 +76,11 @@ def _store(a, storage, tmp_path):
 @pytest.mark.parametrize("storage", ["sparse", "dense", "backed"])
 def test_kernel_and_corrections_match_dense_svd(adata, storage, tmp_path):
     a = _store(adata, storage, tmp_path)
-    an.reduce_kernel(a, n_components=K, svd_algorithm="irlb", verbose=False)
-    an.correct_batch_effect(a, batch_key="batch", svd_algorithm="irlb")
-    an.correct_basal_expression(a, BASAL, corrected_key="basal", svd_algorithm="irlb")
+    an.reduce_kernel(a, n_components=K, svd_algorithm="lanczos", verbose=False)
+    an.correct_batch_effect(a, batch_key="batch", svd_algorithm="lanczos")
+    an.correct_basal_expression(a, BASAL, corrected_key="basal", svd_algorithm="lanczos")
     an.correct_basal_expression(a, BASAL, reduction_key="action_corrected", corrected_key="both",
-                                svd_algorithm="irlb")
+                                svd_algorithm="lanczos")
     X = _dense_x(a)
     for key in ("action", "action_corrected", "basal", "both"):
         assert _exact_error(a, key, X) < 1e-6, key
@@ -121,7 +121,7 @@ def test_solver_defaults_and_provenance(adata, storage, tmp_path):
     an.reduce_kernel(a, n_components=K, verbose=False)
     an.correct_batch_effect(a, batch_key="batch", seed=3)
     an.correct_basal_expression(a, BASAL, corrected_key="basal", seed=3)
-    name = "irlb" if storage == "sparse" else "halko"
+    name = "lanczos" if storage == "sparse" else "halko"
     for key in ("action_corrected", "basal"):
         params = a.uns[f"{key}_reduction_params"]
         assert params["svd_algorithm_name"] == name == a.uns["action_reduction_params"]["svd_algorithm_name"]
@@ -142,10 +142,10 @@ def test_corrections_reject_an_unknown_algorithm(adata):
 
 def test_corrections_warn_without_convergence(adata):
     an.reduce_kernel(adata, n_components=K, verbose=False)
-    with pytest.warns(RuntimeWarning, match="correct_batch_effect: IRLB did not converge") as caught:
+    with pytest.warns(RuntimeWarning, match="correct_batch_effect: Lanczos did not converge") as caught:
         an.correct_batch_effect(adata, batch_key="batch", max_iter=1)
     assert any(w.filename == __file__ for w in caught)
-    with pytest.warns(RuntimeWarning, match="correct_basal_expression: IRLB did not converge"):
+    with pytest.warns(RuntimeWarning, match="correct_basal_expression: Lanczos did not converge"):
         an.correct_basal_expression(adata, BASAL, max_iter=1)
     assert adata.uns["action_corrected_reduction_params"]["svd_converged"] is False
 
@@ -199,7 +199,7 @@ def test_compressed_backed_data(adata, tmp_path, monkeypatch, allow_compressed):
     path = tmp_path / "x.h5ad"
     adata.write_h5ad(path, compression="gzip")
     backed = ad.read_h5ad(path, backed="r+")
-    an.reduce_kernel(backed, n_components=K, svd_algorithm="irlb", verbose=False)
+    an.reduce_kernel(backed, n_components=K, svd_algorithm="lanczos", verbose=False)
 
     from actionet.decomposition import svd as module
 
@@ -207,7 +207,7 @@ def test_compressed_backed_data(adata, tmp_path, monkeypatch, allow_compressed):
     original = module._maybe_decompress_backed_path
     monkeypatch.setattr(module, "_maybe_decompress_backed_path",
                         lambda *args, **kw: temporary.append(original(*args, **kw)) or temporary[-1])
-    an.correct_batch_effect(backed, batch_key="batch", svd_algorithm="irlb", allow_compressed=allow_compressed)
+    an.correct_batch_effect(backed, batch_key="batch", svd_algorithm="lanczos", allow_compressed=allow_compressed)
     assert _exact_error(backed, "action_corrected") < 1e-6
     assert len(temporary) == 1 and (temporary[0] is None) is allow_compressed
     assert sorted(p.name for p in tmp_path.iterdir()) == ["x.h5ad"]
@@ -244,12 +244,22 @@ def test_smoothing_a_correction_with_zero_singular_values():
     an.normalize_anndata(a, target_sum=1e3)
     an.reduce_kernel(a, n_components=15, verbose=False)
     an.correct_batch_effect(a, batch_key="batch")
-    assert (_sigma(a, "action_corrected") == 0.0).any()
+    sigma = _sigma(a, "action_corrected")
+    zero_mask = sigma < 1e-12 * sigma[0]
+    assert zero_mask.any()
 
     G = sp.random(a.n_obs, a.n_obs, 0.2, format="csr", random_state=0)
     a.obsp["actionet"] = sp.csr_matrix(G + G.T + sp.identity(a.n_obs))
     an.smooth_kernel(a, reduction_key="action_corrected")
     assert np.isfinite(a.obsm["action_smoothed"]).all()
+
+    # Exact-zero trailing singular values must also divide safely without NaN.
+    sigma_exact = sigma.copy()
+    sigma_exact[zero_mask] = 0.0
+    a.uns["action_corrected_reduction_params"]["sigma"] = sigma_exact
+    a.obsm["action_corrected"][:, zero_mask] = 0.0
+    an.smooth_kernel(a, reduction_key="action_corrected", key_added="action_smoothed_zero")
+    assert np.isfinite(a.obsm["action_smoothed_zero"]).all()
 
 
 def test_precomputed_svd_warns_and_keeps_its_width(adata):

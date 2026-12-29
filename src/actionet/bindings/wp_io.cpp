@@ -210,49 +210,6 @@ void close_backed_operator(const std::shared_ptr<actionet::MatrixOperator>& op) 
     );
 }
 
-py::dict run_svd_backed_operator(std::shared_ptr<actionet::MatrixOperator> op,
-                                 int k = 30, int max_it = 0, int seed = 0,
-                                 int algorithm = actionet::ALG_HALKO, bool verbose = true) {
-    if (!op) {
-        throw std::runtime_error("run_svd_backed_operator: operator is null");
-    }
-    validate_python_svd_algorithm(algorithm, "run_svd_backed_operator");
-    actionet::SVDResult res = interruptible([&] {
-        return actionet::runSVD_Operator(*op, k, max_it, seed, algorithm, verbose);
-    });
-    return svd_to_dict(std::move(res));
-}
-
-py::dict reduce_kernel_backed_operator(std::shared_ptr<actionet::MatrixOperator> op,
-                                       int k = 50, int svd_alg = actionet::ALG_HALKO,
-                                       int max_it = 0, int seed = 0, bool verbose = true) {
-    if (!op) {
-        throw std::runtime_error("reduce_kernel_backed_operator: operator is null");
-    }
-    validate_python_svd_algorithm(svd_alg, "reduce_kernel_backed_operator");
-    actionet::KernelReductionResult res = interruptible([&] {
-        return actionet::reduceKernel_Operator(*op, k, svd_alg, max_it, seed, verbose);
-    });
-    return kernel_reduction_with_svd_to_dict(std::move(res));
-}
-
-py::dict reduce_kernel_from_svd_backed_operator(std::shared_ptr<actionet::MatrixOperator> op,
-                                                py::array_t<double> u, py::object d,
-                                                py::array_t<double> v, bool verbose = true) {
-    if (!op) {
-        throw std::runtime_error("reduce_kernel_from_svd_backed_operator: operator is null");
-    }
-
-    actionet::SVDResult svd;
-    svd.U = numpy_to_arma_mat(u);
-    svd.sigma = parse_sigma(d);
-    svd.V = numpy_to_arma_mat(v);
-    actionet::KernelReductionResult res = interruptible([&] {
-        return actionet::reduceKernelFromSVD_Operator(*op, svd, verbose);
-    });
-    return kernel_reduction_to_dict(std::move(res));
-}
-
 void init_io(py::module_ &m) {
     py::class_<actionet::MatrixOperator, std::shared_ptr<actionet::MatrixOperator>>(m, "MatrixOperator");
 
@@ -311,20 +268,6 @@ void init_io(py::module_ &m) {
     m.def("close_backed_operator", &close_backed_operator,
           "Release HDF5 resources owned by a backed matrix operator",
           py::arg("op"));
-
-    m.def("run_svd_backed_operator", &run_svd_backed_operator,
-          "Run SVD with a MatrixOperator-backed input",
-          py::arg("op"), py::arg("k") = 30, py::arg("max_it") = 0, py::arg("seed") = 0,
-          py::arg("algorithm") = actionet::ALG_HALKO, py::arg("verbose") = true);
-
-    m.def("reduce_kernel_backed_operator", &reduce_kernel_backed_operator,
-          "Reduce kernel with a MatrixOperator-backed input",
-          py::arg("op"), py::arg("k") = 50, py::arg("svd_alg") = actionet::ALG_HALKO,
-          py::arg("max_it") = 0, py::arg("seed") = 0, py::arg("verbose") = true);
-
-    m.def("reduce_kernel_from_svd_backed_operator", &reduce_kernel_from_svd_backed_operator,
-          "Reduce kernel from precomputed SVD with a MatrixOperator-backed input",
-          py::arg("op"), py::arg("u"), py::arg("d"), py::arg("v"), py::arg("verbose") = true);
 
     m.def("backed_take_columns",
           [](std::shared_ptr<actionet::MatrixOperator> op,

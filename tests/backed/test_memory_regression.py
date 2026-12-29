@@ -103,7 +103,7 @@ class TestReduceKernelParity:
         assert adata_mem.varm["action_U"].shape == adata_backed.varm["action_U"].shape
 
     def test_subspace_overlap(self, tmp_path):
-        """IRLB vs Halko produce different bases; check subspace overlap >= 0.8."""
+        """Lanczos vs Halko produce different bases; check subspace overlap >= 0.8."""
         adata_mem, adata_backed = _prepare_pair(tmp_path)
 
         an.reduce_kernel(adata_mem, n_components=_N_COMPONENTS, seed=1, inplace=True)

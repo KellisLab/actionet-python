@@ -136,7 +136,7 @@ def test_layout_vertex_weight_and_init_views(kind):
 def svd_inputs():
     rng = np.random.default_rng(5)
     S = rng.random((40, 25))
-    svd = _core.run_svd_dense(S, 5, 0, 0, 1, False)
+    svd = _core.run_svd(S, 5, 0, 0, 1, False)
     A = rng.random((40, 2))
     B = rng.random((25, 2))
     return S, svd["u"], np.asarray(svd["d"]).copy(), svd["v"], A, B
@@ -170,8 +170,8 @@ def test_perturbed_svd_views(svd_inputs, kind):
 @pytest.mark.parametrize("kind", VIEWS)
 def test_reduce_kernel_from_svd_sigma_views(svd_inputs, kind, form):
     S, u, d, v, _, _ = svd_inputs
-    expected = _core.reduce_kernel_from_svd_dense(S, u, d, v, False)
-    got = _core.reduce_kernel_from_svd_dense(S, u, _sigma_forms(d, kind)[form], v, False)
+    expected = _core.reduce_kernel_from_svd(S, u, d, v, False)
+    got = _core.reduce_kernel_from_svd(S, u, _sigma_forms(d, kind)[form], v, False)
     _assert_dicts_equal(got, expected)
 
 

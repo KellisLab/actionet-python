@@ -42,7 +42,7 @@ def test_algorithm_message_uses_the_logger(adata, dense, caplog, capfd):
         adata.X = adata.X.toarray()
     with caplog.at_level(logging.INFO, logger="actionet"):
         an.reduce_kernel(adata, n_components=5, verbose=True)
-    assert f"Auto-selected {'Halko' if dense else 'IRLB'}" in caplog.text
+    assert f"Auto-selected {'Halko' if dense else 'Lanczos'}" in caplog.text
     assert "Auto-selected" not in capfd.readouterr().out
 
     caplog.clear()

@@ -39,7 +39,7 @@ from ..io.operator import open_backed_operator_for
 _logger = logging.getLogger("actionet")
 
 _SVD_ALGORITHM_TO_ID = {
-    "irlb": 0,
+    "lanczos": 0,
     "halko": 1,
 }
 _SVD_ID_TO_ALGORITHM = {v: k for k, v in _SVD_ALGORITHM_TO_ID.items()}
@@ -64,10 +64,10 @@ def _lazy_solver_params(lazy_transform: Optional[LazyTransform]) -> dict:
 def _warn_if_not_converged(diagnostics: dict, *, context: str) -> None:
     if diagnostics["svd_converged"]:
         return
-    n_iter = diagnostics["svd_n_restarts"] + 1
+    n_restarts = diagnostics["svd_n_restarts"]
     warnings.warn(
-        f"{context}: IRLB did not converge in {n_iter} iterations; the result is the "
-        "approximation from the last iteration. Increase `max_iter`.",
+        f"{context}: Lanczos did not converge in {n_restarts} restarts; the result is the "
+        "approximation from the last cycle. Increase `max_iter`.",
         RuntimeWarning,
         stacklevel=3,
     )
@@ -90,18 +90,17 @@ def _select_svd_algorithm_inmemory(S: Any, algorithm: str, verbose: bool = True)
 
     Defaults:
 
-    - Sparse inputs -> IRLB, for accuracy. At its defaults Halko can be up to
-      1.7x faster on real single-cell matrices, but its worst singular value
-      is 2-5% off; run long enough to be within 1%, it is no faster. See
+    - Sparse inputs -> Lanczos, for accuracy. At its defaults Halko can be
+      faster on real single-cell matrices, but its worst singular value is
+      2-5% off; run long enough to be within 1%, it is no faster. See
       ``docs/svd_algorithm_benchmark.md``.
-    - Dense inputs -> Halko. Halko is 2-3.6x faster than IRLB on dense
-      input at every tier benchmarked. Same benchmark reference as above.
+    - Dense inputs -> Halko.
 
     Sparse ``nnz`` is 64-bit clean because ``libactionet`` force-defines
-    ``ARMA_64BIT_WORD``, so IRLB handles matrices with more than 2^31 non-zero
-    entries directly. The remaining hard limit is per-axis: matrix row and
-    column counts must fit in ``INT_MAX`` (~2.1B). Inputs that exceed that
-    limit will fail inside the C++ SVD entry points with a clear error.
+    ``ARMA_64BIT_WORD``, so Lanczos handles matrices with more than 2^31
+    non-zero entries directly. The remaining hard limit is per-axis: matrix
+    row and column counts must fit in ``INT_MAX`` (~2.1B). Inputs that exceed
+    that limit will fail inside the C++ SVD entry points with a clear error.
     """
     if algorithm != "auto":
         return _SVD_ALGORITHM_TO_ID[algorithm]
@@ -110,8 +109,8 @@ def _select_svd_algorithm_inmemory(S: Any, algorithm: str, verbose: bool = True)
         total_elements = S.nnz
         sparsity = 1.0 - (total_elements / np.prod(S.shape))
         if verbose:
-            _logger.info("Auto-selected IRLB for sparse matrix (%.1f%% sparse)", 100 * sparsity)
-        return _SVD_ALGORITHM_TO_ID["irlb"]
+            _logger.info("Auto-selected Lanczos for sparse matrix (%.1f%% sparse)", 100 * sparsity)
+        return _SVD_ALGORITHM_TO_ID["lanczos"]
 
     total_elements = np.prod(S.shape)
     if verbose:
@@ -122,28 +121,21 @@ def _select_svd_algorithm_inmemory(S: Any, algorithm: str, verbose: bool = True)
 def _select_svd_algorithm_backed(algorithm: str, verbose: bool = True) -> int:
     """Auto-select an SVD algorithm for a backed (HDF5-streamed) matrix.
 
-    For backed inputs, Halko is the unconditional auto-default. Empirical
-    evidence across 25k-200k cell tiers shows:
-
-    - IRLB is 6.5-7.3x slower than Halko on backed data at every tier
-      (``tests/benchmark_backed_svd_algorithm.py``).
-    - At its defaults, Halko's worst of 30 singular values is 2-5% off and up
-      to 4 components are more than 1% off; IRLB is accurate to about 1e-6.
-
-    Halko is preferred as the default because its fixed matvec count
-    (``2*(iters+1)`` passes) gives a predictable NNZ-proportional I/O cost
-    model, which is easier to reason about for atlas-scale streaming than
-    IRLB's convergence-driven iteration count. See ``context/DECISIONS.md``
-    ("Backed SVD algorithm default") and ``docs/svd_algorithm_benchmark.md``.
-    IRLB remains available as an explicit backed choice via ``algorithm=``.
+    For backed inputs, Halko is the unconditional auto-default because its
+    fixed matvec count (``2*(iters+1)`` passes) gives a predictable
+    NNZ-proportional I/O cost model, which is easier to reason about for
+    atlas-scale streaming than Lanczos's convergence-driven iteration count.
+    See ``context/DECISIONS.md`` ("Backed SVD algorithm default") and
+    ``docs/svd_algorithm_benchmark.md``. Lanczos remains available as an
+    explicit backed choice via ``algorithm="lanczos"``.
     """
     if algorithm == "auto":
         if verbose:
             _logger.info("Detected backed matrix: selecting Halko operator path")
         return _SVD_ALGORITHM_TO_ID["halko"]
 
-    if algorithm not in {"halko", "irlb"}:
-        raise ValueError("Backed matrices support only 'auto', 'halko', or 'irlb'")
+    if algorithm not in {"halko", "lanczos"}:
+        raise ValueError("Backed matrices support only 'auto', 'halko', or 'lanczos'")
     return _SVD_ALGORITHM_TO_ID[algorithm]
 
 
@@ -294,10 +286,10 @@ def run_svd(
     n_components : int
         Number of singular values/vectors to compute (at least 1).
     algorithm : str or None
-        SVD algorithm: ``"auto"``, ``"irlb"``, or ``"halko"``.
+        SVD algorithm: ``"auto"``, ``"lanczos"``, or ``"halko"``.
         ``"auto"`` selects based on matrix properties and storage mode.
-        Sparse inputs with ``nnz > 2^31 - 1`` are supported directly by IRLB;
-        per-axis row/column counts must still fit in ``INT_MAX``.
+        Sparse inputs with ``nnz > 2^31 - 1`` are supported directly by
+        Lanczos; per-axis row/column counts must still fit in ``INT_MAX``.
     max_iter : int
         Maximum iterations for iterative solvers (0 = solver default).
     seed : int
@@ -340,21 +332,21 @@ def run_svd(
         ``"d"``, ``"v"``:
 
         - ``svd_algorithm``: integer id of the SVD algorithm actually used
-          (``0`` = IRLB, ``1`` = Halko).
+          (``0`` = Lanczos, ``1`` = Halko).
         - ``svd_algorithm_name``: human-readable name for the resolved id.
         - ``svd_backend_requested`` / ``svd_backend_resolved``: SVD backend
           slot for future GPU dispatch. Both are currently ``"cpu"``.
-        - ``svd_converged``: False when IRLB reached ``max_iter`` before
+        - ``svd_converged``: False when Lanczos reached ``max_iter`` before
           converging (always True for Halko).
-        - ``svd_n_restarts``: IRLB restarts (0 for Halko).
+        - ``svd_n_restarts``: Lanczos restarts (0 for Halko).
         - ``svd_n_matvec``: products with the matrix or its transpose,
           counted per vector.
 
     Warns
     -----
     RuntimeWarning
-        If IRLB does not converge within ``max_iter`` iterations. The result
-        is then the approximation from the last iteration.
+        If Lanczos does not converge within ``max_iter`` iterations. The
+        result is then the approximation from the last iteration.
     """
     backed_chunk_size, backed_write_chunk_size = resolve_backed_write_chunk_size(
         backed_chunk_size,
@@ -394,13 +386,10 @@ def run_svd(
             n_threads=backed_n_threads,
             verbose=verbose,
         ) as op:
-            result = _core.run_svd_backed_operator(op, n_components, max_iter, seed, algorithm_id, verbose)
-    elif sp.issparse(matrix):
-        algorithm_id = _select_svd_algorithm_inmemory(matrix, algorithm_name, verbose)
-        result = _core.run_svd_sparse(matrix, n_components, max_iter, seed, algorithm_id, verbose)
+            result = _core.run_svd(op, n_components, max_iter, seed, algorithm_id, verbose)
     else:
         algorithm_id = _select_svd_algorithm_inmemory(matrix, algorithm_name, verbose)
-        result = _core.run_svd_dense(matrix, n_components, max_iter, seed, algorithm_id, verbose)
+        result = _core.run_svd(matrix, n_components, max_iter, seed, algorithm_id, verbose)
 
     diagnostics = _svd_diagnostics(result)
     _warn_if_not_converged(diagnostics, context="run_svd")

@@ -233,8 +233,8 @@ def correct_batch_effect(
         terms, as in the original prototype. See :func:`build_batch_design`.
         Requires *batch_key*.
     svd_algorithm : str or None
-        ``"auto"``, ``"irlb"`` or ``"halko"``, resolved from the current
-        storage as in :func:`reduce_kernel` (IRLB for in-memory sparse data,
+        ``"auto"``, ``"lanczos"`` or ``"halko"``, resolved from the current
+        storage as in :func:`reduce_kernel` (Lanczos for in-memory sparse data,
         Halko for dense and backed data).
     max_iter : int
         Maximum SVD iterations (0 = solver default).
@@ -269,7 +269,7 @@ def correct_batch_effect(
     Warns
     -----
     RuntimeWarning
-        If IRLB does not converge within ``max_iter`` iterations.
+        If Lanczos does not converge within ``max_iter`` iterations.
     """
     corrected_key = f"{reduction_key}_{corrected_suffix}"
 
@@ -446,8 +446,8 @@ def correct_basal_expression(
         Pre-computed lazy transform for backed inputs on ``.X`` only.
         ``None`` means no transformation is applied.
     svd_algorithm : str or None
-        ``"auto"``, ``"irlb"`` or ``"halko"``, resolved from the current
-        storage as in :func:`reduce_kernel` (IRLB for in-memory sparse data,
+        ``"auto"``, ``"lanczos"`` or ``"halko"``, resolved from the current
+        storage as in :func:`reduce_kernel` (Lanczos for in-memory sparse data,
         Halko for dense and backed data).
     max_iter : int
         Maximum SVD iterations (0 = solver default).
@@ -477,7 +477,7 @@ def correct_basal_expression(
     Warns
     -----
     RuntimeWarning
-        If IRLB does not converge within ``max_iter`` iterations.
+        If Lanczos does not converge within ``max_iter`` iterations.
     """
     if backed_n_threads < 0:
         raise ValueError("`backed_n_threads` must be >= 0")

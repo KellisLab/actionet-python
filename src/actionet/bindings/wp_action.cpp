@@ -134,20 +134,13 @@ py::dict merge_archetypes(py::object S_r, py::object C_stacked,
 
 // reduce_kernel =======================================================================================================
 
-py::dict reduce_kernel_sparse(py::object S, int k = 50, int svd_alg = 0,
-                               int max_it = 0, int seed = 0, bool verbose = true) {
-    validate_python_svd_algorithm(svd_alg, "reduce_kernel_sparse");
-    return kernel_reduction_with_svd_to_dict(with_sparse_operator(S, caches_transpose(svd_alg), [&](const actionet::MatrixOperator& op) {
-        return actionet::reduceKernel_Operator(op, k, svd_alg, max_it, seed, verbose);
-    }));
-}
-
-py::dict reduce_kernel_dense(py::object S, int k = 50, int svd_alg = 0,
-                              int max_it = 0, int seed = 0, bool verbose = true) {
-    validate_python_svd_algorithm(svd_alg, "reduce_kernel_dense");
-    return kernel_reduction_with_svd_to_dict(with_dense_operator(S, [&](const actionet::MatrixOperator& op) {
-        return actionet::reduceKernel_Operator(op, k, svd_alg, max_it, seed, verbose);
-    }));
+py::dict reduce_kernel(py::object S, int k = 50, int svd_alg = actionet::ALG_LANCZOS,
+                       int max_it = 0, int seed = 0, bool verbose = true) {
+    validate_python_svd_algorithm(svd_alg, "reduce_kernel");
+    return kernel_reduction_with_svd_to_dict(
+        with_operator(S, [&](const actionet::MatrixOperator& op) {
+            return actionet::reduceKernel_Operator(op, k, svd_alg, max_it, seed, verbose);
+        }));
 }
 
 namespace {
@@ -161,18 +154,10 @@ namespace {
     }
 } // namespace
 
-py::dict reduce_kernel_from_svd_sparse(py::object S, py::array_t<double> u, py::object d,
-                                       py::array_t<double> v, bool verbose = true) {
+py::dict reduce_kernel_from_svd(py::object S, py::array_t<double> u, py::object d,
+                                py::array_t<double> v, bool verbose = true) {
     const actionet::SVDResult svd = svd_from_python(u, d, v);
-    return kernel_reduction_to_dict(with_sparse_operator(S, false, [&](const actionet::MatrixOperator& op) {
-        return actionet::reduceKernelFromSVD_Operator(op, svd, verbose);
-    }));
-}
-
-py::dict reduce_kernel_from_svd_dense(py::object S, py::array_t<double> u, py::object d,
-                                      py::array_t<double> v, bool verbose = true) {
-    const actionet::SVDResult svd = svd_from_python(u, d, v);
-    return kernel_reduction_to_dict(with_dense_operator(S, [&](const actionet::MatrixOperator& op) {
+    return kernel_reduction_to_dict(with_operator(S, [&](const actionet::MatrixOperator& op) {
         return actionet::reduceKernelFromSVD_Operator(op, svd, verbose);
     }));
 }
@@ -239,20 +224,13 @@ void init_action(py::module_ &m) {
           py::arg("verbose") = true);
 
     // reduce_kernel
-    m.def("reduce_kernel_sparse", &reduce_kernel_sparse, "Reduce kernel (sparse)",
-          py::arg("S"), py::arg("k") = 50, py::arg("svd_alg") = 0,
+    m.def("reduce_kernel", &reduce_kernel,
+          "Reduce kernel on a scipy sparse matrix, dense array, or backed operator",
+          py::arg("S"), py::arg("k") = 50, py::arg("svd_alg") = actionet::ALG_LANCZOS,
           py::arg("max_it") = 0, py::arg("seed") = 0, py::arg("verbose") = true);
 
-    m.def("reduce_kernel_dense", &reduce_kernel_dense, "Reduce kernel (dense)",
-          py::arg("S"), py::arg("k") = 50, py::arg("svd_alg") = 0,
-          py::arg("max_it") = 0, py::arg("seed") = 0, py::arg("verbose") = true);
-
-    m.def("reduce_kernel_from_svd_sparse", &reduce_kernel_from_svd_sparse,
-          "Reduce kernel from precomputed SVD (in-memory sparse)",
-          py::arg("S"), py::arg("u"), py::arg("d"), py::arg("v"), py::arg("verbose") = true);
-
-    m.def("reduce_kernel_from_svd_dense", &reduce_kernel_from_svd_dense,
-          "Reduce kernel from precomputed SVD (in-memory dense)",
+    m.def("reduce_kernel_from_svd", &reduce_kernel_from_svd,
+          "Reduce kernel from precomputed SVD on a scipy sparse matrix, dense array, or backed operator",
           py::arg("S"), py::arg("u"), py::arg("d"), py::arg("v"), py::arg("verbose") = true);
 
     // simplex_regression

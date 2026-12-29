@@ -173,8 +173,8 @@ BACKED_HALKO_ITERS = 3000
 
 
 def _solver_args(fn_name, algorithm, max_it):
-    """(max_it, seed, algorithm) for run_svd_*, (algorithm, max_it, seed) for reduce_kernel_*."""
-    return (max_it, 0, algorithm, False) if fn_name.startswith("run_svd") else (algorithm, max_it, 0, False)
+    """(max_it, seed, algorithm) for run_svd, (algorithm, max_it, seed) for reduce_kernel."""
+    return (max_it, 0, algorithm, False) if fn_name == "run_svd" else (algorithm, max_it, 0, False)
 
 
 @pytest.fixture(scope="module")
@@ -183,7 +183,7 @@ def svd_input():
 
 
 @pytest.mark.parametrize("algorithm", [0, 1])
-@pytest.mark.parametrize("fn_name", ["run_svd_sparse", "reduce_kernel_sparse"])
+@pytest.mark.parametrize("fn_name", ["run_svd", "reduce_kernel"])
 def test_sparse_solve_interrupt(fn_name, algorithm, svd_input):
     fn = getattr(_core, fn_name)
     latency = _interrupt_latency(fn, svd_input, 300, *_solver_args(fn_name, algorithm, HALKO_ITERS * algorithm))
@@ -197,7 +197,7 @@ def test_sparse_solve_interrupt(fn_name, algorithm, svd_input):
 def test_dense_solve_interrupt(algorithm):
     X = np.random.default_rng(0).standard_normal((3000, 2000))
     k, max_it = (300, 5 * HALKO_ITERS) if algorithm else (600, 0)
-    assert _interrupt_latency(_core.run_svd_dense, X, k, max_it, 0, algorithm, False) < MAX_LATENCY
+    assert _interrupt_latency(_core.run_svd, X, k, max_it, 0, algorithm, False) < MAX_LATENCY
 
 
 @pytest.mark.parametrize("call", ["run_svd", "reduce_kernel", "correct_batch_effect"])

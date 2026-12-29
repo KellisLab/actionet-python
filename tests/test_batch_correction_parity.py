@@ -107,12 +107,12 @@ def test_sparse_labels_dense_path_parity():
     # Dense X path: convert X to a dense ndarray.
     adata_dense = adata.copy()
     adata_dense.X = adata_dense.X.toarray()
-    actionet.correct_batch_effect(adata_dense, batch_key="batch", reduction_key="action", svd_algorithm="irlb")
+    actionet.correct_batch_effect(adata_dense, batch_key="batch", reduction_key="action", svd_algorithm="lanczos")
     sigma_dense = np.asarray(adata_dense.uns["action_corrected_reduction_params"]["sigma"])
     S_r_dense = adata_dense.obsm["action_corrected"]
 
     # Sparse-labels path on the original sparse adata.
-    actionet.correct_batch_effect(adata, batch_key="batch", reduction_key="action", svd_algorithm="irlb")
+    actionet.correct_batch_effect(adata, batch_key="batch", reduction_key="action", svd_algorithm="lanczos")
     sigma_sparse = np.asarray(adata.uns["action_corrected_reduction_params"]["sigma"])
     S_r_sparse = adata.obsm["action_corrected"]
 

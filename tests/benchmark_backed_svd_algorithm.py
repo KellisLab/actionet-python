@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""benchmark_backed_svd_algorithm.py — Backed SVD algorithm comparison: Halko vs IRLB.
+"""benchmark_backed_svd_algorithm.py — Backed SVD algorithm comparison: Halko vs Lanczos.
 
-Benchmarks run_svd() with algorithm='halko' and 'irlb' on backed
+Benchmarks run_svd() with algorithm='halko' and 'lanczos' on backed
 (HDF5-streamed) AnnData objects across dataset size tiers.
 
 Metrics collected per trial:
@@ -67,7 +67,7 @@ os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 TIERS = [25_000, 50_000, 100_000, 150_000, 200_000]
 TIER_LABELS = {t: f"{t // 1000}k" for t in TIERS}
 
-ALGORITHMS = ["halko", "irlb"]
+ALGORITHMS = ["halko", "lanczos"]
 DEFAULT_N_COMPONENTS = 30
 DEFAULT_CHUNK_SIZE = 4096
 DEFAULT_TRIALS = 2
@@ -590,7 +590,7 @@ def generate_report(output_dir: Path, jsonl_path: Path) -> None:
 
     report_path = output_dir / "svd_algorithm_benchmark.md"
     lines = [
-        "# Backed SVD Algorithm Benchmark: Halko vs IRLB",
+        "# Backed SVD Algorithm Benchmark: Halko vs Lanczos",
         "",
         f"Generated: {time.strftime('%Y-%m-%d %H:%M:%S')}",
         "",
@@ -671,8 +671,8 @@ def generate_report(output_dir: Path, jsonl_path: Path) -> None:
             def _fmt_alg(alg: str) -> str:
                 if alg == "halko":
                     return "Halko"
-                if alg == "irlb":
-                    return "IRLB"
+                if alg == "lanczos":
+                    return "Lanczos"
                 return alg
 
             if winner == "halko":
@@ -728,7 +728,7 @@ def generate_report(output_dir: Path, jsonl_path: Path) -> None:
     print(summary.to_string(index=False), flush=True)
     ratio_cols = [c for c in pivot_wall.columns if isinstance(c, str) and c.endswith("_vs_halko")]
     if ratio_cols:
-        display_cols = [c for c in ["halko", "irlb"] if c in pivot_wall.columns] + ratio_cols
+        display_cols = [c for c in ["halko", "lanczos"] if c in pivot_wall.columns] + ratio_cols
         print("\nSpeed ratio (alg wall / Halko wall) — <1.0 means alg is faster than Halko:", flush=True)
         print(pivot_wall[display_cols].to_string(), flush=True)
     print("="*70, flush=True)
@@ -821,7 +821,7 @@ def run_benchmark(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Benchmark backed SVD: Halko vs IRLB",
+        description="Benchmark backed SVD: Halko vs Lanczos",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(

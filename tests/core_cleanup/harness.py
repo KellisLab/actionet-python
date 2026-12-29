@@ -1802,14 +1802,14 @@ def _reduction_items(prefix: str, a, key: str, with_alg: bool = True) -> Dict[st
 def _step_reduce_kernel(r: Runner) -> StepResult:
     base = r._state_obj("normalized")
     items: Dict[str, Item] = {"input/normalized_digest": Item("digest", sha256_matrix(base.X))}
-    for variant, alg in (("irlb", "auto"), ("halko", "halko")):
+    for variant, alg in (("lanczos", "auto"), ("halko", "halko")):
         a = base.copy()
         op_reduce(a, alg, r.threads)
         items.update(_reduction_items(variant, a, REDUCTION_KEY))
-        if variant == "irlb":
+        if variant == "lanczos":
             r.set_state("reduced", a)
     return StepResult("reduce_kernel", items, params={
-        "n_components": N_COMPONENTS, "seed": 0, "variants": {"irlb": "auto", "halko": "halko"},
+        "n_components": N_COMPONENTS, "seed": 0, "variants": {"lanczos": "auto", "halko": "halko"},
         "normalize": "normalize_anndata defaults",
     })
 
@@ -2073,14 +2073,15 @@ STEP_FUNCS: Dict[str, Callable[[Runner], StepResult]] = {
 
 
 def _feed_reduced(a, items: Mapping[str, Item]) -> None:
-    a.obsm[REDUCTION_KEY] = items["irlb/S_r"].value
-    a.obsm[f"{REDUCTION_KEY}_B"] = items["irlb/B"].value
-    a.varm[f"{REDUCTION_KEY}_U"] = items["irlb/U"].value
-    a.varm[f"{REDUCTION_KEY}_A"] = items["irlb/A"].value
+    prefix = "lanczos" if "lanczos/S_r" in items else "irlb"
+    a.obsm[REDUCTION_KEY] = items[f"{prefix}/S_r"].value
+    a.obsm[f"{REDUCTION_KEY}_B"] = items[f"{prefix}/B"].value
+    a.varm[f"{REDUCTION_KEY}_U"] = items[f"{prefix}/U"].value
+    a.varm[f"{REDUCTION_KEY}_A"] = items[f"{prefix}/A"].value
     a.uns[f"{REDUCTION_KEY}_reduction_params"] = {
-        "sigma": items["irlb/sigma"].value,
-        "n_components": int(items["irlb/sigma"].value.size),
-        "svd_algorithm": int(items["irlb/svd_algorithm"].value[0]),
+        "sigma": items[f"{prefix}/sigma"].value,
+        "n_components": int(items[f"{prefix}/sigma"].value.size),
+        "svd_algorithm": int(items[f"{prefix}/svd_algorithm"].value[0]),
     }
 
 

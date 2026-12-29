@@ -8,7 +8,6 @@ import warnings
 from typing import Literal, Optional, Union
 
 import numpy as np
-import scipy.sparse as sp
 from anndata import AnnData
 
 from .. import _core
@@ -74,14 +73,14 @@ def reduce_kernel(
         Base key under which to store results in ``adata.obsm``, ``adata.varm``,
         and ``adata.uns``.
     svd_algorithm : str or None
-        SVD algorithm: ``"auto"``, ``"irlb"``, or ``"halko"``.
+        SVD algorithm: ``"auto"``, ``"lanczos"``, or ``"halko"``.
         ``"auto"`` selects based on matrix properties and storage mode
-        (sparse in-memory → IRLB; dense in-memory and all backed inputs →
+        (sparse in-memory → Lanczos; dense in-memory and all backed inputs →
         Halko). Sparse inputs with ``nnz > 2^31 - 1`` are supported directly
-        by IRLB; per-axis row/column counts must fit in ``INT_MAX``.
-        IRLB is accurate to about 1e-6. Halko's weakest components can be a
+        by Lanczos; per-axis row/column counts must fit in ``INT_MAX``.
+        Lanczos is accurate to about 1e-6. Halko's weakest components can be a
         few percent off at its defaults (up to 4% at 30 components on real
-        data); pass ``"irlb"`` when that matters.
+        data); pass ``"lanczos"`` when that matters.
     max_iter : int
         Maximum iterations for iterative SVD solvers (0 = solver default).
     seed : int
@@ -129,7 +128,7 @@ def reduce_kernel(
       request exceeds what the matrix or the precomputed SVD allows).
     - ``layer``: the layer reduced (None for ``.X``).
     - ``svd_algorithm``: integer id of the SVD algorithm actually used
-      (``0`` = IRLB, ``1`` = Halko). ``None`` when ``precomputed_svd`` was
+      (``0`` = Lanczos, ``1`` = Halko). ``None`` when ``precomputed_svd`` was
       supplied and no in-house SVD was run.
     - ``svd_algorithm_name``: human-readable name for ``svd_algorithm``
       (``"none"`` when a precomputed SVD was used).
@@ -149,7 +148,7 @@ def reduce_kernel(
     Warns
     -----
     RuntimeWarning
-        If IRLB does not converge within ``max_iter`` iterations.
+        If Lanczos does not converge within ``max_iter`` iterations.
     UserWarning
         If ``precomputed_svd`` is supplied.
     """
@@ -198,11 +197,11 @@ def reduce_kernel(
             verbose=verbose,
         ) as op:
             if precomputed_svd is None:
-                result = _core.reduce_kernel_backed_operator(
+                result = _core.reduce_kernel(
                     op, n_components, svd_algorithm_id, max_iter, seed, verbose
                 )
             else:
-                result = _core.reduce_kernel_from_svd_backed_operator(
+                result = _core.reduce_kernel_from_svd(
                     op,
                     precomputed_svd["u"],
                     precomputed_svd["d"],
@@ -216,31 +215,17 @@ def reduce_kernel(
         )
 
         if precomputed_svd is None:
-            if sp.issparse(S):
-                result = _core.reduce_kernel_sparse(
-                    S, n_components, svd_algorithm_id, max_iter, seed, verbose
-                )
-            else:
-                result = _core.reduce_kernel_dense(
-                    S, n_components, svd_algorithm_id, max_iter, seed, verbose
-                )
+            result = _core.reduce_kernel(
+                S, n_components, svd_algorithm_id, max_iter, seed, verbose
+            )
         else:
-            if sp.issparse(S):
-                result = _core.reduce_kernel_from_svd_sparse(
-                    S,
-                    precomputed_svd["u"],
-                    precomputed_svd["d"],
-                    precomputed_svd["v"],
-                    verbose,
-                )
-            else:
-                result = _core.reduce_kernel_from_svd_dense(
-                    S,
-                    precomputed_svd["u"],
-                    precomputed_svd["d"],
-                    precomputed_svd["v"],
-                    verbose,
-                )
+            result = _core.reduce_kernel_from_svd(
+                S,
+                precomputed_svd["u"],
+                precomputed_svd["d"],
+                precomputed_svd["v"],
+                verbose,
+            )
 
     sigma = np.asarray(result["sigma"]).ravel()
     params = {

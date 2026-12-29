@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""benchmark_irlb_svd_simple.py - Simple benchmark for all IRLB SVD variants.
+"""benchmark_irlb_svd_simple.py - Simple benchmark for all SVD variants.
 
 Benchmarks all SVD implementations (sparse, dense, in-memory, disk-backed)
-across all supported algorithms (IRLB, Halko).
+across all supported algorithms (Lanczos, Halko).
 
 Usage:
     python tests/benchmark_irlb_svd_simple.py [--size small|medium|large] [--output results.csv]
@@ -38,7 +38,7 @@ class BenchmarkResult:
     """Single benchmark result."""
     matrix_type: str      # sparse/dense
     storage_mode: str     # inmemory/backed
-    algorithm: str        # irlb/halko
+    algorithm: str        # lanczos/halko
     n_obs: int
     n_vars: int
     n_components: int
@@ -193,7 +193,7 @@ def run_benchmarks(
 ) -> pd.DataFrame:
     """Run comprehensive benchmark suite."""
     if algorithms is None:
-        algorithms = ["irlb", "halko"]
+        algorithms = ["lanczos", "halko"]
 
     preset = SIZE_PRESETS[size]
     n_obs = preset["n_obs"]
@@ -285,17 +285,17 @@ def print_summary(df: pd.DataFrame) -> None:
     print(summary.to_string())
     print()
 
-    # Speed comparisons (relative to IRLB)
-    if "irlb" in df["algorithm"].values:
-        print("Speed Comparison (relative to IRLB, lower is faster)")
+    # Speed comparisons (relative to Lanczos)
+    if "lanczos" in df["algorithm"].values:
+        print("Speed Comparison (relative to Lanczos, lower is faster)")
         print("-" * 80)
         for (mtype, smode), group in df.groupby(["matrix_type", "storage_mode"]):
-            irlb_time = group[group["algorithm"] == "irlb"]["wall_time_s"].values
-            if len(irlb_time) > 0:
-                irlb_time = irlb_time[0]
+            lanczos_time = group[group["algorithm"] == "lanczos"]["wall_time_s"].values
+            if len(lanczos_time) > 0:
+                lanczos_time = lanczos_time[0]
                 print(f"\n{mtype} {smode}:")
                 for _, row in group.iterrows():
-                    ratio = row["wall_time_s"] / irlb_time
+                    ratio = row["wall_time_s"] / lanczos_time
                     marker = "✓" if ratio <= 1.2 else "⚠" if ratio <= 2.0 else "✗"
                     print(f"  {marker} {row['algorithm']:8s}: {ratio:5.2f}x  ({row['wall_time_s']:.3f}s)")
         print()
@@ -318,7 +318,7 @@ def print_summary(df: pd.DataFrame) -> None:
 def main():
     """Main entry point."""
     parser = argparse.ArgumentParser(
-        description="Benchmark all IRLB SVD implementations",
+        description="Benchmark all SVD implementations",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(
@@ -330,8 +330,8 @@ def main():
     parser.add_argument(
         "--algorithms",
         nargs="+",
-        default=["irlb", "halko"],
-        choices=["irlb", "halko"],
+        default=["lanczos", "halko"],
+        choices=["lanczos", "halko"],
         help="Algorithms to benchmark",
     )
     parser.add_argument(

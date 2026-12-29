@@ -39,7 +39,7 @@ T2:
 steps:
   reduce_kernel:
     # Halko's sketch is portable since P4.1. Linux (GCC with OpenBLAS, system and
-    # conda-forge) matches the macOS goldens at T1, IRLB and Halko (2026-12-25).
+    # conda-forge) matches the macOS goldens at T1, Lanczos and Halko (2026-12-25).
     portable: {"*": "T2", "input/counts_sha256": "T0", "input/normalized_digest": "T3"}
   reduce_kernel_backed:
     portable: {"*": "T2", "input/counts_sha256": "T0", "*/normalized_digest": "T3"}
