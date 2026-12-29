@@ -4,7 +4,9 @@ For one ``.h5ad`` file, times
 
 - one product ``S' D`` through a backed operator, for several block widths and
   thread counts, with and without a lazy transform, reporting wall time, user
-  and system time, and minor page faults;
+  and system time, and minor page faults; on builds that have
+  ``_core.backed_block_profile`` (core-cleanup P8, slice C), also the seconds of
+  the pass spent in HDF5 reads, in the decode and in the products;
 - column takes (dense and sparse output) for 1, 10, 100 and 1000 columns;
 - the peak resident memory of the process up to that point;
 - the raw read of the sparse ``data`` and ``indices`` datasets with h5py.
@@ -30,17 +32,31 @@ import numpy as np
 import actionet._core as _core
 
 
-def _measure(fn, repeats):
+def _measure(fn, repeats, op=None):
+    """Medians over ``repeats`` calls. With a sparse operator ``op``, also its block profile per call."""
+    profiled = op is not None and hasattr(_core, "backed_block_profile") and isinstance(
+        op, _core.BackedSparseMatrixOperator)
     rows = []
+    phases = []
     for _ in range(repeats):
+        if profiled:
+            _core.backed_block_profile(op, reset=True)
         r0 = resource.getrusage(resource.RUSAGE_SELF)
         t0 = time.perf_counter()
         fn()
         wall = time.perf_counter() - t0
         r1 = resource.getrusage(resource.RUSAGE_SELF)
         rows.append((wall, r1.ru_utime - r0.ru_utime, r1.ru_stime - r0.ru_stime, r1.ru_minflt - r0.ru_minflt))
+        if profiled:
+            p = _core.backed_block_profile(op)
+            phases.append((p["read_seconds"], p["decode_seconds"], p["visit_seconds"], p["blocks_read"]))
     wall, user, system, faults = (statistics.median(c) for c in zip(*rows))
-    return {"wall_s": round(wall, 3), "user_s": round(user, 2), "sys_s": round(system, 2), "minor_faults": int(faults)}
+    out = {"wall_s": round(wall, 3), "user_s": round(user, 2), "sys_s": round(system, 2), "minor_faults": int(faults)}
+    if phases:
+        read, decode, product, blocks = (statistics.median(c) for c in zip(*phases))
+        out.update(read_s=round(read, 3), decode_s=round(decode, 3), product_s=round(product, 3),
+                   blocks_read=int(blocks))
+    return out
 
 
 def main() -> None:
@@ -79,10 +95,14 @@ def main() -> None:
                                               n_threads=nt, **kwargs)
             for q in widths:
                 row = {"transform": label, "threads": nt, "columns": q,
-                       **_measure(lambda: _core.design_product(op, dense=blocks[q]), args.repeats)}
+                       **_measure(lambda: _core.design_product(op, dense=blocks[q]), args.repeats, op)}
                 passes.append(row)
+                phases = ""
+                if "read_s" in row:
+                    phases = (f"  read {row['read_s']:.3f}  decode {row['decode_s']:.3f}  "
+                              f"products {row['product_s']:.3f}  ({row['blocks_read']} blocks)")
                 print(f"pass {label:8s} threads={nt:2d} columns={q:2d}  {row['wall_s']:7.3f} s  "
-                      f"user {row['user_s']:6.2f}  sys {row['sys_s']:5.2f}  faults {row['minor_faults']}")
+                      f"user {row['user_s']:6.2f}  sys {row['sys_s']:5.2f}  faults {row['minor_faults']}{phases}")
             _core.close_backed_operator(op)
     out["passes"] = passes
 

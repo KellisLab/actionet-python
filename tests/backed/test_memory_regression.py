@@ -7,7 +7,7 @@ affected by the orientation-unification memory regressions:
 Part A tests assert structural equivalence and contiguity.
 Part B prints peak RSS deltas per stage (informational, always passes).
 Part C bounds the backed sparse operator's automatic NNZ chunk target.
-Part D checks that closing a backed sparse operator frees its chunk cache.
+Part D checks that closing a backed sparse operator frees its block buffers.
 """
 
 import gc
@@ -261,7 +261,10 @@ class TestNetworkDiffusionParity:
 # Part C: Backed sparse auto chunk target
 # ===================================================================
 
-_BYTES_PER_NNZ = 16  # one cached double value plus its uint64 index
+# Bytes of one nonzero while a block is decoded, for the float64 values and int32 indices
+# of the fixtures below: both arrays are decoded in the buffers they were read into. (It was
+# 16, for a double and a uint64 index, before the decode kept the widths of the file.)
+_BYTES_PER_NNZ = 12
 _AUTO_TARGET_BYTE_CAP = 256 * 1024 * 1024
 _AUTO_TARGET_FRACTION = 0.5
 _DEFAULT_BACKED_CHUNK = 8192
@@ -360,10 +363,16 @@ class TestBackedSparseAutoChunkTarget:
 
 
 # ===================================================================
-# Part D: close() frees the chunk cache
+# Part D: close() frees the block buffers
 # ===================================================================
 
-_CACHE_NNZ = 8_000_000  # 64 MB per cached array: large enough that the allocator returns it to the OS
+# 64 MB of indices and 128 MB of decoded values: above glibc's largest mmap threshold (32 MB),
+# so the allocator returns them to the OS when they are freed. (The 16 MB of raw values may
+# stay in the heap.)
+_CACHE_NNZ = 16_000_000
+# The fixture stores uint8 values and int32 indices: a nonzero takes its raw value (1 byte),
+# its decoded double (8) and its index (4, decoded in place).
+_CACHE_BYTES_PER_NNZ = 13
 
 
 def _write_compressible_sparse(path, fmt, *, nnz):
@@ -392,7 +401,7 @@ def _write_compressible_sparse(path, fmt, *, nnz):
 @requires_ext
 @pytest.mark.parametrize("fmt", ["csr", "csc"])
 def test_close_frees_chunk_cache(tmp_path, fmt):
-    """The cached chunk (16 bytes per stored value) leaves the process at ``close()``."""
+    """The block buffers (13 bytes per stored value here) leave the process at ``close()``."""
     psutil = pytest.importorskip("psutil")
     process = psutil.Process(os.getpid())
 
@@ -400,12 +409,12 @@ def test_close_frees_chunk_cache(tmp_path, fmt):
         return process.memory_info().rss / (1024 * 1024)
 
     path, shape = _write_compressible_sparse(tmp_path / f"cache_{fmt}.h5ad", fmt, nnz=_CACHE_NNZ)
-    cache_mb = _CACHE_NNZ * _BYTES_PER_NNZ / (1024 * 1024)
+    cache_mb = _CACHE_NNZ * _CACHE_BYTES_PER_NNZ / (1024 * 1024)
 
-    # One chunk holds the whole matrix, so it stays in the cache after the pass.
+    # One block holds the whole matrix, so it stays in the buffers after the pass.
     op = an._core.create_backed_operator(
         file_path=path, group_path="/X", n_threads=1,
-        chunk_size=max(shape), io_target_chunk_bytes=2 * _CACHE_NNZ * _BYTES_PER_NNZ,
+        chunk_size=max(shape), io_target_chunk_bytes=2 * _CACHE_NNZ * _CACHE_BYTES_PER_NNZ,
     )
     try:
         assert tuple(op.shape) == shape
@@ -422,9 +431,9 @@ def test_close_frees_chunk_cache(tmp_path, fmt):
 
     # Tolerant bounds: other allocations move by a few MB between the samples.
     assert cached - before > 0.7 * cache_mb, (
-        f"expected the {cache_mb:.0f} MB chunk in memory after a pass, RSS grew {cached - before:.0f} MB")
+        f"expected the {cache_mb:.0f} MB of block buffers in memory after a pass, RSS grew {cached - before:.0f} MB")
     assert cached - closed > 0.7 * cache_mb, (
-        f"close() freed {cached - closed:.0f} MB of the {cache_mb:.0f} MB chunk cache")
+        f"close() freed {cached - closed:.0f} MB of the {cache_mb:.0f} MB of block buffers")
 
 
 # ===================================================================

@@ -224,11 +224,10 @@ py::dict archetype_feature_specificity_backed_operator(
     }
     arma::mat H_mat = numpy_to_arma_mat(H);
 
-    arma::field<arma::mat> res;
-    {
-        py::gil_scoped_release release;
-        res = actionet::computeFeatureSpecificity(*op, H_mat, thread_no);
-    }
+    // interruptible: the block passes of the operator check for Ctrl-C once per block.
+    arma::field<arma::mat> res = interruptible([&] {
+        return actionet::computeFeatureSpecificity(*op, H_mat, thread_no);
+    });
 
     return archetype_specificity_to_dict(std::move(res));
 }
@@ -242,11 +241,9 @@ py::dict compute_feature_specificity_backed_operator(
 
     arma::uvec labels_vec = int_array_to_uvec(labels, "labels");
 
-    arma::field<arma::mat> res;
-    {
-        py::gil_scoped_release release;
-        res = actionet::computeFeatureSpecificity(*op, labels_vec, thread_no);
-    }
+    arma::field<arma::mat> res = interruptible([&] {
+        return actionet::computeFeatureSpecificity(*op, labels_vec, thread_no);
+    });
 
     return label_specificity_to_dict(std::move(res));
 }
@@ -331,11 +328,9 @@ void init_annotation(py::module_ &m) {
               }
               arma::mat H_mat = numpy_to_arma_mat(H);
 
-              arma::field<arma::mat> res;
-              {
-                  py::gil_scoped_release release;
-                  res = actionet::computeFeatureSpecificity(*op, H_mat, thread_no);
-              }
+              arma::field<arma::mat> res = interruptible([&] {
+                  return actionet::computeFeatureSpecificity(*op, H_mat, thread_no);
+              });
 
               return archetype_specificity_to_dict(std::move(res));
           },
@@ -355,11 +350,9 @@ void init_annotation(py::module_ &m) {
 
               arma::uvec labels_vec = int_array_to_uvec(labels, "labels");
 
-              arma::field<arma::mat> res;
-              {
-                  py::gil_scoped_release release;
-                  res = actionet::computeFeatureSpecificity(*op, labels_vec, thread_no);
-              }
+              arma::field<arma::mat> res = interruptible([&] {
+                  return actionet::computeFeatureSpecificity(*op, labels_vec, thread_no);
+              });
 
               return label_specificity_to_dict(std::move(res));
           },
@@ -375,17 +368,15 @@ void init_annotation(py::module_ &m) {
               arma::sp_mat G_sp = scipy_to_arma_sparse(G_obj);
               arma::sp_mat X_sp = scipy_to_arma_sparse(X_obj);
 
-              arma::mat result;
-              {
-                  py::gil_scoped_release release;
-                  result = dispatch_backed_op(
+              arma::mat result = interruptible([&] {
+                  return dispatch_backed_op(
                       op_base,
                       "compute_feature_stats_vision_backed_operator",
                       [&](auto& op) {
                           return actionet::computeFeatureStatsVision(
                               op, G_sp, X_sp, norm_method, alpha, max_it, approx, thread_no);
                       });
-              }
+              });
               return move_to_numpy(std::move(result));
           },
           "Compute VISION marker statistics from HDF5-backed matrix",
@@ -406,8 +397,7 @@ void init_annotation(py::module_ &m) {
 
               arma::mat marker_stats;
               arma::mat log_pvals;
-              {
-                  py::gil_scoped_release release;
+              interruptible([&] {
                   marker_stats = dispatch_backed_op(
                       op_base,
                       "annotate_cells_vision_backed_fused",
@@ -425,7 +415,7 @@ void init_annotation(py::module_ &m) {
                   marker_stats_pos.transform([](double v) { return v > 0.0 ? v : 0.0; });
 
                   log_pvals = actionet::computeGraphLabelEnrichment(Gn_t, marker_stats_pos, thread_no);
-              }
+              });
 
               py::dict out;
               out["marker_stats"] = move_to_numpy(std::move(marker_stats));

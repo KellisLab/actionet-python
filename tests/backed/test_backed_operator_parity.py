@@ -348,7 +348,9 @@ def test_backed_svd_sigma_parity_with_transform(tmp_path, fmt):
 # backed products and kernel reduction must agree across partitions.
 # ---------------------------------------------------------------------------
 
-_BYTES_PER_NNZ = 16
+# Bytes of one nonzero while a block is decoded: float64 values and int32 indices,
+# both decoded in place (it was 16 while chunks were decoded to double and uint64).
+_BYTES_PER_NNZ = 12
 
 
 def _per_major_entry_target_bytes(X, chunk_size, fmt):

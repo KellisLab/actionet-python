@@ -408,6 +408,34 @@ void init_io(py::module_ &m) {
           "Sum, sum of squares and stored-entry count of a backed matrix operator's rowStats, for tests",
           py::arg("op"));
 
+    m.def("backed_block_profile",
+          [](std::shared_ptr<actionet::MatrixOperator> op, bool reset) -> py::dict {
+              auto* sparse = dynamic_cast<actionet::BackedSparseMatrixOperator*>(op.get());
+              if (sparse == nullptr) {
+                  throw std::runtime_error("backed_block_profile: not a backed sparse operator");
+              }
+              const actionet::BackedSparseMatrixOperator::BlockProfile profile = sparse->blockProfile();
+              if (reset) {
+                  sparse->resetBlockProfile();
+              }
+              py::dict out;
+              out["n_blocks"] = sparse->blocks().size();
+              out["blocks_loaded"] = profile.blocks_loaded;
+              out["blocks_read"] = profile.blocks_read;
+              out["value_reads"] = profile.value_reads;
+              out["nnz_read"] = profile.nnz_read;
+              out["bytes_read"] = profile.bytes_read;
+              out["blocks_canonicalized"] = profile.blocks_canonicalized;
+              out["read_seconds"] = profile.read_seconds;
+              out["decode_seconds"] = profile.decode_seconds;
+              out["visit_seconds"] = profile.visit_seconds;
+              return out;
+          },
+          "Accumulated counts and times of the block source of a backed sparse operator, for tests and "
+          "measurements: blocks handed out, blocks read, reads that included `data`, nonzeros and bytes read, "
+          "blocks that were canonicalized, and seconds in reads, decodes and consumers. `reset` zeroes them",
+          py::arg("op"), py::arg("reset") = false);
+
     m.def("backed_take_columns",
           [](std::shared_ptr<actionet::MatrixOperator> op,
              py::array_t<int64_t> col_indices_arr,
@@ -425,29 +453,26 @@ void init_io(py::module_ &m) {
                   row_indices = int_array_to_uvec(row_arr, "backed index array");
               }
 
+              // interruptible: the takes check for Ctrl-C once per block (or slab).
               if (prefer_sparse) {
-                  arma::sp_mat result;
-                  {
-                      py::gil_scoped_release release;
-                      result = dispatch_backed_op(
+                  arma::sp_mat result = interruptible([&] {
+                      return dispatch_backed_op(
                           op,
                           "backed_take_columns",
                           [&](auto& concrete_op) {
                               return concrete_op.takeColumnsSparse(col_indices, row_indices);
                           });
-                  }
+                  });
                   return arma_sparse_to_scipy(result);
               } else {
-                  arma::mat result;
-                  {
-                      py::gil_scoped_release release;
-                      result = dispatch_backed_op(
+                  arma::mat result = interruptible([&] {
+                      return dispatch_backed_op(
                           op,
                           "backed_take_columns",
                           [&](auto& concrete_op) {
                               return concrete_op.takeColumnsDense(col_indices, row_indices);
                           });
-                  }
+                  });
                   return py::cast<py::object>(move_to_numpy(std::move(result)));
               }
           },

@@ -1296,3 +1296,127 @@ Not yet used by the operators.
   threads. A cross-format block costs 0.15-0.25 ms of fixed overhead at 48 threads.
 - **`BlockPlanner`** (`block_planner.hpp`, no HDF5): equals the constructor's rule and `next_block_end_` on 3,995 random matrices;
   adds a limit on the nonzeros of a block (for 32-bit block offsets) and the dense slab rule with chunk alignment.
+
+### Slice C, second part - decode, products on the kernels, block visitor (P8.7, P8.8, P8.9, P8.14)
+
+The sparse operator now uses the block kernels and the planner of the first part. Re-run independently and in agreement
+(Verified): the suite, the shared-libhdf5 suite, both reference comparisons, and the pass times at 25k (48 and 1 threads) and
+200k (48 threads): 0.22 / 0.23 / 0.27 s and 1.57 / 1.62 / 1.84 s for 1 / 8 / 40 columns at 48 threads. The other measurements
+are marked Reported: made by the implementing agent, alone on the machine.
+
+| Item | Result | Tier |
+|---|---|---|
+| P8.8 decode | One guarded read per block at the widths of the file into buffers that are kept; one pass for index checks, `int32` or `int64` indices with a block-local `indptr`, value conversion and the lazy transform; in place where the widths agree; float32 stays float32 without a transform; pattern-only reads. | T0 |
+| P8.7 non-canonical files | A row with unsorted or duplicate indices is canonicalized in the decode: sorted, duplicates summed in stored order before the transform, explicit zeros kept. | T2 for such files; T0 otherwise |
+| P8.9 products | `matmat`, `rmatmat`, `rmatmat_indicator` and `rowStats` call `spmm_block`, `group_sum_block` and `sums_block` per block. The four product loops are deleted. | T0 |
+| P8.9 teams | Every region of the backed sparse code uses one thread or the whole team (GNU OpenMP). The 8-thread cap of the column scan and the teams of the block width and of the number of archetypes are gone. | T0 |
+| P8.9 interrupts | `cancellation_point()` once per block and per dense slab; backed specificity, `vision`, marker statistics, guide calling and column takes run through `interruptible()`. | T0 |
+| P8.14 planner | The operator plans its blocks with `plan_blocks`, with the honest byte estimate and the 2^31 - 1 limit. | T0 (block sizes change for explicit byte targets and at the cap) |
+| P8.14 visitor | `for_each_block(visitor, content)` with `backed::DecodedBlock`; the specificity scans use it; no `friend` of the operator is left. | T0 |
+
+- **Suite:** 1584 passed, 2 skipped, 1 xfailed; native engine 653 passed, 1 skipped, 9 xfailed; python engine 660
+  passed, 1 skipped, 2 xfailed; goldens 20 passed, 1 xfailed; ctest 20/20, 17/17 without HDF5; 0 compiler
+  warnings. 96 new Python tests (`test_backed_block_products.py`: 77, `test_backed_interrupt.py`: 19) and one new
+  C++ test (`block_decode`; `backed_h5_layer` gained the visitor checks). No new skip or xfail.
+- **Shared libhdf5** (conda-forge, HDF5 2.3.1): `tests/backed` gives 662 passed, 1 skipped.
+- **Reference hashes (the gate):** all 3,168 cases and the 216 of `scale_25k` are unchanged (`0 differ, 0 missing,
+  0 new`), and no untransformed product differs from the in-memory kernels. The script now takes 49 s for the small
+  fixtures and 146 s with `scale_25k` (it took 2-3 and 7 minutes).
+- **Outside the script** (Reported): 832 hashes of specificity on files with negative values (the support passes;
+  CSR and CSC, float64 and float32, 1 and 4 columns, labels with unassigned cells) and of dense takes with more
+  than 4,096 rows are equal to the build before this part.
+- **One pass `S' D`** (Reported; `tests/benchmark_backed_pass.py`, default `chunk_size=8192`, warm cache, seconds):
+
+  | | 25k, 48 threads | 25k, 8 | 25k, 1 | 200k, 48 | 200k, 8 | 200k, 1 |
+  |---|---:|---:|---:|---:|---:|---:|
+  | 1 column | 0.220 | 0.235 | 0.365 | 1.57 | 1.72 | 2.39 |
+  | 8 columns | 0.215 | 0.249 | 0.518 | 1.65 | 1.84 | 3.58 |
+  | 40 columns | 0.255 | 0.372 | 0.923 | 1.84 | 2.72 | 8.43 |
+  | lazy transform, 1 column | 0.240 | 0.315 | 0.957 | 1.74 | 2.45 | 8.55 |
+  | lazy transform, 8 columns | 0.250 | 0.332 | 1.040 | 1.83 | 2.53 | 9.59 |
+  | lazy transform, 40 columns | 0.269 | 0.442 | 1.495 | 1.98 | 3.46 | 12.64 |
+  | before P8, 1 / 8 / 40 columns | 1.61 / 1.62 / 1.67 | 1.60 / 1.61 / 2.10 | 1.72 / 2.48 / 6.46 | 14.3 / 17.1 / 17.1 | 14.8 / 18.6 / 24.6 | |
+  | raw h5py read of `data` and `indices` | 0.34 | | | 2.56 | | |
+
+  A pass with one column takes 0.65 (25k) and 0.61 (200k) times the raw read; the target was 1.5. System time per
+  pass: 0.12-0.22 s at 25k (was 1.0 s) and 0.9-1.1 s at 200k (was 8.5-9 s); the raw read has 0.24 and 1.9 s. Page
+  faults per pass: 0 to 700 at 25k, 7,300 with 40 columns (was 0.5M), and up to 16,000 at 200k (was 4.1M).
+- **Share of a pass** (Reported; `_core.backed_block_profile`, read / decode / products in percent of the pass):
+
+  | | 48 threads | 8 threads | 1 thread |
+  |---|---|---|---|
+  | 25k, 1 column | 93 / 1 / 6 | 87 / 2 / 11 | 58 / 11 / 28 |
+  | 25k, 8 columns | 91 / 1 / 7 | 82 / 2 / 15 | 43 / 8 / 48 |
+  | 25k, 40 columns | 82 / 1 / 15 | 56 / 1 / 41 | 24 / 4 / 71 |
+  | 200k, 1 column | 92 / 1 / 7 | 85 / 2 / 12 | 60 / 10 / 30 |
+  | 200k, 8 columns | 92 / 1 / 7 | 81 / 2 / 16 | 40 / 7 / 52 |
+  | 200k, 40 columns | 82 / 1 / 17 | 55 / 2 / 43 | 18 / 3 / 78 |
+  | 25k, lazy transform, 1 column | 84 / 10 / 5 | 64 / 28 / 9 | 24 / 64 / 12 |
+
+  The read is 0.20 s at 25k and 1.45 s at 200k for every thread count: a pass is now limited by the serial HDF5
+  read. The rest of a pass with 40 columns is the packing of `X` and the transposed output.
+- **Peak RSS** (Reported): a process that runs passes over `scale_25k` and nothing else grows by 135-154 MB (was
+  501-536 MB). The benchmark's own peak, which includes the column takes, is 664 MB at 25k (was 805) and 2,075 MB
+  at 200k (was 2,223).
+- **Column takes** (Reported, 1-1000 columns, 48 threads): sparse output 0.30-0.78 s at 25k (was 1.8-2.3) and
+  2.2-5.7 s at 200k (was 15-20); dense output of a CSR file, whose scan is unchanged, 0.18-0.73 s and 3.9-5.3 s.
+- **`run_svd`,** 30 components, raw counts, one run (Reported; before: "Backed SVD baseline" of
+  `linux_mkl/PRE_P8_LINUX_RESULTS.md`), seconds:
+
+  | Threads | 25k, Lanczos | 25k, Halko | 200k, Lanczos | 200k, Halko |
+  |---|---|---|---|---|
+  | 8 | 44-45 -> 6.6 | 22-25 -> 4.1 | 352-353 -> 46.0 | 179-180 -> 30.6 |
+  | 48 | 44-46 -> 6.0 | 20 -> 3.3 | 351-353 -> 41.9 | 159-160 -> 21.4 |
+
+- **Cost of a whole-team region per block** (Reported; idle machine, `tests/benchmark_backed_block_overhead.py` and
+  a bare libgomp region after a serial gap). A region on 48 threads costs 8-15 us while the team is still spinning
+  (gaps up to 3 ms) and 0.15 ms in the median after a gap of 10-30 ms (0.3-0.4 ms at the 90th percentile; 0.07 ms
+  on 8 threads). The 12 ms of slice A were measured next to another job. At the default block size a block is read
+  in 26-28 ms, decoded in 0.3 ms and multiplied in 1.7-2.1 ms at 48 threads, so the regions cost below 1% of a
+  pass.
+  For blocks below about 100,000 nonzeros the team does not pay: per block of 6,800 nonzeros and 8 columns, the
+  product took 33-39 us on one thread, 50-53 us on 8 and 66-67 us on 48. Hence the thresholds below.
+- **Small fixtures against the build before this part** (Reported; 3,000 x 2,000, 1,530 timed cases): the median
+  ratio is 0.59; 0.19 with one row per block, 0.57-0.72 with 137 rows per block. With the whole file in one block,
+  which stays in the buffers, the median is 0.77-0.86, and products and row statistics that take 0.2-0.5 ms are
+  0.2-0.6 ms slower than the former loops (the kernels check indices and prefetch, and `rowStats` makes one pass
+  per sum).
+- **Deviation: kernel calls per block use a parallel threshold of 131,072 multiply-adds** instead of the kernels'
+  32,768 (`block_execution_policy()`, GNU OpenMP only; results do not depend on it). With the kernels' default,
+  cross-format products with 8 columns on blocks of 137 rows (13,600 nonzeros) were up to 2 times slower than
+  before this part at 48 threads (4.6-5.2 against 2.2 ms per product of the small fixture).
+- **Deviation: the decode has its own thresholds** in the kernels' unit: 262,144 nonzeros for index checks alone,
+  65,536 with a conversion or row scaling, 10,923 with `log1p` (about 0.1 ms on one thread). With `log1p` on
+  blocks of 6,800 nonzeros the team took as long as one thread.
+- **Deviation: the dense operator keeps the threshold of 2^20 values** for its `log1p` pass, and the two loops over
+  the archetypes at the end of a specificity computation keep a team of the number of archetypes for the dense and
+  the in-memory paths. With the whole team, dense products of a 600 x 400 fixture took 30-60 ms instead of 3 ms
+  and a dense specificity 33 ms instead of 3 ms at 48 threads: the regions compete with the BLAS threads. The
+  comment of `kLazyTransformMinParallel` now gives this reason.
+- **Deviation:** the dense take of a CSR file takes a block through the decode when its scan finds a row that is
+  not canonical, so that duplicates are summed there too. Canonical files keep the scan and the point reads.
+- **Deviation:** `Obs` of the backed specificity is `spmm_block` per block instead of the loop over the
+  archetypes. The hashes are unchanged; with non-finite stored values the result no longer depends on the thread
+  count (the loop skipped cells with a zero membership).
+- **Found:** the support pass of the specificity of a CSC file has two forms that differ by rounding, chosen by
+  whether more than one thread and more than one column are used. Kept as it was (T0); unifying it is T2.
+- **Found:** one case is slower than before this part: `S X` with 40 columns on blocks of 4 rows (6,800 nonzeros)
+  at 48 threads, 1.5 against 1.1 s per pass over `scale_25k`. All other cases from 4 rows per block on are faster.
+- **Found:** a team on all 48 CPUs is sensitive to other load. In one of three timing runs of the small fixtures,
+  four products took 6 to 420 ms instead of 0.1 to 2 ms at 48 threads, for a few seconds. And right after an
+  operator with 8 threads, the first regions of one with 48 threads took about 4 ms each in some runs (libgomp
+  creates the 40 threads again). Neither appears with one operator on an idle machine.
+- **Found:** buffers below 32 MB can stay in the allocator's heap after `close()` (glibc's mmap threshold); the
+  memory test now uses buffers above it.
+- **Tests changed:** `_BYTES_PER_NNZ` is 12 instead of 16 in `test_backed_operator_parity.py` and
+  `test_memory_regression.py` (explicit byte targets and the cap: `target_chunk_nnz` is 4/3 of before);
+  `test_close_frees_chunk_cache` uses 16M nonzeros and 13 bytes per nonzero.
+- **Not verified here:** LLVM and Intel OpenMP (their branches compile; they were not built or run), macOS, MKL.
+
+Changelog:
+
+- One pass over a backed sparse matrix takes about 0.6 times the raw read instead of 4-5 times: `run_svd` on
+  backed data is 7 times faster.
+- Backed products are bitwise equal to the in-memory ones for every chunk size and thread count.
+- Backed files with unsorted or duplicate indices give the results of the canonical matrix.
+- Ctrl-C stops backed solves, specificity, annotation, guide calling and column takes within one block.

@@ -485,14 +485,13 @@ py::dict fit_guides_gmm_backed_operator(std::shared_ptr<actionet::MatrixOperator
         backed_chunk_guides
     );
 
-    actionet::GuideGMMFitResult fits;
-    {
-        py::gil_scoped_release release;
-        fits = dispatch_backed_op(
+    // interruptible: the column takes of the operator check for Ctrl-C once per block.
+    actionet::GuideGMMFitResult fits = interruptible([&] {
+        return dispatch_backed_op(
             op_base,
             "fit_guides_gmm_backed_operator",
             [&](auto& op) { return actionet::fitGuidesSharedVarianceGMM(op, params); });
-    }
+    });
     return guide_fit_to_dict(fits);
 }
 
@@ -607,18 +606,15 @@ py::dict apply_guide_thresholds_backed_operator(std::shared_ptr<actionet::Matrix
                                                 int chunk_guides = 256) {
     arma::vec bg = numpy_to_arma_vec(background_thresholds);
     arma::vec fg = numpy_to_arma_vec(foreground_thresholds);
-    arma::field<arma::sp_mat> out;
-
-    {
-        py::gil_scoped_release release;
-        out = dispatch_backed_op(
+    arma::field<arma::sp_mat> out = interruptible([&] {
+        return dispatch_backed_op(
             op_base,
             "apply_guide_thresholds_backed_operator",
             [&](auto& op) {
                 return actionet::applyGuideThresholds(
                     op, bg, fg, static_cast<arma::uword>(std::max(chunk_guides, 1)));
             });
-    }
+    });
 
     py::dict result;
     result["background"] = arma_sparse_to_scipy(out(0));

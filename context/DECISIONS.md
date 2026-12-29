@@ -246,7 +246,8 @@ Halko items of `reduce_kernel` and `reduce_kernel_backed` changed.
   both algorithms. A request above what the matrix allows is still clamped, and `reduce_kernel` records the result
   as `n_components_resolved`.
 - Ctrl-C stops `run_svd`, `reduce_kernel`, `correct_batch_effect` and `correct_basal_expression`. In-memory solves
-  stop within the 0.2 s poll interval plus one product; backed solves stop after the pass over the file they are in.
+  stop within the 0.2 s poll interval plus one product; backed solves stop within the poll interval plus one block
+  of the file (since P8, 2026-12-29; before, after the pass over the file they were in).
 - IRLB's breakdown bound follows the scale of the matrix when its singular values are below 1, so small-scale input
   is solved correctly. Before, it could be 100% off and report convergence.
 
@@ -318,7 +319,9 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
 - The native persisted transform (backed `normalize_anndata`) calls the same function when the pseudocount is exactly
   1. Other pseudocounts keep `log(x + pseudocount)`.
 - The transform runs on the operator's thread team for chunks of 2^20 values or more, and on the calling thread below
-  that. Results do not depend on the thread count.
+  that. Results do not depend on the thread count. (Since slice C of P8 this holds for the dense operator only; the
+  sparse operator transforms in its decode pass, on the team from about 11,000 values on. See "Backed sparse
+  products run on the shared kernels, block by block".)
 - fastapprox is no longer vendored. Its notice stays in `src/libactionet/vendor/notices/fastapprox.txt`, because the
   `jsd` distance uses its `fasterlog2` formula.
 - Approved by the user: T3 item 4 of the core-cleanup program, and decision 2 of P8 for the persisted transform
@@ -501,6 +504,126 @@ unchanged.
 - `tests/backed/test_hdf5_concurrency.py` (with the opt-in 30 s stress test), `tests/backed/test_hdf5_outer_lock.py`,
   `tests/test_hdf5_runtime.py`, `src/libactionet/tests/test_backed_h5_layer.cpp`.
 - `plans/core_cleanup/P8_backed_compute_operators.md` (P8.4, P8.14, decision 4).
+
+### Backed sparse products run on the shared kernels, block by block (P8.7, P8.8, P8.9, P8.14, 2026-12-29)
+
+**Decision:**
+
+- **Products are the in-memory kernels.** `matmat`, `rmatmat`, `rmatmat_indicator` and `rowStats` of
+  `BackedSparseMatrixOperator` call the block kernels of `kernels/sparse_kernels.hpp` (`spmm_block`,
+  `group_sum_block`, `sums_block`) once per block, in file order. A block whose outer slices are output rows
+  writes those rows; any other block adds to an output that is stored by row and was zeroed before the first block.
+  Every output element receives the additions of the in-memory kernel in the same order, so backed products are
+  **bitwise equal to the in-memory ones, for every block size and thread count**. The four hand-written product
+  loops are gone.
+- **One read and one decode pass per block.** The blocks are planned once (`backed::plan_blocks`). Each block is
+  read in one guarded HDF5 section, at the widths of the file, into buffers that the operator keeps for all blocks
+  and all calls. One pass over its rows (columns of a CSC file), on the calling thread or on the team, checks every
+  index against the sign and the minor extent, converts the indices to `int32` (or `int64` when the minor extent
+  or the block's nonzeros need it) with a block-local `indptr`, converts the values to float64 and applies the
+  lazy transform. Arrays that have the width of the file are decoded in place. float32 values without a transform
+  stay float32, which the kernels widen exactly. A pass that needs only the pattern does not read `data`.
+- **The buffers hold one decoded block.** A request for the block that is in the buffers reads nothing, so a
+  matrix that fits one block is read once for any number of products, as before.
+- **Non-canonical files are canonicalized during decode** (P8.7). A row with unsorted or duplicate indices is
+  sorted, its duplicates are summed in stored order, and explicit zeros are kept: scipy's canonical form, as for
+  in-memory input ("Non-canonical sparse input is canonicalized"). Duplicates are summed **before** the lazy
+  transform (`log1p(a + b)`), in float32 for float32 values and in float64 otherwise. `rowStats` counts a
+  duplicated entry once. Canonical files take no extra pass.
+- **Team rule.** With GNU OpenMP, every parallel region of the backed sparse code uses the calling thread or the
+  operator's whole team: the decode, the kernels, the copies of `core/views_arma.hpp`, the index scan of CSR
+  column takes (it was capped at 8 threads) and the backed specificity scans (they used a team of the number of
+  archetypes). No region sizes its team by a block width or a column count.
+- **Interrupts stop within about one block.** Every pass calls `cancellation_point()` once per block (per slab of
+  a dense matrix), outside the HDF5 sections and the OpenMP regions. The backed specificity, `vision`, marker
+  statistics, guide calling and column-take bindings run through `interruptible()`; they released the GIL without
+  it before and could not be interrupted.
+- **`for_each_block(visitor, content)`** hands every decoded block to a visitor, in file order, as a
+  `backed::DecodedBlock`: a canonical `SparseView` of the block with its outer range and its entry range in the
+  file. The backed specificity scans use it; the operator has no `friend` left. It is the boundary a future
+  resident store of decoded blocks and the CUDA streaming path build on.
+- **The byte estimate of a block is honest.** A nonzero counts its raw bytes plus the decoded bytes of the arrays
+  that cannot be decoded in place (`backed::decode_bytes_per_nnz`): 12 bytes for float64 values with int32
+  indices. It was a fixed 16, while a chunk really took 32 to 48. An explicit `backed_target_chunk_mb`
+  (`io_target_chunk_bytes`) and the automatic 256 MiB cap therefore hold 4/3 as many nonzeros for such files; the
+  automatic target below the cap is unchanged. A block holds at most 2^31 - 1 nonzeros, unless one row has more.
+
+**Rationale:**
+
+- A pass was limited by its serial decode, not by its products: 1.6 s per pass over `scale_25k` against 0.35 s
+  for the raw read. Every chunk allocated and zero-filled 32 bytes per nonzero, HDF5 converted the values and the
+  indices to 64 bits, and two more serial passes copied and checked the indices.
+- The products ran on teams of the block width, so one-column products were serial, and with libgomp the team
+  changed size between regions (Finding 1 of `plans/core_cleanup/linux_mkl/PRE_P8_LINUX_RESULTS.md`).
+- Adding up per-block results would have made the output depend on the block size. Adding into one output, block
+  after block, keeps the order of the additions, which is why the tier is T0 and not T2.
+- Measured on the Xeon 8581C (48 threads, GCC 13, OpenBLAS, libgomp, warm page cache, default `chunk_size=8192`):
+
+  | One pass `S' D` | Before P8 | Now | Raw h5py read of `data` and `indices` |
+  |---|---:|---:|---:|
+  | `scale_25k` (65M nonzeros), 1 / 8 / 40 columns, 48 threads | 1.61 / 1.62 / 1.67 s | 0.22 / 0.22 / 0.26 s | 0.34-0.37 s |
+  | `scale_25k`, 1 thread | 1.72 / 2.48 / 6.46 s | 0.37 / 0.52 / 0.92 s | |
+  | system time and page faults per pass, `scale_25k` | 1.0 s, 0.5M | 0.12-0.22 s, below 1,000 (7,300 with 40 columns) | 0.24-0.27 s, 1,800 |
+  | `scale_200k` (519M nonzeros), 1 / 8 / 40 columns, 48 threads | 14.3 / 17.1 / 17.1 s | 1.57 / 1.65 / 1.84 s | 2.56-2.79 s |
+  | system time and page faults per pass, `scale_200k` | 8.5-9 s, 4.1M | 0.9-1.1 s, 16,000 | 1.9-2.0 s, 17,000 |
+  | peak RSS of a process that runs passes only, `scale_25k` | 501-536 MB | 135-154 MB | |
+  | `run_svd`, `scale_25k`, Lanczos / Halko, 48 threads | 44-46 / 20 s | 6.0 / 3.3 s | |
+  | `run_svd`, `scale_200k`, Lanczos / Halko, 48 threads | 351-353 / 159-160 s | 42 / 21 s | |
+
+  At 48 threads a pass with one column is 93% read, 1% decode and 6% products (82%, 1% and 15% with 40
+  columns). On one thread it is 58% read, 11% decode and 28% products.
+
+**Effect:**
+
+- T0 for canonical files. All 3,168 reference hashes of `tests/backed/reference_products.py` and the 216 of
+  `scale_25k` are unchanged (products, indicator products, row statistics, column takes, both specificity variants,
+  `run_svd`; CSR, CSC and dense files; three chunk sizes; 1, 8 and 48 threads; three transforms), and every
+  untransformed product equals the in-memory kernels bit for bit. 832 further hashes of cases the script does not
+  cover are unchanged too: specificity with negative values (the support passes), and dense takes of more than
+  4,096 rows.
+- T2 for files that are not canonical: duplicates are summed, and summed before the transform. Before, the
+  products added `log1p(a) + log1p(b)`, the dense take of a CSR file kept the last duplicate, and `rowStats`
+  counted each duplicate.
+- The `target_chunk_nnz` of an operator with an explicit byte target or at the cap changes with the byte estimate
+  (above). Results do not depend on the blocks.
+
+**Known edges:**
+
+- **Specificity of a CSC file with a negative minimum** still depends on the thread count in the last digits: with
+  more than one thread and more than one column, the support pass scales the sum of the memberships of a gene;
+  otherwise it adds the scaled memberships one by one. The choice is unchanged (T0); unifying it is T2.
+- **Specificity with non-finite stored values:** `Obs` is now the product `S' H` of the kernels for every thread
+  count. The former parallel loop skipped cells with a zero membership, so an infinite value of such a cell gave a
+  finite `Obs` with several threads and NaN with one.
+- **Small matrices that fit one block.** The kernels check indices and prefetch, and the sums of `rowStats` are
+  separate passes. On a 3,000 x 2,000 matrix that stays in the buffers, a product or a row statistic takes 0.2 to
+  0.6 ms more than the former loops (0.4 against 0.2 ms for one column on one thread; 0.9 against 0.25 ms for an
+  indicator product at 8 threads). With more than one block every case is faster than before.
+- **Kernel calls per block use a higher parallel threshold** (`block_execution_policy()`, 131,072 multiply-adds
+  instead of 32,768, GNU OpenMP only): a call on a block follows a serial read, and below that the calling thread
+  was faster than the team. One case is still slower than before this slice at 48 threads: `S X` with 40 columns
+  on blocks of 4 rows (6,800 nonzeros), 1.5 against 1.1 s per pass over `scale_25k`.
+- **A team on every CPU is sensitive to other load.** On the idle machine a region on 48 threads costs 8-15 us
+  while the team is still spinning and about 0.15 ms after a read of 30 ms (0.07 ms on 8 threads); per pass over
+  `scale_25k` that is below 1%. In one of three timing runs, four products of small fixtures took 6 to 420 ms
+  instead of 0.1 to 2 ms at 48 threads, for a few seconds.
+- The dense operator keeps its threshold of 2^20 values for the `log1p` pass and its BLAS products ("Lazy
+  transforms use the exact `log1p`"): a whole-team region between BLAS calls made a 600 x 400 fixture 10 to 20
+  times slower at 48 threads. The two loops over the archetypes at the end of a specificity computation keep a
+  team of the number of archetypes for the dense and the in-memory paths, for the same reason.
+
+**Related:**
+
+- `src/libactionet/include/io/backed_h5ad/backed_sparse_matrix_operator.hpp`, `decoded_block.hpp`,
+  `block_planner.hpp`; `src/libactionet/src/io/backed_h5ad/block_decode.hpp`;
+  `src/libactionet/src/annotation/specificity.cpp`; `src/libactionet/context/DECISIONS.md` "Backed sparse
+  operators decode blocks and run the shared kernels".
+- `tests/backed/test_backed_block_products.py` (the permanent gate, stored dtypes, invalid and non-canonical
+  files, pattern-only passes), `tests/backed/test_backed_interrupt.py`, `tests/backed/reference_products.py`;
+  `src/libactionet/tests/test_block_decode.cpp`, `test_backed_h5_layer.cpp`.
+- `tests/benchmark_backed_pass.py`, `tests/benchmark_backed_block_overhead.py`; `plans/core_cleanup/RESULTS.md`
+  (P8, slice C).
+- `plans/core_cleanup/P8_backed_compute_operators.md` (P8.7, P8.8, P8.9, P8.14).
 
 ---
 
