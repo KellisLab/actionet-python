@@ -1,8 +1,8 @@
 # P7 - Batch correction and imputation
 
 **Status (2026-12-28):** complete, checked on Linux and in R, merged into `dev-core-cleanup`. Not in `dev` yet. The thread contention found by the
-Linux check is fixed by D22. Corrections now run on PI's Block Lanczos, which has not been timed on Linux
-([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 4).
+Linux check is fixed by D22. Corrections now run on PI's Block Lanczos: on Linux it is faster on real
+data, and the slowdown on small input at 48 threads is fixed ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md), Finding 1).
 
 **Repos:** both.
 **Depends on:** P3 (kernels, held views), P4 (direct solves, `layer` in the reduction record), P5.0

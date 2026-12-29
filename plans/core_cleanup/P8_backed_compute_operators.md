@@ -1,7 +1,9 @@
 # P8 - Backed compute operators
 
-**Status (2026-12-28):** not started. All dependencies are merged into `dev-core-cleanup`. Before starting, run checks 1-7 of
-[linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md). Check 5 is this phase's "before" on Linux and can't be measured on the P8 code.
+**Status (2026-12-28):** not started. All dependencies are merged into `dev-core-cleanup`. The Linux checks ran on 2026-12-29
+([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)), except check 7. They include this phase's "before" timings.
+**Take over from Finding 1 there:** with libgomp, a region must use one thread or the whole team. The in-memory code follows this; the backed operators still choose
+teams of their own size.
 
 **Repos:** both. The operators, HDF5 helpers and the specificity walker are in the submodule; the
 Python operator wrapper, annotation and bindings are in the parent.

@@ -993,7 +993,7 @@ Decisions: `DECISIONS.md` "IRLB on sparse input does not depend on the thread co
 - Parent and libactionet: `59e4271` / `2080449`, on `dev-core-cleanup`. Entry added afterwards, from the commits.
 - Changes that matter on x86: hnswlib's `USE_SSE` prefetches stay inside the link lists (now vendor patch 3), the `jsd` kernels use unsigned integer
   arithmetic, and AVX-512 is chosen only if the CPU also has FMA.
-- CI passes. Not run on the Linux server: [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), checks 2 and 3.
+- CI passes, and so do the checks on the Linux server (2026-12-29, [linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)).
 - AddressSanitizer on `test_hnsw_insert.cpp` at `2d7cf51`, x86-64 through Rosetta, Apple Clang: clean with SSE and with AVX2; a
   heap-buffer-overflow without patch 3.
 
@@ -1019,7 +1019,7 @@ Branch `core-cleanup/vendored` in both repos, from `59e4271` / `2080449`. M4 Pro
 - **Time**, Armadillo 15.2.3 against 15.8.1 on `scale_50k`, all threads, mean of 4 alternating runs:
   `reduce_kernel` 2.35 / 2.37 s, `run_action` 14.06 / 13.92 s, `build_network` 5.94 / 5.94 s.
 
-Open: a check on Linux with MKL (CI covers GCC with OpenBLAS; [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 1), and
+Checked on Linux with MKL on 2026-12-29. Open:
 [the hnswlib pull request](HNSWLIB_UPSTREAM_PR.md), a separate task.
 
 ---
@@ -1139,7 +1139,7 @@ P4's flat matrix was not kept. This one is `scipy.sparse.random(20000, 5000, den
 - **Downstream ARI check** (planned for PI): skipped, decided by the user. ACTION's discrete output is very sensitive to any change in
   the reduction (ARI 0.67-0.77 between k = 29, 30 and 31), so the check cannot separate a good solver from a bad one.
 - **Block-size sweep and the backed solver default:** P8.15. **Backed Lanczos beyond 8 threads:** P8.9.
-- **Linux server and `actionet-r`:** [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), checks 1, 4 and 6. CI passes at `7881320`: 1279 passed
+- **Linux server and `actionet-r`:** done on 2026-12-29 ("Linux checks before P8 and PL", below). CI passes at `7881320`: 1279 passed
   on the default engine, ctest 17/17.
 
 ---
@@ -1153,3 +1153,21 @@ Changelog:
 
 - Low-rank reductions no longer run levels past their rank, which started from rounding noise. An explicit `k_max` above the rank gives the usual
   warning, and a `k_min` above it raises `ValueError`. R's `runACTION` changes in the same way.
+
+---
+
+## Linux checks before P8 and PL (2026-12-29)
+
+`cc3b34e` / `db6f3d7` on the Xeon 8581C, against D22. Details: [linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md).
+
+- **Suites,** OpenBLAS and MKL: 1303 passed, 1 skipped; native engine 9 xfailed; goldens 20 passed, 1 xfailed; ctest 17/17. `actionet-r`: 94/94.
+- **hnswlib and `jsd`:** sanitizers clean with GCC, 25k graphs T0 against D22, 200k `build_network` time unchanged; all three `jsd` kernels pass.
+- **Lanczos against IRLB, real data:** 1.1-2.3x faster at 4, 16 and 48 threads. `reduce_kernel` at 200k takes 4.7 s at 48 threads (6.8 with IRLB) and 0.2 instead of 6.4 GB.
+- **Fixed, small sparse input (T0):** with libgomp at 48 threads, Lanczos was up to about 15x slower than IRLB. A tiled copy with a small team made libgomp end and create threads
+  around every product. Now it uses one thread or the whole team: a correction of 600 x 300 takes 50 instead of about 460 ms, and 48 threads are no longer much slower than 8.
+- **Backed baseline for P8** recorded: 200k cells at 48 threads, Lanczos 352 s, Halko 159 s.
+- **Not run:** the OpenBLAS ACTION workflow (no GitHub access on the server), and the atlas profile (deferred until the end of the program, decided by the user).
+
+Changelog:
+
+- `reduce_kernel`, `run_svd` and the corrections no longer slow down on small sparse input on machines with many threads (GCC builds).

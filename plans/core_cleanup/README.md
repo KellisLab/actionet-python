@@ -7,12 +7,12 @@ Status (2026-12-28): P0-P7 and PI are complete. P8, P9 and PL have not started.
 |---|---|---|
 | P0 (except the atlas subset profile), P1-P5 with P5.B and the P0-P5 audit | Complete, checked on Linux | `dev` (since 2026-12-26) |
 | P6, P7, D22 (no thread contention between the SVD and OpenBLAS) | Complete, checked on Linux | `dev-core-cleanup` |
-| P6-7 audit, vendored-code update, PI and its audit | Complete; on Linux only CI has run them | `dev-core-cleanup` |
+| P6-7 audit, vendored-code update, PI and its audit | Complete, checked on Linux | `dev-core-cleanup` |
 | P8, PL | Next, after the checks below | - |
-| P9 | Needs the atlas subset profile first | - |
+| P9 | Not started. The atlas subset profile is deferred to the end, so its priorities stay provisional | - |
 
-**Before P8 and PL:** run [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md). It lists every outstanding check, where it runs and what it
-blocks. Merging `dev-core-cleanup` into `dev` is a separate step that needs approval.
+**Before P8 and PL:** the checks of [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md) ran on 2026-12-29 ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)).
+Open: the OpenBLAS ACTION workflow (check 7). Atlas-scale runs (check 10) are deferred until the end of the program, decided by the user. Merging `dev-core-cleanup` into `dev` is a separate step that needs approval.
 
 The 3 known D13 gaps in the two `python`-engine CI legs
 (P9.9) carry strict `python_engine_gap` xfails. Results are in [RESULTS.md](RESULTS.md). PL (UMAP

@@ -2,8 +2,8 @@
 
 **Status:** complete (2026-12-28). Recorded 2026-12-28; specification in [PI_lanczos_spec.md](PI_lanczos_spec.md); full results in [RESULTS.md](RESULTS.md) ("PI").
 Audited the same day (`core-cleanup/pi-audit`); both are merged into `dev-core-cleanup`, not in `dev` yet.
-**Open:** every timing is from an M4 Pro. On Linux only CI has run the solver; MKL, 48 threads, speed and memory on x86, and `actionet-r` are open
-([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), checks 1, 4 and 6).
+**Linux (2026-12-29):** passes with OpenBLAS, MKL and `actionet-r`, and is 1.1-2.3x faster than IRLB on real data. Small sparse input was up to about
+15x slower at 48 threads with libgomp; after a fix it takes up to 2.4x as long as with IRLB, tens of ms ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md), Finding 1).
 **Topic branch:** `core-cleanup/pi-lanczos-svd`, in both repos.
 
 ## Why

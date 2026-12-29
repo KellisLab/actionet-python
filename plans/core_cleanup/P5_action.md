@@ -1,8 +1,8 @@
 # P5 - ACTION
 
 **Status (2026-12-28):** complete, P5.B and the audit included; checked on Linux and in R, in `dev`. A later fix, the SPA rank tolerance ("Rank
-tolerance", at the end), is not in `dev` yet. Open: confirm it in a `-march=native` build
-([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 8).
+tolerance", at the end), is not in `dev` yet. It is confirmed in a `-march=native` build on Linux
+(2026-12-29, [linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)).
 
 **Repos:** both.
 **Depends on:**

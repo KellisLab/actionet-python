@@ -340,9 +340,9 @@ one run. The one-thread `build_network` runs of all builds ran side by side.
 multiply-adds, SPA's residual on that constructed input is rounding noise instead of exactly 0, so `k_max` is not lowered to
 the rank. Default builds are not affected. Candidate fix: a relative threshold in `runSPA` (P5.1).
 
-**Open:** two x86 changes made after this check have run on Linux only in CI
-([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), checks 2 and 3):
+**Closed (2026-12-29):** two x86 changes made after this check pass on the Linux server, sanitizers, graph (T0) and time included
+([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)):
 
 - the bounds on hnswlib's `USE_SSE` prefetches (libactionet `2080449`, now vendor patch 3), which add a branch to the search loops. They pass
-  AddressSanitizer with SSE and AVX2 through Rosetta (2026-12-28); GCC, AVX-512 and the time are open;
+  AddressSanitizer with SSE, AVX2 and AVX-512, and cost no measurable time;
 - the integer arithmetic of the `jsd` kernels and the CPU test for AVX-512 (same commit).

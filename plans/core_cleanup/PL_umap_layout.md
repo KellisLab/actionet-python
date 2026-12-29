@@ -1,8 +1,8 @@
 # PL - UMAP layout rewrite (remove all uwot-derived code; independent implementation)
 
-**Status (2026-12-28):** not started. P3 is done, and P6 has handed over its layout items. With IRLB gone (PI), uwot is the last GPL-3 code. Before
-starting, run checks 1-3, 6 and 7 of [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md). Capture the PL.1 reference at the tip those checks
-pass on: `build_network` feeds it, and its graphs changed in P6.
+**Status (2026-12-28):** not started. P3 is done, and P6 has handed over its layout items. With IRLB gone (PI), uwot is the last GPL-3 code. Checks
+1-3 and 6 passed on 2026-12-29 at `cc3b34e` / `db6f3d7` ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)); check 7 is open. Capture the PL.1
+reference at that tip: `build_network` feeds it, and its graphs changed in P6.
 
 **Repos:** both, plus the `actionet-r` glue in PL.4.
 **Depends on:** P3 only:
