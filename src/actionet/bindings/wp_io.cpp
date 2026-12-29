@@ -269,6 +269,20 @@ void init_io(py::module_ &m) {
           "Release HDF5 resources owned by a backed matrix operator",
           py::arg("op"));
 
+    m.def("backed_row_stats",
+          [](std::shared_ptr<actionet::MatrixOperator> op) -> py::tuple {
+              arma::vec row_sum, row_sum_sq, nnz;
+              interruptible([&] {
+                  dispatch_backed_op(op, "backed_row_stats", [&](auto& concrete_op) {
+                      concrete_op.rowStats(row_sum, row_sum_sq, nnz);
+                  });
+              });
+              return py::make_tuple(move_to_numpy(std::move(row_sum)), move_to_numpy(std::move(row_sum_sq)),
+                                    move_to_numpy(std::move(nnz)));
+          },
+          "Sum, sum of squares and stored-entry count of a backed matrix operator's rowStats, for tests",
+          py::arg("op"));
+
     m.def("backed_take_columns",
           [](std::shared_ptr<actionet::MatrixOperator> op,
              py::array_t<int64_t> col_indices_arr,
