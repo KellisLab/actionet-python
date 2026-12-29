@@ -1420,3 +1420,125 @@ Changelog:
 - Backed products are bitwise equal to the in-memory ones for every chunk size and thread count.
 - Backed files with unsorted or duplicate indices give the results of the canonical matrix.
 - Ctrl-C stops backed solves, specificity, annotation, guide calling and column takes within one block.
+
+### Slice D1 - resident mode (P8.11, first part)
+
+Backed solves keep a sparse matrix in memory after their first pass when it fits a budget; prefetch (D3) and the
+fused pass (D2) are not part of this slice. Re-run independently and in agreement (Verified): the suite, the shared-libhdf5
+suite, the reference comparisons with the store off and on, and `run_svd` at 48 threads (streaming -> resident): 25k Halko
+3.2 -> 1.1 s, Lanczos 6.8 -> 0.9 s; 200k Halko 25.4 -> 7.5 s, Lanczos 50.5 -> 5.7 s, with a peak of 6.5 GB instead of 0.5-0.6 GB.
+The other measurements were made by the implementing agent, alone on the machine (Reported). GB are 10^9 bytes.
+
+| Item | Result | Tier |
+|---|---|---|
+| Resident store (C++) | `resident_budget_bytes` at construction; the operator keeps every planned block it decodes when `residentDecodedBytes() <= budget`, each in a `DecodedBlock` of exactly its size. Later requests read and decode nothing. `residentCapable()`, `residentBytes()`, `residentDecodedBytes()`; `BlockProfile` reports them and `blocks_from_store`. | T0 |
+| Partial stores | Blocks are kept one by one: a pass that ends early (visitor exception, cancellation, a block that fails its checks) leaves its blocks, and the next pass reads only the others. | T0 |
+| Pattern first | A block first requested without values is kept as a pattern; the first request for its values reads it again and replaces it. | T0 |
+| Allocation failure | `std::bad_alloc` while a block is kept frees the store, ends resident mode for that operator, and the same block is loaded through the streaming buffers: the pass sees every block once. | T0 |
+| Budget policy (Python) | `actionet.io._resident`: `min(0.25 * limit, 0.5 * available)`; limit = physical memory, cgroup v2/v1 limits of the process's group and its parents, `RLIMIT_AS`; `False` / `"auto"` / `True`. | - |
+| API | `backed_resident="auto"` and `backed_resident_budget_mb=None` on `run_svd`, `reduce_kernel`, `reduce_kernel_from_svd`, `correct_batch_effect`, `correct_basal_expression`; `open_backed_operator_for(..., resident=False, resident_budget_bytes=None)`; `_core.create_backed_operator(..., resident_budget_bytes=0)`. | T0 |
+| Dense files | The option is accepted and ignored: a dense operator reads every pass (slice E). | T0 |
+
+- **Suite:** 1688 passed, 2 skipped, 1 xfailed; native engine 705 passed, 1 skipped, 9 xfailed; python engine 712
+  passed, 1 skipped, 2 xfailed; goldens 20 passed, 1 xfailed; ctest 21/21, 17/17 without HDF5; 0 compiler
+  warnings. 104 new Python tests (`tests/backed/test_backed_resident.py`: 48, `tests/test_resident_budget.py`: 52,
+  `test_memory_regression.py` Part E: 4) and one new C++ test (`backed_resident`). No new skip or xfail. The three
+  backed C++ tests also pass under ASan and UBSan.
+- **Shared libhdf5** (conda-forge, HDF5 2.3.1): `tests/backed` gives 714 passed, 1 skipped.
+- **Reference hashes, streaming and resident:** all 3,168 cases and the 216 of `scale_25k` are unchanged in both
+  modes (`0 differ, 0 missing, 0 new`, four runs), and with `--memory` no untransformed product differs from the
+  in-memory kernels. `reference_products.py --resident` creates every operator with the largest budget and checks
+  that every sparse one is resident. It takes 33 s for the small fixtures and 84 s with `scale_25k`, against 49
+  and 143 s streaming.
+- **One pass `S' D`** (`tests/benchmark_backed_resident.py passes`, default `chunk_size=8192`, warm cache; median
+  of 3 runs of 3 to 5 passes each; seconds). The three backed columns are bitwise equal to the in-memory product in
+  every run:
+
+  | | streamed pass | pass that fills the store | later pass | in-memory kernel |
+  |---|---:|---:|---:|---:|
+  | 25k, 48 threads, 1 / 8 / 40 columns | 0.225 / 0.242 / 0.262 | 0.361 / 0.356 / 0.387 | 0.012 / 0.015 / 0.039 | 0.014 / 0.015 / 0.039 |
+  | 25k, 1 thread | 0.336 / 0.485 / 0.949 | 0.469 / 0.593 / 1.197 | 0.115 / 0.240 / 0.770 | 0.194 / 0.310 / 0.841 |
+  | 200k, 48 threads | 1.65 / 1.73 / 1.96 | 2.73 / 2.73 / 2.97 | 0.104 / 0.126 / 0.308 | 0.131 / 0.138 / 0.329 |
+  | 200k, 1 thread | 2.60 / 3.36 / 8.43 | 3.49 / 4.20 / 9.40 | 0.93 / 1.59 / 5.69 | 1.39 / 2.25 / 5.90 |
+
+  A later pass costs what the in-memory kernel costs (`_core.operator_product` on the scipy matrix) or less:
+  0.8-1.0 times at 48 threads and 0.6-1.0 times at 1 thread, where the in-memory call has a fixed cost of about
+  0.07 s at 25k and 0.2-0.7 s at 200k that the kept blocks do not have (not investigated). The filling pass costs
+  0.11-0.25 s more than a streamed pass at 25k and 0.8-1.1 s more at 200k: the store is new memory, which the
+  kernel has to map and zero.
+  One of the nine timings of a later pass at 48 threads was 0.09 s instead of 0.012 s (25k, 1 column, first run,
+  right after 4 GB had been written to disk); the two repeats gave 0.012 s.
+- **`run_svd`,** 30 components, raw counts, seed 0, one run per configuration, each in its own process
+  (`tests/benchmark_backed_resident.py solve`; seconds, streaming -> resident):
+
+  | Threads | 25k, Halko | 25k, Lanczos | 200k, Halko | 200k, Lanczos |
+  |---|---|---|---|---|
+  | 8 | 4.41 -> 2.34 | 6.79 -> 1.45 | 32.5 -> 17.7 | 50.1 -> 10.9 |
+  | 48 | 3.08 -> 1.05 | 6.30 -> 0.87 | 22.0 -> 7.61 | 47.3 -> 5.87 |
+  | peak RSS of the process, 8 threads (GB) | 0.41 -> 1.06 | 0.42 -> 1.07 | 0.56 -> 6.66 | 0.61 -> 6.72 |
+  | peak RSS of the process, 48 threads (GB) | 0.40 -> 1.05 | 0.41 -> 1.06 | 0.55 -> 6.66 | 0.61 -> 6.71 |
+
+  The store holds 0.78 GB at 25k and 6.23 GB at 200k (12 bytes per nonzero plus the offsets). Halko makes 12
+  passes and Lanczos 28; one of them reads the file (0.33-0.35 s at 25k, 2.4-2.6 s at 200k). With the matrix kept,
+  Lanczos is faster than Halko in all four cases; streamed it is slower in all four. The streaming times are
+  within 9% of slice C's (3.3 / 4.1 / 6.0 / 6.6 s at 25k, 21.4 / 30.6 / 41.9 / 46.0 s at 200k), except Lanczos at
+  200k and 48 threads (47.3 against 41.9 s).
+- **`reduce_kernel`,** 30 components, seed 0, on the file that `normalize_anndata` wrote (defaults: float32
+  values; the `reduce_kernel_backed` step of `perf_baseline.py`), the file read into the page cache before every
+  run (seconds, streaming -> resident):
+
+  | Threads | 25k, Halko | 25k, Lanczos | 200k, Halko | 200k, Lanczos |
+  |---|---|---|---|---|
+  | 8 | 5.76 -> 4.02 | 9.50 -> 3.42 | 38.8 -> 25.4 | 52.8 -> 19.8 |
+  | 48 | 4.66 -> 2.70 | 8.93 -> 2.61 | 28.5 -> 15.8 | 46.7 -> 14.7 |
+  | peak RSS of the process, 8 threads (GB) | 0.42 -> 0.82 | 0.41 -> 0.83 | 0.59 -> 4.66 | 0.62 -> 4.70 |
+  | peak RSS of the process, 48 threads (GB) | 0.42 -> 0.81 | 0.40 -> 0.82 | 0.58 -> 4.66 | 0.62 -> 4.69 |
+
+  The float32 matrix stays float32 in the store: 8 bytes per nonzero, 0.52 and 4.16 GB. Halko makes 14 passes,
+  Lanczos 42 at 25k and 34 at 200k. The time includes `persist_updates`, which rewrites the file: 1.7 s at 25k
+  and 9.5 s at 200k, so with the matrix kept most of a backed `reduce_kernel` is writing its result.
+- **The same reduction with a lazy transform** on the raw counts instead (48 threads; float64, 12 bytes per
+  nonzero kept; the transform then runs once instead of in every pass): Halko 5.92 -> 3.22 s and Lanczos
+  11.9 -> 3.12 s at 25k; Halko 43.1 -> 20.4 s and Lanczos 75.0 -> 18.8 s at 200k. `create_lazy_transform` itself
+  raises the process to 1.1-1.2 GB before the solve, so the peak of these runs says nothing about streaming.
+- **Default budget on this machine:** 50.6 GB (47.2 GiB): a quarter of 202.6 GB of physical memory; no cgroup
+  limit, 198-199 GB available.
+- **Memory of the store** (`test_memory_regression.py`, Part E; 24M nonzeros, 275 MiB decoded): the process grows
+  by 275-286 MiB in the filling pass, by nothing in later passes, and `close()` gives 275-282 MiB back. One byte
+  over the budget, `"auto"` keeps nothing and the peak grows by 17-53 MiB, as without a budget (a block takes 37
+  MiB while it is decoded).
+  A kept block costs about 0.3 kB outside `resident_bytes` (200,000 blocks of 3 entries: 319 bytes of RSS per
+  block against 44 counted).
+- **Deviation: huge pages for block buffers.** Buffers of 4 MiB or more are marked with
+  `madvise(MADV_HUGEPAGE)` on Linux (`reserve_buffer`, `block_decode.hpp`). Without it the filling pass took
+  3.9-4.0 s at 200k (1.5 million page faults) and 0.51-0.56 s at 25k, against 2.6-3.2 s and 0.36-0.39 s with it
+  (two builds, 3 runs each). This machine gives huge pages on request only (`madvise`).
+- **Deviation: the file cache of a cgroup counts as available.** The brief said limit minus usage. A cgroup is
+  charged for the cache of the files its processes read and write, so in a job that has done I/O the plain
+  difference goes to zero while the memory can still be had. The user slice of this machine was charged 63 GB
+  (no limit is set): 60 GB of file cache and 0.9 GB of anonymous memory.
+- **Deviation: two more limits.** `memory.high` of cgroup v2 (the kernel throttles above it) and `RLIMIT_AS`
+  (`ulimit -v`, the memory limit of some schedulers) count as limits too.
+- **Deviation: `backed_resident_budget_mb` on the corrections as well,** although they have no
+  `backed_target_chunk_mb`: the two options are one setting. `run_actionet` got neither: it does not read the
+  expression matrix and has no `backed_*` option.
+- **Deviation:** `_core.backed_pattern_counts` is a new test binding (a pass that asks for the pattern only), so
+  that the pattern-first case is tested from Python too. The C++ tests are in a file of their own,
+  `tests/test_backed_resident.cpp`, because they replace the aligned `operator new` of their program to make
+  allocations fail.
+- **Found:** a backed file that has just been rewritten is not in the page cache. After `reduce_kernel` on the
+  200k file, 12% of its 4.3 GB were cached, and the first pass of the next run read it from disk: 12 s instead of
+  1.7 s. The first `reduce_kernel` numbers of this slice were wrong because of it (27.3 s instead of 15.8 s for
+  Halko at 48 threads, resident). It concerns every step that follows a backed rewrite (`normalize_anndata`, a
+  persist).
+- **Found:** `persist_updates` takes 9.5 of the 15.8 s of a resident `reduce_kernel` at 200k (1.7 of 2.6 s at
+  25k).
+- **Not verified here:** a real cgroup limit (the policy is tested with fake files; the walk up the hierarchy was
+  checked on this machine's unlimited v2 tree), macOS and Windows (the fallbacks are tested with fake readers
+  only), LLVM and Intel OpenMP, MKL.
+
+Changelog:
+
+- Backed `run_svd`, `reduce_kernel` and the batch corrections keep a sparse matrix in memory after the first pass
+  when it fits a quarter of the memory limit: `run_svd` on 200k cells takes 5.9 s instead of 47 s with Lanczos and
+  7.6 s instead of 22 s with Halko, and 6.2 GB more memory. `backed_resident=False` turns it off.

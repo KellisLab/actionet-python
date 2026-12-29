@@ -389,7 +389,8 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
   - the attempt without locking reports a lock that could not be taken, a file that a writer has marked as open, or
     mismatched locking or SWMR flags of a handle in the same library, or errno EAGAIN or EWOULDBLOCK;
   - or the attempt with locking found the lock held (EAGAIN) and the attempt without locking failed for any reason.
-- **Lifetime.** `close()` frees the chunk cache and the HDF5 handles. A closed operator raises `ValueError`
+- **Lifetime.** `close()` frees the chunk cache, the resident store (since slice D1 of P8) and the HDF5 handles.
+  A closed operator raises `ValueError`
   ("operator is closed") from every binding that reads the matrix; its shape and paths stay readable. The operator
   classes have no Python constructor: `_core.create_backed_operator` is the only way to create one.
 
@@ -524,7 +525,8 @@ unchanged.
   lazy transform. Arrays that have the width of the file are decoded in place. float32 values without a transform
   stay float32, which the kernels widen exactly. A pass that needs only the pattern does not read `data`.
 - **The buffers hold one decoded block.** A request for the block that is in the buffers reads nothing, so a
-  matrix that fits one block is read once for any number of products, as before.
+  matrix that fits one block is read once for any number of products, as before. (An operator with a resident
+  store keeps every block instead: "Backed solves keep the matrix in memory when it fits".)
 - **Non-canonical files are canonicalized during decode** (P8.7). A row with unsorted or duplicate indices is
   sorted, its duplicates are summed in stored order, and explicit zeros are kept: scipy's canonical form, as for
   in-memory input ("Non-canonical sparse input is canonicalized"). Duplicates are summed **before** the lazy
@@ -540,8 +542,8 @@ unchanged.
   it before and could not be interrupted.
 - **`for_each_block(visitor, content)`** hands every decoded block to a visitor, in file order, as a
   `backed::DecodedBlock`: a canonical `SparseView` of the block with its outer range and its entry range in the
-  file. The backed specificity scans use it; the operator has no `friend` left. It is the boundary a future
-  resident store of decoded blocks and the CUDA streaming path build on.
+  file. The backed specificity scans use it; the operator has no `friend` left. It is the boundary the resident
+  store of decoded blocks (below) and a future CUDA streaming path build on.
 - **The byte estimate of a block is honest.** A nonzero counts its raw bytes plus the decoded bytes of the arrays
   that cannot be decoded in place (`backed::decode_bytes_per_nnz`): 12 bytes for float64 values with int32
   indices. It was a fixed 16, while a chunk really took 32 to 48. An explicit `backed_target_chunk_mb`
@@ -624,6 +626,123 @@ unchanged.
 - `tests/benchmark_backed_pass.py`, `tests/benchmark_backed_block_overhead.py`; `plans/core_cleanup/RESULTS.md`
   (P8, slice C).
 - `plans/core_cleanup/P8_backed_compute_operators.md` (P8.7, P8.8, P8.9, P8.14).
+
+### Backed solves keep the matrix in memory when it fits (P8.11, 2026-12-29)
+
+**Decision:**
+
+- **Resident mode is on by default for solves.** `run_svd`, `reduce_kernel`, `reduce_kernel_from_svd`,
+  `correct_batch_effect` and `correct_basal_expression` take `backed_resident: bool | "auto" = "auto"` and
+  `backed_resident_budget_mb: float | None = None`. With `"auto"`, a backed sparse matrix whose decoded size fits
+  the budget is kept in memory once the first pass has read it, and the other passes read nothing. The memory is
+  freed when the call returns. This is decision 1 of P8, confirmed by the user on 2026-12-29.
+- **Decoded size:** 12 bytes per stored value for float64 values with int32 indices (0.8 GB for 65M values, 6.2 GB
+  for 519M), 8 for float32 values without a lazy transform, plus 4 bytes per row (per column of a CSC file) and
+  per block. The operator knows it before it reads anything (`resident_decoded_bytes`).
+- **Default budget:** `min(0.25 * memory limit, 0.5 * memory available now)`, computed in Python
+  (`actionet.io._resident`) right before the operator is opened, after an automatic decompression.
+  - *Memory limit:* the smallest of
+    - the physical memory (`MemTotal`);
+    - the limit of the process's cgroup and of every parent, found through `/proc/self/cgroup` and
+      `/proc/self/mountinfo`: `memory.max` and `memory.high` of cgroup v2, `memory.limit_in_bytes` of the v1 memory
+      controller. `max`, negative values and values of 2^60 or more mean no limit;
+    - the address-space limit of the process (`RLIMIT_AS`, `ulimit -v`), if it has one.
+  - *Available memory:* `MemAvailable`; under a cgroup limit, what is left of it if that is less, for every
+    limited level; under `RLIMIT_AS`, what is left of the address space.
+  - What is left of a cgroup limit is the limit minus the usage (`memory.current`, `memory.usage_in_bytes`)
+    **without the file cache of the group** (`inactive_file + active_file` of `memory.stat`; the `total_` fields
+    in v1).
+  - Without `/proc`: the physical memory from `os.sysconf` or, on Windows, `GlobalMemoryStatusEx`; the available
+    memory from `GlobalMemoryStatusEx` or from `psutil` if it is installed. If the available memory is unknown the
+    budget is a quarter of the limit; if the limit is unknown it is 0.
+- **`backed_resident` values:** `False`: budget 0, the solve streams. `True`: the matrix is kept whatever its size
+  (the largest budget). `"auto"`: the default budget, or `backed_resident_budget_mb` MiB, which is taken as given
+  and is not limited by the memory of the machine. Any other value raises `ValueError`, also for in-memory input;
+  a budget must be finite and above 0. In-memory inputs ignore valid values, like the other `backed_*` options.
+- **Only solves keep the matrix.** `open_backed_operator_for(..., resident=False, resident_budget_bytes=None)`
+  defaults to off: column reads, specificity, `annotate_cells`, guide calling and row statistics make one or two
+  passes and keep nothing. `run_actionet` does not read the expression matrix and has no such option.
+- **The C++ core has no policy.** `_core.create_backed_operator(..., resident_budget_bytes=0)` passes bytes, and
+  the operator keeps its blocks when all of them fit (`src/libactionet/context/DECISIONS.md`, "Resident store of
+  decoded blocks"). If an allocation for the store fails, the operator frees it and streams.
+- **Dense files ignore the option for now.** A dense backed matrix is read on every pass (P8.13).
+- **Not a parameter of the result.** The option is not stored in `uns`: results are bitwise the same, and the
+  records hold no other I/O option either.
+- **Messages.** With `verbose=True`, `run_svd` and `reduce_kernel` log one line on the `actionet` logger that says
+  whether the matrix is kept and how large it is. Nothing is logged or warned otherwise.
+
+**Rationale:**
+
+- A pass over a backed file is limited by its serial HDF5 read, and a solve makes 12 (Halko `run_svd`), 14
+  (Halko `reduce_kernel`) or 28 to 42 (Lanczos) of them. Kept, the matrix is read once.
+- Measured on the Xeon 8581C (48 threads, GCC 13, OpenBLAS, libgomp, files in the page cache; one run per
+  configuration, each in its own process; `tests/benchmark_backed_resident.py`). Streaming -> resident:
+
+  | 30 components, seed 0 | 25k, 8 threads | 25k, 48 threads | 200k, 8 threads | 200k, 48 threads |
+  |---|---:|---:|---:|---:|
+  | `run_svd`, Halko (s) | 4.41 -> 2.34 | 3.08 -> 1.05 | 32.5 -> 17.7 | 22.0 -> 7.61 |
+  | `run_svd`, Lanczos (s) | 6.79 -> 1.45 | 6.30 -> 0.87 | 50.1 -> 10.9 | 47.3 -> 5.87 |
+  | `run_svd`, peak RSS (GB) | 0.41-0.42 -> 1.06-1.07 | 0.40-0.41 -> 1.05-1.06 | 0.56-0.61 -> 6.66-6.72 | 0.55-0.61 -> 6.66-6.71 |
+  | `reduce_kernel`, Halko (s) | 5.76 -> 4.02 | 4.66 -> 2.70 | 38.8 -> 25.4 | 28.5 -> 15.8 |
+  | `reduce_kernel`, Lanczos (s) | 9.50 -> 3.42 | 8.93 -> 2.61 | 52.8 -> 19.8 | 46.7 -> 14.7 |
+  | `reduce_kernel`, peak RSS (GB) | 0.41-0.42 -> 0.82-0.83 | 0.40-0.42 -> 0.81-0.82 | 0.59-0.62 -> 4.66-4.70 | 0.58-0.62 -> 4.66-4.69 |
+
+  `run_svd` reads the raw counts (float64: 0.78 and 6.23 GB kept). `reduce_kernel` reads the file that
+  `normalize_anndata` wrote (float32: 0.52 and 4.16 GB kept), and its time includes writing the result, which
+  rewrites the file: 1.7 s at 25k and 9.5 s at 200k. The peak is that of the whole process (Python and its
+  imports take 0.23-0.33 GB before the call). GB are 10^9 bytes.
+- One pass `S' D` at 48 threads, 1 / 8 / 40 columns (median of 3 runs): streamed 0.23 / 0.24 / 0.26 s at 25k and
+  1.65 / 1.73 / 1.96 s at 200k; over the kept matrix 0.012 / 0.015 / 0.039 s and 0.10 / 0.13 / 0.31 s; the
+  in-memory kernel on the same matrix 0.014 / 0.015 / 0.039 s and 0.13 / 0.14 / 0.33 s. The pass that fills the
+  store takes 0.36 / 0.36 / 0.39 s and 2.73 / 2.73 / 2.97 s: new memory costs page faults and zeroing.
+- The budget follows the job, not the machine: 25% of the physical memory alone can exceed the limit of a SLURM
+  job. Half of the available memory keeps a machine that is already full from swapping.
+- The file cache of a cgroup is charged to it, and a backed workflow fills it: the file it has just read or
+  written. The limit minus the plain usage would shrink to nothing in a job that has done I/O, although the kernel
+  gives that cache up under pressure. `MemAvailable` counts the cache of the machine as available in the same way.
+  (On this machine the user slice was charged 63 GB: 60 GB of file cache and 0.9 GB of anonymous memory.)
+- On this machine the default budget is 50.6 GB (47.2 GiB): a quarter of 202.6 GB of physical memory, with no
+  cgroup limit and 198-199 GB available.
+
+**Effect:**
+
+- T0. Results with resident mode are bitwise those of streaming, for every method, chunk size and thread count:
+  all 3,168 reference hashes of `tests/backed/reference_products.py` and the 216 of `scale_25k` are unchanged
+  with `--resident` (every sparse operator forced resident) and without it.
+- Memory: a backed solve of a matrix that fits the budget now takes the decoded matrix on top of the few hundred
+  MB of streaming, until it returns. `backed_resident=False` restores the former use.
+
+**Known edges:**
+
+- **The budget is a rule of thumb.** The memory is taken during the first pass; another process can take its own
+  in the meantime. Linux overcommits, so an allocation that does not fit usually ends in the OOM killer, not in
+  `std::bad_alloc`, and the fallback to streaming does not help there. Two solves at a time each take a budget.
+  Limits that are set by other means (memory binding, a scheduler that kills by its own accounting) are not seen.
+- **macOS:** without `psutil` the available memory is unknown and the budget is 25% of the physical memory.
+  macOS and Windows were not run. No real cgroup limit was run either: the policy is tested with fake files, and
+  the walk up the hierarchy was checked on this machine's unlimited v2 tree.
+- **Not covered:** cgroup v1 swap accounting (`memsw`), hierarchies whose memory controller is mounted in more
+  than one place (every matching mount is read), and a cgroup path outside the mount's root (only the mount
+  point is read).
+- **Column takes on a resident operator** read the file for requests that are not planned blocks (every column of
+  a CSC take). No public function does this: takes open their operator without a store.
+- **One-slice blocks.** A kept block costs about 0.3 kB outside the count. With `backed_chunk_size=1` on a
+  matrix of 3 values per row the store takes 7 times its counted size.
+- **`reduce_kernel` on backed data is now mostly writing.** At 200k, 9.5 of its 15.8 s (48 threads, Halko) are
+  `persist_updates`, which rewrites the file. And a file that has just been rewritten is not in the page cache
+  (12% of the 4.3 GB file after the run), so the first pass of the next call reads it from disk: 12 s instead of
+  1.7 s here. Both are outside this slice.
+
+**Related:**
+
+- `src/actionet/io/_resident.py`, `src/actionet/io/operator.py`, `src/actionet/decomposition/svd.py`
+  (`_open_solver_operator`), `kernel.py`, `src/actionet/tools/batch_correction.py`,
+  `src/actionet/bindings/wp_io.cpp`; `src/libactionet/context/DECISIONS.md` "Resident store of decoded blocks".
+- `tests/test_resident_budget.py`, `tests/backed/test_backed_resident.py`,
+  `tests/backed/test_memory_regression.py` (Part E), `tests/backed/reference_products.py` (`--resident`),
+  `tests/benchmark_backed_resident.py`; `src/libactionet/tests/test_backed_resident.cpp`.
+- `docs/api/io.md` ("Keeping the matrix in memory during a solve"); `plans/core_cleanup/RESULTS.md` (P8, slice D1).
+- `plans/core_cleanup/P8_backed_compute_operators.md` (P8.11, decision 1).
 
 ---
 

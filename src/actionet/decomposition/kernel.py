@@ -26,6 +26,7 @@ from ..tools.anndata import anndata_to_matrix, require_copyable
 from .svd import (
     _SVD_BACKEND_CPU,
     _SVD_ID_TO_ALGORITHM,
+    _check_backed_resident,
     _lazy_solver_params,
     _normalize_algorithm,
     _open_solver_operator,
@@ -53,6 +54,8 @@ def reduce_kernel(
     backed_n_threads: int = 0,
     lazy_transform: Optional[LazyTransform] = None,
     backed_write_chunk_size: Optional[int] = None,
+    backed_resident: Union[bool, str] = "auto",
+    backed_resident_budget_mb: Optional[float] = None,
 ) -> Optional[AnnData]:
     """Compute low-rank kernel reduction and persist outputs to AnnData.
 
@@ -112,6 +115,18 @@ def reduce_kernel(
         automatic decompression. ``None`` (default) uses the shared write
         default of ``16384``. A first tuning value for atlas-scale rewrites
         is ``32768``, with proportional temporary-memory growth.
+    backed_resident : bool or "auto"
+        Whether a backed **sparse** matrix is kept in memory after the first
+        of the 14 (Halko) or 30 to 40 (Lanczos) passes of the reduction, so
+        that the others read nothing. Results are bitwise the same either way.
+        ``"auto"`` (default) keeps it if it fits the budget: decoded, a matrix
+        takes 12 bytes per stored value, and the default budget is a quarter
+        of the memory limit of the process and at most half of the memory
+        available now. ``False`` never keeps it; ``True`` always does. The
+        memory is freed when the reduction ends. Dense backed matrices and
+        in-memory inputs ignore the option. See :func:`.svd.run_svd`.
+    backed_resident_budget_mb : float or None
+        Budget in MiB for ``backed_resident="auto"``, replacing the default.
 
     Returns
     -------
@@ -159,6 +174,7 @@ def reduce_kernel(
 
     if backed_n_threads < 0:
         raise ValueError("`backed_n_threads` must be >= 0")
+    _check_backed_resident(backed_resident, backed_resident_budget_mb)
 
     require_copyable(adata, inplace, "reduce_kernel")
 
@@ -195,6 +211,8 @@ def reduce_kernel(
             target_chunk_mb=backed_target_chunk_mb,
             n_threads=backed_n_threads,
             verbose=verbose,
+            resident=backed_resident,
+            resident_budget_mb=backed_resident_budget_mb,
         ) as op:
             if precomputed_svd is None:
                 result = _core.reduce_kernel(
@@ -278,6 +296,8 @@ def reduce_kernel_from_svd(
     backed_target_chunk_mb: Optional[float] = None,
     backed_n_threads: int = 0,
     backed_write_chunk_size: Optional[int] = None,
+    backed_resident: Union[bool, str] = "auto",
+    backed_resident_budget_mb: Optional[float] = None,
 ) -> Optional[AnnData]:
     """Compute reduced kernel using a precomputed SVD result.
 
@@ -288,7 +308,8 @@ def reduce_kernel_from_svd(
     from the SVD result and passes it as ``precomputed_svd``. Its
     ``backed_write_chunk_size`` has the same auto-decompression semantics as
     :func:`reduce_kernel`; ``None`` uses the shared write default of
-    ``16384`` (see :func:`reduce_kernel`).
+    ``16384`` (see :func:`reduce_kernel`). ``backed_resident`` and
+    ``backed_resident_budget_mb`` are those of :func:`reduce_kernel`.
     """
     return reduce_kernel(
         adata=adata,
@@ -306,6 +327,8 @@ def reduce_kernel_from_svd(
         backed_n_threads=backed_n_threads,
         lazy_transform=lazy_transform,
         backed_write_chunk_size=backed_write_chunk_size,
+        backed_resident=backed_resident,
+        backed_resident_budget_mb=backed_resident_budget_mb,
     )
 
 

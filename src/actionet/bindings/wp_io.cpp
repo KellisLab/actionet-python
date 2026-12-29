@@ -291,7 +291,8 @@ std::shared_ptr<actionet::MatrixOperator> create_backed_operator(
     double log_scale,
     size_t io_target_chunk_bytes,
     double io_target_chunk_fraction_of_cap,
-    int n_threads) {
+    int n_threads,
+    size_t resident_budget_bytes) {
     // ``optional_row_scale`` touches Python objects and must run under the
     // GIL; the actual HDF5 open+inspect below can execute without it.
     auto row_scale = optional_row_scale(std::move(row_scale_factors));
@@ -305,7 +306,8 @@ std::shared_ptr<actionet::MatrixOperator> create_backed_operator(
         log_scale,
         io_target_chunk_bytes,
         io_target_chunk_fraction_of_cap,
-        n_threads
+        n_threads,
+        resident_budget_bytes
     );
 }
 
@@ -336,7 +338,12 @@ void init_io(py::module_ &m) {
         .def_property_readonly("is_csr", &actionet::BackedSparseMatrixOperator::isCSR)
         .def_property_readonly("file_path", &actionet::BackedSparseMatrixOperator::filePath)
         .def_property_readonly("group_path", &actionet::BackedSparseMatrixOperator::groupPath)
-        .def_property_readonly("target_chunk_nnz", &actionet::BackedSparseMatrixOperator::targetChunkNnz);
+        .def_property_readonly("target_chunk_nnz", &actionet::BackedSparseMatrixOperator::targetChunkNnz)
+        // The resident store (kept decoded blocks): whether blocks are kept, the bytes kept
+        // now, and the bytes of the whole matrix when every block is kept.
+        .def_property_readonly("resident_capable", &actionet::BackedSparseMatrixOperator::residentCapable)
+        .def_property_readonly("resident_bytes", &actionet::BackedSparseMatrixOperator::residentBytes)
+        .def_property_readonly("resident_decoded_bytes", &actionet::BackedSparseMatrixOperator::residentDecodedBytes);
 
     py::class_<actionet::BackedDenseMatrixOperator, actionet::MatrixOperator,
                std::shared_ptr<actionet::BackedDenseMatrixOperator>>(m, "BackedDenseMatrixOperator")
@@ -348,7 +355,10 @@ void init_io(py::module_ &m) {
         .def_property_readonly("effective_chunk_size", &actionet::BackedDenseMatrixOperator::effectiveChunkSize);
 
     m.def("create_backed_operator", &create_backed_operator,
-          "Create an HDF5-backed matrix operator (auto-detects sparse vs dense)",
+          "Create an HDF5-backed matrix operator (auto-detects sparse vs dense). resident_budget_bytes: bytes of "
+          "decoded blocks a sparse operator may keep in memory; it keeps them when the whole matrix fits "
+          "(resident_decoded_bytes <= resident_budget_bytes), and later passes then read nothing. 0 keeps nothing. "
+          "Results do not depend on it. Ignored for a dense matrix",
           py::arg("file_path"),
           py::arg("group_path") = "/X",
           py::arg("chunk_size") = 4096,
@@ -357,7 +367,8 @@ void init_io(py::module_ &m) {
           py::arg("log_scale") = 1.0,
           py::arg("io_target_chunk_bytes") = 0,
           py::arg("io_target_chunk_fraction_of_cap") = 0.5,
-          py::arg("n_threads") = 0);
+          py::arg("n_threads") = 0,
+          py::arg("resident_budget_bytes") = 0);
 
     m.def("close_backed_operator", &close_backed_operator,
           "Release the HDF5 handles and buffers of a backed matrix operator. Later calls that read the "
@@ -408,6 +419,39 @@ void init_io(py::module_ &m) {
           "Sum, sum of squares and stored-entry count of a backed matrix operator's rowStats, for tests",
           py::arg("op"));
 
+    m.def("backed_pattern_counts",
+          [](std::shared_ptr<actionet::MatrixOperator> op) -> py::array_t<double> {
+              auto* sparse = dynamic_cast<actionet::BackedSparseMatrixOperator*>(op.get());
+              if (sparse == nullptr) {
+                  throw std::runtime_error("backed_pattern_counts: not a backed sparse operator");
+              }
+              arma::vec counts(sparse->cols(), arma::fill::zeros);
+              interruptible([&] {
+                  const bool csr = sparse->isCSR();
+                  sparse->for_each_block(
+                      [&](const actionet::backed::DecodedBlock& block) {
+                          const actionet::SparseView view = block.pattern();
+                          actionet::backed::visit_typed(view, [&](const auto* indptr, const auto* indices, const auto*) {
+                              for (std::int64_t o = 0; o < view.outer(); ++o) {
+                                  if (!csr) {
+                                      counts(block.outer_begin() + static_cast<arma::uword>(o)) +=
+                                          static_cast<double>(indptr[o + 1] - indptr[o]);
+                                      continue;
+                                  }
+                                  for (auto p = indptr[o]; p < indptr[o + 1]; ++p) {
+                                      counts(static_cast<arma::uword>(indices[p])) += 1.0;
+                                  }
+                              }
+                          });
+                      },
+                      actionet::backed::BlockContent::Indices);
+              });
+              return move_to_numpy(std::move(counts));
+          },
+          "Stored entries per column of a backed sparse operator, from one pass that asks for the pattern "
+          "only (for_each_block with BlockContent::Indices; `data` is not read), for tests",
+          py::arg("op"));
+
     m.def("backed_block_profile",
           [](std::shared_ptr<actionet::MatrixOperator> op, bool reset) -> py::dict {
               auto* sparse = dynamic_cast<actionet::BackedSparseMatrixOperator*>(op.get());
@@ -422,6 +466,7 @@ void init_io(py::module_ &m) {
               out["n_blocks"] = sparse->blocks().size();
               out["blocks_loaded"] = profile.blocks_loaded;
               out["blocks_read"] = profile.blocks_read;
+              out["blocks_from_store"] = profile.blocks_from_store;
               out["value_reads"] = profile.value_reads;
               out["nnz_read"] = profile.nnz_read;
               out["bytes_read"] = profile.bytes_read;
@@ -429,11 +474,19 @@ void init_io(py::module_ &m) {
               out["read_seconds"] = profile.read_seconds;
               out["decode_seconds"] = profile.decode_seconds;
               out["visit_seconds"] = profile.visit_seconds;
+              out["resident_capable"] = profile.resident_capable;
+              out["resident_blocks"] = profile.resident_blocks;
+              out["resident_value_blocks"] = profile.resident_value_blocks;
+              out["resident_bytes"] = profile.resident_bytes;
+              out["resident_decoded_bytes"] = profile.resident_decoded_bytes;
               return out;
           },
           "Accumulated counts and times of the block source of a backed sparse operator, for tests and "
-          "measurements: blocks handed out, blocks read, reads that included `data`, nonzeros and bytes read, "
-          "blocks that were canonicalized, and seconds in reads, decodes and consumers. `reset` zeroes them",
+          "measurements: blocks handed out, blocks read, blocks that came from the resident store, reads that "
+          "included `data`, nonzeros and bytes read, blocks that were canonicalized, and seconds in reads, decodes "
+          "and consumers. `reset` zeroes them. The `resident_*` entries are the state of the resident store now: "
+          "whether blocks are kept, the blocks kept (and those with values), their bytes, and the bytes of the "
+          "whole matrix when every block is kept",
           py::arg("op"), py::arg("reset") = false);
 
     m.def("backed_take_columns",

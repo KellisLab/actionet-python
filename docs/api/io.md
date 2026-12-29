@@ -186,6 +186,72 @@ inside HDF5 together. The computation between the reads still runs in parallel.
   open their own operator per call, so this only matters for code that calls
   `_core` directly.
 
+## Keeping the matrix in memory during a solve
+
+A solve makes many passes over the matrix: 12 for `run_svd` and 14 for
+`reduce_kernel` with Halko, 30 to 40 with Lanczos, and as many again for each
+correction. `run_svd`, `reduce_kernel`, `reduce_kernel_from_svd`,
+`correct_batch_effect` and `correct_basal_expression` therefore keep a backed
+**sparse** matrix in memory once the first pass has read it, when it fits a
+memory budget. The other passes then read nothing. This is *resident mode*.
+
+```python
+an.reduce_kernel(adata)                                # "auto": kept if it fits the budget
+an.reduce_kernel(adata, backed_resident=False)         # never kept: every pass reads the file
+an.reduce_kernel(adata, backed_resident=True)          # always kept
+an.reduce_kernel(adata, backed_resident_budget_mb=8192)  # "auto" with a budget of 8 GiB
+```
+
+- **Results do not change.** The kept blocks are the blocks a streamed pass
+  decodes, and every pass runs the same products on them in the same order:
+  results are bitwise equal with and without resident mode, for every chunk
+  size and thread count. The option is not recorded in `adata.uns`.
+- **Memory.** In memory a matrix takes 12 bytes per stored value (a float64
+  value and an int32 index): 0.8 GB for 65 million values, 6.2 GB for 519
+  million. A float32 matrix without a lazy transform takes 8 bytes per value.
+  The memory is allocated during the first pass and freed when the call
+  returns. Without resident mode a solve holds one block, a few hundred MB.
+- **Budget.** With `"auto"` (the default) the matrix is kept if it fits
+  `min(25% of the memory limit, 50% of the memory available now)`.
+    - The memory limit is the physical memory of the machine or, if smaller,
+      the memory limit of the cgroup the process runs in, or of one of its
+      parents (the limit of a SLURM job or of a container), or the
+      address-space limit of the process (`ulimit -v`).
+    - The available memory is `MemAvailable` of `/proc/meminfo`, and under a
+      limit what is left of it (file cache that is charged to the cgroup
+      counts as available).
+    - The budget is a rule of thumb, not a reservation. On a machine that is
+      shared without such limits, set `backed_resident_budget_mb` or pass
+      `backed_resident=False`.
+    - On macOS and Windows there are no cgroups: the limit is the physical
+      memory. On macOS the available memory is only known when `psutil` is
+      installed; without it the budget is 25% of the physical memory.
+    - `backed_resident_budget_mb` replaces this budget by a number of MiB. It
+      is taken as given.
+- **Turning it off.** `backed_resident=False` keeps memory use at the
+  streaming level. A matrix that is larger than the budget is streamed anyway,
+  and so is one whose memory cannot be allocated.
+- **Dense matrices** are always read from the file. The option is accepted
+  and has no effect on them for now.
+- With `verbose=True`, `run_svd` and `reduce_kernel` log one line that says
+  whether the matrix is kept and how large it is (logger `actionet`).
+
+Time and peak memory of `run_svd` with 30 components on one machine (Xeon
+8581C, 48 threads, file in the page cache), without and with resident mode:
+
+| Matrix | Solver | 8 threads | 48 threads | Peak memory of the process |
+| --- | --- | --- | --- | --- |
+| 25,000 cells, 65 million values | Halko | 4.4 s → 2.3 s | 3.1 s → 1.1 s | 0.4 GB → 1.1 GB |
+| | Lanczos | 6.8 s → 1.5 s | 6.3 s → 0.9 s | 0.4 GB → 1.1 GB |
+| 200,000 cells, 519 million values | Halko | 32.5 s → 17.7 s | 22.0 s → 7.6 s | 0.6 GB → 6.7 GB |
+| | Lanczos | 50.1 s → 10.9 s | 47.3 s → 5.9 s | 0.6 GB → 6.7 GB |
+
+Functions that make one pass over the matrix (column reads, feature
+specificity, `annotate_cells`, guide calling) keep nothing. Code that opens an
+operator itself chooses with
+`open_backed_operator_for(..., resident=False | "auto" | True, resident_budget_bytes=None)`;
+the default there is `False`.
+
 ## Persistence and auto-write
 
 ::: actionet.io.persist

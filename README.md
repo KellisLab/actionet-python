@@ -296,6 +296,17 @@ New in OOM v1:
   `an.run_svd(adata_backed, n_components=50, backed_n_threads=8)`
   `an.reduce_kernel(adata_backed, n_components=50, backed_n_threads=8)`
   (`0` = auto, `1` = serial debug path).
+- Backed solves (`run_svd`, `reduce_kernel`, `correct_batch_effect`,
+  `correct_basal_expression`) keep a sparse matrix in memory after their first
+  pass when it fits a memory budget, so the other passes read nothing
+  (`backed_resident="auto"`, the default). The matrix takes 12 bytes per
+  stored value (6.2 GB for 519 million values) until the call returns; the
+  budget is a quarter of the memory limit of the process (its cgroup limit in
+  a SLURM job or a container) and at most half of the memory available.
+  Results are bitwise the same. `backed_resident=False` reads the file on
+  every pass, as before; `backed_resident_budget_mb=...` sets the budget.
+  Dense backed matrices ignore the option for now. See the
+  [backed I/O guide](docs/api/io.md#keeping-the-matrix-in-memory-during-a-solve).
 - Backed workflows can tune write-heavy preparation independently from
   compute streaming. For example,
   `an.run_svd(adata_backed, backed_chunk_size=8192, backed_write_chunk_size=32768)`

@@ -13,6 +13,12 @@ kind. ``--memory`` also checks every untransformed product against the
 in-memory kernels. Keys that are missing on one side are listed but are not an
 error (``--strict-keys`` makes them one).
 
+``--resident`` creates every operator with resident mode forced on (the sparse
+operators keep their decoded blocks; dense ones ignore it). The hashes must be
+those of the streaming run:
+
+    python tests/backed/reference_products.py --resident --compare base.json
+
 Used by the core-cleanup P8 gates (plans/core_cleanup/P8_IMPLEMENTATION_PLAN.md).
 """
 
@@ -133,7 +139,12 @@ def transforms(n_obs, rng):
     }
 
 
-def run_cases(name, path, memory, *, chunks, threads, widths, heavy, check_memory, results, mismatches):
+# Budget of ``--resident``: larger than any matrix, so every sparse operator keeps its blocks.
+RESIDENT_KEEP = 2**64 - 1
+
+
+def run_cases(name, path, memory, *, chunks, threads, widths, heavy, check_memory, results, mismatches,
+              resident=False):
     n_obs, n_var = memory.shape
     is_sparse = sp.issparse(memory)
     rng = np.random.default_rng(7)
@@ -152,8 +163,11 @@ def run_cases(name, path, memory, *, chunks, threads, widths, heavy, check_memor
         for chunk in chunks:
             for nt in threads:
                 op = _core.create_backed_operator(file_path=path, group_path="/X", chunk_size=int(chunk),
-                                                  n_threads=int(nt), **targs)
+                                                  n_threads=int(nt),
+                                                  resident_budget_bytes=RESIDENT_KEEP if resident else 0, **targs)
                 key = f"{name}|{tname}|chunk={chunk}|threads={nt}"
+                if resident and is_sparse and not op.resident_capable:
+                    mismatches.append(f"{key}: the operator is not resident")
                 try:
                     for q in widths:
                         Y = _core.operator_product(op, blocks_fwd[q], "forward")
@@ -221,6 +235,8 @@ def main() -> int:
     parser.add_argument("--memory", action="store_true", help="check untransformed products against the in-memory kernels")
     parser.add_argument("--threads", default=",".join(map(str, THREADS)))
     parser.add_argument("--strict-keys", action="store_true")
+    parser.add_argument("--resident", action="store_true",
+                        help="create every operator with resident mode on (kept decoded blocks)")
     args = parser.parse_args()
     threads = tuple(int(t) for t in args.threads.split(","))
 
@@ -232,7 +248,7 @@ def main() -> int:
         os.makedirs(workdir, exist_ok=True)
         for name, (path, memory) in make_fixtures(workdir).items():
             run_cases(name, path, memory, chunks=SMALL_CHUNKS, threads=threads, widths=WIDTHS, heavy=True,
-                      check_memory=args.memory, results=results, mismatches=mismatches)
+                      check_memory=args.memory, results=results, mismatches=mismatches, resident=args.resident)
         if args.large:
             with h5py.File(args.large, "r") as f:
                 g = f["X"]
@@ -241,13 +257,15 @@ def main() -> int:
                 memory = fmt((g["data"][:].astype(np.float64), g["indices"][:], g["indptr"][:]), shape=shape)
             run_cases("large:" + os.path.basename(args.large), args.large, memory, chunks=LARGE_CHUNKS,
                       threads=threads, widths=WIDTHS, heavy=False, check_memory=args.memory, results=results,
-                      mismatches=mismatches)
-    print(f"{len(results)} cases in {time.perf_counter() - start:.0f} s")
+                      mismatches=mismatches, resident=args.resident)
+    mode = "resident" if args.resident else "streaming"
+    print(f"{len(results)} cases in {time.perf_counter() - start:.0f} s ({mode})")
 
     failed = False
     if mismatches:
         failed = True
-        print(f"{len(mismatches)} products differ from the in-memory kernels, e.g. {mismatches[0]}")
+        print(f"{len(mismatches)} checks failed (products against the in-memory kernels, resident operators), "
+              f"e.g. {mismatches[0]}")
     if args.write:
         with open(args.write, "w") as f:
             json.dump(results, f, indent=0, sort_keys=True)

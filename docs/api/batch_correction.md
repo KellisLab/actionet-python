@@ -152,6 +152,11 @@ only the centering of `reduce_kernel`.
   instead of eagerly transformed, is fine.
 - Compressed backed data is decompressed to a temporary file first. Pass
   `allow_compressed=True` to stream it directly.
+- A backed sparse matrix is kept in memory after the first pass of a
+  correction when it fits the resident budget (`backed_resident="auto"`, the
+  default; 12 bytes per stored value). Pass `backed_resident=False` to read the
+  file on every pass instead. Results are the same. See
+  [Keeping the matrix in memory during a solve](io.md#keeping-the-matrix-in-memory-during-a-solve).
 - Batch, group and stratum labels need no cells x batches matrix on sparse data. Depth and
   `decorrelate_from_reduction` add one pass over backed data.
 - Corrections can be chained, and their order does not matter with Lanczos.

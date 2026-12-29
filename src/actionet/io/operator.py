@@ -11,6 +11,7 @@ import numpy as np
 from anndata import AnnData
 
 from ._hdf5_runtime import check_hdf5_runtime
+from ._resident import check_resident_arguments, resolve_resident_budget
 
 try:
     from .._core import BackedFileLockError
@@ -118,6 +119,7 @@ def _create_backed_operator(
     log_scale: float = 1.0,
     io_target_chunk_bytes: Optional[int] = None,
     n_threads: Optional[int] = None,
+    resident_budget_bytes: Optional[int] = None,
 ):
     from .. import _core
 
@@ -135,6 +137,9 @@ def _create_backed_operator(
         kwargs["io_target_chunk_bytes"] = int(io_target_chunk_bytes)
     if n_threads is not None:
         kwargs["n_threads"] = int(n_threads)
+    if resident_budget_bytes:
+        # Bytes of decoded blocks a sparse operator may keep; 0 (the default) keeps none.
+        kwargs["resident_budget_bytes"] = int(resident_budget_bytes)
 
     return _core.create_backed_operator(**kwargs)
 
@@ -167,6 +172,7 @@ def _open_backed_operator(
     n_threads: Optional[int] = None,
     retry_attempts: int = 3,
     retry_backoff_seconds: float = 0.25,
+    resident_budget_bytes: int = 0,
 ) -> Generator[Any, None, None]:
     """Open a read-only backed operator for the given HDF5 path.
 
@@ -189,6 +195,10 @@ def _open_backed_operator(
     accessible because AnnData does not evict them when the file manager is
     closed. The yielded operator is explicitly closed when the block exits
     and must not be reused afterward, even if the caller retains a reference.
+
+    ``resident_budget_bytes`` is the number of bytes of decoded blocks a sparse
+    operator may keep in memory (0: none); see :func:`open_backed_operator_for`.
+    Closing the operator frees them.
 
     The open is retried, with backoff, only when it fails because another
     handle holds the file: :class:`BackedFileLockError`, or an error whose
@@ -219,6 +229,7 @@ def _open_backed_operator(
                     log_scale=log_scale,
                     io_target_chunk_bytes=io_target_chunk_bytes,
                     n_threads=n_threads,
+                    resident_budget_bytes=resident_budget_bytes,
                 )
                 break
             except Exception as exc:
@@ -266,6 +277,8 @@ def open_backed_operator_for(
     n_threads: Optional[int] = None,
     retry_attempts: int = 3,
     retry_backoff_seconds: float = 0.25,
+    resident: Any = False,
+    resident_budget_bytes: Optional[int] = None,
 ) -> Generator[Any, None, None]:
     """Open a backed operator for the ``.X`` (or a named layer) of ``adata``.
 
@@ -287,6 +300,25 @@ def open_backed_operator_for(
     source
         Pre-built :class:`MatrixSource`. Only consulted when ``lazy_transform``
         is not None; passed through to avoid a redundant reconstruction.
+    resident
+        Whether a sparse operator keeps the decoded matrix in memory once it
+        has read it, so that later passes read nothing. Results are bitwise
+        the same either way.
+
+        - ``False`` (default): nothing is kept. Right for consumers that make
+          one pass (column takes, specificity, row statistics).
+        - ``"auto"``: kept if the decoded matrix (12 bytes per stored value
+          for float64 values with int32 indices) fits the budget:
+          ``resident_budget_bytes``, or by default a quarter of the memory
+          limit of the process and at most half of the memory that is
+          available now (:mod:`actionet.io._resident`).
+        - ``True``: kept whatever its size.
+
+        The memory is freed when the ``with`` block ends. Dense matrices are
+        always streamed; the option is accepted and has no effect on them.
+    resident_budget_bytes
+        Budget in bytes for ``resident="auto"``, taken as given. ``None`` uses
+        the default budget.
 
     Yields the backed operator handle for use inside a ``with`` block.
 
@@ -296,7 +328,9 @@ def open_backed_operator_for(
         If ``adata`` is a view: the operator reads the matrix of the file, so
         it would silently ignore the view's selection. Also if the matrix in
         the file does not have the shape of ``adata``; the operator is closed
-        before the error is raised.
+        before the error is raised. Also for a ``resident`` other than
+        ``True``, ``False`` and ``"auto"``, and for a ``resident_budget_bytes``
+        that is not a non-negative integer.
     BackedFileLockError
         If another handle still holds the file after ``retry_attempts`` opens
         (see :func:`_open_backed_operator`). A ``RuntimeError`` subclass.
@@ -310,6 +344,7 @@ def open_backed_operator_for(
             "output_file=...)` writes a backed subset, and `adata.to_memory()` loads "
             "the view into memory."
         )
+    check_resident_arguments(resident, resident_budget_bytes)
 
     if lazy_transform is not None:
         from .matrix_source import MatrixSource
@@ -326,6 +361,8 @@ def open_backed_operator_for(
     resolved_file_path = file_path if file_path is not None else str(adata.filename)
     group_path = _backed_group_path(layer)
     expected_shape = tuple(int(v) for v in adata.shape)
+    # The default budget follows the memory that is available now, so it is computed last.
+    budget = resolve_resident_budget(resident, resident_budget_bytes)
 
     with _open_backed_operator(
         adata=adata,
@@ -340,6 +377,7 @@ def open_backed_operator_for(
         n_threads=n_threads,
         retry_attempts=retry_attempts,
         retry_backoff_seconds=retry_backoff_seconds,
+        resident_budget_bytes=budget,
     ) as op:
         # Raising here leaves the ``with`` block, which closes the operator.
         operator_shape = tuple(int(v) for v in op.shape)

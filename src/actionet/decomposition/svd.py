@@ -33,6 +33,7 @@ from ..io.lazy_transform import (
     _resolve_lazy_backed_transform,
     _validate_lazy_transform,
 )
+from ..io._resident import format_bytes, normalize_resident, resolve_resident_budget
 from ..io.matrix_source import MatrixSource
 from ..io.operator import open_backed_operator_for
 
@@ -145,6 +146,40 @@ def _chunk_target_bytes(backed_target_chunk_mb: Optional[float]) -> int:
     return int(target * 1024 * 1024)
 
 
+def _resident_budget_bytes(backed_resident_budget_mb: Optional[float]) -> Optional[int]:
+    if backed_resident_budget_mb is None:
+        return None
+    budget = float(backed_resident_budget_mb)
+    if not np.isfinite(budget) or budget <= 0:
+        raise ValueError("`backed_resident_budget_mb` must be > 0 when provided")
+    return int(budget * 1024 * 1024)
+
+
+def _check_backed_resident(backed_resident: Any, backed_resident_budget_mb: Optional[float]) -> None:
+    """Raise ``ValueError`` for invalid ``backed_resident`` options; in-memory inputs ignore valid ones."""
+    normalize_resident(backed_resident, name="backed_resident")
+    _resident_budget_bytes(backed_resident_budget_mb)
+
+
+def _resident_message(context: str, op: Any, mode: Any, budget: int) -> str:
+    """One line on whether a solve keeps the backed matrix in memory."""
+    decoded = getattr(op, "resident_decoded_bytes", None)
+    if decoded is None:
+        return (
+            f"{context}: dense backed matrix, read from the file on every pass "
+            "(`backed_resident` applies to sparse matrices only)"
+        )
+    size = format_bytes(int(decoded))
+    if bool(getattr(op, "resident_capable", False)):
+        return f"{context}: keeping the backed matrix in memory after the first pass ({size})"
+    if mode is False:
+        return f"{context}: reading the backed matrix from the file on every pass (backed_resident=False)"
+    return (
+        f"{context}: reading the backed matrix from the file on every pass: in memory it takes "
+        f"{size}, above the resident budget of {format_bytes(budget)} (see `backed_resident`)"
+    )
+
+
 def _maybe_decompress_backed_path(
     adata: AnnData,
     *,
@@ -215,13 +250,23 @@ def _open_solver_operator(
     target_chunk_mb: Optional[float] = None,
     n_threads: int = 0,
     verbose: bool = False,
+    resident: Any = "auto",
+    resident_budget_mb: Optional[float] = None,
 ) -> Iterator[Any]:
     """Operator over the backed matrix of ``source``, set up for a solve.
 
-    A solve streams the matrix many times, so compressed storage is first
-    decompressed to a temporary file (unless ``allow_compressed``), which is
-    removed on exit.
+    A solve makes many passes over the matrix, so
+
+    - compressed storage is first decompressed to a temporary file (unless
+      ``allow_compressed``), which is removed on exit;
+    - a sparse matrix is kept in memory after the first pass when it fits the
+      resident budget (``resident``, ``resident_budget_mb``; see
+      ``backed_resident`` of :func:`run_svd`). This also holds for the
+      temporary copy. Results do not depend on it. With ``verbose`` one
+      message says which of the two happens.
     """
+    resident_mode = normalize_resident(resident, name="backed_resident")
+    resident_explicit_bytes = _resident_budget_bytes(resident_budget_mb)
     row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
         source,
         lazy_transform=lazy_transform,
@@ -239,6 +284,8 @@ def _open_solver_operator(
             verbose=verbose,
             context=context,
         )
+        # After the decompression: the default budget follows the memory available now.
+        resident_budget = resolve_resident_budget(resident_mode, resident_explicit_bytes)
         with open_backed_operator_for(
             adata,
             layer=source.layer,
@@ -250,7 +297,12 @@ def _open_solver_operator(
             file_path=temp_path if temp_path is not None else str(adata.filename),
             io_target_chunk_bytes=io_target_chunk_bytes,
             n_threads=n_threads,
+            # The budget is resolved: "auto" takes it as given.
+            resident="auto" if resident_budget > 0 else False,
+            resident_budget_bytes=resident_budget if resident_budget > 0 else None,
         ) as op:
+            if verbose:
+                _logger.info(_resident_message(context, op, resident_mode, resident_budget))
             yield op
     finally:
         if temp_path is not None and os.path.exists(temp_path):
@@ -272,6 +324,8 @@ def run_svd(
     backed_n_threads: int = 0,
     lazy_transform: Optional[LazyTransform] = None,
     backed_write_chunk_size: Optional[int] = None,
+    backed_resident: Union[bool, str] = "auto",
+    backed_resident_budget_mb: Optional[float] = None,
 ) -> dict:
     """Compute truncated SVD decomposition.
 
@@ -316,6 +370,30 @@ def run_svd(
         default of ``16384``. Atlas-scale HDF5 rewrites may benefit from
         starting with ``32768``; larger values use proportionally more
         temporary memory.
+    backed_resident : bool or "auto"
+        Whether a backed **sparse** matrix is kept in memory after the first
+        pass of the solve, so that the remaining passes (about 11 of Halko's
+        12, about 27 of Lanczos's 28) read nothing. Results are bitwise the
+        same either way; only time and memory change.
+
+        - ``"auto"`` (default): kept if the decoded matrix fits the budget.
+          Decoded, a matrix takes 12 bytes per stored value (float64 values,
+          int32 indices): 0.8 GB for 65 million values, 6.2 GB for 519
+          million. The default budget is a quarter of the memory limit of the
+          process (the physical memory, or the limit of its cgroup: a SLURM
+          job or a container) and at most half of the memory that is
+          available when the solve starts.
+        - ``False``: never kept. Memory use stays at a few hundred MB, and
+          every pass reads the file.
+        - ``True``: always kept, whatever its size.
+
+        The memory is freed when the solve ends. Dense backed matrices are
+        always read from the file; the option has no effect on them yet.
+        In-memory inputs ignore it.
+    backed_resident_budget_mb : float or None
+        Budget in MiB for ``backed_resident="auto"``, replacing the default
+        budget. It is taken as given, without regard to the memory of the
+        machine. Ignored for ``True`` and ``False``.
 
     Returns
     -------
@@ -352,6 +430,7 @@ def run_svd(
 
     if backed_n_threads < 0:
         raise ValueError("`backed_n_threads` must be >= 0")
+    _check_backed_resident(backed_resident, backed_resident_budget_mb)
 
     algorithm_name = _normalize_algorithm(algorithm, context="algorithm")
 
@@ -382,6 +461,8 @@ def run_svd(
             target_chunk_mb=backed_target_chunk_mb,
             n_threads=backed_n_threads,
             verbose=verbose,
+            resident=backed_resident,
+            resident_budget_mb=backed_resident_budget_mb,
         ) as op:
             result = _core.run_svd(op, n_components, max_iter, seed, algorithm_id, verbose)
     else:

@@ -12,6 +12,7 @@ from .._reduction_params import load_reduction_params, reduction_params_key
 from ..decomposition.svd import (
     _SVD_BACKEND_CPU,
     _SVD_ID_TO_ALGORITHM,
+    _check_backed_resident,
     _lazy_solver_params,
     _normalize_algorithm,
     _open_solver_operator,
@@ -89,6 +90,8 @@ def _solve_correction(
     seed: int,
     allow_compressed: bool,
     backed_n_threads: int,
+    backed_resident: Any = "auto",
+    backed_resident_budget_mb: Optional[float] = None,
 ) -> tuple[dict, dict[str, Any]]:
     """Remove ``directions(S)`` (genes x q) from the reduction *state* of the matrix ``S``.
 
@@ -97,6 +100,7 @@ def _solve_correction(
     """
     if backed_n_threads < 0:
         raise ValueError("`backed_n_threads` must be >= 0")
+    _check_backed_resident(backed_resident, backed_resident_budget_mb)
     algorithm_name = _normalize_algorithm(svd_algorithm, context="svd_algorithm")
 
     def solve(S, algorithm_id: int) -> dict:
@@ -124,6 +128,8 @@ def _solve_correction(
             write_chunk_size=DEFAULT_BACKED_WRITE_CHUNK_SIZE,
             allow_compressed=allow_compressed,
             n_threads=backed_n_threads,
+            resident=backed_resident,
+            resident_budget_mb=backed_resident_budget_mb,
         ) as op:
             result = solve(op, algorithm_id)
     else:
@@ -169,6 +175,8 @@ def correct_batch_effect(
     seed: int = 0,
     allow_compressed: bool = False,
     backed_n_threads: int = 0,
+    backed_resident: Union[bool, str] = "auto",
+    backed_resident_budget_mb: Optional[float] = None,
 ) -> Optional[AnnData]:
     """Correct batch effects using orthogonalization.
 
@@ -246,6 +254,18 @@ def correct_batch_effect(
     backed_n_threads : int
         Thread count for backed operator compute loops (0 = auto). Ignored for
         in-memory objects.
+    backed_resident : bool or "auto"
+        Whether a backed **sparse** matrix is kept in memory after the first
+        pass of the correction, so that the other passes read nothing. Results
+        are bitwise the same either way. ``"auto"`` (default) keeps it if it
+        fits the budget: decoded, a matrix takes 12 bytes per stored value,
+        and the default budget is a quarter of the memory limit of the process
+        and at most half of the memory available now. ``False`` never keeps
+        it; ``True`` always does. The memory is freed when the correction
+        ends. Dense backed matrices and in-memory objects ignore the option.
+        See :func:`actionet.run_svd`.
+    backed_resident_budget_mb : float or None
+        Budget in MiB for ``backed_resident="auto"``, replacing the default.
 
     Returns
     -------
@@ -288,6 +308,7 @@ def correct_batch_effect(
         raise ValueError("'group_kwargs' only applies when groups='auto'.")
     if backed_n_threads < 0:
         raise ValueError("`backed_n_threads` must be >= 0")
+    _check_backed_resident(backed_resident, backed_resident_budget_mb)
     _normalize_algorithm(svd_algorithm, context="svd_algorithm")
 
     require_copyable(adata, inplace, "correct_batch_effect")
@@ -347,6 +368,8 @@ def correct_batch_effect(
         seed=seed,
         allow_compressed=allow_compressed,
         backed_n_threads=backed_n_threads,
+        backed_resident=backed_resident,
+        backed_resident_budget_mb=backed_resident_budget_mb,
     )
     _warn_if_not_converged(solver_params, context="correct_batch_effect")
 
@@ -417,6 +440,8 @@ def correct_basal_expression(
     seed: int = 0,
     allow_compressed: bool = False,
     backed_n_threads: int = 0,
+    backed_resident: Union[bool, str] = "auto",
+    backed_resident_budget_mb: Optional[float] = None,
 ) -> Optional[AnnData]:
     """Correct for basal expression levels by orthogonalizing their effects.
 
@@ -459,6 +484,18 @@ def correct_basal_expression(
     backed_n_threads : int
         Thread count for backed operator compute loops (0 = auto). Ignored for
         in-memory objects.
+    backed_resident : bool or "auto"
+        Whether a backed **sparse** matrix is kept in memory after the first
+        pass of the correction, so that the other passes read nothing. Results
+        are bitwise the same either way. ``"auto"`` (default) keeps it if it
+        fits the budget: decoded, a matrix takes 12 bytes per stored value,
+        and the default budget is a quarter of the memory limit of the process
+        and at most half of the memory available now. ``False`` never keeps
+        it; ``True`` always does. The memory is freed when the correction
+        ends. Dense backed matrices and in-memory objects ignore the option.
+        See :func:`actionet.run_svd`.
+    backed_resident_budget_mb : float or None
+        Budget in MiB for ``backed_resident="auto"``, replacing the default.
 
     Returns
     -------
@@ -481,6 +518,7 @@ def correct_basal_expression(
     """
     if backed_n_threads < 0:
         raise ValueError("`backed_n_threads` must be >= 0")
+    _check_backed_resident(backed_resident, backed_resident_budget_mb)
     _normalize_algorithm(svd_algorithm, context="svd_algorithm")
 
     require_copyable(adata, inplace, "correct_basal_expression")
@@ -516,6 +554,8 @@ def correct_basal_expression(
         seed=seed,
         allow_compressed=allow_compressed,
         backed_n_threads=backed_n_threads,
+        backed_resident=backed_resident,
+        backed_resident_budget_mb=backed_resident_budget_mb,
     )
     _warn_if_not_converged(solver_params, context="correct_basal_expression")
 

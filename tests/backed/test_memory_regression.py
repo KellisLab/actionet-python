@@ -8,6 +8,7 @@ Part A tests assert structural equivalence and contiguity.
 Part B prints peak RSS deltas per stage (informational, always passes).
 Part C bounds the backed sparse operator's automatic NNZ chunk target.
 Part D checks that closing a backed sparse operator frees its block buffers.
+Part E checks the memory of the resident store: kept within the budget, streamed over it.
 """
 
 import gc
@@ -434,6 +435,129 @@ def test_close_frees_chunk_cache(tmp_path, fmt):
         f"expected the {cache_mb:.0f} MB of block buffers in memory after a pass, RSS grew {cached - before:.0f} MB")
     assert cached - closed > 0.7 * cache_mb, (
         f"close() freed {cached - closed:.0f} MB of the {cache_mb:.0f} MB of block buffers")
+
+
+# ===================================================================
+# Part E: the resident store
+# ===================================================================
+
+_RESIDENT_NNZ = 24_000_000
+# Kept, a nonzero of the fixture takes its decoded double (8 bytes) and its int32 index.
+_RESIDENT_BYTES_PER_NNZ = 12
+
+
+def _resident_operator(path, shape, *, n_blocks, budget):
+    """Operator on the fixture with ``n_blocks`` blocks of equal size, on one thread."""
+    return an._core.create_backed_operator(
+        file_path=path, group_path="/X", n_threads=1, chunk_size=max(shape),
+        io_target_chunk_bytes=_RESIDENT_NNZ * _CACHE_BYTES_PER_NNZ // n_blocks,
+        resident_budget_bytes=budget,
+    )
+
+
+@requires_ext
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_resident_store_is_in_memory_until_close(tmp_path, fmt):
+    """Under budget the process grows by about the decoded matrix, once, and ``close()`` gives it back."""
+    from actionet.io._resident import resolve_resident_budget
+
+    psutil = pytest.importorskip("psutil")
+    process = psutil.Process(os.getpid())
+
+    def rss_mb():
+        return process.memory_info().rss / (1024 * 1024)
+
+    path, shape = _write_compressible_sparse(tmp_path / f"resident_{fmt}.h5ad", fmt, nnz=_RESIDENT_NNZ)
+    # Two blocks: 48 MB of indices and 96 MB of values each, above glibc's largest mmap
+    # threshold (32 MB), so the allocator returns them to the OS when they are freed.
+    op = _resident_operator(path, shape, n_blocks=2, budget=resolve_resident_budget(True))
+    try:
+        decoded_mb = op.resident_decoded_bytes / (1024 * 1024)
+        assert op.resident_capable and an._core.backed_block_profile(op)["n_blocks"] == 2
+        assert _RESIDENT_NNZ * _RESIDENT_BYTES_PER_NNZ <= op.resident_decoded_bytes <= 1.01 * _RESIDENT_NNZ * _RESIDENT_BYTES_PER_NNZ
+        gc.collect()
+        before = rss_mb()
+        row_sum, _, _ = an._core.backed_row_stats(op)
+        assert row_sum.sum() == _RESIDENT_NNZ
+        del row_sum
+        gc.collect()
+        kept = rss_mb()
+        assert op.resident_bytes == op.resident_decoded_bytes
+        # Later passes read nothing and allocate nothing that stays.
+        for _ in range(2):
+            an._core.backed_row_stats(op)
+        gc.collect()
+        later = rss_mb()
+        assert an._core.backed_block_profile(op)["blocks_read"] == 2
+    finally:
+        an._core.close_backed_operator(op)
+    closed = rss_mb()
+
+    # Tolerant bounds: other allocations move by a few MB between the samples.
+    assert 0.8 * decoded_mb < kept - before < 1.25 * decoded_mb, (
+        f"the store holds {decoded_mb:.0f} MB, RSS grew by {kept - before:.0f} MB in the filling pass")
+    assert abs(later - kept) < 0.1 * decoded_mb, (
+        f"RSS moved by {later - kept:.0f} MB in passes over the store")
+    assert kept - closed > 0.8 * decoded_mb, (
+        f"close() freed {kept - closed:.0f} MB of the {decoded_mb:.0f} MB of the store")
+
+
+@requires_ext
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_over_budget_auto_streams_at_the_streaming_level(tmp_path, fmt):
+    """One byte over the budget, ``"auto"`` keeps nothing: peak RSS is that of streaming. ``True`` keeps."""
+    from actionet.io._resident import MemoryState, resolve_resident_budget
+
+    pytest.importorskip("psutil")
+    path, shape = _write_compressible_sparse(tmp_path / f"budget_{fmt}.h5ad", fmt, nnz=_RESIDENT_NNZ)
+    n_blocks = 8
+    # While a block is decoded a nonzero takes 13 bytes (Part D): 39 MB per block here.
+    streaming_mb = _RESIDENT_NNZ * _CACHE_BYTES_PER_NNZ / n_blocks / (1024 * 1024)
+
+    def passes(op):
+        for _ in range(3):
+            row_sum, _, _ = an._core.backed_row_stats(op)
+            assert row_sum.sum() == _RESIDENT_NNZ
+
+    def peak_of(budget):
+        op = _resident_operator(path, shape, n_blocks=n_blocks, budget=budget)
+        try:
+            assert an._core.backed_block_profile(op)["n_blocks"] == n_blocks
+            peak = _measure_peak_rss(lambda: passes(op))
+            return peak, op.resident_capable, op.resident_bytes, op.resident_decoded_bytes
+        finally:
+            an._core.close_backed_operator(op)
+
+    peak_streaming, capable, held, decoded = peak_of(resolve_resident_budget(False))
+    assert not capable and held == 0
+    decoded_mb = decoded / (1024 * 1024)
+
+    # A job whose memory limit puts the default budget one byte below the matrix.
+    limit = 4 * (decoded - 1)
+    tight = MemoryState(physical=1 << 40, limit=limit, available=limit, cgroup_limit=limit)
+    budget = resolve_resident_budget("auto", state=tight)
+    assert budget == decoded - 1
+    peak_auto, capable, held, _ = peak_of(budget)
+    assert not capable and held == 0
+    # The same with half of the available memory as the bound.
+    scarce = MemoryState(physical=1 << 40, limit=1 << 40, available=2 * (decoded - 1), cgroup_limit=None)
+    assert resolve_resident_budget("auto", state=scarce) == decoded - 1
+
+    # Streaming holds one block at a time; the matrix is eight blocks. (After the first
+    # operator the allocator may reuse its memory, so the second peak can be smaller.)
+    for name, peak in (("streaming", peak_streaming), ("auto over budget", peak_auto)):
+        assert peak < 2.5 * streaming_mb, f"{name}: peak RSS grew by {peak:.0f} MB, a block takes {streaming_mb:.0f} MB"
+        assert peak < 0.4 * decoded_mb, f"{name}: peak RSS grew by {peak:.0f} MB of the {decoded_mb:.0f} MB matrix"
+    assert peak_auto < peak_streaming + 0.2 * decoded_mb, (
+        f"over budget, peak RSS grew by {peak_auto:.0f} MB against {peak_streaming:.0f} MB when streaming")
+
+    # At the budget the matrix is kept, and `True` keeps it whatever the machine has.
+    assert resolve_resident_budget("auto", state=tight._replace(limit=limit + 4, available=limit + 4)) == decoded
+    for budget in (decoded, resolve_resident_budget(True, state=tight)):
+        peak_kept, capable, held, _ = peak_of(budget)
+        assert capable and held == decoded
+        assert peak_kept > 0.6 * decoded_mb, (
+            f"the matrix of {decoded_mb:.0f} MB is kept, but peak RSS grew by only {peak_kept:.0f} MB")
 
 
 # ===================================================================
