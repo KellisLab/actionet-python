@@ -1,7 +1,8 @@
 # Native HDF5 Backed-I/O Cleanup Follow-Ups
 
 Date: 2026-07-26
-Status: outstanding work after post-audit quick-win pass; ready for scheduled follow-up or delegation
+Status (2026-12-30): core-cleanup P8 has addressed the items about the compute operators (4.2, 4.3 and those marked below).
+The items about `h5ad_matrix_io.cpp` and the Python writers are left for P9 (`plans/core_cleanup/P9_backed_subset_read_persist.md`), 4.10 included.
 Baseline: parent `8c080c4` + submodule `714d5ed`, plus the local quick-win commit that
 landed the Section 1 items below
 
@@ -135,7 +136,7 @@ these questions have landed together with them.
   becomes inconsistent. **Gated on Q2.**
 
 - **`read_data_indices_slice_` narrows sparse indices through `long long`
-  without a negativity check.**
+  without a negativity check.** **Addressed in P8:** the function is gone and the decode checks the sign and the bounds.
   `src/libactionet/src/io/backed_h5ad/backed_sparse_matrix_operator.cpp:397-405`.
   Combined with missing stored-index bounds checks in CSC / non-fast-path
   CSR kernels, a corrupt or malformed source can crash or silently corrupt
@@ -169,30 +170,30 @@ Blocked by open questions:
 Ready to plan concretely (no open question dependency):
 
 - **Duplicated slice/point readers between compute operators and
-  `h5ad_matrix_io.cpp`.** Anonymous-namespace
+  `h5ad_matrix_io.cpp`.** **Addressed in P8 (4.2).** Anonymous-namespace
   `read_integer_slice`/`read_double_slice`/`read_double_points` in
   `src/libactionet/src/io/backed_h5ad/backed_sparse_matrix_operator.cpp:33-128`
   are parallel to `read_1d_raw`/`read_1d_indices` in
   `src/libactionet/src/io/backed_h5ad/h5ad_matrix_io.cpp:890-933`.
 
-- **HDF5 handle leaks on exception in compute operators.** Constructors and
+- **HDF5 handle leaks on exception in compute operators.** **Addressed in P8 (4.3).** Constructors and
   `read_data_indices_slice_` in `backed_sparse_matrix_operator.cpp` and
   `backed_dense_matrix_operator.cpp` use raw `hid_t` locals that leak on
   throw. Contrast `h5ad_matrix_io.cpp`, which uses `_h5_utils.hpp`'s RAII
   wrappers systematically.
 
 - **`load_chunk_cached_` leaves the cache inconsistent after a partial-read
-  failure.**
+  failure.** **Addressed in P8:** the function is gone; a block is valid only after its read and decode succeeded.
   `src/libactionet/src/io/backed_h5ad/backed_sparse_matrix_operator.cpp:410-421`.
   Assign to a scratch buffer, swap once both reads succeed, then set
   `start`/`count`/`transformed`.
 
-- **`takeColumnsSparse` CSR does not use the NNZ-byte cap.**
+- **`takeColumnsSparse` CSR does not use the NNZ-byte cap.** **Addressed in P8:** it goes over the planned blocks.
   `src/libactionet/src/io/backed_h5ad/backed_sparse_matrix_operator.cpp:1333`
   uses raw `chunk_size_` instead of `next_block_end_`.
 
 - **Missing stored-index bounds check** in every kernel except the CSR
-  selective scan. Applies to `matvec_csc_impl_`, `matmat_csc_impl_`,
+  selective scan. **Addressed in P8:** the decode checks every index. Applies to `matvec_csc_impl_`, `matmat_csc_impl_`,
   `rmatvec_csc_impl_`, `rmatmat_csc_impl_`, `row_stats_csc_`,
   `take_columns_dense_csc_`, and the `takeColumnsSparse` CSC branch.
 

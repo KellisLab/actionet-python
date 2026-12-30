@@ -1,14 +1,15 @@
 # Core cleanup and optimization program
 
 Date: 2026-11-30
-Status (2026-12-28): P0-P7 and PI are complete. P8, P9 and PL have not started.
+Status (2026-12-30): P0-P7 and PI are complete. P8 is complete on Linux; its Mac timings and CI are open. P9 and PL have not started.
 
 | Phases | State | Branch |
 |---|---|---|
 | P0 (except the atlas subset profile), P1-P5 with P5.B and the P0-P5 audit | Complete, checked on Linux | `dev` (since 2026-12-26) |
 | P6, P7, D22 (no thread contention between the SVD and OpenBLAS) | Complete, checked on Linux | `dev-core-cleanup` |
 | P6-7 audit, vendored-code update, PI and its audit | Complete, checked on Linux | `dev-core-cleanup` |
-| P8, PL | Next, after the checks below | - |
+| P8 (without slice E, dense files) | Complete, checked on Linux ([linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md)). Open: Mac, CI, merge | `core-cleanup/p8-backed-ops` |
+| PL | Next | - |
 | P9 | Not started. The atlas subset profile is deferred to the end, so its priorities stay provisional | - |
 
 **Before P8 and PL:** the checks of [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md) ran on 2026-12-29 ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)).

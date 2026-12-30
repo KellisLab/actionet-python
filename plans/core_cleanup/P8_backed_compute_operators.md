@@ -1,6 +1,7 @@
 # P8 - Backed compute operators
 
-**Status (2026-12-29):** not started; reviewed against the code at `113020e` / libactionet `d4a30cf` (see "Review" below).
+**Status (2026-12-30):** done on Linux, except P8.13 (dense files, slice E), which is left out by decision. Acceptance:
+[linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Reviewed on 2026-12-29 against the code at `113020e` / libactionet `d4a30cf` (see "Review" below).
 Steps, commits and gates: [P8_IMPLEMENTATION_PLAN.md](P8_IMPLEMENTATION_PLAN.md). All dependencies are merged into
 `dev-core-cleanup`. The Linux checks ran on 2026-12-29
 ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)), except check 7. They include this phase's "before" timings.

@@ -1,8 +1,8 @@
 # P8 implementation plan: backed compute operators
 
 **Status (2026-12-30):** slices A, B, C, D (D1, D2, D3) and F (column takes) are done and committed; results in
-[RESULTS.md](RESULTS.md). Slice E is left out. G (solver defaults) is measured and decided: no default changes. Open:
-"At the end".
+[RESULTS.md](RESULTS.md). Slice E is left out. G (solver defaults) is measured and decided: no default changes. The closing Linux checks ran:
+[linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Open: the Mac timings, CI, and the merge.
 **Spec:** [P8_backed_compute_operators.md](P8_backed_compute_operators.md), reviewed on 2026-12-29. This file gives the
 order of work, the commits, the gates and the points where the work stops for the user. The spec holds the evidence and
 the details of each item.

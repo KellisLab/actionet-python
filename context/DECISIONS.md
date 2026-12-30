@@ -362,6 +362,8 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
   | untransformed, 1 / 48 threads | 2.40 / 1.68 s | 2.42 / 1.68 s |
 
   The transform itself takes 0.57 s on one thread (was 0.43 s) and 0.08 s on 48 (was 0.32 s, serial).
+- Cost of the persisted transform, which runs on one thread: backed `normalize_anndata` takes about 10-14% longer (200k cells,
+  519M nonzeros: 26.5 -> 30.4 s). Running it on the team would not change the values; not done.
 - The threshold of 2^20 values is high because the products still run on teams of the block width. With GNU OpenMP,
   a whole-team transform between two such products ends and creates threads: a 3,000 x 2,000 fixture in 22 chunks
   took 280-820 ms per product at 48 threads with a threshold of 4,096 values, against 3-9 ms untransformed. Below

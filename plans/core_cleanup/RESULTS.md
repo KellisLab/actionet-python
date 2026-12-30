@@ -1172,7 +1172,7 @@ Changelog:
 
 - `reduce_kernel`, `run_svd` and the corrections no longer slow down on small sparse input on machines with many threads (GCC builds).
 
-## P8 - Backed compute operators (in progress, 2026-12-29, Linux)
+## P8 - Backed compute operators (2026-12-29 to 2026-12-30, Linux)
 
 Spec: [P8_backed_compute_operators.md](P8_backed_compute_operators.md); steps: [P8_IMPLEMENTATION_PLAN.md](P8_IMPLEMENTATION_PLAN.md).
 Branch `core-cleanup/p8-backed-ops` in both repos, base `113020e` / `d4a30cf`. Machine: Xeon 8581C, 48 threads; GCC 13.3, OpenBLAS
@@ -1224,6 +1224,7 @@ marked Reported. Not yet run: macOS, MKL, CI.
 - **Deviation:** the transform uses the team only from 2^20 values per chunk. Below that, a whole-team region between products that
   size their own teams made small chunks up to 100x slower with libgomp (Reported). To be lowered when the products use the whole
   team (P8.9).
+- **Cost found later** (closing checks): backed `normalize_anndata` takes about 10-14% longer, 26.5 -> 30.4 s at 200k. See "Closing checks".
 - **Found:** `HDF5_USE_FILE_LOCKING=TRUE` or `BEST_EFFORT` overrides the unlocked retry of a read-only open, so a file held by a
   writer then fails with a lock error. Recorded as a known edge in `DECISIONS.md`.
 
@@ -2365,3 +2366,18 @@ Changelog:
 
 - Reading columns of a backed CSR matrix takes a quarter to two thirds of the time it took (200k cells, 1 to 1000 genes,
   dense or sparse output). Results are bitwise unchanged.
+
+### Closing checks (Linux)
+
+Full page: [linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Code: `be96ad3` / `2fe7f75`. Only documentation changed after it.
+
+- **Checks:** suites 1878 passed, native engine 894, python engine 901, shared libhdf5 904; ctest 22/22, 17/17 without HDF5; 3,384 reference
+  hashes, 0 differ, streamed and resident.
+- **Before -> after P8,** 200k, 48 threads: `run_svd` 162 -> 7.5 s (9.9 s streamed); `reduce_kernel` 199 -> 16.6 s (18.0 s streamed);
+  `run_actionet_backed` 395 -> 221 s; one pass 14-17 -> 1.5-1.6 s. Peak memory 0.9 GB -> 0.7 GB streamed, 4.5-6.4 GB in memory.
+- **In-memory code is not slower:** sparse kernels T0 at 0.99 of the time (median), `reduce_kernel` 4.56 -> 4.43 s (Lanczos).
+- **Slower:** backed `normalize_anndata`, 26.5 -> 30.4 s at 200k and 3.6 -> 3.9 s at 25k. The likely cause is the exact `log1p` on one thread in
+  the native persisted transform. Not fixed.
+- **Found:** `benchmark_backed_annotation.py` calls a function that no longer exists. It was run through an adapter; the script is unchanged.
+- **Acceptance:** met, except for dense files (13-14 passes, own team sizes), which are left out by decision.
+- **Open:** macOS, CI, MKL, LLVM and Intel OpenMP, and the merge.

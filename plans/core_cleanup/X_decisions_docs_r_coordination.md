@@ -67,6 +67,9 @@ Item 18 (2026-12-28, PI): clean-room Thick-Restart Block Lanczos SVD replacing G
 `orthogonalization.cpp`'s `k_solve = k + 2`. Section "SVD algorithm strategy". Evidence: independence audit in
 `PI_lanczos_spec.md` §10.2, ARPACK accuracy and wall-time/RSS benchmarks in `docs/svd_algorithm_benchmark.md` and `RESULTS.md`.
 
+Items 2 and 4 landed in P8 (2026-12-29): the fused pass is the default for CSR files with cells >= genes; CSC and dense files stay
+unfused (user, 2026-12-29). The entries are in `DECISIONS.md`, "Backed compute operators".
+
 Item 19 (approved 2026-12-28, user): ACTION `k_max` lowered to the numerical rank, P5 "Rank tolerance". Section "ACTION numerical
 decision stability". Evidence: noise past the rank at most 1.6e-15 against a tolerance of 1e-12; T0 on full-rank input.
 
@@ -84,6 +87,8 @@ decision stability". Evidence: noise past the rank at most 1.6e-15 against a tol
 | `uns["action_params"]` belongs to `run_action`; reduction and correction parameters move to `uns[f"{key}_reduction_params"]`, with a fallback for old files and a migration in `run_action` (user, 2026-12-25) | P5.0, P5.8 | New: "Parameter records in `uns`" |
 | Optional deterministic network build; graphs depend on the CPU's SIMD level (P6.13) | P6.10, P6.13 | New: "Network determinism" |
 | One orthogonalization core with two bindings; label designs; both layers named when the matrix does not match | P7.1, P7.3, P7.4 | "Batch correction" |
+| Serialized HDF5 calls; backed products on the shared kernels; matrices kept in memory within a budget; reading ahead; selective column takes; dense backed files stay slow | P8.4, P8.7-P8.14 | "Backed compute operators" |
+| Backed solver (Halko), Lanczos block size (8) and Halko iterations (5) kept (user, 2026-12-30) | P8.15 | "Backed operator path: Halko as default" |
 | Metadata-only validation; replace-not-merge persist; visible fallback; identity copies; fsync pacing | P9 | "Native H5AD backed-I/O boundary" |
 | uwot-derived code treated as GPL-3 and removed; provenance protocol; `THIRD_PARTY_NOTICES.md`; `leopold`/`leopold2`/`ai`/`aj` removed; `pcg_rand`/`rng_type`/`grain_size` deprecated | PL.0, PL.2, PL.4 | New: "UMAP layout implemented in libactionet" (with item 10) |
 
@@ -114,10 +119,10 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 |---|---|---|---|---|
 | D1 | Missing batch-label policy | P7.4 | **Decided 2026-12-27 (user): raise for both vanilla and grouped** (T3 for vanilla runs with NaN labels) | Keep vanilla's ignore, add a warning |
 | D2 | HDF5 file-locking policy | P2.8 | Never touch the environment at import; native read-only opens use `H5Pset_file_locking(true, ignore_when_disabled=true)`. **Decided 2026-12-07 (maintainer): native read-only opens use HDF5's default locking flags (like h5py) and retry once with locking disabled; writers use strict locking; actionet never sets `HDF5_USE_FILE_LOCKING`. Landed in P2 (`DECISIONS.md` "HDF5 version floor and file-locking policy")** | Document only |
-| D3 | HDF5 serialization against h5py on a shared libhdf5 | P8.4 | Hold `h5py._objects.phil` around native HDF5 sections | Keep the GIL during HDF5 calls |
+| D3 | HDF5 serialization against h5py on a shared libhdf5 | P8.4 | Hold `h5py._objects.phil` around native HDF5 sections. **Decided 2026-12-29 (user): a hook in the guard, taken per HDF5 section and only when one libhdf5 is shared. Landed in P8 slice B** (`DECISIONS.md` "HDF5 calls are serialized") | Keep the GIL during HDF5 calls |
 | D4 | Vendor the LZF filter natively | P9.4 | Only if P0.4 shows LZF inputs are common | Document the single-libhdf5 setup |
 | D5 | Sparse in-memory SVD default after the P3 kernels | P4.6 | **Decided 2026-12-24 (user): keep IRLB, for accuracy.** Halko at its defaults was 1.4-2.6x faster but 5.5-7.5% off in its worst component; at comparable accuracy it is slower from 100k cells. With D6's oversampling of 10 it is 1.8-4.5% off and no faster on Linux. Without the transposed copy (P4 audit, 2026-12-25) it is 1.4-1.7x faster at 5 iterations and ties IRLB at 10 (macOS) | Switch to Halko |
-| D6 | Halko oversampling and iteration defaults | P4.5 | **Decided 2026-12-25 (user): oversampling 10 (was 2); 5 iterations for now.** The worst error falls from 5.5-9.9% to 1.8-6.6%, for about 22% more time in memory and 4-5% on backed data. T3 for Halko results. The iteration count is revisited in P8.10, which halves the backed passes: 10 iterations keep every component within 1% | n/a |
+| D6 | Halko oversampling and iteration defaults | P4.5 | **Decided 2026-12-25 (user): oversampling 10 (was 2); 5 iterations for now.** The worst error falls from 5.5-9.9% to 1.8-6.6%, for about 22% more time in memory and 4-5% on backed data. T3 for Halko results. The iteration count is revisited in P8.10, which halves the backed passes: 10 iterations keep every component within 1%. **Decided 2026-12-30 (user): 5 stays.** With the fused pass, 10 iterations take 1.1-2.0x as long (`RESULTS.md`, P8 "Slice G") | n/a |
 | D7 | ACTION inner threads for the tail, and whenever there are more threads than k levels (19 of 48 threads idle at k = 2..30; P1 Linux check) | P5.B3 | Changes "BLAS policy for ACTION"; needs explicit approval. **Approved and landed 2026-12-26 (user):** on top of B1 and B2, 55 -> 36 s at 48 threads and 76 -> 67 s at 16 (200k cells), bitwise identical at every thread count | Not implemented |
 | D8 | ACTION T2 algorithm changes (no stored residual, chunked `cor`) | P5.B2, P5.B5 | **Approved and landed 2026-12-26 (user).** T1 measured for both. B2 is 1.3x faster than B1 and lowers the peak at 48 threads by 31%; B5 lowers it by a further 7-16%. `P5_action.md`, "P5.B results" | Not implemented |
 | D18 | ACTION's early stop when the tolerance is below machine epsilon (added in P5.B) | P5.B2 | **Approved and landed 2026-12-26 (user).** With `tolerance=1e-100`, AA stops when two rounded residual norms happen to be equal. Any change in rounding moves that point, and C by about 3e-8. Proposed: stop only at an exact fixed point. Needed for B2 to be T1. Changes "AA convergence" in `DECISIONS.md` | Keep; B2 is then T2 on some data |
@@ -179,6 +184,9 @@ commit.
 | P7.6 | Smoothing semantics on corrected reductions | Behavior (T3) |
 | PI | Clean-room Block Lanczos replaces GPL-3 IRLB: `ALG_IRLB -> ALG_LANCZOS`, `svdIRLB -> svdLanczos`, `"irlb" -> "lanczos"`; `cache_transpose()` deleted; `matvec`/`rmatvec` are non-virtual 1-column wrappers | **Breaking for direct `ALG_IRLB`/`svdIRLB` refs**; Behavior (T3) for `algorithm = 0` |
 | P8.1 | Exact `log1p` in backed lazy transforms (if R uses backed operators) | Behavior (T3) |
+| P8.7 | Non-canonical backed files are canonicalized when read | Behavior (T2 for such files) |
+| P8.10, P8.11 | `createBackedOperator` gains `resident_budget_bytes`, `fuse_normal` and `prefetch`, all with defaults. Halko on CSR files with rows >= columns is fused | Compatible; Behavior (T3, rounding level) |
+| P8.14 | The public backed headers no longer include `<hdf5.h>` | Note |
 
 Also carry forward the existing open R items (Feng/PRIMME binding removal, per `DECISIONS.md` "Public
 SVD surface"), so the R patch can be done in one pass.
@@ -197,7 +205,7 @@ Each phase PR updates, where applicable:
 - `src/libactionet/docs/`: `batch_orthogonalization_algorithm.md` (P7.9),
   `backed_io_chunking_api.md` (P1.7, P8.14);
 - `src/libactionet/plans/GPU_BACKEND_PLAN.md`: the seam pointers (P3, P4.5, P5.9, P8.14);
-- `plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md`: mark 4.1/4.2/4.3/4.4/4.10 as addressed (P8,
+- `plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md`: mark 4.1/4.2/4.3/4.4/4.10 as addressed (4.2 and 4.3 done in P8; the others in
   P9), plus the Python-engine retirement note (P9.10);
 - `README.md`: install (P2.8, P2.11, P2.12);
 - `THIRD_PARTY_NOTICES.md` in both repos (PL.0; umap-learn added in PL.6 if its source was consulted),
