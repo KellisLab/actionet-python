@@ -12,6 +12,10 @@ PYTHONPATH=/tmp/actionet-core-preload:src \
   /data/adatas/adata_agg_ALL_pass132_post.h5ad \
   --feature-counts 1 10 100
 
+``--prefer-sparse`` gives sparse output and ``--rows N`` selects N random rows.
+``peak_rss_mb`` is the peak of the process so far: for the memory of one take,
+run one feature count per process.
+
 Pass ``--drop-cache`` only for an intentionally scheduled cold-cache run.  It
 uses read-only ``POSIX_FADV_DONTNEED`` and never mutates the source file.
 """
@@ -69,8 +73,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("h5ad", type=Path)
     parser.add_argument("--group-path", default="/X")
     parser.add_argument("--feature-counts", type=int, nargs="+", default=[1, 10, 100])
+    parser.add_argument("--columns", type=int, nargs="+", help="take these columns instead of --feature-counts random ones")
     parser.add_argument("--chunk-size", type=int, default=8192)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--n-threads", type=int, default=0)
+    parser.add_argument("--rows", type=int, default=0, help="select this many random rows (0: all rows)")
     parser.add_argument("--prefer-sparse", action="store_true")
     parser.add_argument("--drop-cache", action="store_true")
     return parser.parse_args()
@@ -94,6 +101,8 @@ def main() -> None:
                 "shape": [n_rows, n_cols],
                 "nnz": int(info["nnz"]),
                 "chunk_size": args.chunk_size,
+                "n_threads": args.n_threads,
+                "rows": args.rows,
                 "drop_cache": args.drop_cache,
                 "extension": _core.__file__,
                 "source_fingerprint": initial_fingerprint,
@@ -103,7 +112,7 @@ def main() -> None:
         flush=True,
     )
 
-    for feature_count in args.feature_counts:
+    for feature_count in [len(args.columns)] if args.columns else args.feature_counts:
         if not 0 <= feature_count <= n_cols:
             raise ValueError(
                 f"feature count {feature_count} is outside [0, {n_cols}]"
@@ -111,6 +120,13 @@ def main() -> None:
         columns = np.sort(
             rng.choice(n_cols, size=feature_count, replace=False).astype(np.int64)
         )
+        if args.columns:
+            columns = np.asarray(args.columns, dtype=np.int64)
+        rows = None
+        if args.rows > 0:
+            rows = np.random.default_rng(args.seed + 1).choice(
+                n_rows, size=min(args.rows, n_rows), replace=False
+            ).astype(np.int64)
         if args.drop_cache:
             _drop_cache(source)
 
@@ -121,11 +137,13 @@ def main() -> None:
             file_path=str(source),
             group_path=args.group_path,
             chunk_size=args.chunk_size,
+            n_threads=args.n_threads,
         )
         opened = time.perf_counter()
         result = _core.backed_take_columns(
             operator,
             columns,
+            row_indices=rows,
             prefer_sparse=args.prefer_sparse,
         )
         finished = time.perf_counter()
@@ -148,6 +166,7 @@ def main() -> None:
                         for key in after_io
                     },
                     "peak_rss_delta_kib": max(0, after_rss - before_rss),
+                    "peak_rss_mb": round(after_rss / 1024.0, 1),
                     "source_fingerprint_unchanged": (
                         _fingerprint(source) == initial_fingerprint
                     ),

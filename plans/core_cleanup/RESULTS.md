@@ -2234,3 +2234,134 @@ defaults) ctest were run on it:
   than 200k cells; the effect of Halko's error on the later steps of ACTIONet.
 
 Changelog: none; no behavior changes.
+
+### Slice F - column takes (P8.12)
+
+Column takes of a CSR file read the indices and then only the values they need, for dense and, new, for sparse output.
+Everything here was measured on the machine of this phase, one timing at a time, with the file in the page cache unless
+stated (Verified by the implementing agent; not re-run independently). Scripts and raw rows:
+`/data/actionet_p8_check/scratch/sliceF/`, `/data/actionet_p8_check/results/sliceF*`.
+
+| Item | Result | Tier |
+|---|---|---|
+| Structure | `take_columns_dense_csr_` (about 315 lines) is replaced by a scan (`scan_rows_`), a read (`read_take_values_`) and a scatter that the two outputs supply (`take_columns_csr_`). | T0 |
+| Sparse output | `takeColumnsSparse` uses the same scan and the same read. The CSC arrays are built by a counting sort instead of Armadillo's sort of triplets, for CSC files too. | T0 |
+| Buffers | Both reads go into the raw buffers of the block source, at the widths of the file, instead of new arrays converted by HDF5 for every block. | T0 |
+| Blocks in memory | A block in the buffers or in the resident store is scanned there, also for dense output and for selected rows. | T0 |
+| Point reads | The 5% limit stays for contiguous data. Chunked data with chunks of at most 1 MiB: up to 50% of the chunks, with at most one point per 256 values. | T0 |
+| Benchmark | `tests/benchmark_backed_take_columns.py`: `--columns`, `--rows`, `--n-threads`, `peak_rss_mb`. | - |
+
+- **Suite** (the commands of `run_suite.sh`, split by test file, 8 at a time on 6 CPUs each): 1878 passed, 3 skipped, 1 xfailed; native
+  engine 894 passed, 2 skipped, 9 xfailed; python engine 901 passed, 2 skipped, 2 xfailed; the goldens are part of the first
+  run; ctest 22/22, 17/17 without HDF5; 0 compiler warnings. 69 new Python tests in `test_backed_take_columns.py`.
+- **Reference hashes** (`reference_products.py --memory`) against `ref_sliceD2_large.json`:
+  `0 differ, 0 missing, 0 new` streamed and `--resident`: 3,384 cases with `scale_25k`, of which 3,168 are the small ones.
+  The process must see all 48 CPUs: pinned to 7, 90 dense products differ from the reference in the base build too, since
+  OpenBLAS sizes its team by them. The two builds agree there as well (3,168 cases, 0 differ).
+- **Further comparison of the two builds:** SHA-256 of the result arrays (for sparse output `indptr`, `indices` and `data`) in
+  76,848 cases, before and after: CSR, CSC and non-canonical files; contiguous, chunked and gzip storage; 8 index and 10
+  value types; NaN, infinities and stored zeros; repeated and reordered rows and columns; streamed and resident; 1 to
+  48 threads. All results of valid files are identical. 504 cases differ, all of one kind, see "Found: corrupt files".
+- **Sanitizers:** `test_backed_resident`, `test_backed_h5_layer` and a program that makes dense and sparse takes on 8 threads
+  give no report under ASan and UBSan.
+- **Shared libhdf5** (conda-forge, HDF5 2.3.1): `tests/backed` gives 904 passed, 2 skipped. The stress test (30 s, without and with
+  prefetch) passes there and with two libhdf5 copies.
+
+**Before and after.** Random columns, all rows. Seconds of one take, as median (range) of three alternating runs, each in
+its own process; peak RSS of the process in MB (about 200 MB of it before the take):
+
+| CSR file | Threads | Output | Columns | Before | After | After / before | Peak RSS |
+|---|---:|---|---:|---:|---:|---:|---:|
+| 200k | 48 | dense | 1 | 1.35 (1.29-1.37) | 0.55 (0.52-0.56) | 0.41 | 258 -> 258 |
+| 200k | 48 | dense | 10 | 4.15 (3.63-4.18) | 1.45 (1.37-1.46) | 0.35 | 313 -> 354 |
+| 200k | 48 | dense | 100 | 3.85 (3.79-4.32) | 1.42 (1.40-1.44) | 0.37 | 454 -> 494 |
+| 200k | 48 | dense | 1000 | 5.01 (4.91-5.09) | 2.57 (2.53-2.61) | 0.51 | 1852 -> 1892 |
+| 200k | 48 | sparse | 1 | 1.99 (1.95-2.15) | 0.57 (0.55-0.58) | 0.29 | 339 -> 257 |
+| 200k | 48 | sparse | 10 | 2.08 (1.98-2.19) | 1.33 (1.30-1.41) | 0.64 | 341 -> 340 |
+| 200k | 48 | sparse | 100 | 2.46 (2.34-2.48) | 1.48 (1.48-1.50) | 0.60 | 430 -> 389 |
+| 200k | 48 | sparse | 1000 | 5.40 (5.23-5.92) | 2.10 (1.98-2.22) | 0.39 | 1474 -> 788 |
+| 200k | 8 | dense | 1 | 1.40 (1.18-1.42) | 0.55 (0.50-0.56) | 0.39 | 258 -> 258 |
+| 200k | 8 | dense | 10 | 3.61 (3.55-4.04) | 1.42 (1.34-1.46) | 0.39 | 313 -> 354 |
+| 200k | 8 | dense | 100 | 3.88 (3.84-4.19) | 1.55 (1.55-1.58) | 0.40 | 453 -> 493 |
+| 200k | 8 | dense | 1000 | 4.82 (4.82-5.21) | 2.60 (2.38-2.62) | 0.54 | 1858 -> 1893 |
+| 200k | 8 | sparse | 1 | 1.98 (1.96-2.03) | 0.51 (0.51-0.54) | 0.26 | 339 -> 257 |
+| 200k | 8 | sparse | 10 | 2.09 (1.90-2.10) | 1.34 (1.31-1.42) | 0.64 | 341 -> 340 |
+| 200k | 8 | sparse | 100 | 2.36 (2.13-2.42) | 1.51 (1.46-1.52) | 0.64 | 430 -> 390 |
+| 200k | 8 | sparse | 1000 | 5.51 (5.14-6.01) | 2.25 (2.21-2.26) | 0.41 | 1474 -> 788 |
+| 25k | 48 | dense | 1 | 0.18 (0.18-0.18) | 0.09 (0.09-0.09) | 0.48 | 245 -> 245 |
+| 25k | 48 | dense | 10 | 0.58 (0.57-0.58) | 0.16 (0.16-0.16) | 0.27 | 291 -> 331 |
+| 25k | 48 | dense | 100 | 0.58 (0.54-0.59) | 0.25 (0.23-0.25) | 0.42 | 310 -> 350 |
+| 25k | 48 | dense | 1000 | 0.66 (0.66-0.73) | 0.39 (0.37-0.39) | 0.59 | 507 -> 544 |
+| 25k | 48 | sparse | 1 | 0.33 (0.29-0.34) | 0.09 (0.08-0.09) | 0.27 | 330 -> 245 |
+| 25k | 48 | sparse | 10 | 0.32 (0.30-0.33) | 0.16 (0.15-0.16) | 0.49 | 330 -> 330 |
+| 25k | 48 | sparse | 100 | 0.36 (0.34-0.36) | 0.24 (0.24-0.25) | 0.67 | 341 -> 338 |
+| 25k | 48 | sparse | 1000 | 0.70 (0.70-0.72) | 0.36 (0.36-0.37) | 0.52 | 471 -> 415 |
+| 25k | 8 | dense | 1 | 0.17 (0.16-0.20) | 0.09 (0.08-0.09) | 0.50 | 245 -> 244 |
+| 25k | 8 | dense | 10 | 0.50 (0.49-0.57) | 0.16 (0.16-0.16) | 0.31 | 290 -> 331 |
+| 25k | 8 | dense | 100 | 0.57 (0.49-0.58) | 0.23 (0.23-0.25) | 0.41 | 310 -> 350 |
+| 25k | 8 | dense | 1000 | 0.68 (0.65-0.73) | 0.36 (0.36-0.40) | 0.53 | 513 -> 548 |
+| 25k | 8 | sparse | 1 | 0.28 (0.28-0.32) | 0.09 (0.09-0.09) | 0.31 | 329 -> 245 |
+| 25k | 8 | sparse | 10 | 0.30 (0.28-0.32) | 0.16 (0.16-0.16) | 0.51 | 330 -> 330 |
+| 25k | 8 | sparse | 100 | 0.35 (0.35-0.36) | 0.25 (0.22-0.25) | 0.72 | 341 -> 338 |
+| 25k | 8 | sparse | 1000 | 0.71 (0.61-0.72) | 0.37 (0.33-0.38) | 0.52 | 472 -> 417 |
+| 25k | 1 | dense | 1 | 0.28 (0.27-0.28) | 0.13 (0.12-0.14) | 0.47 | 245 -> 245 |
+| 25k | 1 | dense | 10 | 0.58 (0.53-0.65) | 0.22 (0.21-0.22) | 0.38 | 291 -> 331 |
+| 25k | 1 | dense | 100 | 0.64 (0.64-0.66) | 0.31 (0.28-0.31) | 0.48 | 310 -> 350 |
+| 25k | 1 | dense | 1000 | 0.87 (0.87-0.89) | 0.50 (0.45-0.52) | 0.57 | 524 -> 547 |
+| 25k | 1 | sparse | 1 | 0.33 (0.30-0.34) | 0.14 (0.14-0.14) | 0.42 | 330 -> 245 |
+| 25k | 1 | sparse | 10 | 0.34 (0.33-0.35) | 0.21 (0.21-0.22) | 0.63 | 330 -> 329 |
+| 25k | 1 | sparse | 100 | 0.33 (0.32-0.38) | 0.31 (0.28-0.31) | 0.92 | 341 -> 338 |
+| 25k | 1 | sparse | 1000 | 0.71 (0.68-0.74) | 0.43 (0.43-0.46) | 0.61 | 471 -> 423 |
+
+- **Selected rows** (25k, 100 columns, 48 threads), before -> after: sparse output with 100 rows 0.239 -> 0.008 s, 4,096 rows
+  0.255 -> 0.147 s, 10,000 rows 0.298 -> 0.241 s; dense 0.007 -> 0.008, 0.153 -> 0.147 and 0.570 -> 0.244 s.
+- **Lazy log-normalization** (200k, 1000 columns, 48 threads; medians of three, two rounds): dense 5.5 and 5.3 -> 2.5 and
+  2.7 s, sparse 5.7 and 5.8 -> 2.1 and 2.2 s.
+- **CSC files** (25k, 48 threads): 1000 columns sparse 0.147 -> 0.108 s and 319 -> 264 MB; the other cases are unchanged (up
+  to 0.02 s for 100 columns; dense output 0.150 and 0.138 s for 1000).
+- **Guide calling's pattern** (sparse takes of 512 columns, one after the other): 200k cells x 2,000 guides 0.27 -> 0.09-0.11 s;
+  all 31,728 genes of the 25k file 27.2-27.6 -> 14.9-15.3 s.
+
+**The point-read threshold.** Time of a point read divided by the time of one read of the block's values, through
+`SparseChunkReader` (blocks of 5M values, 10M for the 200k file; median of 3 warm and cold, one run for 200k cold). "Points"
+is their number per touched unit:
+
+| Units touched | Points | Contiguous, warm | cold | Chunks of 16,384, warm | cold | gzip, warm | 200k file, warm | cold |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2% | 16 | 0.04 | 0.89 | 0.01 | 0.04 | 0.02 | 0.01 | 0.03 |
+| 5% | 16 | 0.09 | **2.15** | 0.03 | 0.10 | 0.05 | 0.04 | 0.06 |
+| 10% | 16 | 0.19 | 3.90 | 0.07 | 0.22 | 0.10 | 0.06 | 0.14 |
+| 30% | 16 | 0.64 | 1.11 | 0.18 | 0.63 | 0.29 | 0.18 | 0.44 |
+| 50% | 16 | 1.13 | 1.22 | 0.28 | 0.91 | 0.47 | 0.27 | 0.64 |
+| 50% | 256 | 8.39 | - | 0.73 | - | 0.54 | 0.49 | - |
+| 100% | 256 | 18.7 | - | 1.45 | - | 1.06 | 0.96 | - |
+
+- Contiguous data: 5% is right as a compromise. Warm, about 40% would do; cold, the break-even is near 2% on this disk.
+- Chunked data: HDF5 reads whole chunks for points too, so they only save. The second limit is the cost of a point, about
+  that of reading 100 values.
+- **What it brings** (200k, sparse, 48 threads, the new code with the old rule -> with the new one, medians of three): a gene
+  found in 0.5% of the cells 0.99 -> 0.56 s, 1% 1.40 -> 0.62 s, 2% 1.36 -> 0.68 s, 4% 1.43 -> 0.83 s, 6% 1.40 -> 1.23 s; ten genes of
+  0.2% 1.40 -> 0.67 s. Outside that range (0.2% and 10%) nothing changes. Against the code before this slice the 1% gene
+  takes 0.63 instead of 3.95 s (dense) and 2.15 s (sparse).
+
+- **Found: the dense take was slower than the sparse one** from 10 columns on (200k, 48 threads: 4.15 against 2.08 s). It allocated
+  and zeroed 12 bytes per nonzero for every block and let HDF5 convert the values. Sharing its code as it was would have
+  slowed the sparse take down, hence the buffers.
+- **Found: corrupt files.** A sparse take with selected rows now checks those rows only, as the dense take always did.
+  An invalid index in another row raised an error before and is not noticed now; the returned rows are right. This
+  follows from the selective scan. Takes of all rows raise the same errors as before.
+- **Memory:** a dense take holds the raw indices next to the raw values: 34 to 41 MB more from 10 columns on. Sparse takes need
+  less: 1000 columns at 200k 788 instead of 1474 MB.
+- **Slower: many sparse takes on a matrix that fits one block** scan the file each time; before, the decoded block stayed in the
+  buffers. 63 takes on 3,000 x 2,000 with 24,000 nonzeros: 7 -> 13-15 ms. At the default chunk size such a matrix has at
+  most about 4,000 cells.
+- **Resident operators:** the sparse take of all rows still fills the store. With at most 4,096 selected rows it no longer does.
+- **Correction to the spec:** follow-up 4.10 is about merging gaps in `h5ad_matrix_io.cpp` (backed subsets), not about this threshold.
+  It stays open, for P9.
+- **Not verified here:** macOS, MKL, LLVM and Intel OpenMP; network storage; the takes of 200k CSC files; full takes from a cold
+  cache (only the reads of the threshold table).
+
+Changelog:
+
+- Reading columns of a backed CSR matrix takes a quarter to two thirds of the time it took (200k cells, 1 to 1000 genes,
+  dense or sparse output). Results are bitwise unchanged.

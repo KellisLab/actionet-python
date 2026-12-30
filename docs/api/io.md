@@ -279,6 +279,20 @@ happens by itself, and results are bitwise the same.
   `open_backed_operator_for(..., prefetch=False)`. The public functions have no
   such option.
 
+## Reading single genes
+
+Functions that need a few columns of a backed CSR matrix (for example the
+expression of marker genes) read the column indices of the whole matrix, but
+only the values they need. On 200,000 cells with 519 million values this takes
+0.6 s for one gene and 1.3 to 1.5 s for 10 to 100 (file in the page cache).
+
+- A CSC file is much faster for this: only the requested columns are read
+  (2 ms for 10 genes of 25,000 cells, against 0.16 s for CSR).
+- Request many genes in one call rather than one by one: every call scans the
+  indices again.
+- Genes that are found in few cells profit most, if the file is stored in HDF5
+  chunks of at most 1 MiB. `write_h5ad` stores sparse matrices in such chunks.
+
 ## Dense backed matrices are slow
 
 A backed matrix that is stored **dense** (`/X` or a layer is a plain HDF5

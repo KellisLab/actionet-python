@@ -1,7 +1,8 @@
 # P8 implementation plan: backed compute operators
 
-**Status (2026-12-30):** slices A, B, C and D (D1, D2, D3) are done and committed; results in [RESULTS.md](RESULTS.md). Slice E
-is left out. G (solver defaults) is measured and decided: no default changes. Open: F (column takes) and "At the end".
+**Status (2026-12-30):** slices A, B, C, D (D1, D2, D3) and F (column takes) are done and committed; results in
+[RESULTS.md](RESULTS.md). Slice E is left out. G (solver defaults) is measured and decided: no default changes. Open:
+"At the end".
 **Spec:** [P8_backed_compute_operators.md](P8_backed_compute_operators.md), reviewed on 2026-12-29. This file gives the
 order of work, the commits, the gates and the points where the work stops for the user. The spec holds the evidence and
 the details of each item.
@@ -132,6 +133,9 @@ with D.
 Split `take_columns_dense_csr_` into scan, read and scatter; sparse output uses the same scan. Re-measure the
 point-read threshold. Tests: `test_backed_take_columns.py` and `test_guide_calling.py` at T0; the benchmark for 1, 10,
 100 and 1000 columns, dense and sparse output.
+
+**Status (2026-12-30):** done. The 5% limit for point reads stays for contiguous data and is 50% of the chunks, with a limit
+on the number of points, for chunked data; tables in `RESULTS.md`, "Slice F".
 
 ### G. Solver defaults (P8.15, and the iteration count of P8.10)
 

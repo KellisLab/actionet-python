@@ -743,8 +743,8 @@ unchanged.
 - **Not covered:** cgroup v1 swap accounting (`memsw`), hierarchies whose memory controller is mounted in more
   than one place (every matching mount is read), and a cgroup path outside the mount's root (only the mount
   point is read).
-- **Column takes on a resident operator** read the file for requests that are not planned blocks (every column of
-  a CSC take). No public function does this: takes open their operator without a store.
+- **Column takes on a resident operator** use the kept blocks of a CSR file, and read the file for every column of
+  a CSC take. No public function does this: takes open their operator without a store.
 - **One-slice blocks.** A kept block costs about 0.3 kB outside the count. With `backed_chunk_size=1` on a
   matrix of 3 values per row the store takes 7 times its counted size.
 - **`reduce_kernel` on backed data is now mostly writing.** At 200k, 9.5 of its 15.8 s (48 threads, Halko) are
@@ -1003,6 +1003,50 @@ The block plan does not count it: counting it would shrink the blocks of an oper
 **Related:** `src/libactionet/context/DECISIONS.md` "Read-ahead of the next block"; `docs/api/io.md` ("Reading ahead");
 `tests/backed/test_backed_prefetch.py`, `src/libactionet/tests/test_read_ahead.cpp`; `plans/core_cleanup/RESULTS.md`
 (P8, slice D3).
+
+### Column takes read the indices, then only the values they need (P8.12, 2026-12-30)
+
+**Decision:**
+
+- Reading columns of a backed CSR file scans `indices` block by block and then reads values only where an entry was
+  found, for dense **and** for sparse output. The sparse take used to read and decode everything.
+- Both reads use the operator's buffers, at the widths of the file.
+- **How values are read.** By HDF5 point selection for at most 5% of the read units (4 KiB of a contiguous dataset, or a
+  chunk), as before. New: for at most 50% of the chunks, if a chunk is at most 1 MiB (HDF5's default chunk cache)
+  and there is at most one point per 256 values. Else with one read of the block's values.
+- Blocks that are in memory already are used from there.
+
+**Rationale:**
+
+- Median of three alternating runs, 200k cells (519M nonzeros), 48 threads, file in the page cache:
+
+  | Columns | Dense output | Sparse output |
+  |---:|---:|---:|
+  | 1 | 1.35 -> 0.55 s | 1.99 -> 0.57 s |
+  | 10 | 4.15 -> 1.45 s | 2.08 -> 1.33 s |
+  | 100 | 3.85 -> 1.42 s | 2.46 -> 1.48 s |
+  | 1000 | 5.01 -> 2.57 s | 5.40 -> 2.10 s |
+
+- For contiguous data 5% stays: from a cold disk, points at 5% of the 4 KiB units already take twice as long as the
+  whole block (warm, a tenth of it).
+- For chunked data HDF5 reads whole chunks either way. At 50% of the chunks points take 0.3 to 0.7 of the time of the
+  block warm and 0.4 to 0.9 cold. A point costs about as much as reading 100 values, hence the second limit. A gene
+  that is found in 1% or 4% of the cells is read in 0.6 and 0.9 s instead of 1.4 s with the old rule.
+
+**Effect:** T0. All reference hashes are unchanged.
+
+**Known edges:**
+
+- **Corrupt files.** A sparse take with selected rows checks only those rows, as the dense take always did. An invalid
+  index in a row that was not selected is no longer reported by it.
+- A dense take holds the raw indices and the raw values of a block: up to 40 MB more at the default chunk size.
+- **Many sparse takes on a matrix of one block** (about 4,000 cells at the default chunk size) scan the file each time
+  instead of the decoded block: 0.1 ms more per take on 24,000 nonzeros.
+- Chunks above 1 MiB get the rule for contiguous data.
+
+**Related:** `src/libactionet/context/DECISIONS.md` "Column takes scan, read and scatter"; `docs/api/io.md`;
+`tests/backed/test_backed_take_columns.py`, `tests/benchmark_backed_take_columns.py`; `plans/core_cleanup/RESULTS.md` (P8,
+slice F).
 
 ### Dense backed matrices stay slow (P8.13 left out, 2026-12-30)
 

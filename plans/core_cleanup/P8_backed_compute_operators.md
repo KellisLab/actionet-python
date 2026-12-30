@@ -515,7 +515,7 @@ the store (P8.6). The budget function is unit tested with fake limits.
 **Change:**
 - Split `take_columns_dense_csr_` into a scan, a read and a scatter (P8.14), and give the scatter a sparse output.
   `takeColumnsSparse` then uses the same scan and the same read rule.
-- Re-measure the point-read threshold (follow-up 4.10) once the decode rewrite has changed the cost of a full read.
+- Re-measure the point-read threshold (not follow-up 4.10, which is about the subset reads of `h5ad_matrix_io.cpp`) once the decode rewrite has changed the cost of a full read.
   Preserve selector order and duplicates (safety boundary).
 
 **Benchmark:** `tests/benchmark_backed_take_columns.py` for {1, 10, 100, 1000} columns on CSR and CSC, dense and
@@ -672,7 +672,7 @@ On the Linux server, build and write results under `/data` (`/` has 11 GB free).
   Halko pass model (P8.10, replacing the "`2*(iters+1)` passes" wording, with the CSC exception); the backed solver
   default and the Lanczos block size, with their evidence (P8.15).
 - `src/libactionet/context/DECISIONS.md`: the same entries where they concern the core.
-- `plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md`: mark 4.2, 4.3 and 4.10 as addressed. Record the
+- `plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md`: mark 4.2 and 4.3 as addressed (4.10 stays open for P9). Record the
   RAII and reader consolidation.
 - `src/libactionet/plans/GPU_BACKEND_PLAN.md`: name `BlockPlanner` and `for_each_block` as the
   streaming boundary for CUDA.
