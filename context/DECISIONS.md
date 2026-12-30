@@ -137,7 +137,7 @@ This document records **deliberate architectural and operational decisions** for
   - Block Lanczos (`block_size = 8`) amortizes cross-format `spmm_t` in L2 tiles and same-format `spmm` in `outer_block<8>` registers in 32-34 products of 8 columns instead of about 144 of one column. On `scale_200k` sparse (`6.23 GB` f64), `run_svd` without a transpose mirror takes `3.92-4.10 s` (CSR) / `3.87 s` (CSC) with `+222 MB` (`0.035x`) RAM — faster than `cache_transpose=true` (`5.14 s`, `+6.54 GB`), faster than Halko-5 (`5.09 s`, `2.9%` error), and `2.0x` faster than old IRLB (`7.98 s`, `+6.5 GB`).
   - `scale_200k` `reduce_kernel` drops to `3.81 s` (`+277 MB`, `0.044x` f64; `3.69 s` / `0.067x` f32), saving **5.9 GB (22.3x less overhead)** vs mirroring and running `2.2x` faster than old IRLB (`8.69 s`, measured side by side); `correct_batch_effect` drops to `6.03 s` (`+541 MB`, `0.087x`), `2.1x` faster (`12.31 s`, `+5.85 GB`).
   - On flat/clustered spectra (`20,000 x 5,000`, `sigma_1 / sigma_30 = 1.0168`), Block Lanczos is `1.4-1.5x` faster than old IRLB (`0.91 s` vs `1.25 s` at `k = 30`, `1.13 s` vs `1.69 s` at `k = 50`; error `2e-9`), and on `scale_25k` at `k = 50` it is `2.4x` faster (`1.37 s` vs `3.30 s`).
-  - On backed HDF5 sparse data (`chunk_size = 8192`), Block Lanczos is `4.1-4.4x` faster than old IRLB (`7.92 s` vs `32.44 s` at `25k`; `58.55 s` vs `255.17 s` at `200k`), while Halko remains the backed default (`5.39 s` / `42.58 s`) for fixed I/O passes.
+  - On backed HDF5 sparse data (`chunk_size = 8192`), Block Lanczos is `4.1-4.4x` faster than old IRLB (`7.92 s` vs `32.44 s` at `25k`; `58.55 s` vs `255.17 s` at `200k`), while Halko remains the backed default (`5.39 s` / `42.58 s`) for fixed I/O passes. (Before P8; current numbers: "Backed operator path: Halko as default" below.)
   - Corrected by the PI audit (2026-12-28): this entry first claimed 18-19x and 10.2x, against IRLB timings from before the sparse products were multithreaded. The numbers above alternate both solvers in one session (`plans/core_cleanup/RESULTS.md`, "PI audit").
 - **Accuracy:** singular values are within 1e-6 of ARPACK for both solvers. Lanczos is less accurate than IRLB was on `scale_25k` at `k = 30` (`1.5e-7` vs `5e-9`) and after batch correction (`3.1e-9` vs `7e-13`), equal in the kernel (`1.2e-8`), and more accurate at `k = 50` and on the flat spectrum.
 - **Tolerance:** the convergence tolerance (`1e-5`, relative to `sigma_1`) is an option of the C++ API only, decided by the user (2026-12-28). Python keeps the default: on 25k real cells the worst singular vector is off by 5e-4 at `k = 30` and 4e-3 at `k = 50`. Data with a far larger first singular value would need a tighter one; details in `src/libactionet/context/DECISIONS.md`.
@@ -295,7 +295,20 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
   - The other setup products of `reduce_kernel` and of a correction ride on the solve for sparse files (they were a 14th pass before), and still cost a pass for a dense file.
   - Lanczos cannot fuse; it makes one pass per product it needs.
   - The rule, its evidence and the `fuse_normal` option: "Side products ride on the solve; the fused Halko pass on CSR files with cells >= genes" below.
-- With PI's clean-room Block Lanczos (`block_size = 8`), backed Lanczos is **4.1-4.4x faster** than retired IRLB (M4 Pro, 14 threads, `chunk_size = 8192`, `k = 30`): `7.92 s` vs old IRLB `32.44 s` at `25k` (`1.46x` Halko-5 `5.39 s`; faster than Halko-10 `9.73 s`), and `58.55 s` vs old IRLB `255.17 s` at `200k` (`1.38x` Halko-5 `42.58 s`; faster than Halko-10 `78.40 s`). Halko remains the backed default because of its faster default wall time and predictable fixed pass count regardless of conditioning. Its wall time is lower only above 4 threads, because backed Lanczos cannot use more than 8; the choice is reviewed after the backed kernels are rewritten (P8.15).
+- With PI's clean-room Block Lanczos (`block_size = 8`), backed Lanczos is **4.1-4.4x faster** than retired IRLB (M4 Pro, 14 threads, `chunk_size = 8192`, `k = 30`): `7.92 s` vs old IRLB `32.44 s` at `25k` (`1.46x` Halko-5 `5.39 s`; faster than Halko-10 `9.73 s`), and `58.55 s` vs old IRLB `255.17 s` at `200k` (`1.38x` Halko-5 `42.58 s`; faster than Halko-10 `78.40 s`). These timings predate P8 and no longer describe the code.
+- Wall time after P8 (slice G, 2026-12-30; Linux, 24 cores / 48 threads, 25k and 200k cells, CSR and CSC, `k = 30`). It no longer favors Halko in general; it depends on whether the matrix is kept in memory:
+
+  | Lanczos / Halko-5, wall time | 1 thread | 4 threads | 8 threads | 48 threads |
+  |---|---:|---:|---:|---:|
+  | kept in memory, `run_svd` | 0.43-0.54 | 0.50-0.63 | 0.55-0.70 | 0.56-0.81 |
+  | kept in memory, `reduce_kernel` | 0.56-0.76 | 0.67-0.79 | 0.73-0.86 | 0.80-0.98 |
+  | streamed, `run_svd` | 0.49-0.65 | 1.18-1.57 | 1.75-2.83 | 2.06-4.18 |
+  | streamed, `reduce_kernel` | 0.64-0.79 | 0.86-1.46 | 1.39-1.98 | 1.72-2.43 |
+
+  - **Kept in memory** (`backed_resident="auto"`, the default, for a file within the budget): Lanczos is the faster one at every thread count, because passes cost no reads.
+  - **Streamed** (a file over the budget): Halko is the faster one from 8 threads on, most of all on CSR files with cells >= genes, where it makes 6 passes against 28.
+- Accuracy favors Lanczos in both cases: its singular values are within 2e-7 of ARPACK. The worst of Halko-5's 30 is off by 0.1-0.6% for `run_svd` and 1.3-4.1% for `reduce_kernel` (seeds 0-2).
+- So the argument for Halko is the streamed file: a fixed, small number of passes. Choosing by whether the matrix is kept would make the result depend on the memory of the machine, which the backed operators avoid by design ("Side products ride on the solve" below). Tables and recommendation: `plans/core_cleanup/RESULTS.md`, "Slice G".
 - Feng tracked Halko to within ~5% median wall time at tiers <=150k and beat Halko by ~13% at 200k, but the crossover point did not clear our 10% wall-time threshold for switching a documented default and it belonged to the same randomized-power-iteration category as Halko without adding a distinct capability.
 - All benchmarked algorithms produced correctness-equivalent results (`sigma_corr >= 0.999998`) on the backed benchmark set.
 
@@ -306,7 +319,7 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
 - Results and the full auto-selection table are in `docs/svd_algorithm_benchmark.md`.
 - Reference run: 25k, 50k, 100k, 150k, 200k cell tiers, 2 trials per configuration, `n_components=30`, plus the PI Block Lanczos re-benchmark (2026-12-28).
 
-**Status:** Confirmed. Halko is the auto-default for all backed inputs.
+**Status:** Confirmed. Halko is the auto-default for all backed inputs. Measured again in P8 slice G; the user decided (2026-12-30) to keep it, together with the Lanczos block size (8) and Halko's 5 iterations.
 
 ---
 

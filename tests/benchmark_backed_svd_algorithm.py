@@ -16,6 +16,24 @@ Usage:
   python tests/benchmark_backed_svd_algorithm.py [--output-dir PATH] [--tiers 25k 50k 100k]
                                                   [--n-components 30] [--trials 2]
                                                   [--chunk-size 4096]
+
+Solver grid (core-cleanup P8, slice G):
+  With ``--grid FILE ...`` the script instead compares solvers under controlled
+  conditions, for the choice of the backed default: every combination of
+  ``--kinds`` (``run_svd``, ``reduce_kernel``), ``--threads``, ``--resident`` (the
+  matrix kept in memory or streamed) and ``--solvers`` (``lanczos``, or
+  ``halko-N`` with N power iterations). Each run is one ``solve`` of
+  ``tests/benchmark_backed_resident.py`` in its own process, on a file that was
+  read into the page cache just before. ``--rounds`` repeats every group with the
+  order of its solvers reversed in every other round. Accuracy is measured
+  against ARPACK when ``--references DIR`` holds ``<kind>_<tier>.npz`` files of
+  the ``reference`` command there (a ``_csc`` suffix of the file is ignored).
+  ``SOLVER@NAME`` runs the solver with another build, whose interpreter is given
+  by ``--build NAME=PYTHON``: the Lanczos block size is an option of the C++ API
+  only, so another one takes a build with another default.
+
+  python tests/benchmark_backed_svd_algorithm.py --grid FILE ... --workdir DIR \\
+      --references DIR --threads 48 8 --rounds 3 --output-dir DIR
 """
 
 from __future__ import annotations
@@ -816,6 +834,96 @@ def run_benchmark(
 
 
 # ---------------------------------------------------------------------------
+# Solver grid
+# ---------------------------------------------------------------------------
+
+def _solver_arguments(solver: str) -> List[str]:
+    """``solve`` arguments of ``lanczos`` or ``halko-N``, with or without ``@NAME``."""
+    name, _, iterations = solver.partition("@")[0].partition("-")
+    if name == "lanczos" and not iterations:
+        return ["--algorithm", "lanczos"]
+    if name == "halko" and iterations.isdigit() and int(iterations) > 0:
+        return ["--algorithm", "halko", "--max-iter", iterations]
+    raise SystemExit(f"unknown solver {solver!r}: use lanczos or halko-N")
+
+
+def _read_into_page_cache(path: Path) -> None:
+    with open(path, "rb", buffering=0) as fh:
+        while fh.read(1 << 24):
+            pass
+
+
+def run_grid(args: argparse.Namespace, output_dir: Path) -> None:
+    import subprocess
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    rows_path = output_dir / "grid.jsonl"
+    harness = Path(__file__).resolve().parent / "benchmark_backed_resident.py"
+    builds = {"": sys.executable, **dict(entry.split("=", 1) for entry in args.build)}
+    for solver in args.solvers:
+        _solver_arguments(solver)
+        if solver.partition("@")[2] not in builds:
+            raise SystemExit(f"{solver}: no --build for it")
+    for file in map(Path, args.grid):
+        tier = file.stem.replace("scale_subset_", "").replace("_csc", "")
+        for kind in args.kinds:
+            timed_file = file if kind == "svd" else Path(args.workdir) / f"resident_bench_normalized_{file.name}"
+            for resident in args.resident:
+                for threads in args.threads:
+                    for round_ in range(args.rounds):
+                        for solver in args.solvers if round_ % 2 == 0 else args.solvers[::-1]:
+                            python = builds[solver.partition("@")[2]]
+                            command = [python, str(harness), "solve", str(file), "--kind", kind,
+                                       "--threads", str(threads), "--resident", resident, "--workdir", args.workdir,
+                                       "--components", str(args.n_components), "--seed", str(args.seed),
+                                       *_solver_arguments(solver)]
+                            reference = Path(args.references or "") / f"{kind}_{tier}.npz"
+                            if args.references and reference.exists():
+                                command += ["--reference", str(reference)]
+                            _read_into_page_cache(timed_file)
+                            done = subprocess.run(command, capture_output=True, text=True)
+                            if done.returncode != 0:
+                                print(f"FAILED: {' '.join(command)}\n{done.stderr[-2000:]}", flush=True)
+                                continue
+                            row = {"solver": solver, "round": round_,
+                                   **json.loads(done.stdout.strip().splitlines()[-1])}
+                            with open(rows_path, "a", encoding="utf-8") as fh:
+                                fh.write(json.dumps(row) + "\n")
+                            print(f"{file.stem} {kind} resident={resident} threads={threads} {solver}: "
+                                  f"{row['wall_s']:.2f} s, "
+                                  f"{row['passes_read']:.0f} of {row['passes']:.0f} passes read, "
+                                  f"sigma error {row.get('sigma_error_max', float('nan')):.1e}", flush=True)
+    print(grid_table(rows_path), flush=True)
+
+
+def grid_table(rows_path: Path) -> str:
+    """One markdown line per configuration: median (range) of the wall time, and the accuracy."""
+    from statistics import median
+
+    groups: Dict[tuple, List[dict]] = {}
+    with open(rows_path, encoding="utf-8") as fh:
+        for line in fh:
+            r = json.loads(line)
+            key = (r["file"], r["kind"], r["backed_resident"], r["threads"], r["solver"])
+            groups.setdefault(key, []).append(r)
+    lines = ["| file | kind | resident | threads | solver | runs | wall s, median (range) | solve s | passes | read "
+             "| peak MB | sigma error | > 1% | left 20 | right 20 |",
+             "|---|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for (file, kind, resident, threads, solver), rows in sorted(groups.items()):
+        wall = [r["wall_s"] for r in rows]
+        last = rows[-1]
+        accuracy = [f"{last[key]:.1e}" if key in last else "-" for key in ("sigma_error_max",)] \
+            + [str(last.get("sigma_over_1pct", "-"))] \
+            + [f"{last[key]:.1e}" if key in last else "-" for key in ("left_sine_20", "right_sine_20")]
+        lines.append(
+            f"| {file} | {kind} | {resident} | {threads} | {solver} | {len(rows)} "
+            f"| {median(wall):.2f} ({min(wall):.2f}-{max(wall):.2f}) | {median(r['solve_s'] for r in rows):.2f} "
+            f"| {last['passes']:.0f} | {last['passes_read']:.0f} | {median(r['peak_rss_mb'] for r in rows):.0f} "
+            f"| {' | '.join(accuracy)} |")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -838,6 +946,19 @@ def parse_args() -> argparse.Namespace:
                         help="Output directory (default: tests/benchmark_results/svd_alg_<timestamp>)")
     parser.add_argument("--resume", action="store_true",
                         help="Skip cases already completed in an existing output dir")
+    grid = parser.add_argument_group("solver grid (see the top of this file)")
+    grid.add_argument("--grid", nargs="+", metavar="FILE", help="compare solvers on these .h5ad files (sparse /X)")
+    grid.add_argument("--kinds", nargs="+", choices=("svd", "reduce"), default=["svd", "reduce"])
+    grid.add_argument("--threads", nargs="+", type=int, default=[48, 8, 4, 1])
+    grid.add_argument("--resident", nargs="+", choices=("on", "off"), default=["on", "off"])
+    grid.add_argument("--solvers", nargs="+", default=["lanczos", "halko-5", "halko-10"])
+    grid.add_argument("--rounds", type=int, default=1)
+    grid.add_argument("--seed", type=int, default=0)
+    grid.add_argument("--workdir", default=".",
+                      help="where `benchmark_backed_resident.py prepare` put the normalized copies (kind reduce)")
+    grid.add_argument("--references", help="directory with the ARPACK references")
+    grid.add_argument("--build", nargs="+", default=[], metavar="NAME=PYTHON",
+                      help="the interpreter of another build, for solvers written SOLVER@NAME")
     return parser.parse_args()
 
 
@@ -849,6 +970,10 @@ def main() -> None:
     else:
         run_id = time.strftime("svd_alg_%Y%m%d_%H%M%S")
         output_dir = REPO_ROOT / "tests" / "benchmark_results" / run_id
+
+    if args.grid:
+        run_grid(args, output_dir)
+        return
 
     algorithms = list(ALGORITHMS)
 

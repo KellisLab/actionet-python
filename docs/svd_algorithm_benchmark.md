@@ -135,20 +135,62 @@ memory. **Default: Lanczos.**
 in-memory matrices (`0.88 s` vs `1.22 s`), so **Default: Halko.** Pass
 `algorithm="lanczos"` for accurate dense results (faster than Halko-10).
 
-### Backed HDF5 sparse (`chunk_size = 8192`, `k = 30`)
+### Backed HDF5 sparse (`k = 30`)
 
-| Tier | Halko-5 (default) | Lanczos (`b = 8`) | Halko-10 | Retired IRLB | Lanczos vs Halko-5 | Lanczos vs old IRLB |
-|---:|---:|---:|---:|---:|---:|---:|
-| `scale_25k` | **5.39 s** | `7.92 s` | `9.73 s` | `32.44 s` | `1.47x` | **4.1x faster** |
-| `scale_200k` | **42.58 s** | `58.55 s` | `78.40 s` | `255.17 s` | `1.38x` | **4.4x faster** |
+Measured on 2026-12-30, after the backed operators were rewritten (P8, slice G): Linux, 24 cores / 48 threads, warm
+page cache. Seconds, median of 3 runs at 8 and 48 threads and single runs (*) at 4. All tables, with ranges, 1 thread,
+memory and the block sizes of Lanczos: `plans/core_cleanup/RESULTS.md`, "Slice G".
 
-**Backed conclusion:** Block Lanczos cuts backed iterative SVD time by 4.1-4.4x
-over retired IRLB and beats Halko-10 at both tiers. **Default remains Halko**
-for its faster default wall time and predictable fixed pass count
-(`iters+1` over a CSR file with at least as many cells as genes, through the fused pass of P8.10; `2*(iters+1)` over other files) regardless of
-matrix conditioning. These timings use 14 threads. Backed Lanczos cannot use more than 8, and
-up to 4 threads it is the faster of the two (25k: 8.0 s against 8.6 s at 4 threads, 16.4 s against 26.4 s at one).
-The default is reviewed in P8.15.
+A backed matrix that fits the memory budget is **kept in memory** after its first pass (`backed_resident="auto"`, the
+default). A larger one is **streamed**: every pass reads the file.
+
+`run_svd`, 200k cells, raw counts:
+
+| Matrix | File | Threads | Halko-5 (default) | Lanczos | Halko-10 | Lanczos / Halko-5 |
+|---|---|---:|---:|---:|---:|---:|
+| kept | CSR | 4 | 27.83 * | **16.61** * | 50.94 * | 0.60 |
+| kept | CSR | 8 | 15.71 | **10.98** | 28.15 * | 0.70 |
+| kept | CSR | 48 | 7.73 | **5.72** | 11.62 * | 0.74 |
+| kept | CSC | 8 | 22.56 | **12.49** | 38.91 * | 0.55 |
+| kept | CSC | 48 | 11.68 | **6.50** | 17.86 * | 0.56 |
+| streamed | CSR | 4 | **28.83** * | 45.15 * | 53.12 * | 1.57 |
+| streamed | CSR | 8 | **15.60** | 44.13 | 28.58 | 2.83 |
+| streamed | CSR | 48 | **10.81** | 45.18 | 19.59 | 4.18 |
+| streamed | CSC | 8 | **24.88** | 43.65 | 45.14 | 1.75 |
+| streamed | CSC | 48 | **21.81** | 44.85 | 38.67 | 2.06 |
+
+`reduce_kernel`, 200k cells, normalized, including about 9.5 s that write the result into the file:
+
+| Matrix | File | Threads | Halko-5 (default) | Lanczos | Halko-10 | Lanczos / Halko-5 |
+|---|---|---:|---:|---:|---:|---:|
+| kept | CSR | 8 | 27.05 | **20.39** | 37.80 * | 0.75 |
+| kept | CSR | 48 | 16.96 | **15.53** | 20.16 * | 0.92 |
+| kept | CSC | 8 | 30.05 | **22.06** | 45.16 * | 0.73 |
+| kept | CSC | 48 | 19.09 | **15.35** | 26.32 * | 0.80 |
+| streamed | CSR | 8 | **25.71** | 41.79 | 36.81 | 1.63 |
+| streamed | CSR | 48 | **18.26** | 44.31 | 24.22 | 2.43 |
+| streamed | CSC | 8 | **29.92** | 41.58 | 46.22 | 1.39 |
+| streamed | CSC | 48 | **24.64** | 42.28 | 35.15 | 1.72 |
+
+Error of the worst of 30 singular values against ARPACK (seeds 0-2, 25k and 200k):
+
+| | Halko-5 | Halko-10 | Lanczos |
+|---|---:|---:|---:|
+| `run_svd` | 0.09-0.63% | 0.0005-0.018% | below 2e-7 |
+| `reduce_kernel` | 1.3-4.1% | 0.02-0.31% | below 2e-8 |
+
+**Backed conclusion:** no solver is the faster one everywhere.
+
+- **Kept in memory:** Lanczos is faster than Halko-5 in every configuration measured (0.43-0.98 of its time) and far
+  more accurate. Pass `algorithm="lanczos"` (`svd_algorithm="lanczos"` in `reduce_kernel`) for such files.
+- **Streamed:** Halko-5 is faster from 8 threads on, since it makes 6 or 12 passes over the file and Lanczos 28
+  (`run_svd`). With one thread Lanczos is the faster one here too (0.49-0.79).
+- **The default is still Halko** for every backed matrix. Its argument is no longer the wall time in general but the
+  streamed file: a fixed, small number of passes (`iters+1` over a CSR file with at least as many cells as genes, through
+  the fused pass; `2*(iters+1)` over other files), whatever the conditioning of the matrix.
+
+Before P8 (M4 Pro, 14 threads, streamed; `scale_25k` / `scale_200k`): Halko-5 5.39 / 42.58 s, Lanczos 7.92 / 58.55 s,
+Halko-10 9.73 / 78.40 s, retired IRLB 32.44 / 255.17 s.
 
 ---
 
@@ -243,8 +285,9 @@ memory of an in-memory `reduce_kernel` above the input, as a multiple of the inp
 IRLB stays the sparse default, for accuracy. The Linux timings above predate this change.
 
 A matrix with fewer than `k + 10` rows or columns gets a narrower sketch, not fewer components. For
-accurate results use Lanczos (formerly IRLB). The number of iterations is revisited with the fused backed passes (P8.10 in
-`plans/core_cleanup/P8_backed_compute_operators.md`).
+accurate results use Lanczos (formerly IRLB). With the fused backed passes, 10 iterations take 1.1-2.0 times
+the wall time of 5 on backed data and lower the worst error in the kernel from 1.3-4.1% to 0.02-0.31% (P8 slice G,
+`plans/core_cleanup/RESULTS.md`).
 
 ## Historical baselines — in-memory (dense, pre-PI)
 
@@ -295,7 +338,7 @@ wall-time threshold we require for switching a documented default.
 |:-------------|:------------|:------------------------|:----------------------------------------------------------------------------------------------------------------------------|
 | in-memory    | sparse      | **Lanczos** (`"lanczos"`) | Accurate (`1e-9`–`1e-6` rel err) **and** faster than Halko-5 (`3.9-4.1 s` vs `5.09 s` at 200k) with `+0.04-0.08x` RAM (PI)   |
 | in-memory    | dense       | **Halko** (`"halko"`)   | Fastest dense option (`0.88 s` vs Lanczos `1.22 s` at 25k filtered; 2-3.6x faster than retired IRLB across 25k-100k)        |
-| backed       | any         | **Halko** (`"halko"`)   | Fastest default (`42.6 s` vs Lanczos `58.8 s` at 200k) with predictable fixed passes: `iters+1` (CSR, cells >= genes; fused pass of P8.10), else `2*(iters+1)` |
+| backed       | any         | **Halko** (`"halko"`)   | Fastest for files that are streamed (`15.6 s` vs Lanczos `44.1 s` at 200k, 8 threads, CSR), with fixed passes: `iters+1` (CSR, cells >= genes), else `2*(iters+1)`. For files kept in memory Lanczos is faster (`11.0 s` vs `15.7 s`) and more accurate |
 
 ## Reproducing
 
@@ -317,6 +360,20 @@ python tests/benchmark_backed_svd_algorithm.py \
     --tiers 25k 50k 100k 150k 200k \
     --trials 2 \
     --output-dir tests/benchmark_results/svd_backed_full
+```
+
+Solvers on given files, one process per solve, kept in memory and streamed, with errors against ARPACK (the tables of
+"Backed HDF5 sparse"; the steps before it are described at the top of the script):
+
+```bash
+python tests/benchmark_backed_svd_algorithm.py --grid FILE.h5ad --threads 8 48 --rounds 3 \
+    --solvers lanczos halko-5 halko-10 --workdir WORK --references REFS --output-dir OUT
+```
+
+Lanczos block sizes (C++, `-DLIBACTIONET_BUILD_TESTS=ON`):
+
+```bash
+bench_lanczos_block_size FILE.h5ad --storage memory --block-size 4,8,16 --threads 8
 ```
 
 In-memory benchmark (dense capped at 100k to fit typical HPC node RAM):

@@ -2008,3 +2008,229 @@ and slow: every pass reads the file, with no resident mode, read-ahead or fused 
 `scale_25k` stored dense, slice D2). Documented as a limitation in `docs/api/io.md` ("Dense backed matrices are slow"),
 the README, `context/DECISIONS.md` ("Dense backed matrices stay slow") and the header of the operator. The remarks
 "slice E" in the sections above refer to this work. Slice G measures sparse files only and does not depend on it.
+
+### Slice G - solver defaults (P8.15, and the iteration count of P8.10)
+
+Measurements only: **no default is changed.** The user decided (2026-12-30) to keep all three: Halko for backed input, the
+Lanczos block size of 8 and Halko's 5 iterations. Everything here was measured on the machine of this phase (24 cores, 48 threads), one timing at a
+time, with the file in the page cache (Verified by the implementing agent; not re-run independently). Scripts and raw
+rows: `/data/actionet_p8_check/scratch/sliceG/`, `/data/actionet_p8_check/results/sliceG*`.
+
+| Item | Result | Tier |
+|---|---|---|
+| Library code | Unchanged. | - |
+| Block sizes | New `src/libactionet/tests/bench_lanczos_block_size.cpp` (built with the tests when HDF5 is on). | - |
+| Solvers | `tests/benchmark_backed_resident.py`: `solve` has `--max-iter`, `--seed` and `--reference` (errors against ARPACK); new commands `reference` and `csc`. `tests/benchmark_backed_svd_algorithm.py`: new `--grid`. | - |
+| Docs | The wall-time argument for Halko in `context/DECISIONS.md` and `docs/svd_algorithm_benchmark.md` is corrected. The decision itself is not. | - |
+
+- **Suite** (the commands of `run_suite.sh`, run side by side): 1809 passed, 3 skipped, 1 xfailed; native engine 826 passed,
+  2 skipped, 9 xfailed; python engine 833 passed, 2 skipped, 2 xfailed; goldens 20 passed, 1 xfailed; ctest 22/22, 17/17
+  without HDF5; 0 compiler warnings. The counts are those of slice D3.
+- **Method:** 30 components, seed 0. `run_svd` on the raw counts, `reduce_kernel` on normalized float32 copies. Tables
+  give seconds, as median (range) of three alternating runs, each in its own process; `*` marks a single run of the
+  screening. ARPACK references have `tol = 1e-13` (residuals below 2e-14 of `sigma_1`).
+
+**Recommendation** (threshold: at least 10% faster at equal or better accuracy, or an accuracy problem removed at similar
+cost, for kept and for streamed files):
+
+| Question | Recommendation | Why |
+|---|---|---|
+| Lanczos block size | Keep 8. | In memory no other size is 10% faster in any repeated configuration. 24 halves a streamed `run_svd`, but takes 1.1 to 2.1 times as long in memory and on kept files. |
+| Halko's iterations | Keep 5. | 10 remove the error above 1%, at 1.1 to 2.0 times the time. Where accuracy matters, Lanczos gives more of it, and for less if the matrix is kept. |
+| Backed solver | Keep Halko, by the threshold. | Lanczos passes it for files that are kept (0.43 to 0.98 of the time, and accurate) and fails it for files that are streamed (1.4 to 4.2 times the time from 8 threads on). No single rule serves both. |
+
+A rule by case is not worth it. Choosing by whether the matrix is kept would make results depend on the memory of the
+machine: by up to 4% in the weakest singular values between the two solvers. `b = 24` for backed files only does not
+depend on the memory, but it still takes up to 2.1 times as long as Halko-5 when streamed and gives up part of the
+lead on kept files. The choice a user might still make against the threshold is Lanczos for every backed matrix, for
+its accuracy: a backed run would then give the bits of the same run in memory (checked on 25k, CSR and CSC, kept and
+streamed), and only streamed files would pay.
+
+**Backed solver, matrix kept in memory** (`backed_resident="auto"`):
+
+| | File | Threads | Lanczos | Halko-5 | Halko-10 | Lanczos / Halko-5 |
+|---|---|---:|---:|---:|---:|---:|
+| `run_svd` | 25k CSR | 1 | 6.98 * | 12.83 * | 22.20 * | 0.54 |
+| `run_svd` | 25k CSR | 4 | 2.27 * | 3.59 * | 6.62 * | 0.63 |
+| `run_svd` | 25k CSR | 8 | 1.41 (1.40-1.43) | 2.27 (2.25-2.31) | 3.90 * | 0.62 |
+| `run_svd` | 25k CSR | 48 | 0.84 (0.84-0.87) | 1.04 (1.03-1.04) | 1.62 * | 0.81 |
+| `run_svd` | 25k CSC | 1 | 6.36 * | 14.08 * | 28.05 * | 0.45 |
+| `run_svd` | 25k CSC | 4 | 2.22 * | 4.06 * | 7.14 * | 0.55 |
+| `run_svd` | 25k CSC | 8 | 1.41 (1.39-1.42) | 2.29 (2.24-2.34) | 3.88 * | 0.62 |
+| `run_svd` | 25k CSC | 48 | 0.89 (0.81-2.52) | 1.15 (1.13-1.17) | 1.77 * | 0.77 |
+| `run_svd` | 200k CSR | 1 | 49.19 * | 99.91 * | 175.38 * | 0.49 |
+| `run_svd` | 200k CSR | 4 | 16.61 * | 27.83 * | 50.94 * | 0.60 |
+| `run_svd` | 200k CSR | 8 | 10.98 (10.96-11.11) | 15.71 (15.69-16.14) | 28.15 * | 0.70 |
+| `run_svd` | 200k CSR | 48 | 5.72 (5.62-5.78) | 7.73 (7.56-7.75) | 11.62 * | 0.74 |
+| `run_svd` | 200k CSC | 1 | 66.19 * | 155.13 * | 279.46 * | 0.43 |
+| `run_svd` | 200k CSC | 4 | 20.40 * | 40.47 * | 74.11 * | 0.50 |
+| `run_svd` | 200k CSC | 8 | 12.49 (12.38-12.76) | 22.56 (22.52-22.89) | 38.91 * | 0.55 |
+| `run_svd` | 200k CSC | 48 | 6.50 (6.48-6.60) | 11.68 (11.61-11.69) | 17.86 * | 0.56 |
+| `reduce_kernel` | 25k CSR | 1 | 9.63 * | 15.35 * | 24.78 * | 0.63 |
+| `reduce_kernel` | 25k CSR | 4 | 4.62 * | 5.86 * | 8.16 * | 0.79 |
+| `reduce_kernel` | 25k CSR | 8 | 3.52 (3.51-3.53) | 4.11 (4.09-4.19) | 5.69 * | 0.86 |
+| `reduce_kernel` | 25k CSR | 48 | 2.72 (2.63-2.72) | 2.77 (2.74-2.79) | 3.12 * | 0.98 |
+| `reduce_kernel` | 25k CSC | 1 | 11.43 * | 15.10 * | 28.14 * | 0.76 |
+| `reduce_kernel` | 25k CSC | 4 | 4.45 * | 5.99 * | 8.97 * | 0.74 |
+| `reduce_kernel` | 25k CSC | 8 | 3.46 (3.44-3.52) | 4.20 (4.18-4.28) | 6.18 * | 0.82 |
+| `reduce_kernel` | 25k CSC | 48 | 2.68 (2.64-2.76) | 3.00 (2.94-3.06) | 3.58 * | 0.89 |
+| `reduce_kernel` | 200k CSR | 1 | 58.81 * | 104.80 * | 179.14 * | 0.56 |
+| `reduce_kernel` | 200k CSR | 4 | 27.06 * | 38.85 * | 59.42 * | 0.70 |
+| `reduce_kernel` | 200k CSR | 8 | 20.39 (20.39-20.61) | 27.05 (26.96-27.28) | 37.80 * | 0.75 |
+| `reduce_kernel` | 200k CSR | 48 | 15.53 (15.38-15.66) | 16.96 (16.67-17.16) | 20.16 * | 0.92 |
+| `reduce_kernel` | 200k CSC | 1 | 89.99 * | 154.79 * | 266.52 * | 0.58 |
+| `reduce_kernel` | 200k CSC | 4 | 31.54 * | 47.10 * | 78.55 * | 0.67 |
+| `reduce_kernel` | 200k CSC | 8 | 22.06 (21.41-22.23) | 30.05 (30.01-30.25) | 45.16 * | 0.73 |
+| `reduce_kernel` | 200k CSC | 48 | 15.35 (15.16-15.43) | 19.09 (19.05-19.75) | 26.32 * | 0.80 |
+
+**Backed solver, streamed** (`backed_resident=False`):
+
+| | File | Threads | Lanczos | Lanczos, `b = 24` | Halko-5 | Halko-10 | Lanczos / Halko-5 | `b = 24` / Halko-5 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `run_svd` | 25k CSR | 1 | 8.67 * | 10.63 * | 13.37 * | 25.12 * | 0.65 | 0.80 |
+| `run_svd` | 25k CSR | 4 | 6.51 * | 3.82 * | 4.40 * | 7.66 * | 1.48 | 0.87 |
+| `run_svd` | 25k CSR | 8 | 6.46 (6.33-6.47) | 3.51 (3.40-3.52) | 3.04 (2.94-3.13) | 5.63 (5.34-5.63) | 2.12 | 1.15 |
+| `run_svd` | 25k CSR | 48 | 6.53 (6.48-6.55) | 3.30 (3.28-3.32) | 2.90 (2.90-2.96) | 5.22 (5.18-5.25) | 2.25 | 1.14 |
+| `run_svd` | 25k CSC | 1 | 8.28 * | 10.69 * | 16.43 * | 27.53 * | 0.50 | 0.65 |
+| `run_svd` | 25k CSC | 4 | 6.61 * | 3.85 * | 4.46 * | 8.25 * | 1.48 | 0.86 |
+| `run_svd` | 25k CSC | 8 | 6.40 (6.37-6.44) | 3.45 (3.44-3.57) | 3.10 (3.08-3.13) | 5.62 (5.58-5.69) | 2.06 | 1.11 |
+| `run_svd` | 25k CSC | 48 | 6.77 (6.74-6.78) | 3.46 (3.45-3.57) | 3.00 (2.99-3.02) | 5.33 (5.31-5.36) | 2.26 | 1.15 |
+| `run_svd` | 200k CSR | 1 | 58.43 * | 77.54 * | 101.87 * | 188.96 * | 0.57 | 0.76 |
+| `run_svd` | 200k CSR | 4 | 45.15 * | 23.79 * | 28.83 * | 53.12 * | 1.57 | 0.83 |
+| `run_svd` | 200k CSR | 8 | 44.13 (44.04-46.62) | 23.50 (22.93-23.66) | 15.60 (15.28-16.32) | 28.58 (27.80-28.71) | 2.83 | 1.51 |
+| `run_svd` | 200k CSR | 48 | 45.18 (44.62-47.46) | 22.71 (22.61-24.13) | 10.81 (10.58-11.04) | 19.59 (19.45-19.89) | 4.18 | 2.10 |
+| `run_svd` | 200k CSC | 1 | 77.61 * | 104.83 * | 159.29 * | 271.75 * | 0.49 | 0.66 |
+| `run_svd` | 200k CSC | 4 | 49.01 * | 32.03 * | 41.43 * | 76.13 * | 1.18 | 0.77 |
+| `run_svd` | 200k CSC | 8 | 43.65 (42.60-46.55) | 22.16 (22.08-23.49) | 24.88 (24.15-25.38) | 45.14 (44.77-46.11) | 1.75 | 0.89 |
+| `run_svd` | 200k CSC | 48 | 44.85 (44.74-46.23) | 23.96 (23.46-25.19) | 21.81 (20.19-22.43) | 38.67 (38.03-41.39) | 2.06 | 1.10 |
+| `reduce_kernel` | 25k CSR | 1 | 11.74 * | 19.23 * | 15.97 * | 26.70 * | 0.74 | 1.20 |
+| `reduce_kernel` | 25k CSR | 4 | 8.61 * | 7.73 * | 5.89 * | 8.96 * | 1.46 | 1.31 |
+| `reduce_kernel` | 25k CSR | 8 | 8.97 (8.48-9.07) | 6.89 (6.46-6.92) | 4.53 (4.48-4.68) | 6.46 (6.40-6.67) | 1.98 | 1.52 |
+| `reduce_kernel` | 25k CSR | 48 | 9.09 (9.08-9.31) | 6.57 (6.54-6.82) | 4.37 (4.28-4.40) | 6.27 (5.88-6.33) | 2.08 | 1.50 |
+| `reduce_kernel` | 25k CSC | 1 | 12.80 * | 21.44 * | 16.13 * | 27.05 * | 0.79 | 1.33 |
+| `reduce_kernel` | 25k CSC | 4 | 8.16 * | 7.83 * | 6.13 * | 9.45 * | 1.33 | 1.28 |
+| `reduce_kernel` | 25k CSC | 8 | 8.84 (8.51-8.94) | 6.66 (6.36-6.81) | 4.67 (4.60-4.71) | 6.80 (6.74-6.92) | 1.89 | 1.43 |
+| `reduce_kernel` | 25k CSC | 48 | 9.21 (9.08-9.40) | 6.71 (6.66-6.84) | 4.39 (4.36-4.57) | 6.22 (6.18-6.42) | 2.10 | 1.53 |
+| `reduce_kernel` | 200k CSR | 1 | 72.08 * | 112.33 * | 113.25 * | 185.92 * | 0.64 | 0.99 |
+| `reduce_kernel` | 200k CSR | 4 | 42.96 (41.84-43.11) | 41.38 * | 38.44 (37.36-39.16) | 61.45 * | 1.12 | 1.08 |
+| `reduce_kernel` | 200k CSR | 8 | 41.79 (41.52-43.07) | 33.10 (32.72-33.20) | 25.71 (25.49-26.05) | 36.81 (36.56-38.01) | 1.63 | 1.29 |
+| `reduce_kernel` | 200k CSR | 48 | 44.31 (44.13-44.57) | 34.09 (33.36-35.94) | 18.26 (17.91-19.19) | 24.22 (24.03-24.42) | 2.43 | 1.87 |
+| `reduce_kernel` | 200k CSC | 1 | 97.89 * | 169.62 * | 145.22 * | 271.98 * | 0.67 | 1.17 |
+| `reduce_kernel` | 200k CSC | 4 | 41.50 (41.06-42.27) | 53.86 * | 48.01 (47.41-48.36) | 80.54 * | 0.86 | 1.12 |
+| `reduce_kernel` | 200k CSC | 8 | 41.58 (41.18-43.92) | 36.05 (35.74-36.54) | 29.92 (29.89-31.44) | 46.22 (45.91-46.25) | 1.39 | 1.20 |
+| `reduce_kernel` | 200k CSC | 48 | 42.28 (41.92-43.28) | 34.99 (33.95-35.49) | 24.64 (24.52-24.76) | 35.15 (35.15-35.30) | 1.72 | 1.42 |
+
+- `reduce_kernel` includes the write of its result, about 1.8 s at 25k and 10 s at 200k. The solver alone (200k CSR,
+  48 threads): kept 5.09 s (Lanczos) and 6.69 s (Halko-5), streamed 34.50 and 8.28 s.
+- **Passes over the file:**
+
+  | | Lanczos | Lanczos, `b = 24` | Halko-5 | Halko-10 |
+  |---|---:|---:|---:|---:|
+  | `run_svd`, 25k / 200k CSC | 28 / 28 | 14 / 14 | 12 / 12 | 22 / 22 |
+  | `run_svd`, 200k CSR (fused) | 28 | 14 | 6 | 11 |
+  | `reduce_kernel`, 25k / 200k CSC | 41 / 33 | 27 / 23 | 13 / 13 | 23 / 23 |
+  | `reduce_kernel`, 200k CSR (fused) | 33 | 23 | 7 | 12 |
+
+- **Peak RSS** at 200k (process, 8 threads, CSR; `run_svd` / `reduce_kernel`): streamed Lanczos 708 / 690 MB, with
+  `b = 24` 879 / 865 MB, Halko 666 / 672 MB; kept 6.41 / 4.49 GB for Lanczos and 6.37 / 4.47 GB for Halko. The number
+  of iterations does not change it.
+- **Eight CPUs only** (`taskset`, 200k CSR `run_svd`, 8 threads, 3 runs): kept 10.88 s for Lanczos and 18.08 s for Halko-5,
+  streamed 43.62 and 16.87 s. The picture is that of 8 threads with idle CPUs.
+
+**Accuracy** (range over seeds 0 to 2 and both sizes, CSR; the CSC files agree at seed 0). The sine is that of the largest
+angle between the leading 20 right vectors and the 30 of ARPACK:
+
+| | Worst of 30 singular values | Components off by more than 1% | Leading 20 right vectors |
+|---|---:|---:|---:|
+| `run_svd`, Halko-5 | 0.09-0.63% | 0 | 2.4e-3 to 9.6e-3 |
+| `run_svd`, Halko-10 | 4.7e-6 to 1.8e-4 | 0 | 1.8e-5 to 8.6e-5 |
+| `run_svd`, Lanczos | 5.4e-9 to 1.3e-7 | 0 | 3.9e-8 to 2.9e-6 |
+| `reduce_kernel`, Halko-5 | 1.3-4.1% | 1 to 4 | 4.4e-3 to 2.2e-2 |
+| `reduce_kernel`, Halko-10 | 0.02-0.31% | 0 | 3.5e-5 to 2.5e-4 |
+| `reduce_kernel`, Lanczos | 7.4e-9 to 1.7e-8 | 0 | 7e-12 to 3.3e-9 |
+
+The errors of Halko sit in the last components: with all 30 vectors instead of the leading 20, the sine for the kernel is
+0.29 to 0.80 with 5 iterations, 0.04 to 0.23 with 10, and below 4e-4 with Lanczos.
+
+**Lanczos block size, in memory** (C++, `run_svd` on each matrix):
+
+| Matrix | Threads | 1 | 4 | **8** | 16 | 24 |
+|---|---:|---:|---:|---:|---:|---:|
+| 25k CSR, raw | 8 | 2.41 * | 1.10 (1.08-1.11) | 1.06 (1.05-1.07) | 1.17 (1.17-1.18) | 1.40 * |
+| 25k CSR, raw | 48 | 0.98 * | 0.39 (0.39-0.46) | 0.39 (0.38-0.43) | 0.46 (0.46-0.96) | 0.59 * |
+| 25k CSC, raw | 8 | 2.52 * | 0.92 * | 0.96 * | 1.13 * | 1.49 * |
+| 25k CSC, raw | 48 | 0.94 * | 0.36 * | 0.37 * | 0.46 * | 0.67 * |
+| 200k CSR, raw | 8 | 19.42 * | 8.81 (8.79-8.84) | 7.73 (7.71-7.75) | 8.54 (8.54-8.61) | 10.30 * |
+| 200k CSR, raw | 48 | 8.96 * | 3.39 (3.28-3.48) | 3.26 (2.95-5.15) | 3.94 (3.83-3.98) | 4.05 * |
+| 200k CSC, raw | 8 | 16.59 * | 9.06 (9.06-9.14) | 9.50 (9.42-9.54) | 10.15 (10.04-10.23) | 12.11 * |
+| 200k CSC, raw | 48 | 5.05 * | 4.67 (4.54-4.69) | 4.53 (4.52-4.53) | 4.26 (4.25-4.65) | 4.95 * |
+| 25k CSR, normalized | 8 | 2.41 * | 1.29 * | 1.13 * | 1.34 * | 1.90 * |
+| 25k CSR, normalized | 48 | 0.95 * | 0.47 * | 0.52 * | 0.53 * | 0.76 * |
+| 25k CSC, normalized | 8 | 2.10 * | 1.11 (1.11-1.14) | 1.10 (1.09-1.10) | 1.41 (1.40-1.45) | 2.19 * |
+| 25k CSC, normalized | 48 | 0.92 * | 0.46 (0.45-0.46) | 0.43 (0.42-0.43) | 0.58 (0.57-0.58) | 0.92 * |
+| 200k CSR, normalized | 8 | 19.77 * | 8.50 (8.44-8.58) | 7.93 (7.92-7.96) | 9.78 (9.76-9.84) | 12.31 * |
+| 200k CSR, normalized | 48 | 8.69 * | 4.33 (4.25-4.51) | 3.42 (3.26-3.72) | 4.34 (4.01-4.68) | 5.27 * |
+| 200k CSC, normalized | 8 | 13.77 * | 9.98 (9.94-10.07) | 10.45 (10.45-10.47) | 12.62 (12.48-13.56) | 16.48 * |
+| 200k CSC, normalized | 48 | 4.77 * | 4.80 (4.67-4.96) | 4.93 (4.62-5.05) | 5.83 (5.41-6.02) | 6.76 * |
+
+**Lanczos block size, backed** (C++, single runs):
+
+| Matrix | Threads | kept: 4 | **8** | 16 | 24 | streamed: 4 | **8** | 16 | 24 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 25k CSR, raw | 8 | 1.42 | 1.37 | 1.43 | 1.67 | 8.56 | 5.97 | 4.06 | 3.32 |
+| 25k CSR, raw | 48 | 0.77 | 0.78 | 0.83 | 1.03 | 9.16 | 6.58 | 4.43 | 3.35 |
+| 25k CSC, raw | 8 | 1.31 | 1.30 | 1.44 | 1.72 | 8.76 | 5.98 | 3.94 | 3.23 |
+| 25k CSC, raw | 48 | 0.73 | 0.72 | 0.79 | 0.95 | 9.79 | 7.10 | 4.42 | 3.42 |
+| 200k CSR, raw | 8 | 11.72 | 10.61 | 10.73 | 12.22 | - | 45.90 | 29.85 | 23.60 |
+| 200k CSR, raw | 48 | 5.94 | 5.58 | 5.84 | 6.68 | - | 46.97 | 30.46 | 23.71 |
+| 200k CSC, raw | 8 | 11.88 | 12.20 | 13.07 | 15.37 | - | 47.48 | 31.42 | 23.66 |
+| 200k CSC, raw | 48 | 6.40 | 6.50 | 6.89 | 8.24 | - | 47.15 | 32.12 | 26.20 |
+| 25k CSR, normalized | 8 | 1.60 | 1.40 | 1.58 | 2.13 | 8.25 | 5.49 | 3.94 | 3.82 |
+| 25k CSR, normalized | 48 | 0.82 | 0.70 | 0.83 | 1.14 | 8.70 | 5.80 | 4.39 | 3.94 |
+| 25k CSC, normalized | 8 | 1.46 | 1.36 | 1.63 | 2.39 | 7.83 | 5.16 | 3.88 | 3.91 |
+| 25k CSC, normalized | 48 | 0.79 | 0.77 | 0.87 | 1.22 | 7.90 | 5.33 | 4.05 | 3.87 |
+| 200k CSR, normalized | 8 | 11.19 | 9.63 | 11.29 | 13.45 | - | 33.27 | 25.07 | 21.54 |
+| 200k CSR, normalized | 48 | 5.09 | 4.64 | 10.42 | 6.78 | - | 34.77 | 27.33 | 22.69 |
+| 200k CSC, normalized | 8 | 11.66 | 12.35 | 15.04 | 19.09 | - | - | - | - |
+| 200k CSC, normalized | 48 | 6.23 | 5.75 | 6.86 | 9.59 | - | - | - | - |
+
+- **Products** for `b` = 1 / 4 / 8 / 16 / 24: raw 25k 118 / 40 / 28 / 18 / 14, raw 200k 116 / 42 / 28 / 18 / 14,
+  normalized 25k 126 / 52 / 34 / 24 / 22, normalized 200k 122 / 46 / 32 / 24 / 20. Restarts: 1 to 3. A larger block
+  reads the file less often but multiplies more columns in total (raw 200k: 116 / 168 / 224 / 288 / 336).
+- **Accuracy:** every solve converged; the worst singular value is off by at most 2e-7 for every size.
+- **Memory** above the matrix at 200k, 48 threads: 187 MB for `b = 4`, 223 for 8, 321 for 16, 430 for 24 (raw CSR).
+- **Larger blocks** (product counts only): `b` = 32 / 40 / 48 needs 14 / 12 / 10-12 products on the raw counts and
+  18-20 / 18-20 / 16-18 on the normalized ones. There is little left to gain beyond 24.
+- The 10.42 s of the kept, normalized 200k CSR file (`b = 16`, 48 threads) look like a disturbed run; not repeated.
+- **One thread,** raw 200k CSR, `b` = 4 / 8 / 16: 49.1 / 49.5 / 58.4 s (single runs).
+
+**What each change would touch.** Each default was changed in a scratch copy, and the default suite and (for the two C++
+defaults) ctest were run on it:
+
+| Change | Failing Python tests | Goldens | C++ tests |
+|---|---|---|---|
+| Lanczos for backed input (T3) | `test_direct_reduction.py::test_solver_defaults_and_provenance[backed]`, `backed/test_lazy_transform_cache.py::test_minimal_lazy_workflow_matches_eager_layer_reference` (its in-memory side asks for Halko) | `synthetic_backed/reduce_kernel_backed` | none |
+| Lanczos `b = 24` (T3) | `test_svd_robustness.py::test_lanczos_iteration_limit_gives_valid_partial_svd[3-dense, 3-sparse]`, `test_direct_reduction.py::test_corrections_warn_without_convergence` (both now converge within their limit) | `synthetic_small/reduce_kernel`, `synthetic_small/batch_correction` | `kernel_correction` (2 checks) |
+| Halko, 10 iterations (T3) | `backed/test_backed_fused_normal.py::test_halko_pass_counts` (12 cases), `test_svd_robustness.py::test_svd_diagnostics_in_results_and_uns` | `synthetic_small/reduce_kernel`, `synthetic_backed/reduce_kernel_backed` | `decomp_utils` (4 checks), `kernel_correction` (3 checks) |
+
+- The side-by-side ctest runs of the two C++ variants also failed `backed_resident` (`b = 24`) and `h5ad_matrix_io` (10
+  iterations), both on opening a temporary file. The two runs shared one temporary directory; run one at a time, both
+  tests pass in both variants, so the table leaves them out.
+- The two C++ defaults also change R's results and in-memory ones: `b` those of sparse input, the iterations those of
+  dense input. They would also need new reference hashes for `tests/backed/reference_products.py`. The backed solver is
+  chosen in Python only (`_select_svd_algorithm_backed`).
+
+- **Found:** Lanczos gains no time from more than 8 threads on streamed files (200k CSR 44.1 s at 8, 45.2 s at 48): its
+  28 reads take most of the time, and its products are too light to hide them.
+- **Found: Halko-10 is rarely the best choice.** Kept, Lanczos takes 0.23 to 0.87 of its time. Streamed, Lanczos with
+  `b = 24` takes 0.39 to 1.08, except on the 200k CSR file at 48 threads (1.16 and 1.41), and is more accurate.
+- **Deviation: the grid was trimmed.** Repeats cover 8 and 48 threads, and 4 for the close case (streamed `reduce_kernel` at
+  200k). Kept Halko-10 runs, 1 thread and most 4-thread rows are single runs; their ratios are far from the
+  threshold. Backed block sizes are single runs; 8 and 24 are repeated through Python in the streamed table. `b = 1`
+  was not run on the backed 200k files.
+- **Deviation: `b = 24` in the solver tables** comes from a scratch build of the same code with another default, since
+  Python does not expose the block size.
+- **Not verified here:** macOS, MKL, LLVM and Intel OpenMP; a cold page cache, which favors fewer passes further; more
+  than 200k cells; the effect of Halko's error on the later steps of ACTIONet.
+
+Changelog: none; no behavior changes.

@@ -1,7 +1,7 @@
 # P8 implementation plan: backed compute operators
 
 **Status (2026-12-30):** slices A, B, C and D (D1, D2, D3) are done and committed; results in [RESULTS.md](RESULTS.md). Slice E
-is left out. Open: F (column takes), G (solver defaults) and "At the end".
+is left out. G (solver defaults) is measured and decided: no default changes. Open: F (column takes) and "At the end".
 **Spec:** [P8_backed_compute_operators.md](P8_backed_compute_operators.md), reviewed on 2026-12-29. This file gives the
 order of work, the commits, the gates and the points where the work stops for the user. The spec holds the evidence and
 the details of each item.
@@ -138,6 +138,9 @@ point-read threshold. Tests: `test_backed_take_columns.py` and `test_guide_calli
 Measure the Lanczos block sizes {1, 4, 8, 16, 24} and Lanczos against fused Halko at 5 and 10 iterations, at 1, 4, 8
 and 48 threads, resident on and off, CSR and CSC, 25k and 200k. **Stop:** bring the tables to the user. A default
 changes only with approval (T3); otherwise record the numbers and correct the wall-time argument in `DECISIONS.md`.
+
+**Status (2026-12-30):** done. The user decided to keep all three defaults (backed Halko, Lanczos `b = 8`, Halko with 5
+iterations); tables in `RESULTS.md`, "Slice G".
 
 ## After every slice
 
