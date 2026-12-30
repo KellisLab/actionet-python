@@ -670,7 +670,8 @@ unchanged.
 - **The C++ core has no policy.** `_core.create_backed_operator(..., resident_budget_bytes=0)` passes bytes, and
   the operator keeps its blocks when all of them fit (`src/libactionet/context/DECISIONS.md`, "Resident store of
   decoded blocks"). If an allocation for the store fails, the operator frees it and streams.
-- **Dense files ignore the option for now.** A dense backed matrix is read on every pass (P8.13).
+- **Dense files ignore the option.** A dense backed matrix is read on every pass ("Dense backed matrices stay
+  slow" below).
 - **Not a parameter of the result.** The option is not stored in `uns`: results are bitwise the same, and the
   records hold no other I/O option either.
 - **Messages.** With `verbose=True`, `run_svd` and `reduce_kernel` log one line on the `actionet` logger that says
@@ -917,8 +918,8 @@ carry the same few percent of uncertainty.
   solve.
 - **The driver does not look at the shape.** `svdHalko` runs the fused variant on any operator that reports a
   fused pass. The backed sparse operator reports it by the rule; an operator written elsewhere that reported it
-  with fewer rows than columns would get the other approximation. The dense backed operator (slice E) should
-  follow the same rule.
+  with fewer rows than columns would get the other approximation. The dense backed operator reports none; if it
+  ever fuses it should follow the same rule.
 - **Not run:** macOS, MKL, LLVM and Intel OpenMP.
 
 **Related:**
@@ -989,6 +990,28 @@ The block plan does not count it: counting it would shrink the blocks of an oper
 **Related:** `src/libactionet/context/DECISIONS.md` "Read-ahead of the next block"; `docs/api/io.md` ("Reading ahead");
 `tests/backed/test_backed_prefetch.py`, `src/libactionet/tests/test_read_ahead.cpp`; `plans/core_cleanup/RESULTS.md`
 (P8, slice D3).
+
+### Dense backed matrices stay slow (P8.13 left out, 2026-12-30)
+
+**Decision:** the rework of the dense backed operator (P8.13, slice E of P8) is not done. The operator stays supported
+and correct, and its performance is a documented limitation. Decided by the user: a dense backed matrix is a rare
+case.
+
+**What it does not have:** a resident mode, read-ahead, the fused Halko pass, side products, native-width reads (HDF5
+converts every value to double), slabs aligned to the HDF5 chunks, and column takes that read only their columns.
+A pass over `scale_25k` stored dense (float32, 3.2 GB) takes about 8 s, against about 0.25 s sparse.
+
+**Rationale:**
+
+- Expression matrices are sparse. A dense one can be stored as CSR, or loaded into memory, where dense input is fast.
+- The rework is as large as slice D3 and the riskiest one left: its products run in BLAS, so results would change in
+  their last digits (T2).
+
+**Reopen it** if a real workflow needs dense backed input. The findings and the design are kept in
+`plans/core_cleanup/P8_backed_compute_operators.md` (P8.13).
+
+**Related:** `docs/api/io.md` ("Dense backed matrices are slow");
+`src/libactionet/include/io/backed_h5ad/backed_dense_matrix_operator.hpp`.
 
 ---
 

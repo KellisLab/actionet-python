@@ -232,7 +232,7 @@ an.reduce_kernel(adata, backed_resident_budget_mb=8192)  # "auto" with a budget 
   streaming level. A matrix that is larger than the budget is streamed anyway,
   and so is one whose memory cannot be allocated.
 - **Dense matrices** are always read from the file. The option is accepted
-  and has no effect on them for now.
+  and has no effect on them ("Dense backed matrices are slow" below).
 - With `verbose=True`, `run_svd` and `reduce_kernel` log one line that says
   whether the matrix is kept and how large it is (logger `actionet`).
 
@@ -278,6 +278,30 @@ happens by itself, and results are bitwise the same.
 - Code that opens an operator itself can turn it off with
   `open_backed_operator_for(..., prefetch=False)`. The public functions have no
   such option.
+
+## Dense backed matrices are slow
+
+A backed matrix that is stored **dense** (`/X` or a layer is a plain HDF5
+array) works everywhere a sparse one does, with correct results. But the
+speedups of this page are for sparse files. For a dense file:
+
+- every pass of a solve reads the whole matrix again, zeros included; it is
+  never kept in memory, whatever `backed_resident` says;
+- nothing is read ahead, and Halko makes 12 passes for `run_svd` and 14 for
+  `reduce_kernel` (30 components, default iterations);
+- a column read loads full rows.
+
+As an example, one pass over 25,000 cells x 31,728 genes in float32 (3.2 GB)
+takes about 8 s, against about 0.25 s for the same matrix stored sparse. A
+solve with Lanczos takes minutes.
+
+This is a known limitation, and there is no plan to change it: expression
+matrices are mostly zeros and are normally stored sparse. If yours is dense:
+
+- store it as CSR before you open it backed, if it has many zeros:
+  `adata.X = scipy.sparse.csr_matrix(adata.X)`, then `write_h5ad`;
+- or load it (`adata.to_memory()`) if it fits in memory. Dense in-memory
+  matrices are fast.
 
 ## Passes over the file, and the fused pass
 

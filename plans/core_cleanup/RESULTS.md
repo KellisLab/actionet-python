@@ -2000,3 +2000,11 @@ Changelog:
 - Backed sparse matrices are read ahead while the current block is computed: a streamed `run_svd` with Halko on 200k
   cells takes 16.0 s instead of 25.1 s with 8 threads and 12.0 s instead of 16.1 s with 48. Results are bitwise unchanged;
   a pass uses about 125 MB more memory there.
+
+### Slice E - dense operator (P8.13): left out
+
+Not implemented, by the user's decision of 2026-12-30: a dense backed matrix is a rare case. The operator stays correct
+and slow: every pass reads the file, with no resident mode, read-ahead or fused pass (about 8 s per pass over
+`scale_25k` stored dense, slice D2). Documented as a limitation in `docs/api/io.md` ("Dense backed matrices are slow"),
+the README, `context/DECISIONS.md` ("Dense backed matrices stay slow") and the header of the operator. The remarks
+"slice E" in the sections above refer to this work. Slice G measures sparse files only and does not depend on it.

@@ -110,7 +110,9 @@ Consumers of the operators outside these slices, to re-run after every slice (ad
 2. C (needs B's guard and reader). It ends with the bitwise gate of P8.9.
 3. D in three parts: resident mode, then the fused pass, then the prefetch measurement. E any time after C.
 4. F any time after C.
-5. G last: it measures the result of C, D and E.
+5. G last: it measures the result of C and D.
+
+Slice E was left out on 2026-12-30 (P8.13). G measures sparse files only, so it does not wait for it.
 
 The backed C++ sources are all under `src/libactionet/src/io/backed_h5ad/`, and the public headers
 under `src/libactionet/include/io/backed_h5ad/`.
@@ -522,7 +524,11 @@ sparse output.
 **Tests:** `tests/backed/test_backed_take_columns.py` is T0. `tests/test_guide_calling.py` passes unchanged
 (`guide_calling.cpp:462, 506` use `takeColumnsSparse`).
 
-## P8.13 Dense operator fixes (T0 / T2)
+## P8.13 Dense operator fixes (T0 / T2) - left out
+
+**Left out of P8 on 2026-12-30 (user): a dense backed matrix is a rare case.** The limitation is documented
+(`docs/api/io.md`, "Dense backed matrices are slow"; `context/DECISIONS.md`, "Dense backed matrices stay slow"). The
+text below is kept for the case that it is needed after all.
 
 **Evidence (Verified, 2026-12-29):** `backed_dense_matrix_operator.cpp`:
 - `read_slab_` (`:132-160`) reads a slab row-major with conversion to double, then copies its transpose;
@@ -591,7 +597,7 @@ questions are decided once, on the final code.
   budget. Halko's remaining argument there is the fixed cost, and Lanczos is the more accurate of the two. Measure
   both modes, since the default must also serve files that don't fit.
 
-**Measure**, after slices C, D and E:
+**Measure**, after slices C and D (E was left out, P8.13):
 1. *Block size* {1, 4, 8, 16, 24}, on `scale_25k` and `scale_200k`, in memory (CSR and CSC) and backed. Record wall
    time, peak RSS, restarts, products and the sigma error against ARPACK. `block_size` is a C++ option only, so use a
    small benchmark program next to `bench_sparse_kernels.cpp`.

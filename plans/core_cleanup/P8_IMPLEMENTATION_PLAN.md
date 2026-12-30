@@ -1,6 +1,7 @@
 # P8 implementation plan: backed compute operators
 
-**Status (2026-12-29):** for review. Nothing is implemented.
+**Status (2026-12-30):** slices A, B, C and D (D1, D2, D3) are done and committed; results in [RESULTS.md](RESULTS.md). Slice E
+is left out. Open: F (column takes), G (solver defaults) and "At the end".
 **Spec:** [P8_backed_compute_operators.md](P8_backed_compute_operators.md), reviewed on 2026-12-29. This file gives the
 order of work, the commits, the gates and the points where the work stops for the user. The spec holds the evidence and
 the details of each item.
@@ -117,7 +118,9 @@ to the user. The iteration count (5 or 10) is **not** changed here: the table go
 **D3. Prefetch.** Implement the 2-slot ring on a streamed solve and measure `scale_200k`. Keep it at a saving of 10%
 or more; otherwise remove it and record the numbers.
 
-### E. Dense operator (P8.13)
+### E. Dense operator (P8.13) - left out
+
+**Left out on 2026-12-30 (user): dense backed matrices are rare; the limitation is documented instead.** The plan was:
 
 No transposed copy, native-width reads, one contiguous parallel pass for scaling and transform, chunk-aligned slabs
 with a sized chunk cache, column-only reads for takes, fused pass and resident mode as for sparse files. Tests:

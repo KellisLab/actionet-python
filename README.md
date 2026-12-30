@@ -305,7 +305,8 @@ New in OOM v1:
   a SLURM job or a container) and at most half of the memory available.
   Results are bitwise the same. `backed_resident=False` reads the file on
   every pass, as before; `backed_resident_budget_mb=...` sets the budget.
-  Dense backed matrices ignore the option for now. See the
+  Dense backed matrices ignore the option and are slow (every pass reads the
+  whole matrix): store them as CSR or load them into memory. See the
   [backed I/O guide](docs/api/io.md#keeping-the-matrix-in-memory-during-a-solve).
 - Backed workflows can tune write-heavy preparation independently from
   compute streaming. For example,
