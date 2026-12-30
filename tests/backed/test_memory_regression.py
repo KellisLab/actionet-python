@@ -462,12 +462,15 @@ def _release_free_heap():
         pass
 
 
-def _resident_operator(path, shape, *, n_blocks, budget):
-    """Operator on the fixture with ``n_blocks`` blocks of equal size, on one thread."""
+def _resident_operator(path, shape, *, n_blocks, budget, prefetch=False):
+    """Operator on the fixture with ``n_blocks`` blocks of equal size, on one thread.
+
+    Without read-ahead: its second raw block has a test of its own below.
+    """
     return an._core.create_backed_operator(
         file_path=path, group_path="/X", n_threads=1, chunk_size=max(shape),
         io_target_chunk_bytes=_RESIDENT_NNZ * _CACHE_BYTES_PER_NNZ // n_blocks,
-        resident_budget_bytes=budget,
+        resident_budget_bytes=budget, prefetch=prefetch,
     )
 
 
@@ -576,6 +579,40 @@ def test_over_budget_auto_streams_at_the_streaming_level(tmp_path, fmt):
         assert capable and held == decoded
         assert peak_kept > 0.6 * decoded_mb, (
             f"the matrix of {decoded_mb:.0f} MB is kept, but peak RSS grew by only {peak_kept:.0f} MB")
+
+
+@requires_ext
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_read_ahead_adds_one_raw_block(tmp_path, fmt):
+    """``prefetch`` holds the raw bytes of one more block, and later passes hold nothing more."""
+    pytest.importorskip("psutil")
+    if len(os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else range(os.cpu_count() or 1)) < 2:
+        pytest.skip("reading ahead needs a second CPU")
+    path, shape = _write_compressible_sparse(tmp_path / f"ahead_{fmt}.h5ad", fmt, nnz=_RESIDENT_NNZ)
+    n_blocks = 8
+    # In the file a nonzero takes a uint8 value and an int32 index.
+    raw_block_mb = _RESIDENT_NNZ * 5 / n_blocks / (1024 * 1024)
+    # HDF5 decompresses the 1 and 4 MB chunks of this file in buffers of its own. On the I/O
+    # thread they come from another arena of the allocator, which keeps a few of them.
+    hdf5_mb = 24
+
+    def peaks(prefetch):
+        op = _resident_operator(path, shape, n_blocks=n_blocks, budget=0, prefetch=prefetch)
+        try:
+            _release_free_heap()
+            first = _measure_peak_rss(lambda: an._core.backed_row_stats(op))
+            later = _measure_peak_rss(lambda: [an._core.backed_row_stats(op) for _ in range(5)])
+            assert (an._core.backed_block_profile(op)["blocks_prefetched"] > 0) is prefetch
+            return first, later
+        finally:
+            an._core.close_backed_operator(op)
+
+    without, _ = peaks(False)
+    first, later = peaks(True)
+    assert first < without + raw_block_mb + hdf5_mb, (
+        f"peak RSS grew by {first:.0f} MB with read-ahead and {without:.0f} MB without; "
+        f"a raw block takes {raw_block_mb:.0f} MB")
+    assert later < hdf5_mb, f"RSS grew by {later:.0f} MB in later passes with read-ahead"
 
 
 # ===================================================================

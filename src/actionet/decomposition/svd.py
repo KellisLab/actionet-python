@@ -258,6 +258,7 @@ def _open_solver_operator(
     resident: Any = "auto",
     resident_budget_mb: Optional[float] = None,
     fuse_normal: Optional[bool] = None,
+    prefetch: Optional[bool] = None,
 ) -> Iterator[Any]:
     """Operator over the backed matrix of ``source``, set up for a solve.
 
@@ -276,7 +277,8 @@ def _open_solver_operator(
     two) on a CSR file with at least as many cells as genes. ``None`` leaves
     the default of the core, which is on. Unlike the resident mode it changes
     results, in their last digits; ``False`` gives the bits of the unfused
-    solve.
+    solve. ``prefetch`` is the option of the same name there (``None``: the
+    default of the core, on); it changes no result.
     """
     resident_mode = normalize_resident(resident, name="backed_resident")
     resident_explicit_bytes = _resident_budget_bytes(resident_budget_mb)
@@ -314,6 +316,7 @@ def _open_solver_operator(
             resident="auto" if resident_budget > 0 else False,
             resident_budget_bytes=resident_budget if resident_budget > 0 else None,
             fuse_normal=fuse_normal,
+            prefetch=prefetch,
         ) as op:
             if verbose:
                 _logger.info(_resident_message(context, op, resident_mode, resident_budget))

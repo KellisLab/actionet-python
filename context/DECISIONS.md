@@ -934,6 +934,62 @@ carry the same few percent of uncertainty.
   `docs/api/io.md` ("Passes over the file, and the fused pass"); `plans/core_cleanup/RESULTS.md` (P8, slice D2).
 - `plans/core_cleanup/P8_backed_compute_operators.md` (P8.10, decision 3).
 
+### Passes over a backed sparse file read the next block ahead (P8.11, 2026-12-30)
+
+**Decision:**
+
+- **Prefetch is on by default** (`backed::kPrefetchDefault`, `_core.BACKED_PREFETCH_DEFAULT`). In a pass over a backed
+  sparse matrix, one I/O thread reads the raw bytes of block `i+1` while the calling thread decodes and uses block
+  `i`. Blocks, order and arithmetic do not change, so results are bitwise the same. `prefetch` is an option of
+  `_core.create_backed_operator` and `open_backed_operator_for` (`None`: the default of the core); the public
+  functions have none.
+- **Thread rules.** The I/O thread only reads: no decode, no OpenMP region, no cancellation poll. It takes the HDF5
+  guard per block as every reader does ("HDF5 calls are serialized"), and so h5py's lock and the GIL for a moment
+  when libhdf5 is shared. It lives within one pass. The calling thread waits for it, so a pass must not start with
+  the GIL or an `H5Guard` held; the bindings release the GIL.
+- **The I/O thread needs a CPU.** An operator whose team would run on every CPU of the process uses one thread
+  less, in all its regions and in the solver, so the team size stays constant (the libgomp rule). Such a pass reads
+  ahead only while its own work is at least 15% of its read time. With fewer than 6 threads, or with a resident
+  store, a full team is left as it is and does not read ahead.
+- **An error of a read** is raised when its block is due, after the blocks before it, as without prefetch.
+- Blocks below 1 MiB of raw bytes, column takes and dense files do not read ahead.
+
+**Rationale:**
+
+- Reading is 55 to 93% of a streamed pass and was strictly serial with the computation. Median of three alternating
+  runs (Xeon 8581C, 48 hardware threads, file in the page cache; 30 components), off -> on:
+
+  | Streamed | 8 threads | 48 threads |
+  |---|---:|---:|
+  | `run_svd`, 200k, Halko (the criterion) | 25.1 -> 16.0 s | 16.1 -> 12.0 s |
+  | `run_svd`, 200k, Lanczos | 51.3 -> 45.6 s | 52.6 -> 52.7 s |
+  | `run_svd`, 25k, Halko | 4.85 -> 3.20 s | 3.65 -> 3.20 s |
+  | `run_svd`, 25k, Lanczos | 7.63 -> 6.64 s | 7.44 -> 7.13 s |
+  | `reduce_kernel`, 200k, Halko | 34.0 -> 27.0 s | 21.9 -> 19.0 s |
+
+  The rule set beforehand was: on if the criterion saves 10% at 8 and at 48 threads and nothing gets more than 2%
+  slower.
+- Without the CPU rule the 48-thread criterion saved only about 5%: the thread that shared its CPU with the reads
+  held up every region, and the products took twice as long. Without the 15% rule, passes with 1 or 8 columns on a full
+  team were up to 8% slower, since they have almost no work to overlap and the read is up to a tenth slower next to
+  a busy team.
+
+**Effect:** T0. Memory: a pass holds one more raw block (about 125 MB at 200k and the default chunk size).
+The block plan does not count it: counting it would shrink the blocks of an operator at its byte limit.
+
+**Known edges:**
+
+- **CPU quotas are not seen.** The rule counts the CPUs of the affinity mask. Under a cgroup CPU quota below it, the
+  I/O thread takes its time from the team's share.
+- **HDF5's own buffers.** For compressed files the I/O thread's allocator arena keeps some of the library's
+  decompression buffers (14 MB in the memory test, with HDF5 2.3.1). They do not grow from pass to pass.
+- **A resident solve on every CPU** reads its first pass without prefetch.
+- **Not run:** macOS, MKL, LLVM and Intel OpenMP.
+
+**Related:** `src/libactionet/context/DECISIONS.md` "Read-ahead of the next block"; `docs/api/io.md` ("Reading ahead");
+`tests/backed/test_backed_prefetch.py`, `src/libactionet/tests/test_read_ahead.cpp`; `plans/core_cleanup/RESULTS.md`
+(P8, slice D3).
+
 ---
 
 ## In-memory SVD algorithm defaults

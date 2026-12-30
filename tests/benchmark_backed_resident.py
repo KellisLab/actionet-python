@@ -127,6 +127,8 @@ def solve(args) -> None:
     def recording(*a, **kw):
         if args.fuse != "default":
             kw["fuse_normal"] = args.fuse == "on"
+        if args.prefetch != "default":
+            kw["prefetch"] = args.prefetch == "on"
         with original(*a, **kw) as op:
             yield op
             profile = _core.backed_block_profile(op)
@@ -140,6 +142,10 @@ def solve(args) -> None:
                 "read_s": round(profile["read_seconds"], 3),
                 "decode_s": round(profile["decode_seconds"], 3),
                 "product_s": round(profile["visit_seconds"], 3),
+                "blocks_read": profile["blocks_read"],
+                "blocks_prefetched": profile["blocks_prefetched"],
+                "prefetch_read_s": round(profile["prefetch_read_seconds"], 3),
+                "prefetch_wait_s": round(profile["prefetch_wait_seconds"], 3),
             })
 
     svd_module.open_backed_operator_for = recording
@@ -171,6 +177,7 @@ def solve(args) -> None:
     kind = args.kind if args.kind == "svd" else f"reduce_{args.normalization}"
     _emit({"file": os.path.basename(args.file), "kind": kind, "algorithm": args.algorithm,
            "threads": args.threads, "backed_resident": args.resident, "fuse_normal": args.fuse,
+           "prefetch": args.prefetch,
            "wall_s": round(wall, 2),
            "peak_rss_mb": round(_peak_rss_mb(), 1), "peak_rss_before_mb": round(rss_before, 1), **entry}, args.json)
 
@@ -193,9 +200,11 @@ def passes(args) -> None:
             times.append(time.perf_counter() - start)
         return statistics.median(times)
 
+    prefetch = {} if args.prefetch == "default" else {"prefetch": args.prefetch == "on"}
+
     def operator(budget):
         return _core.create_backed_operator(file_path=args.file, group_path="/X", chunk_size=args.chunk_size,
-                                            n_threads=args.threads, resident_budget_bytes=budget)
+                                            n_threads=args.threads, resident_budget_bytes=budget, **prefetch)
 
     with h5py.File(args.file, "r") as f:
         g = f["X"]
@@ -228,7 +237,7 @@ def passes(args) -> None:
         in_memory = timed(lambda: _core.operator_product(memory, X, "transpose"), max(args.repeats, 5))
         same = bool(np.array_equal(first, reference) and np.array_equal(kept, reference)
                     and np.array_equal(_core.operator_product(memory, X, "transpose"), reference))
-        _emit({"file": os.path.basename(args.file), "threads": args.threads, "columns": q,
+        _emit({"file": os.path.basename(args.file), "threads": args.threads, "columns": q, "prefetch": args.prefetch,
                "streamed_pass_s": round(streamed, 4), "filling_pass_s": round(statistics.median(fills), 4),
                "later_pass_s": round(later, 4), "in_memory_s": round(in_memory, 4),
                "decoded_mb": round(decoded_mb, 1), "bitwise_equal": same}, args.json)
@@ -258,6 +267,8 @@ def main() -> None:
     p.add_argument("--fuse", choices=("default", "on", "off"), default="default",
                    help="the fuse_normal option of the operator: Halko's fused pass on a CSR file with "
                         "cells >= genes (default: that of the core, on)")
+    p.add_argument("--prefetch", choices=("default", "on", "off"), default="default",
+                   help="the prefetch option of the operator: read the next block on a thread of its own")
     p.add_argument("--components", type=int, default=30)
     p.add_argument("--normalization", choices=("persisted", "lazy"), default="persisted")
     p.add_argument("--workdir", default=".")
@@ -275,6 +286,7 @@ def main() -> None:
     p.add_argument("--widths", default="1,8,40")
     p.add_argument("--chunk-size", type=int, default=8192)
     p.add_argument("--repeats", type=int, default=3)
+    p.add_argument("--prefetch", choices=("default", "on", "off"), default="default")
     p.add_argument("--json")
     p.set_defaults(run=passes)
 

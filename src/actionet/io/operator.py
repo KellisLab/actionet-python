@@ -121,6 +121,7 @@ def _create_backed_operator(
     n_threads: Optional[int] = None,
     resident_budget_bytes: Optional[int] = None,
     fuse_normal: Optional[bool] = None,
+    prefetch: Optional[bool] = None,
 ):
     from .. import _core
 
@@ -144,6 +145,9 @@ def _create_backed_operator(
     if fuse_normal is not None:
         # None leaves the default of the core (``_core.BACKED_FUSE_NORMAL_DEFAULT``).
         kwargs["fuse_normal"] = bool(fuse_normal)
+    if prefetch is not None:
+        # None leaves the default of the core (``_core.BACKED_PREFETCH_DEFAULT``).
+        kwargs["prefetch"] = bool(prefetch)
 
     return _core.create_backed_operator(**kwargs)
 
@@ -178,6 +182,7 @@ def _open_backed_operator(
     retry_backoff_seconds: float = 0.25,
     resident_budget_bytes: int = 0,
     fuse_normal: Optional[bool] = None,
+    prefetch: Optional[bool] = None,
 ) -> Generator[Any, None, None]:
     """Open a read-only backed operator for the given HDF5 path.
 
@@ -203,8 +208,8 @@ def _open_backed_operator(
 
     ``resident_budget_bytes`` is the number of bytes of decoded blocks a sparse
     operator may keep in memory (0: none); see :func:`open_backed_operator_for`.
-    Closing the operator frees them. ``fuse_normal`` is the option of the same
-    name there.
+    Closing the operator frees them. ``fuse_normal`` and ``prefetch`` are
+    the options of the same names there.
 
     The open is retried, with backoff, only when it fails because another
     handle holds the file: :class:`BackedFileLockError`, or an error whose
@@ -237,6 +242,7 @@ def _open_backed_operator(
                     n_threads=n_threads,
                     resident_budget_bytes=resident_budget_bytes,
                     fuse_normal=fuse_normal,
+                    prefetch=prefetch,
                 )
                 break
             except Exception as exc:
@@ -287,6 +293,7 @@ def open_backed_operator_for(
     resident: Any = False,
     resident_budget_bytes: Optional[int] = None,
     fuse_normal: Optional[bool] = None,
+    prefetch: Optional[bool] = None,
 ) -> Generator[Any, None, None]:
     """Open a backed operator for the ``.X`` (or a named layer) of ``adata``.
 
@@ -350,6 +357,15 @@ def open_backed_operator_for(
 
         The rule depends on the storage format and the shape only, never on
         ``resident``, the chunk size or the thread count.
+    prefetch
+        Whether a pass over a sparse matrix reads the next block of the file on
+        a thread of its own while the current one is decoded and used. ``None``
+        (default) leaves the default of the core,
+        ``_core.BACKED_PREFETCH_DEFAULT``, which is ``True``. Results are
+        bitwise the same either way. A pass holds one more block of raw data,
+        and an operator that would compute on every CPU of the process uses one
+        thread less. Column takes do not read ahead, and dense matrices ignore
+        the option.
 
     Yields the backed operator handle for use inside a ``with`` block.
 
@@ -410,6 +426,7 @@ def open_backed_operator_for(
         retry_backoff_seconds=retry_backoff_seconds,
         resident_budget_bytes=budget,
         fuse_normal=fuse_normal,
+        prefetch=prefetch,
     ) as op:
         # Raising here leaves the ``with`` block, which closes the operator.
         operator_shape = tuple(int(v) for v in op.shape)

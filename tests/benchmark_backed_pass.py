@@ -49,13 +49,14 @@ def _measure(fn, repeats, op=None):
         rows.append((wall, r1.ru_utime - r0.ru_utime, r1.ru_stime - r0.ru_stime, r1.ru_minflt - r0.ru_minflt))
         if profiled:
             p = _core.backed_block_profile(op)
-            phases.append((p["read_seconds"], p["decode_seconds"], p["visit_seconds"], p["blocks_read"]))
+            phases.append((p["read_seconds"], p["decode_seconds"], p["visit_seconds"], p["blocks_read"],
+                           p.get("prefetch_read_seconds", 0.0), p.get("prefetch_wait_seconds", 0.0)))
     wall, user, system, faults = (statistics.median(c) for c in zip(*rows))
     out = {"wall_s": round(wall, 3), "user_s": round(user, 2), "sys_s": round(system, 2), "minor_faults": int(faults)}
     if phases:
-        read, decode, product, blocks = (statistics.median(c) for c in zip(*phases))
+        read, decode, product, blocks, ahead, waited = (statistics.median(c) for c in zip(*phases))
         out.update(read_s=round(read, 3), decode_s=round(decode, 3), product_s=round(product, 3),
-                   blocks_read=int(blocks))
+                   blocks_read=int(blocks), prefetch_read_s=round(ahead, 3), prefetch_wait_s=round(waited, 3))
     return out
 
 
@@ -67,11 +68,15 @@ def main() -> None:
     parser.add_argument("--widths", default="1,8,40")
     parser.add_argument("--chunk-size", type=int, default=8192)
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--prefetch", choices=("default", "on", "off"), default="default",
+                        help="the prefetch option of the operators (builds that have it)")
+    parser.add_argument("--passes-only", action="store_true", help="skip the column takes and the raw read")
     parser.add_argument("--json")
     args = parser.parse_args()
     threads = [int(t) for t in args.threads.split(",")]
     widths = [int(w) for w in args.widths.split(",")]
-    out: dict[str, object] = {"file": args.file, "chunk_size": args.chunk_size}
+    prefetch = {} if args.prefetch == "default" else {"prefetch": args.prefetch == "on"}
+    out: dict[str, object] = {"file": args.file, "chunk_size": args.chunk_size, "prefetch": args.prefetch}
 
     with h5py.File(args.file, "r") as f:
         g = f[args.group]
@@ -92,7 +97,7 @@ def main() -> None:
     for label, kwargs in (("raw", {}), ("lognorm", {"row_scale_factors": scale, "apply_log1p": True})):
         for nt in threads:
             op = _core.create_backed_operator(file_path=args.file, group_path=args.group, chunk_size=args.chunk_size,
-                                              n_threads=nt, **kwargs)
+                                              n_threads=nt, **kwargs, **prefetch)
             for q in widths:
                 row = {"transform": label, "threads": nt, "columns": q,
                        **_measure(lambda: _core.design_product(op, dense=blocks[q]), args.repeats, op)}
@@ -101,10 +106,17 @@ def main() -> None:
                 if "read_s" in row:
                     phases = (f"  read {row['read_s']:.3f}  decode {row['decode_s']:.3f}  "
                               f"products {row['product_s']:.3f}  ({row['blocks_read']} blocks)")
+                    if row["prefetch_read_s"]:
+                        phases += f"  ahead {row['prefetch_read_s']:.3f}  waited {row['prefetch_wait_s']:.3f}"
                 print(f"pass {label:8s} threads={nt:2d} columns={q:2d}  {row['wall_s']:7.3f} s  "
                       f"user {row['user_s']:6.2f}  sys {row['sys_s']:5.2f}  faults {row['minor_faults']}{phases}")
             _core.close_backed_operator(op)
     out["passes"] = passes
+    if args.passes_only:
+        if args.json:
+            with open(args.json, "w") as f:
+                json.dump(out, f, indent=1)
+        return
 
     takes = []
     op = _core.create_backed_operator(file_path=args.file, group_path=args.group, chunk_size=args.chunk_size,

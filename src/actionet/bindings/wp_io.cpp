@@ -293,7 +293,8 @@ std::shared_ptr<actionet::MatrixOperator> create_backed_operator(
     double io_target_chunk_fraction_of_cap,
     int n_threads,
     size_t resident_budget_bytes,
-    bool fuse_normal) {
+    bool fuse_normal,
+    bool prefetch) {
     // ``optional_row_scale`` touches Python objects and must run under the
     // GIL; the actual HDF5 open+inspect below can execute without it.
     auto row_scale = optional_row_scale(std::move(row_scale_factors));
@@ -309,7 +310,8 @@ std::shared_ptr<actionet::MatrixOperator> create_backed_operator(
         io_target_chunk_fraction_of_cap,
         n_threads,
         resident_budget_bytes,
-        fuse_normal
+        fuse_normal,
+        prefetch
     );
 }
 
@@ -344,6 +346,7 @@ void init_io(py::module_ &m) {
         .def_property_readonly("is_csr", &actionet::BackedSparseMatrixOperator::isCSR)
         .def_property_readonly("file_path", &actionet::BackedSparseMatrixOperator::filePath)
         .def_property_readonly("group_path", &actionet::BackedSparseMatrixOperator::groupPath)
+        .def_property_readonly("prefetch", &actionet::BackedSparseMatrixOperator::prefetch)
         .def_property_readonly("target_chunk_nnz", &actionet::BackedSparseMatrixOperator::targetChunkNnz)
         // The resident store (kept decoded blocks): whether blocks are kept, the bytes kept
         // now, and the bytes of the whole matrix when every block is kept.
@@ -369,7 +372,9 @@ void init_io(py::module_ &m) {
           "with the bits of the two products, and reports normal_matmat_is_fused, so that Halko runs its fused "
           "variant on it: half the passes, and results that equal the unfused ones up to rounding. A CSR file with "
           "fewer cells than genes, a CSC file and a dense matrix never fuse, also with fuse_normal=True. "
-          "fuse_normal=False: nothing fuses, and results are bitwise those of the separate products",
+          "fuse_normal=False: nothing fuses, and results are bitwise those of the separate products. "
+          "prefetch: a pass of a sparse operator reads the next block on a thread of its own while the current one is "
+          "decoded and used; results do not depend on it, and a pass holds one more block of raw data",
           py::arg("file_path"),
           py::arg("group_path") = "/X",
           py::arg("chunk_size") = 4096,
@@ -380,9 +385,24 @@ void init_io(py::module_ &m) {
           py::arg("io_target_chunk_fraction_of_cap") = 0.5,
           py::arg("n_threads") = 0,
           py::arg("resident_budget_bytes") = 0,
-          py::arg("fuse_normal") = actionet::backed::kFuseNormalDefault);
+          py::arg("fuse_normal") = actionet::backed::kFuseNormalDefault,
+          py::arg("prefetch") = actionet::backed::kPrefetchDefault);
 
     m.attr("BACKED_FUSE_NORMAL_DEFAULT") = actionet::backed::kFuseNormalDefault;
+    m.attr("BACKED_PREFETCH_DEFAULT") = actionet::backed::kPrefetchDefault;
+    m.attr("BACKED_PREFETCH_MIN_BYTES") = actionet::backed::kPrefetchMinBytes;
+
+    m.def("set_backed_prefetch_min_bytes",
+          [](std::shared_ptr<actionet::MatrixOperator> op, std::size_t bytes) {
+              auto* sparse = dynamic_cast<actionet::BackedSparseMatrixOperator*>(op.get());
+              if (sparse == nullptr) {
+                  throw std::runtime_error("set_backed_prefetch_min_bytes: not a backed sparse operator");
+              }
+              sparse->setPrefetchMinBytes(bytes);
+          },
+          "Raw bytes from which a block is read ahead (BACKED_PREFETCH_MIN_BYTES by default), for tests and "
+          "measurements: 0 reads every block ahead",
+          py::arg("op"), py::arg("bytes"));
 
     m.def("close_backed_operator", &close_backed_operator,
           "Release the HDF5 handles and buffers of a backed matrix operator. Later calls that read the "
@@ -488,6 +508,9 @@ void init_io(py::module_ &m) {
               out["read_seconds"] = profile.read_seconds;
               out["decode_seconds"] = profile.decode_seconds;
               out["visit_seconds"] = profile.visit_seconds;
+              out["blocks_prefetched"] = profile.blocks_prefetched;
+              out["prefetch_read_seconds"] = profile.prefetch_read_seconds;
+              out["prefetch_wait_seconds"] = profile.prefetch_wait_seconds;
               out["resident_capable"] = profile.resident_capable;
               out["resident_blocks"] = profile.resident_blocks;
               out["resident_value_blocks"] = profile.resident_value_blocks;
@@ -498,7 +521,8 @@ void init_io(py::module_ &m) {
           "Accumulated counts and times of the block source of a backed sparse operator, for tests and "
           "measurements: blocks handed out, blocks read, blocks that came from the resident store, reads that "
           "included `data`, nonzeros and bytes read, blocks that were canonicalized, and seconds in reads, decodes "
-          "and consumers. `reset` zeroes them. The `resident_*` entries are the state of the resident store now: "
+          "and consumers; the blocks that were read ahead (`prefetch`), the seconds of those reads (part of "
+          "`read_seconds`) and the seconds the calling thread waited for them. `reset` zeroes them. The `resident_*` entries are the state of the resident store now: "
           "whether blocks are kept, the blocks kept (and those with values), their bytes, and the bytes of the "
           "whole matrix when every block is kept",
           py::arg("op"), py::arg("reset") = false);

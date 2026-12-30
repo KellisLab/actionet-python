@@ -1881,3 +1881,122 @@ Changelog:
   one pass: 6 passes instead of 12 for `run_svd` and 7 instead of 13 for `reduce_kernel` and a correction
   (streamed `run_svd` on 200k cells: 13.1 s instead of 21.2 s at 48 threads). Results change in their last
   digits. Other files are not affected.
+
+### Slice D3 - prefetch (P8.11, second part)
+
+A pass over a backed sparse file reads the next block on an I/O thread while the calling thread decodes and uses the
+current one. **Kept, and on by default,** by the rule set before the measurements. The agent that was given this slice
+stopped before it wrote any code; this is a new implementation from its brief. Everything here was measured on the
+machine of this phase, one timing at a time (Verified by the implementing agent; not re-run independently). Scripts and
+raw results: `/data/actionet_p8_check/scratch/sliceD3/`, `/data/actionet_p8_check/results/sliceD3*`.
+
+| Item | Result | Tier |
+|---|---|---|
+| Read-ahead | `ReadAhead` (`src/io/backed_h5ad/read_ahead.hpp`): one thread per pass, created by the first read-ahead, joined before the pass returns or throws. It only calls `SparseChunkReader::read_block`, in one guarded section. The calling thread allocates its buffers. | T0 |
+| Hand-over | An error of a read is thrown when its block is due. A visitor exception, a cancellation or a dropped store waits for the read in flight and drops it. | T0 |
+| Where | Full passes: products, indicator products, `rowStats`, specificity; streamed, or filling a store; with and without values. Not column takes, dense files, kept blocks, or blocks below 1 MiB of raw bytes. | T0 |
+| The CPU rule | A team that would run on every CPU gives one up, for the whole operator and its solver (`execution_policy()`); such a pass reads ahead only while its own work is at least 15% of its read time. Full teams below 6 threads or with a store do not read ahead. | T0 |
+| Option | `prefetch` on the constructor, `createBackedOperator`, `_core.create_backed_operator`, `open_backed_operator_for`, `_open_solver_operator`; `None` is the core's default, `backed::kPrefetchDefault` = `true`. | - |
+| Profile | `blocks_prefetched`, `prefetch_read_seconds` (part of `read_seconds`), `prefetch_wait_seconds`. | - |
+
+- **Suite** (the commands of `run_suite.sh`, run side by side): 1809 passed, 3 skipped, 1 xfailed; native engine 826 passed,
+  2 skipped, 9 xfailed; python engine 833 passed, 2 skipped, 2 xfailed; goldens 20 passed, 1 xfailed; ctest 22/22, 17/17
+  without HDF5; 0 compiler warnings. 34 new Python tests (`tests/backed/test_backed_prefetch.py`: 32,
+  `test_memory_regression.py`: 2) and a new C++ test (`read_ahead`); `backed_resident` runs all its checks without and
+  with prefetch. The one new skip is the opt-in stress test, which now has a variant with prefetch.
+- **Shared libhdf5** (conda-forge, HDF5 2.3.1): `tests/backed` gives 835 passed, 2 skipped, in two runs. An earlier run
+  failed once in `test_many_short_passes_leave_no_thread`: a joined thread stays in `/proc` for up to 0.11 ms. In
+  80,000 passes no thread was left; the test now waits for the count to settle.
+- **Sanitizers:** `test_read_ahead`, `test_backed_resident` and `test_backed_h5_layer` give no report under ASan and UBSan,
+  and none under ThreadSanitizer (one OpenMP thread, since libgomp is not instrumented; the I/O thread runs).
+- **Reference hashes** (`reference_products.py --memory`, new switch `--prefetch`; `on` reads every block ahead, however
+  small), against `ref_sliceD2_small.json` and `ref_sliceD2_large.json`: `0 differ, 0 missing, 0 new` in all 12 runs
+  (3,168 cases small and 3,384 with `scale_25k`; prefetch at its default, on and off; streamed and `--resident`).
+- **Stress test** (30 s, 4 threads, 2 operators, h5py reads), without and with prefetch: passes with two libhdf5 copies
+  and with one shared copy (10,504 operator reads next to 74,961 h5py reads with prefetch).
+
+**The criterion:** streamed `run_svd` on 200k with Halko. Seconds, median (range) of three alternating runs, each in its
+own process, page cache warm. The 48-thread rows were measured with the final code. The 8-thread rows and
+`reduce_kernel` were measured before the 15% rule was added. That rule cannot apply at 8 threads (40 CPUs are free);
+the 48-thread `reduce_kernel` was not repeated.
+
+| Streamed | Threads | off | on | on / off |
+|---|---:|---:|---:|---:|
+| **200k, Halko** | **48** | 16.11 (16.05-16.24) | 11.96 (11.93-12.14) | **0.74** |
+| **200k, Halko** | **8** | 25.05 (24.90-26.22) | 15.97 (15.95-16.89) | **0.64** |
+| 200k, Lanczos | 48 | 52.55 (52.23-52.84) | 52.74 (52.29-52.84) | 1.00 |
+| 200k, Lanczos | 8 | 51.33 (50.26-54.51) | 45.61 (44.72-46.80) | 0.89 |
+| 25k, Halko | 48 | 3.65 (3.49-3.71) | 3.20 (3.18-3.23) | 0.88 |
+| 25k, Halko | 8 | 4.85 (4.84-4.85) | 3.20 (3.15-3.22) | 0.66 |
+| 25k, Lanczos | 48 | 7.44 (7.41-7.90) | 7.13 (7.12-7.37) | 0.96 |
+| 25k, Lanczos | 8 | 7.63 (6.95-7.67) | 6.64 (6.58-6.66) | 0.87 |
+| 200k, `reduce_kernel`, Halko | 48 | 21.87 (21.78-22.54) | 18.98 (18.96-19.24) | 0.87 |
+| 200k, `reduce_kernel`, Halko | 8 | 34.00 (31.70-34.12) | 27.03 (25.24-27.77) | 0.80 |
+| 200k, Halko, one shared libhdf5 | 48 | 13.97 (13.66-14.14) | 10.92 (10.91-11.39) | 0.78 |
+| 200k, Halko, one shared libhdf5 | 8 | 22.93 (21.78-23.22) | 14.10 (13.82-14.27) | 0.62 |
+
+- **How much was overlapped** (200k, Halko): at 8 threads all of it, the calling thread waited 0.00 s for 9.4 s of
+  reads. At 48 threads it waited 5.6 of 11.5 s: the products are shorter than the reads.
+- **Resident solves:** 200k Halko at 8 threads 18.18 -> 15.72 s (0.86; the filling pass overlaps), Lanczos 0.99; 25k
+  0.97 and 0.96. At 48 threads nothing is read ahead, and the ratios of the medians are 0.91 to 1.01.
+- **One pass `S' D`,** 1 / 8 / 40 columns, on / off:
+
+  | | 48 threads (final code, 6 rounds) | 8 threads (3 rounds) | 1 thread |
+  |---|---|---|---|
+  | 25k, raw | 1.01 / 1.00 / 0.89 | 0.94 / 0.91 / 0.68 | 0.69 / 0.63 / 1.00 |
+  | 25k, lazy log-normalization | 0.91 / 0.89 / 0.85 | 0.74 / 0.69 / 0.61 | 0.88 / 0.86 / 0.91 |
+  | 200k, raw | 0.98 / 0.99 / 0.88 | 0.91 / 0.88 / 0.59 | 0.66 / 0.66 / 0.79 (one run) |
+  | 200k, lazy log-normalization | 0.90 / 0.87 / 0.83 | 0.64 / 0.63 / 0.58 | 0.79 / 0.90 / 1.00 (one run) |
+
+  In absolute terms at 200k and 40 columns: 2.12 -> 1.87 s at 48 threads and 2.80 -> 1.66 s at 8.
+- **The filling pass** at 200k, 1 / 40 columns: 2.87 -> 2.48 and 3.71 -> 2.57 s at 8 threads; unchanged at 48.
+- **`OMP_PROC_BIND=true`** (two runs each): 14.2 -> 11.4 s at 48 threads, 40.1 -> 30.5 s at 8.
+- **Cold cache** (file dropped before each run, 0% cached; 48 threads, two runs each): 37.6 and 39.4 -> 34.0 and 34.9 s.
+- **Busy GIL, one shared libhdf5** (25k, 40 columns, 8 threads, a Python thread that spins): 0.43 -> 0.32 s with 7
+  blocks and 1.43 -> 1.24 s with 98. Without the busy thread 0.34 -> 0.25 and 0.37 -> 0.21 s. No deadlock.
+- **Peak RSS:** +124-126 MB for `run_svd` at 200k and 25k (539 -> 665 MB), +83 MB for `reduce_kernel` (float32); at most
+  4 MB for resident solves.
+- **Decision by the rule:** s48 = 26% and s8 = 36%, both at least 10%. No case that reads ahead is more than 2% slower
+  (largest: +1.4%, one column on 25k at 48 threads). The tests and the stress test pass in both environments. So:
+  on by default. Two medians are above 2%: a later pass over the 200k store (+3.5%, 4 ms) and the filling pass at
+  25k (+2.4%, 9 ms), both with one column at 48 threads. Nothing is read ahead there, so they show the noise of
+  single passes.
+- **Found: a full team has to give up a CPU.** As first built, the criterion saved 5% at 48 threads (single runs): the
+  products took 8.9 instead of 4.3 s, because the regions are static and the thread that shares its CPU with the
+  reads holds up each of them. With 47 threads it took 10.7 s, with 24 threads 9.6 s.
+- **Found: small teams should not give one up.** On 2 CPUs a 25k solve went from 9.0 to 13.8 s, on 4 from 5.7 to 5.0 s,
+  on 6 from 4.8 to 3.5 s (single runs). At 4 the 200k solve would about break even, hence the minimum of 6.
+- **Found: light passes on a full team lost up to 8%** (one column on 25k, 0.224 -> 0.241 s; 8 columns on 200k 4%) before
+  the 15% rule. Their work is 7 to 10% of the read time, and the read gets up to a tenth slower next to the team.
+- **Found: HDF5's buffers in another arena.** `test_over_budget_auto_streams_at_the_streaming_level` failed with the shared
+  libhdf5 once prefetch was on: 103 MB against its limit of 93. Of the growth, 14 MB are the second raw block and
+  14 MB are decompression buffers of HDF5 that glibc keeps in the arena of the I/O thread (gone with
+  `MALLOC_ARENA_MAX=1`); later passes add nothing. The tests of the budget now open their operators without prefetch,
+  with their limits unchanged, and `test_read_ahead_adds_one_raw_block` bounds what prefetch adds.
+- **Informational: reading without HDF5.** `data` and `indices` of the 200k file (6.23 GB, chunks of 16,384 values, not
+  compressed) by `pread` of the chunks' byte ranges; not implemented:
+
+  | GB/s | h5py | `pread`, 1 thread | 2 | 4 | 8 | 16 |
+  |---|---:|---:|---:|---:|---:|---:|
+  | warm cache | 3.7 | 5.7 | 11.3 | 22.3 | 40.5 | 67.2 |
+  | cold cache (one run) | 0.25 | 0.36 | 0.62 | 1.03 | 1.27 | 1.27 |
+
+  A parallel direct read of uncompressed files could take a warm pass at 200k well below the 1.5 s that HDF5 needs,
+  more than prefetch can. It bypasses HDF5 and its filters, so it would be a decision of its own.
+- **Deviation: buffers are allocated on the calling thread,** so the `bad_alloc` fallback of the store never crosses
+  threads. A failed allocation for the next block only means that this block is read when it is due.
+- **Deviation: the CPU rule, the 15% rule and the 1 MiB minimum** are not in the brief. Below about 0.25 MiB per block
+  the hand-over costs more than it saves (up to 1.5 times the pass at 0.08 MiB); at 1 MiB it saves 20 to 38%.
+- **Deviation: the block plan does not count the second raw block.** Counting it would shrink the blocks of an
+  operator at its byte limit and change its pass times. A block's byte target is therefore exceeded by one raw block.
+- **For the next slices.** E: the dense operator ignores the option; `ReadAhead` has no sparse or HDF5 dependency, and
+  the CPU rule would apply to BLAS teams as well. F: takes do not read ahead, but an operator on every CPU still
+  scans with one thread less. G: `backed_n_threads` equal to the CPU count now means one thread less when streamed;
+  Halko gains from prefetch and Lanczos hardly does, so the streamed comparison moves further towards Halko.
+- **Not verified here:** macOS, MKL, LLVM and Intel OpenMP; a cgroup CPU quota (the rule counts the affinity mask).
+
+Changelog:
+
+- Backed sparse matrices are read ahead while the current block is computed: a streamed `run_svd` with Halko on 200k
+  cells takes 16.0 s instead of 25.1 s with 8 threads and 12.0 s instead of 16.1 s with 48. Results are bitwise unchanged;
+  a pass uses about 125 MB more memory there.

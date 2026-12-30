@@ -31,6 +31,9 @@ file. With ``off``, every hash is that of an unfused run:
     python tests/backed/reference_products.py --fuse-normal off --compare unfused.json
     python tests/backed/reference_products.py --compare fused.json
 
+``--prefetch on|off`` creates every operator with that ``prefetch`` option. No
+hash depends on it, with and without ``--resident``.
+
 Used by the core-cleanup P8 gates (plans/core_cleanup/P8_IMPLEMENTATION_PLAN.md).
 """
 
@@ -156,7 +159,7 @@ RESIDENT_KEEP = 2**64 - 1
 
 
 def run_cases(name, path, memory, *, chunks, threads, widths, heavy, check_memory, results, mismatches,
-              resident=False, fuse_normal=None):
+              resident=False, fuse_normal=None, prefetch=None):
     n_obs, n_var = memory.shape
     is_sparse = sp.issparse(memory)
     rng = np.random.default_rng(7)
@@ -178,7 +181,10 @@ def run_cases(name, path, memory, *, chunks, threads, widths, heavy, check_memor
                                                   n_threads=int(nt),
                                                   resident_budget_bytes=RESIDENT_KEEP if resident else 0,
                                                   **({} if fuse_normal is None else {"fuse_normal": fuse_normal}),
+                                                  **({} if prefetch is None else {"prefetch": prefetch}),
                                                   **targs)
+                if prefetch and is_sparse:
+                    _core.set_backed_prefetch_min_bytes(op, 0)  # the fixtures' blocks are small
                 key = f"{name}|{tname}|chunk={chunk}|threads={nt}"
                 if resident and is_sparse and not op.resident_capable:
                     mismatches.append(f"{key}: the operator is not resident")
@@ -260,9 +266,13 @@ def main() -> int:
                         help="the fuse_normal option of every operator (default: that of the core, on); "
                              "with 'off' the svd_halko hashes of CSR files with rows >= columns are those of "
                              "an unfused run")
+    parser.add_argument("--prefetch", choices=("default", "on", "off"), default="default",
+                        help="the prefetch option of every operator; 'on' reads every block ahead, however small. "
+                             "No hash depends on it")
     args = parser.parse_args()
     threads = tuple(int(t) for t in args.threads.split(","))
     fuse_normal = {"default": None, "on": True, "off": False}[args.fuse_normal]
+    prefetch = {"default": None, "on": True, "off": False}[args.prefetch]
 
     results: dict[str, str] = {}
     mismatches: list[str] = []
@@ -273,7 +283,7 @@ def main() -> int:
         for name, (path, memory) in make_fixtures(workdir).items():
             run_cases(name, path, memory, chunks=SMALL_CHUNKS, threads=threads, widths=WIDTHS, heavy=True,
                       check_memory=args.memory, results=results, mismatches=mismatches, resident=args.resident,
-                      fuse_normal=fuse_normal)
+                      fuse_normal=fuse_normal, prefetch=prefetch)
         if args.large:
             with h5py.File(args.large, "r") as f:
                 g = f["X"]
@@ -282,9 +292,10 @@ def main() -> int:
                 memory = fmt((g["data"][:].astype(np.float64), g["indices"][:], g["indptr"][:]), shape=shape)
             run_cases("large:" + os.path.basename(args.large), args.large, memory, chunks=LARGE_CHUNKS,
                       threads=threads, widths=WIDTHS, heavy=False, check_memory=args.memory, results=results,
-                      mismatches=mismatches, resident=args.resident, fuse_normal=fuse_normal)
+                      mismatches=mismatches, resident=args.resident, fuse_normal=fuse_normal, prefetch=prefetch)
     mode = "resident" if args.resident else "streaming"
-    print(f"{len(results)} cases in {time.perf_counter() - start:.0f} s ({mode}, fuse_normal={args.fuse_normal})")
+    print(f"{len(results)} cases in {time.perf_counter() - start:.0f} s ({mode}, fuse_normal={args.fuse_normal}, "
+          f"prefetch={args.prefetch})")
 
     failed = False
     if mismatches:

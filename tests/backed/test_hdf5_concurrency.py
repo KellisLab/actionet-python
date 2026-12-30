@@ -66,11 +66,15 @@ def paths(tmp_path_factory):
     return out
 
 
-def _open(path: str, *, n_threads: int = 2, **kwargs):
-    # Many chunks per pass, so that the threads meet inside HDF5.
-    return _core.create_backed_operator(
-        file_path=path, group_path="/X", chunk_size=48, n_threads=n_threads, **kwargs
+def _open(path: str, *, n_threads: int = 2, prefetch: bool = False, **kwargs):
+    # Many chunks per pass, so that the threads meet inside HDF5. With ``prefetch`` a sparse
+    # operator reads every block but the first of a pass on a thread of its own.
+    op = _core.create_backed_operator(
+        file_path=path, group_path="/X", chunk_size=48, n_threads=n_threads, prefetch=prefetch, **kwargs
     )
+    if prefetch and isinstance(op, _core.BackedSparseMatrixOperator):
+        _core.set_backed_prefetch_min_bytes(op, 0)
+    return op
 
 
 class _Inputs:
@@ -186,7 +190,8 @@ def _operator_thread(run: _Run, paths, inputs: _Inputs, expected, seed: int, for
     while run.running():
         fmt = formats[int(rng.integers(len(formats)))]
         transform = "lognorm" if rng.random() < 0.3 else "raw"
-        op = _open(paths[fmt], n_threads=int(rng.integers(1, 3)), **_transform_kwargs(transform, inputs))
+        op = _open(paths[fmt], n_threads=int(rng.integers(1, 3)), prefetch=bool(rng.integers(2)),
+                   **_transform_kwargs(transform, inputs))
         for _ in range(int(rng.integers(1, 4))):
             name = names[int(rng.integers(len(names)))]
             got = operations[name](op)
@@ -319,7 +324,8 @@ def test_native_transfers_run_next_to_operators(paths, tmp_path):
 
 
 @pytest.mark.stress
-def test_hdf5_stress_two_operators_four_threads_and_h5py(paths):
+@pytest.mark.parametrize("prefetch", [False, True])
+def test_hdf5_stress_two_operators_four_threads_and_h5py(paths, prefetch):
     """4 threads share 2 operators on one file (one thread at a time each) and read it through h5py."""
     if os.environ.get("ACTIONET_RUN_HDF5_STRESS") != "1":
         pytest.skip("set ACTIONET_RUN_HDF5_STRESS=1 to run the 30 s HDF5 stress test")
@@ -335,8 +341,8 @@ def test_hdf5_stress_two_operators_four_threads_and_h5py(paths):
 
     # An operator object is used by one thread at a time: each has its own Python lock.
     operators = [
-        ("raw", _open(path, n_threads=2), threading.Lock()),
-        ("lognorm", _open(path, n_threads=4, **_transform_kwargs("lognorm", inputs)), threading.Lock()),
+        ("raw", _open(path, n_threads=2, prefetch=prefetch), threading.Lock()),
+        ("lognorm", _open(path, n_threads=4, prefetch=prefetch, **_transform_kwargs("lognorm", inputs)), threading.Lock()),
     ]
 
     def worker(run: _Run, seed: int) -> None:
@@ -371,5 +377,5 @@ def test_hdf5_stress_two_operators_four_threads_and_h5py(paths):
     finally:
         for _, op, _lock in operators:
             _core.close_backed_operator(op)
-    print(f"\nHDF5 stress, {seconds:.0f} s: {run.counts}; counters {_core.hdf5_guard_counters()}")
+    print(f"\nHDF5 stress, {seconds:.0f} s, prefetch={prefetch}: {run.counts}; counters {_core.hdf5_guard_counters()}")
     assert run.counts.get("operator reads", 0) > 50 and run.counts.get("h5py reads", 0) > 50, run.counts

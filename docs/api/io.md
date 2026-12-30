@@ -247,14 +247,37 @@ Time and peak memory of `run_svd` with 30 components on one machine (Xeon
 | | Lanczos | 50.1 s → 10.9 s | 47.3 s → 5.9 s | 0.6 GB → 6.7 GB |
 
 The times without resident mode were measured before the fused pass (below):
-streamed Halko on the 200,000-cell file now takes 22.7 s at 8 threads and
-13.1 s at 48.
+with it and with reading ahead ("Reading ahead" below), streamed Halko on the
+200,000-cell file takes 16.0 s at 8 threads and 10.8 to 12.0 s at 48.
 
 Functions that make one pass over the matrix (column reads, feature
 specificity, `annotate_cells`, guide calling) keep nothing. Code that opens an
 operator itself chooses with
 `open_backed_operator_for(..., resident=False | "auto" | True, resident_budget_bytes=None)`;
 the default there is `False`.
+
+## Reading ahead
+
+A pass over a backed **sparse** file reads it block by block. While one block
+is decoded and multiplied, a second thread already reads the next one. This
+happens by itself, and results are bitwise the same.
+
+- **What it saves.** Up to the time of the computation, which then runs next to
+  the reads: `run_svd` with Halko on 200,000 cells, streamed, takes 16.0 s
+  instead of 25.1 s with 8 threads and 12.0 s instead of 16.1 s with 48 (all
+  hardware threads); `reduce_kernel` 27.0 s instead of 34.0 s and 19.0 s
+  instead of 21.9 s. Lanczos spends nearly all of its time reading and gains
+  11% with 8 threads and nothing with 48. With the matrix kept in memory, only
+  the first pass reads ahead.
+- **It needs a CPU.** If the solve would use every CPU of the process, it uses
+  one less for its computation. With fewer than 6 CPUs, all of them in use, or
+  with the matrix kept in memory, it does not read ahead then.
+- **Memory.** A pass holds one more block of the file: about 125 MB for the
+  file above at the default chunk size.
+- Blocks below 1 MiB, column reads and dense matrices are read as before.
+- Code that opens an operator itself can turn it off with
+  `open_backed_operator_for(..., prefetch=False)`. The public functions have no
+  such option.
 
 ## Passes over the file, and the fused pass
 
