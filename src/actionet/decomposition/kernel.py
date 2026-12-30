@@ -117,8 +117,8 @@ def reduce_kernel(
         is ``32768``, with proportional temporary-memory growth.
     backed_resident : bool or "auto"
         Whether a backed **sparse** matrix is kept in memory after the first
-        of the 13 (Halko) or 30 to 40 (Lanczos) passes of the reduction, so
-        that the others read nothing. Results are bitwise the same either way.
+        of the 7 or 13 (Halko) or 30 to 40 (Lanczos) passes of the reduction,
+        so that the others read nothing. Results are bitwise the same either way.
         ``"auto"`` (default) keeps it if it fits the budget: decoded, a matrix
         takes 12 bytes per stored value, and the default budget is a quarter
         of the memory limit of the process and at most half of the memory

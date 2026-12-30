@@ -330,7 +330,8 @@ void init_io(py::module_ &m) {
 
     py::class_<actionet::MatrixOperator, std::shared_ptr<actionet::MatrixOperator>>(m, "MatrixOperator")
         // Whether a normal product (S P, S' S P) is one pass over the data: a sparse operator on a
-        // CSR file created with fuse_normal. Halko then runs its fused variant on the operator.
+        // CSR file with cells >= genes, unless it was created with fuse_normal=False. Halko then
+        // runs its fused variant on the operator.
         .def_property_readonly("normal_matmat_is_fused", &actionet::MatrixOperator::normal_matmat_is_fused);
 
     // The concrete classes have no Python constructor: create_backed_operator is the only
@@ -363,11 +364,12 @@ void init_io(py::module_ &m) {
           "Create an HDF5-backed matrix operator (auto-detects sparse vs dense). resident_budget_bytes: bytes of "
           "decoded blocks a sparse operator may keep in memory; it keeps them when the whole matrix fits "
           "(resident_decoded_bytes <= resident_budget_bytes), and later passes then read nothing. 0 keeps nothing. "
-          "Results do not depend on it. Ignored for a dense matrix. fuse_normal: a sparse operator on a CSR file "
-          "computes a normal product (S P, S' S P) in one pass, with the bits of the two products, and reports "
-          "normal_matmat_is_fused, so that Halko runs its fused variant on it: half the passes, and results that "
-          "differ from the unfused ones (by rounding where cells >= genes, at the level of Halko's error "
-          "otherwise). CSC files and dense matrices ignore it",
+          "Results do not depend on it. Ignored for a dense matrix. fuse_normal (on by default): a sparse operator "
+          "on a CSR file with at least as many cells as genes computes a normal product (S P, S' S P) in one pass, "
+          "with the bits of the two products, and reports normal_matmat_is_fused, so that Halko runs its fused "
+          "variant on it: half the passes, and results that equal the unfused ones up to rounding. A CSR file with "
+          "fewer cells than genes, a CSC file and a dense matrix never fuse, also with fuse_normal=True. "
+          "fuse_normal=False: nothing fuses, and results are bitwise those of the separate products",
           py::arg("file_path"),
           py::arg("group_path") = "/X",
           py::arg("chunk_size") = 4096,

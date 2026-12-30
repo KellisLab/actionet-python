@@ -20,12 +20,16 @@ those of the streaming run:
     python tests/backed/reference_products.py --resident --compare base.json
 
 ``--fuse-normal on|off`` creates every operator with that ``fuse_normal`` option
-(``default`` leaves the default of the core). With ``on``, Halko runs its fused
-variant on CSR files, so their ``svd_halko`` hashes differ from an unfused
-reference; every other hash, and every hash with ``off``, must be unchanged:
+(``default`` leaves the default of the core, which is on). With the option on,
+Halko runs its fused variant on CSR files that have at least as many rows as
+columns (the small CSR fixtures: 3000 x 2000), so their ``svd_halko`` hashes
+differ from those of an unfused run, in the last digits of the results. Every
+other hash is the same, and so is every hash of a CSR file with fewer rows than
+columns (``scale_subset_25k``: 25,000 x 31,728), of a CSC file and of a dense
+file. With ``off``, every hash is that of an unfused run:
 
-    python tests/backed/reference_products.py --fuse-normal off --compare base.json
-    python tests/backed/reference_products.py --fuse-normal on --compare base.json
+    python tests/backed/reference_products.py --fuse-normal off --compare unfused.json
+    python tests/backed/reference_products.py --compare fused.json
 
 Used by the core-cleanup P8 gates (plans/core_cleanup/P8_IMPLEMENTATION_PLAN.md).
 """
@@ -178,9 +182,9 @@ def run_cases(name, path, memory, *, chunks, threads, widths, heavy, check_memor
                 key = f"{name}|{tname}|chunk={chunk}|threads={nt}"
                 if resident and is_sparse and not op.resident_capable:
                     mismatches.append(f"{key}: the operator is not resident")
-                # Only a sparse operator on a CSR file can fuse, and only with the option.
-                if fuse_normal is not None and op.normal_matmat_is_fused != (
-                        fuse_normal and bool(getattr(op, "is_csr", False))):
+                # A sparse operator on a CSR file with rows >= columns fuses, unless the option is off.
+                option_on = _core.BACKED_FUSE_NORMAL_DEFAULT if fuse_normal is None else fuse_normal
+                if op.normal_matmat_is_fused != (option_on and bool(getattr(op, "is_csr", False)) and n_obs >= n_var):
                     mismatches.append(f"{key}: normal_matmat_is_fused is {op.normal_matmat_is_fused} "
                                       f"with fuse_normal={fuse_normal}")
                 try:
@@ -253,8 +257,9 @@ def main() -> int:
     parser.add_argument("--resident", action="store_true",
                         help="create every operator with resident mode on (kept decoded blocks)")
     parser.add_argument("--fuse-normal", choices=("default", "on", "off"), default="default",
-                        help="the fuse_normal option of every operator (default: that of the core); "
-                             "with 'on' the svd_halko hashes of CSR files differ from an unfused reference")
+                        help="the fuse_normal option of every operator (default: that of the core, on); "
+                             "with 'off' the svd_halko hashes of CSR files with rows >= columns are those of "
+                             "an unfused run")
     args = parser.parse_args()
     threads = tuple(int(t) for t in args.threads.split(","))
     fuse_normal = {"default": None, "on": True, "off": False}[args.fuse_normal]

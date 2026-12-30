@@ -1,14 +1,23 @@
 """Fused against unfused backed Halko: the evidence for the ``fuse_normal`` default (core-cleanup P8.10).
 
-With ``fuse_normal`` a backed sparse operator on a CSR file computes a normal
-product in one pass, and Halko runs its fused variant on it: ``iters + 1`` passes
-instead of ``2 * (iters + 1)``. The fused variant always sketches the genes
+A backed sparse operator can compute a normal product in one pass over a CSR
+file, and Halko then runs its fused variant: ``iters + 1`` passes instead of
+``2 * (iters + 1)``. The fused variant always sketches the genes
 (``A * Omega``); the unfused one sketches the smaller side. So
 
 - with at least as many cells as genes both apply the same polynomial to the
   same sketch and agree up to rounding;
 - with fewer cells than genes they start from different sketches and agree
   only at the level of Halko's own error.
+
+**Which files fuse.** The evidence of slice D2 was measured with a build in
+which ``fuse_normal=True`` fused every CSR file (parent ``770f815``, libactionet
+``e3465d3``). Since the decision that followed (2026-12-29), an operator fuses
+only when its CSR file has at least as many cells as genes, and the option is
+on by default. On a file with fewer cells than genes (``scale_subset_25k``) the
+"fused" column of ``accuracy`` is therefore the unfused solve now: the script
+says so, checks that the two are the same bits, and its comparison of two
+variants there can no longer be reproduced from Python.
 
 ``accuracy`` measures both, for one ``.h5ad`` file with a sparse CSR ``/X`` of
 raw counts, 30 components, and three computations: ``run_svd`` on the stored
@@ -43,8 +52,8 @@ The operators keep the matrix in memory (resident mode), which changes no
 result.
 
 ``downstream`` runs the golden step ``reduce_kernel_backed`` of
-``tests/core_cleanup`` on its synthetic dataset with the fused pass forced off
-and on, classifies both against the committed golden and against each other
+``tests/core_cleanup`` on its synthetic dataset (1,200 x 1,000: its CSR file
+fuses) with the fused pass forced off and on, classifies both against the committed golden and against each other
 with the harness's tier rules, and then compares ``run_action`` fed from the
 two reductions of the CSR file at T1 (identical discrete decisions):
 
@@ -215,7 +224,14 @@ def accuracy(args) -> None:
     fused, _, flag_on = run_variant(args.file, transforms, seeds, fuse=True, threads=args.threads)
     unfused, lanczos, flag_off = run_variant(args.file, transforms, seeds, fuse=False, threads=args.threads,
                                              lanczos=args.lanczos)
-    assert flag_on and not flag_off, "the CSR file must fuse with the option and only with it"
+    assert not flag_off, "an operator must not fuse with fuse_normal=False"
+    assert flag_on == (shape[0] >= shape[1]), "a CSR file fuses exactly when it has at least as many cells as genes"
+    if not flag_on:
+        same_bits = all(np.array_equal(fused[c][s][key], unfused[c][s][key])
+                        for c in COMPUTATIONS for s in seeds for key in ("sigma", "left", "right"))
+        print("  fewer cells than genes: the operator does not fuse, and fuse_normal=True is the unfused solve "
+              f"(bitwise equal: {same_bits})", flush=True)
+        assert same_bits
     print(f"  solves: {time.perf_counter() - start:.0f} s", flush=True)
     csc = None
     if args.csc:
@@ -227,7 +243,7 @@ def accuracy(args) -> None:
         arpack = arpack_references(args.file, transforms, unfused["kernel"][seeds[0]]["A"])
 
     report = {"file": args.file, "csc": args.csc, "shape": list(shape), "k": 30, "seeds": seeds,
-              "threads": args.threads, "leading": LEADING, "computations": {}}
+              "fused": bool(flag_on), "threads": args.threads, "leading": LEADING, "computations": {}}
     pairs = list(zip(seeds[:-1], seeds[1:]))
     for computation in COMPUTATIONS:
         f, u = fused[computation], unfused[computation]

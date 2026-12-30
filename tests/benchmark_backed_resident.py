@@ -22,8 +22,10 @@ Four commands, each for one ``.h5ad`` file with a sparse ``/X``:
     the process by itself).
 
     ``--fuse on|off`` sets the ``fuse_normal`` option of the operator the solve
-    opens (slice D2): with ``on``, Halko makes one pass per power iteration
-    over a CSR file instead of two. The row reports ``fused`` and the passes.
+    opens (slice D2); ``default`` leaves the default, which is on. With the
+    option on, Halko makes one pass per power iteration instead of two over a
+    CSR file with at least as many cells as genes. ``off`` forces two passes.
+    The row reports ``fused`` (what the operator did) and the passes.
 
 ``prepare``
     Copy the file to ``--workdir`` and normalize the copy with
@@ -254,8 +256,8 @@ def main() -> None:
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--resident", choices=("on", "off"), default="on")
     p.add_argument("--fuse", choices=("default", "on", "off"), default="default",
-                   help="the fuse_normal option of the operator: Halko's fused pass on a CSR file "
-                        "(default: that of the core)")
+                   help="the fuse_normal option of the operator: Halko's fused pass on a CSR file with "
+                        "cells >= genes (default: that of the core, on)")
     p.add_argument("--components", type=int, default=30)
     p.add_argument("--normalization", choices=("persisted", "lazy"), default="persisted")
     p.add_argument("--workdir", default=".")

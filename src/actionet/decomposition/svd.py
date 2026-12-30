@@ -123,11 +123,12 @@ def _select_svd_algorithm_backed(algorithm: str, verbose: bool = True) -> int:
 
     For backed inputs, Halko is the unconditional auto-default because its
     fixed number of passes gives a predictable NNZ-proportional I/O cost
-    model: ``2*(iters+1)`` for the solve, or ``iters+1`` over a CSR file when
-    the operator is opened with ``fuse_normal`` (off by default; see
-    :func:`~actionet.io.operator.open_backed_operator_for`). A kernel
-    reduction adds one pass, a correction the pass of its design product.
-    That is easier to reason about for
+    model: ``iters+1`` for the solve over a CSR file with at least as many
+    cells as genes (the fused pass; see ``fuse_normal`` of
+    :func:`~actionet.io.operator.open_backed_operator_for`), and
+    ``2*(iters+1)`` over a CSR file with fewer cells than genes, a CSC file
+    or a dense matrix. A kernel reduction adds one pass, a correction the
+    pass of its design product. That is easier to reason about for
     atlas-scale streaming than Lanczos's convergence-driven iteration count.
     See ``context/DECISIONS.md`` ("Backed SVD algorithm default") and
     ``docs/svd_algorithm_benchmark.md``. Lanczos remains available as an
@@ -271,9 +272,11 @@ def _open_solver_operator(
       message says which of the two happens.
 
     ``fuse_normal`` is the option of :func:`open_backed_operator_for`: whether
-    Halko runs its fused variant on a CSR file (one pass per power iteration
-    instead of two). Unlike the resident mode it changes results. ``None``
-    leaves the default of the core.
+    Halko runs its fused variant (one pass per power iteration instead of
+    two) on a CSR file with at least as many cells as genes. ``None`` leaves
+    the default of the core, which is on. Unlike the resident mode it changes
+    results, in their last digits; ``False`` gives the bits of the unfused
+    solve.
     """
     resident_mode = normalize_resident(resident, name="backed_resident")
     resident_explicit_bytes = _resident_budget_bytes(resident_budget_mb)
@@ -383,9 +386,10 @@ def run_svd(
         temporary memory.
     backed_resident : bool or "auto"
         Whether a backed **sparse** matrix is kept in memory after the first
-        pass of the solve, so that the remaining passes (about 11 of Halko's
-        12, about 27 of Lanczos's 28) read nothing. Results are bitwise the
-        same either way; only time and memory change.
+        pass of the solve, so that the remaining passes (5 of Halko's 6 over
+        a CSR file with at least as many cells as genes, 11 of its 12
+        otherwise, about 27 of Lanczos's 28) read nothing. Results are bitwise
+        the same either way; only time and memory change.
 
         - ``"auto"`` (default): kept if the decoded matrix fits the budget.
           Decoded, a matrix takes 12 bytes per stored value (float64 values,

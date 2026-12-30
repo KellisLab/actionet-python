@@ -328,15 +328,28 @@ def open_backed_operator_for(
         Budget in bytes for ``resident="auto"``, taken as given. ``None`` uses
         the default budget.
     fuse_normal
-        Whether a sparse operator on a CSR file computes a normal product
-        (``S P`` and ``S' S P``) in one pass over the file instead of two. The
-        product itself has the same bits either way, but Halko then runs its
-        fused variant on the operator (``op.normal_matmat_is_fused``): half
-        the passes, and results that differ from the unfused ones, by rounding
-        when there are at least as many cells as genes and at the level of
-        Halko's own error otherwise. ``None`` (default) leaves the default of
-        the core, ``_core.BACKED_FUSE_NORMAL_DEFAULT``. CSC files and dense
-        matrices ignore the option, and so does Lanczos.
+        Whether a sparse operator may compute a normal product (``S P`` and
+        ``S' S P``) in one pass over the file instead of two. ``None``
+        (default) leaves the default of the core,
+        ``_core.BACKED_FUSE_NORMAL_DEFAULT``, which is ``True``.
+
+        - An operator fuses exactly when the file is **CSR** and has **at
+          least as many cells as genes** (``op.normal_matmat_is_fused``).
+          Halko then runs its fused variant on it: one pass per power
+          iteration instead of two. The product has the same bits either way,
+          and for this shape the fused solve is the unfused one in another
+          order of operations: results agree up to rounding (1e-14 in the
+          singular values on 200,000 cells).
+        - A CSR file with fewer cells than genes, a CSC file and a dense
+          matrix do not fuse, also with ``True``: for a wide matrix the fused
+          solve would be another approximation than the unfused one. There is
+          no way to force it, and no need to.
+        - ``False`` forces the unfused path for every file. Results are then
+          bitwise those of in-memory input.
+        - Lanczos ignores the option.
+
+        The rule depends on the storage format and the shape only, never on
+        ``resident``, the chunk size or the thread count.
 
     Yields the backed operator handle for use inside a ``with`` block.
 

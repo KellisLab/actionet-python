@@ -1546,8 +1546,11 @@ Changelog:
 ### Slice D2 - side products and the fused Halko pass (P8.10)
 
 Kernel reductions and corrections on a backed sparse file make one pass less, with the same bits, and a CSR file
-can fuse the two products of a Halko power iteration into one pass. **The fused pass is off by default:** its
-evidence gate did not pass as written, and the decision is the user's. Re-run independently and in agreement
+can fuse the two products of a Halko power iteration into one pass. **As first committed (`770f815` /
+`e3465d3`) the fused pass was off by default:** its evidence gate did not pass as written, and the decision was the
+user's. **Since the decision of 2026-12-29 it is on by default for CSR files with cells >= genes, and only for
+them** ("Decision and new default" at the end of this section; everything before it is the record of the first
+commit, in which `fuse_normal=True` fused every CSR file). Re-run independently and in agreement
 (Verified): the suite, the shared-libhdf5 suite, the reference comparisons (0 of 3,168 differ at the default, streamed
 and resident; with the fused pass on, the 72 `svd_halko` hashes of the CSR fixtures and nothing else), and the accuracy
 of the fused pass on `scale_25k` raw counts against ARPACK over seeds 0-4: mean sigma error 1.17e-4 fused against
@@ -1555,6 +1558,16 @@ of the fused pass on `scale_25k` raw counts against ARPACK over seeds 0-4: mean 
 on the gene side. The other measurements were made by the implementing agent, alone on the machine (Reported). Scripts
 and raw results: `/data/actionet_p8_check/scratch/sliceD2/`, `/data/actionet_p8_check/results/sliceD2_*`.
 
+- **Second commit, verified independently:** with the fused pass on by default for CSR files with cells >= genes, the
+  suite is 1775 passed, 2 skipped, 1 xfailed (native engine 792, python engine 799, goldens 20 passed and 1 xfailed, ctest
+  21/21 and 17/17, shared-libhdf5 `tests/backed` 801 passed); the default differs from the slice A reference in the 72
+  `svd_halko` hashes of the tall CSR fixtures only, equals the new reference `ref_sliceD2_small.json` streamed and
+  resident, and `fuse_normal=False` gives 0 differences; streamed `run_svd` at 200k and 48 threads takes 13.5-13.8 s
+  (25.4 s before the fused pass).
+- **The committed golden of `reduce_kernel_backed` predates P8's base:** the build of the base (`113020e` / `d4a30cf`)
+  already differs from it at T1 in the CSR and the CSC items (`S_r` 3.7e-14, `U` 5.5e-14, `sigma` 4.3e-13), checked
+  with that build. It was captured on 2026-12-25, before D22 and PI. It has not been regenerated in P8; the golden
+  test compares by tier on this machine and passes.
 - **Test fixed during verification:** `test_over_budget_auto_streams_at_the_streaming_level[csc]` (slice D1) failed in the
   shared-libhdf5 environment once this slice's tests ran before it: its store of 23 and 12 MB buffers was built from heap
   memory that earlier tests had freed, so the RSS did not grow. The test now returns free heap memory to the OS
@@ -1748,9 +1761,123 @@ log-normalized operator; operators resident; 48 threads):
   corrections with the fused pass on real data (the gate measures `run_svd` and `reduce_kernel`; corrections are
   tested for their bits, their passes and, on synthetic data, their results).
 
+**Decision and new default** (2026-12-29, after the first commit). Measurements of this part were made by the
+implementing agent, alone on the machine (Reported). Scripts and raw results:
+`/data/actionet_p8_check/scratch/sliceD2b/`, `/data/actionet_p8_check/results/sliceD2b_*`.
+
+- **Decided.** The user's reasoning: in practice there are always more cells than genes; a dataset with fewer
+  cells than genes would be small and almost certainly in memory; the choice of the rule was left to the review
+  of the slice. The rule chosen: **the fused pass is on by default, and an
+  operator fuses exactly when its file is CSR and cells >= genes.** With fewer cells than genes it stays unfused,
+  so the trade in the cell-side vectors measured in (b) never occurs, and fused results equal unfused ones up to
+  rounding ((a): 1.6e-14 in sigma, 1.7e-12 in the sines at 200k).
+
+| Item | Result | Tier |
+|---|---|---|
+| The rule | `BackedSparseMatrixOperator::normal_matmat_is_fused()` is `fuse_normal && isCSR() && rows() >= cols()`: the option, the storage format and the shape; not the resident store, the budget, the block size or the thread count. `normal_matmat` is one pass exactly where it reports so. | - |
+| Default | `backed::kFuseNormalDefault` and `_core.BACKED_FUSE_NORMAL_DEFAULT` are `true`. `fuse_normal=False` forces the unfused path for every file; `True` cannot force a wide CSR file or a CSC file to fuse. | T3 (item 2): Halko on backed CSR files with cells >= genes, T1 in size |
+| cells == genes | Fuses: the unfused variant sketches `A * Omega` for rows >= columns (`transposed = !fused_power && m < n`), as the fused one does. Tested on 500 x 500 and, in C++, 37 x 37. | T1 |
+| Unchanged | CSR files with fewer cells than genes, CSC files, dense files, Lanczos, in-memory input; everything with `fuse_normal=False`. | T0 |
+
+- **Suite** (`run_suite.sh sliceD2b`): 1775 passed, 2 skipped, 1 xfailed; native engine 792 passed, 1 skipped, 9
+  xfailed; python engine 799 passed, 1 skipped, 2 xfailed; goldens 20 passed, 1 xfailed; ctest 21/21, 17/17
+  without HDF5; 0 compiler warnings. No new skip or xfail. `tests/backed/test_backed_fused_normal.py` has 87
+  tests (was 49); no other Python test depended on the default. In C++, `backed_resident` gained the rule (tall,
+  square and wide CSR, tall and wide CSC; three block sizes, three budgets, 1 and 2 threads; the product, its
+  passes, and `svdHalko` with 6 or 12 passes); the three C++ tests of this slice pass under ASan and UBSan.
+- **Shared libhdf5** (conda-forge, HDF5 2.3.1): `tests/backed` gives 801 passed, 1 skipped, in two runs.
+- **Pass counts at the default** (tests, 30 components): `run_svd` / `reduce_kernel` / `S' D` + correction are
+  6 / 7 / 1 + 6 for a CSR file of 600 x 400 and of 500 x 500, and 12 / 13 / 1 + 12 for a CSR file of 400 x 600,
+  for every CSC file and for every file with `fuse_normal=False`. Lanczos is unchanged. On `scale_200k` Halko
+  reads 6 and 7 passes, on `scale_25k` 12 and 13.
+- **Fused against unfused on the test files** (the default against `fuse_normal=False`, seeds 0-4, 30
+  components; sigma, largest sine): 600 x 400: `run_svd` 5.9e-15, 4.7e-14; `reduce_kernel` 2.9e-15, 1.1e-13; a
+  batch correction 3.2e-15, 2.3e-13. 500 x 500: 3.0e-15, 2.5e-13; 4.5e-15, 1.8e-12; 3.7e-15, 1.8e-13. The tests
+  bound them by 1e-10 and 1e-8, 6,000 and 5,000 times the largest measured (1.6e-14 and 1.7e-12 at 200k, 1.8e-12
+  here). On the 400 x 600 CSR file the default is bitwise `fuse_normal=False`, and bitwise the in-memory result.
+- **Reference hashes** (`tests/backed/reference_products.py --memory`; small fixtures against
+  `ref_sliceA_small.json`, with `--large scale_subset_25k.h5ad` against `ref_sliceA_large.json`):
+
+  | | streaming | `--resident` |
+  |---|---|---|
+  | small, default | 3168 cases, 72 differ, 0 missing, 0 new | 3168 cases, 72 differ, 0 missing, 0 new |
+  | small, `--fuse-normal off` | 3168 cases, 0 differ, 0 missing, 0 new | 3168 cases, 0 differ, 0 missing, 0 new |
+  | large, default | 3384 cases, 72 differ, 0 missing, 0 new | 3384 cases, 72 differ, 0 missing, 0 new |
+  | large, `--fuse-normal off` | 3384 cases, 0 differ, 0 missing, 0 new | 3384 cases, 0 differ, 0 missing, 0 new |
+
+  The 72 are the `svd_halko` hashes of the four CSR fixtures (3,000 x 2,000; 18 each) and nothing else; none of
+  the 216 hashes of `scale_25k` differs. The default hashes are the same streamed and resident, and equal those
+  of the first commit with `fuse_normal=True`. New references for the later slices, at the default:
+  `/data/actionet_p8_check/results/ref_sliceD2_small.json` (3,168 cases) and `ref_sliceD2_large.json` (3,384).
+- **Found: the 216 hashes of `scale_25k` hold no solve** (products, indicator products, row statistics, takes), so
+  they cannot show that Halko on a wide file is unchanged. The A/B hashes of slice D2 do: on `scale_25k` at the
+  default, 120 hashes of `run_svd`, `reduce_kernel`, the corrections and their errors, with Halko and Lanczos, on
+  the backed CSR and CSC file (streamed and resident) and in memory, equal the build before the slice (`89a7606`
+  / `04a99b9`): 0 differ. On the synthetic data (1,200 x 1,000) the default differs from that build in the 83
+  Halko hashes of the backed CSR inputs and in nothing else, and equals the first commit with `fuse_normal=True`
+  in all 514; with `fuse_normal=False`, 0 of 514 differ.
+- **Goldens: not regenerated; the classification is not the expected one.** `reduce_kernel_backed` of
+  `synthetic_backed` (1,200 x 1,000), captured at one thread into scratch (two captures byte-identical) and
+  classified with `capture_goldens.py --classify`; largest absolute differences:
+
+  | Item | default against the committed golden | `fuse_normal=False` (the first commit) against the committed golden | default against `fuse_normal=False` |
+  |---|---|---|---|
+  | `csr/S_r` | T1, 4.6e-14 | T1, 3.7e-14 | T1, 2.8e-14 |
+  | `csr/U` | T1, 7.1e-14 | T1, 5.5e-14 | T1, 9.4e-14 |
+  | `csr/sigma` | T1, 5.4e-13 | T1, 4.3e-13 | T1, 3.1e-13 |
+  | `csc/S_r` | T1, 3.7e-14 | T1, 3.7e-14 | T0 |
+  | `csc/U` | T1, 5.5e-14 | T1, 5.5e-14 | T0 |
+  | `csc/sigma` | T1, 4.3e-13 | T1, 4.3e-13 | T0 |
+  | `csr/A`, `csr/B`, `csc/A`, `csc/B`, both digests, both `svd_algorithm`, `input/counts_sha256` | T0 | T0 | T0 |
+
+  The change itself is what was expected: `csr/S_r`, `csr/U` and `csr/sigma` move at the 1e-13 level and every
+  other item keeps its bits (last column). But the committed golden is not bitwise what the code gave before this
+  change: its CSR and CSC items were already T1 apart (middle column). It was captured on 2026-12-25 (`e800769`,
+  on Linux). D22 and PI (2026-12-28) moved the block operations of Halko on sparse and backed-sparse operators to
+  the OpenMP team, and the PI commit recaptured the in-memory `reduce_kernel` golden only: the likely cause, not
+  bisected. A recapture would
+  therefore also replace the CSC items, which the instruction for this step excluded, so the golden was left as
+  it is; `tests/core_cleanup` stays at 20 passed, 1 xfailed (the step is compared at its portable tier). To
+  recapture: `python tests/core_cleanup/capture_goldens.py --dataset synthetic_backed --steps
+  reduce_kernel_backed` (one thread; rewrites `reduce_kernel_backed.npz` and, in `manifest.json`, the environment
+  block and the entry of this step; `subset_backed.npz` and `synthetic_small` are not touched).
+- **Wall time,** streamed (`backed_resident=False`), Halko, seed 0, `fuse_normal=False` -> the default; three
+  runs of each, alternating, each in its own process; median and range in seconds
+  (`tests/benchmark_backed_resident.py solve --fuse`):
+
+  | | 8 threads | 48 threads | passes read |
+  |---|---:|---:|---:|
+  | `run_svd`, 200k (fused by default) | 31.6 (30.9-31.8) -> 22.7 (22.5-23.7) | 21.2 (21.0-21.9) -> 13.1 (13.0-13.4) | 12 -> 6 |
+  | `reduce_kernel`, 200k (fused by default) | 37.6 (37.0-37.7) -> 31.0 (30.8-31.2) | 27.3 (26.2-27.4) -> 21.5 (21.2-22.0) | 13 -> 7 |
+  | `run_svd`, 25k (not fused) | 4.56 (4.38-4.62) -> 4.36 (4.30-4.50) | 3.19 (3.10-3.22) -> 3.13 (3.13-3.21) | 12 -> 12 |
+  | `reduce_kernel`, 25k (not fused) | 5.90 (5.83-5.93) -> 5.73 (5.67-5.77) | 4.47 (4.41-4.55) -> 4.39 (4.31-4.47) | 13 -> 13 |
+
+  At 200k the default takes 0.72 and 0.62 of the unfused time for `run_svd` and 0.83 and 0.79 for
+  `reduce_kernel`; the seconds in reads halve (`run_svd`: 16.8 -> 8.5 and 16.4 -> 8.4). The single runs of the
+  gate (e) at 200k are within 6% of these medians.
+- **Found: the first run of a pair is 2 to 4% faster.** At 25k the two settings do the same work (12 and 13
+  passes, no fused pass), yet the default, which ran first in every pair, has the lower median in all four cases
+  (0.96 to 0.98). With the order reversed the ratios are 1.00, 1.03, 1.00 and 1.02 (medians 4.58 -> 4.57, 3.18
+  -> 3.28, 5.96 -> 5.94, 4.44 -> 4.51 s). So 25k is unchanged, and the 200k ratios carry the same few percent.
+  Not investigated.
+- **Deviation: `normal_matmat` of a wide CSR file makes the two passes.** The one-pass product would have the same
+  bits there and was allowed; it was not kept, so that what an operator reports is what it does. Nothing in the
+  library calls the normal product of an operator that does not report a fused pass.
+- **Deviation: the comparison of fused and unfused Halko on a wide file can no longer be run from Python.**
+  `tests/benchmark_backed_fused_halko.py accuracy` says so for such a file and checks that the default is the
+  unfused solve bit for bit; its record for `scale_25k` above stands as measured on the first commit. The C++
+  tests still run the fused variant on a wide matrix through a test operator.
+- **Found:** Halko on a backed CSR file with cells >= genes no longer gives the bits of in-memory input, and a CSR
+  and a CSC file of one such matrix differ by rounding (T1); for fewer cells than genes both still agree bit for
+  bit. The driver itself does not look at the shape: an operator of another kind that reports a fused pass with
+  fewer rows than columns gets the fused variant (slice E should follow the rule of the sparse operator).
+- **Not verified here:** macOS, MKL, LLVM and Intel OpenMP.
+
 Changelog:
 
 - `reduce_kernel`, `correct_batch_effect` and `correct_basal_expression` read a backed sparse file once less (13
   passes instead of 14 with Halko); results are bitwise unchanged.
-- A backed sparse operator on a CSR file can compute both products of a Halko power iteration in one pass
-  (`fuse_normal`, off by default): 6 passes instead of 12 for `run_svd`.
+- Halko on a backed CSR file with at least as many cells as genes computes both products of a power iteration in
+  one pass: 6 passes instead of 12 for `run_svd` and 7 instead of 13 for `reduce_kernel` and a correction
+  (streamed `run_svd` on 200k cells: 13.1 s instead of 21.2 s at 48 threads). Results change in their last
+  digits. Other files are not affected.
