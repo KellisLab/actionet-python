@@ -17,15 +17,14 @@ import subprocess
 import sys
 import threading
 
-import anndata as ad
 import h5py
 import numpy as np
-import pandas as pd
 import pytest
-import scipy.sparse as sp
 
 import actionet._core as _core
 from actionet.io import _hdf5_runtime
+
+from .helpers import as_format, open_operator, write_anndata
 
 N_OBS, N_VARS = 90, 30
 
@@ -39,17 +38,8 @@ def _matrix() -> np.ndarray:
 def paths(tmp_path_factory):
     root = tmp_path_factory.mktemp("outer_lock")
     X = _matrix()
-    obs = pd.DataFrame(index=[f"c{i}" for i in range(N_OBS)])
-    var = pd.DataFrame(index=[f"g{i}" for i in range(N_VARS)])
-    out = {}
-    for fmt, stored, compression in (
-        ("csr", sp.csr_matrix(X), None),
-        ("csc", sp.csc_matrix(X), None),
-        ("dense", X, None),
-        ("csr_gzip", sp.csr_matrix(X), "gzip"),
-    ):
-        out[fmt] = str(root / f"{fmt}.h5ad")
-        ad.AnnData(X=stored, obs=obs, var=var).write_h5ad(out[fmt], compression=compression)
+    out = {fmt: write_anndata(root / f"{fmt}.h5ad", as_format(X, fmt)) for fmt in ("csr", "csc", "dense")}
+    out["csr_gzip"] = write_anndata(root / "csr_gzip.h5ad", as_format(X, "csr"), compression="gzip")
     return out
 
 
@@ -75,9 +65,9 @@ with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
     op = operator._create_backed_operator(file_path=path, group_path="/X", chunk_size=16)
 lock = _core.hdf5_outer_lock()
-before = _core.hdf5_guard_counters()
-stats = _core.backed_row_stats(op)
-after = _core.hdf5_guard_counters()
+before = _core._debug.hdf5_guard_counters()
+stats = _core._debug.backed_row_stats(op)
+after = _core._debug.hdf5_guard_counters()
 _core.close_backed_operator(op)
 report.update(
     is_phil=lock is h5py._objects.phil,
@@ -176,14 +166,14 @@ def installed():
 
 
 def _open(path: str, **kwargs):
-    return _core.create_backed_operator(file_path=path, group_path="/X", chunk_size=16, **kwargs)
+    return open_operator(path, chunk_size=16, **kwargs)
 
 
 @pytest.mark.parametrize("fmt", ["csr", "csc", "dense"])
 def test_native_reads_acquire_and_release_the_installed_lock(paths, installed, fmt):
     lock = installed(RecordingLock())
     assert _core.hdf5_outer_lock() is lock
-    counters = _core.hdf5_guard_counters()
+    counters = _core._debug.hdf5_guard_counters()
 
     op = _open(paths[fmt], n_threads=4)
     assert lock.acquired > 0 and lock.balanced(), "opening an operator"
@@ -191,9 +181,9 @@ def test_native_reads_acquire_and_release_the_installed_lock(paths, installed, f
     forward = np.ones((N_VARS, 2))
     cols = np.array([3, 0, 7], dtype=np.int64)
     reads = {
-        "product": lambda: _core.operator_product(op, forward, "forward"),
-        "transposed product": lambda: _core.operator_product(op, np.ones((N_OBS, 2)), "transpose"),
-        "row statistics": lambda: _core.backed_row_stats(op),
+        "product": lambda: _core._debug.operator_product(op, forward, "forward"),
+        "transposed product": lambda: _core._debug.operator_product(op, np.ones((N_OBS, 2)), "transpose"),
+        "row statistics": lambda: _core._debug.backed_row_stats(op),
         "column take": lambda: _core.backed_take_columns(op, cols),
         "sparse column take": lambda: _core.backed_take_columns(op, cols, prefer_sparse=True),
         "svd": lambda: _core.run_svd(op, k=3, seed=0, algorithm=1, verbose=False),
@@ -218,7 +208,7 @@ def test_native_reads_acquire_and_release_the_installed_lock(paths, installed, f
     assert lock.acquired > before and lock.balanced()
 
     # Every section took the lock exactly once, on the calling thread: no HDF5 call on an OpenMP thread.
-    now = _core.hdf5_guard_counters()
+    now = _core._debug.hdf5_guard_counters()
     sections = now["guarded_sections"] - counters["guarded_sections"]
     assert now["outer_lock_sections"] - counters["outer_lock_sections"] == sections == lock.acquired
     assert lock.threads == {threading.get_ident()}
@@ -276,7 +266,7 @@ def test_exception_in_a_native_call_leaves_the_lock_released(paths, installed, t
     os.truncate(broken, 2048)
     before = lock.acquired
     with pytest.raises(RuntimeError):
-        _core.backed_row_stats(op)
+        _core._debug.backed_row_stats(op)
     assert lock.acquired > before, "the failing read took no outer lock"
     assert lock.balanced(), "a failed HDF5 read left the outer lock held"
     _core.close_backed_operator(op)
@@ -329,9 +319,9 @@ def test_clear_removes_the_lock(paths, installed):
     lock = installed(RecordingLock())
     _core.clear_hdf5_outer_lock()
     assert _core.hdf5_outer_lock() is None
-    before = _core.hdf5_guard_counters()
-    _core.backed_row_stats(_open(paths["csc"]))
-    after = _core.hdf5_guard_counters()
+    before = _core._debug.hdf5_guard_counters()
+    _core._debug.backed_row_stats(_open(paths["csc"]))
+    after = _core._debug.hdf5_guard_counters()
     assert lock.acquired == 0
     assert after["guarded_sections"] > before["guarded_sections"]
     assert after["outer_lock_sections"] == before["outer_lock_sections"]

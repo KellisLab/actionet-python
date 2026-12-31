@@ -404,7 +404,7 @@ def annotate_cells(
     _validate_lazy_transform(lazy_transform, layer=layer, source=source)
 
     # Get network graph
-    from ..tools.anndata import norm_method_to_int, resolve_network
+    from ..tools.anndata import anndata_to_matrix, norm_method_to_int, resolve_network
 
     G = resolve_network(adata, network_key)
 
@@ -424,14 +424,13 @@ def annotate_cells(
     # Backed paths are read-only: only MatrixSource streaming and the
     # C++ backed operator (both read-only) are used — no AnnData mutation.
     if method == "vision":
-        if source.is_backed:
+        if source.reads_file:
             # ----------------------------------------------------------
             # Vision · backed
             # ----------------------------------------------------------
             # Use the C++ backed operator for stats = S @ X (inherits
-            # lazy_transform) and row_sums, then compute row_sum_sq via
-            # MatrixSource streaming.  Pass pre-computed arrays to the
-            # new split binding — avoids copying S across the pybind boundary.
+            # lazy_transform) and the row statistics, in one call: S never
+            # crosses the pybind boundary.
             with open_backed_operator_for(
                 adata,
                 layer=layer,
@@ -473,7 +472,7 @@ def annotate_cells(
             # ----------------------------------------------------------
             # Compute S @ X, mu, sigma_sq entirely in scipy/numpy so the
             # full expression matrix never crosses the pybind boundary.
-            S = source.matrix  # reference — no copy
+            S = anndata_to_matrix(adata, layer=layer)  # reference — no copy
 
             if issparse(S):
                 stats = S.dot(X_markers)

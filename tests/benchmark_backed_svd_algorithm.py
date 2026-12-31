@@ -24,7 +24,9 @@ Solver grid (core-cleanup P8, slice G):
   matrix kept in memory or streamed) and ``--solvers`` (``lanczos``, or
   ``halko-N`` with N power iterations). Each run is one ``solve`` of
   ``tests/benchmark_backed_resident.py`` in its own process, on a file that was
-  read into the page cache just before. ``--rounds`` repeats every group with the
+  read into the page cache just before. ``reduce`` runs on normalized copies in
+  ``--workdir``, one per file, which ``benchmark_backed_resident.py prepare``
+  makes first. ``--rounds`` repeats every group with the
   order of its solvers reversed in every other round. Accuracy is measured
   against ARPACK when ``--references DIR`` holds ``<kind>_<tier>.npz`` files of
   the ``reference`` command there (a ``_csc`` suffix of the file is ignored).
@@ -853,6 +855,11 @@ def _read_into_page_cache(path: Path) -> None:
             pass
 
 
+def _normalized_copy(file: Path, workdir: str) -> Path:
+    """Where ``benchmark_backed_resident.py prepare`` puts the normalized copy of ``file``."""
+    return Path(workdir) / f"resident_bench_normalized_{file.name}"
+
+
 def run_grid(args: argparse.Namespace, output_dir: Path) -> None:
     import subprocess
 
@@ -864,10 +871,16 @@ def run_grid(args: argparse.Namespace, output_dir: Path) -> None:
         _solver_arguments(solver)
         if solver.partition("@")[2] not in builds:
             raise SystemExit(f"{solver}: no --build for it")
+    if "reduce" in args.kinds:
+        missing = [file for file in map(Path, args.grid) if not _normalized_copy(file, args.workdir).exists()]
+        if missing:
+            commands = "\n".join(f"  {sys.executable} {harness} prepare {file} --workdir {args.workdir}" for file in missing)
+            raise SystemExit("The kind `reduce` needs a normalized copy of each file in --workdir. Make them first, or "
+                             f"run with `--kinds svd`:\n{commands}")
     for file in map(Path, args.grid):
         tier = file.stem.replace("scale_subset_", "").replace("_csc", "")
         for kind in args.kinds:
-            timed_file = file if kind == "svd" else Path(args.workdir) / f"resident_bench_normalized_{file.name}"
+            timed_file = file if kind == "svd" else _normalized_copy(file, args.workdir)
             for resident in args.resident:
                 for threads in args.threads:
                     for round_ in range(args.rounds):

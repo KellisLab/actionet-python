@@ -1,6 +1,7 @@
 # P8 - Backed compute operators
 
-**Status (2026-12-30):** done on Linux, except P8.13 (dense files, slice E), which is left out by decision. Acceptance:
+**Status (2026-12-31):** done on Linux, except P8.13 (dense files, slice E), which is left out by decision; audited
+([RESULTS.md](RESULTS.md), "Audit after P8"). Lines marked "As built" say where the code differs from this spec. Acceptance:
 [linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Reviewed on 2026-12-29 against the code at `113020e` / libactionet `d4a30cf` (see "Review" below).
 Steps, commits and gates: [P8_IMPLEMENTATION_PLAN.md](P8_IMPLEMENTATION_PLAN.md). All dependencies are merged into
 `dev-core-cleanup`. The Linux checks ran on 2026-12-29
@@ -399,6 +400,9 @@ in a pass.
 
 ## P8.10 Fused backed Halko: fewer passes (T3, approved)
 
+**As built:** only CSR files with cells >= genes fuse. CSR files with fewer cells than genes, CSC files and dense files do not, and
+dense files keep 14 passes for `reduce_kernel` and a correction. Halko's iterations stay at 5.
+
 **Evidence:**
 - (Verified) `DECISIONS.md` "Backed operator path": "Halko's matvec count is fixed at `2*(iters+1)`
   passes".
@@ -472,6 +476,9 @@ within 1% (`docs/svd_algorithm_benchmark.md`; 0.05% in the table above). Fused, 
 the evidence and the CSC exception.
 
 ## P8.11 Resident mode and prefetch (T0)
+
+**As built:** `open_backed_operator_for` has `resident=False` as its default; the solves pass `"auto"`. Dense files are never kept.
+Prefetch saved more than 10% and is on by default.
 
 **Evidence:**
 - (Verified) I/O, decode and compute are serialized per chunk, and every pass reads the file again.
@@ -549,6 +556,9 @@ text below is kept for the case that it is needed after all.
 **Tests:** `tests/backed/test_dense_backed.py` at T0, or T2 where gemm changes the summation order.
 
 ## P8.14 Structure: RAII, one reader layer, a pure block planner, a public visitor (T0)
+
+**As built:** the visitor is `for_each_block(visitor, content)`. It takes a `BlockContent` (with values, or the pattern only) and no
+`ExecutionPolicy`; the operator's own policy applies. There are two private readers, `SparseChunkReader` and `DenseSlabReader`.
 
 **Evidence (Verified, 2026-12-29):**
 - RAII handle types exist (`Handle<Closer>` in `_h5_utils.hpp`: `File`, `Group`, `Dataset`, `Space`, `Type`,
@@ -658,8 +668,8 @@ On the Linux server, build and write results under `/data` (`/` has 11 GB free).
 - HDF5 calls are serialized; the stress test passes.
 - Backed products are bitwise equal to the in-memory kernels for every chunk size and thread count (P8.9 gate).
 - The time of a streamed pass is recorded against the raw read and the "Review" table.
-- Backed `reduce_kernel` pass count and wall time recorded (target 14 to 7 passes for CSR and dense files, with the
-  default changed only after the P8.10 evidence).
+- Backed `reduce_kernel` pass count and wall time recorded (target 14 to 7 passes for CSR files with cells >= genes and 13 for other
+  sparse files, with the default changed only after the P8.10 evidence). Dense files were part of the target and keep 14: P8.13 is left out.
 - Resident speedups recorded, and prefetch kept or dropped with its numbers. Peak RSS is within budget.
 - No backed region sizes its own team (libgomp rule). The block-size and backed-solver tables are recorded, and both
   defaults are confirmed or changed with the user's approval (P8.15).

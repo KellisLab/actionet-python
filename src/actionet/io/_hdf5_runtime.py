@@ -50,9 +50,9 @@ def check_hdf5_runtime() -> None:
                 _install_h5py_lock()
         except Exception:  # noqa: BLE001 - a diagnostic must never break a backed operation
             message = None  # _core's own mutex still holds
-        finally:
-            # Only now: a thread that sees the flag may go straight to native code.
-            _checked = True
+        # Only now: a thread that sees the flag may go straight to native code. Not
+        # in a ``finally``: after Ctrl-C the next call has to try again.
+        _checked = True
     if message is not None:
         warnings.warn(message, HDF5RuntimeWarning, stacklevel=2)
 

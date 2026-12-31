@@ -82,11 +82,6 @@ class TestMatrixSourceInMemory:
             expected = np.count_nonzero(np.asarray(X), axis=0)
         np.testing.assert_array_equal(cc, expected)
 
-    def test_feature_subset_inmemory_not_implemented(self, adata):
-        src = MatrixSource(adata)
-        with pytest.raises(NotImplementedError):
-            src.feature_subset(np.array([0, 5, 10]), chunk_size=8)
-
     def test_row_sums_with_row_indices(self, adata):
         src = MatrixSource(adata)
         idx = np.array([1, 3, 7])

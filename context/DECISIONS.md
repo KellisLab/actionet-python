@@ -184,7 +184,7 @@ Linux (GCC 13 and 15, OpenBLAS; singular values within 3e-15 relative). Before, 
   `k + 2`. The default number of power iterations stays 5.
 - A matrix too small for the full sketch gets a narrower sketch, not fewer components: `k` is still limited to
   `min(n_obs, n_vars) - 2`.
-- Decided by the user (D6). The number of iterations is revisited with P8.10.
+- Decided by the user (D6). The number of iterations was decided later: it stays 5 (P8 slice G, user, 2026-12-30).
 
 **Rationale** (`k = 30`, 25k and 200k cells, seeds 0-2; `docs/svd_algorithm_benchmark.md`):
 
@@ -192,7 +192,8 @@ Linux (GCC 13 and 15, OpenBLAS; singular values within 3e-15 relative). Before, 
   kernel, and from 8.5-9.9% to 3.7-6.6% after batch correction.
 - It costs about 22% more time in memory and 4-5% on backed data, where the number of passes is unchanged.
 - Getting every component within 1% also takes 10 iterations: 1.9-2.5x the old time in memory, and 22 passes
-  instead of 12 on backed data. P8.10 halves the passes, so that choice waits for it.
+  instead of 12 on backed data (11 instead of 6 with the fused pass of P8.10, at 1.1-2.0x the time). Slice G of P8
+  measured this and kept 5.
 
 **Effect:** T3 for every Halko result: dense in-memory and backed input by default, and explicit
 `algorithm="halko"`. R's Halko results change too. IRLB is bitwise unchanged. In the synthetic goldens only the
@@ -283,7 +284,8 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
 
 **Decision:**
 
-- For backed (HDF5-streamed) operator SVD, `auto` selects **Halko**.
+- For backed (HDF5-streamed) operator SVD, `auto` selects **Halko**. It does so for a layer of a backed AnnData too,
+  although that is solved in memory ("Layers of a backed AnnData are read from memory" below).
 - Lanczos (formerly IRLB) is available as an explicit backed option (pass `svd_algorithm="lanczos"`) and runs the honest `svdLanczos(const MatrixOperator&, ...)` overload with no hidden fallback.
 - Feng is no longer part of the public Python API (see "SVD algorithm strategy" above); the benchmark evidence that informed its retirement remains available.
 
@@ -291,8 +293,9 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
 
 - Halko's number of passes is fixed, regardless of matrix conditioning, giving a predictable NNZ-proportional I/O cost model. Every product with a backed matrix is one pass over the file. At the defaults (5 power iterations), since P8.10 (2026-12-29):
   - **CSR file with cells >= genes:** the two products of a power iteration are fused into one pass. `iters+1` = 6 passes for `run_svd`, and `iters+2` = 7 for `reduce_kernel` and for a correction (one more for the gene means, or for the design product `S' D`).
-  - **CSR file with cells < genes, CSC file, dense matrix:** `2*(iters+1)` = 12 passes for `run_svd`, and `2*(iters+1)+1` = 13 for `reduce_kernel` and a correction.
-  - The other setup products of `reduce_kernel` and of a correction ride on the solve for sparse files (they were a 14th pass before), and still cost a pass for a dense file.
+  - **CSR file with cells < genes, CSC file:** `2*(iters+1)` = 12 passes for `run_svd`, and `2*(iters+1)+1` = 13 for `reduce_kernel` and a correction.
+  - **Dense file:** 12 passes for `run_svd`, and `2*(iters+1)+2` = 14 for `reduce_kernel` and a correction: the second setup product (`S [a1, 1]` of the kernel, `S [Z, C_prior w]` of a correction) costs a pass of its own.
+  - For sparse files that second setup product rides on the solve (it was a 14th pass before).
   - Lanczos cannot fuse; it makes one pass per product it needs.
   - The rule, its evidence and the `fuse_normal` option: "Side products ride on the solve; the fused Halko pass on CSR files with cells >= genes" below.
 - With PI's clean-room Block Lanczos (`block_size = 8`), backed Lanczos is **4.1-4.4x faster** than retired IRLB (M4 Pro, 14 threads, `chunk_size = 8192`, `k = 30`): `7.92 s` vs old IRLB `32.44 s` at `25k` (`1.46x` Halko-5 `5.39 s`; faster than Halko-10 `9.73 s`), and `58.55 s` vs old IRLB `255.17 s` at `200k` (`1.38x` Halko-5 `42.58 s`; faster than Halko-10 `78.40 s`). These timings predate P8 and no longer describe the code.
@@ -336,10 +339,9 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
   lazy transform therefore counts the nonzero entries, as without the transform.
 - The native persisted transform (backed `normalize_anndata`) calls the same function when the pseudocount is exactly
   1. Other pseudocounts keep `log(x + pseudocount)`.
-- The transform runs on the operator's thread team for chunks of 2^20 values or more, and on the calling thread below
-  that. Results do not depend on the thread count. (Since slice C of P8 this holds for the dense operator only; the
-  sparse operator transforms in its decode pass, on the team from about 11,000 values on. See "Backed sparse
-  products run on the shared kernels, block by block".)
+- The sparse operator transforms in its decode pass, on the team from about 11,000 values on ("Backed sparse products
+  run on the shared kernels, block by block"). The dense operator transforms slabs of 2^20 values or more on the team
+  and smaller ones on the calling thread. Results do not depend on the thread count.
 - fastapprox is no longer vendored. Its notice stays in `src/libactionet/vendor/notices/fastapprox.txt`, because the
   `jsd` distance uses its `fasterlog2` formula.
 - Approved by the user: T3 item 4 of the core-cleanup program, and decision 2 of P8 for the persisted transform
@@ -352,23 +354,13 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
   Now the lazy and the native persisted values are the same doubles, and both agree with numpy's `log1p` to the last
   bit or two. Tests compare them at `1e-12`.
 - A device `log1p` gives the same values, which a GPU backend needs.
-- Cost, one pass `S' D` with 8 columns over `scale_25k` (65.0M nonzeros, CSR; Xeon 8581C; median of 3 alternating
-  rounds of 3 warm passes):
-
-  | | `fastlog`, serial transform | `log1p`, transform on the team |
-  |---|---:|---:|
-  | 1 thread | 2.83 s | 2.99 s |
-  | 48 threads | 2.00 s | 1.76 s |
-  | untransformed, 1 / 48 threads | 2.40 / 1.68 s | 2.42 / 1.68 s |
-
-  The transform itself takes 0.57 s on one thread (was 0.43 s) and 0.08 s on 48 (was 0.32 s, serial).
+- Cost at 25k cells: the exact transform takes a third longer on one thread, and a pass on 48 threads got faster because
+  the transform left the serial path. Table: `plans/core_cleanup/RESULTS.md` (P8, slice A).
 - The persisted transform ran on one thread and made backed `normalize_anndata` 10-14% slower. It runs on the team since
   2026-12-31 ("Backed normalization uses the thread team").
-- The threshold of 2^20 values is high because the products still run on teams of the block width. With GNU OpenMP,
-  a whole-team transform between two such products ends and creates threads: a 3,000 x 2,000 fixture in 22 chunks
-  took 280-820 ms per product at 48 threads with a threshold of 4,096 values, against 3-9 ms untransformed. Below
-  2^20 values (9-13 ms of `log1p`) the serial transform is cheaper. Lower it when the products use the whole team
-  (P8.9).
+- The threshold of 2^20 values stays for the dense operator, whose products run in BLAS: a whole-team region between BLAS
+  calls competes with the BLAS threads. The last known edge of "Backed sparse products run on the shared kernels, block
+  by block" has the measurement.
 
 **Effect:**
 
@@ -402,8 +394,15 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
   `FLT_MAX` a value becomes infinite). Whole chunks bypass HDF5's chunk cache, for which the output has the fill time "never".
 - **Writeback.** On Linux it starts after every write (`sync_file_range`), and the call waits only for the output before the last
   256 MB window. Elsewhere it stays an `fsync` every 512 MB. The final `fsync` and the atomic rename are unchanged.
-- **A failed `fsync` or writeback is an error** in the native normalization, subset and copy. It was ignored. Linux reports a failed write
-  once, so the `fsync` before the rename could succeed and a damaged file could replace the original.
+- **A failed write is an error** in the native normalization, subset and copy. Failures were ignored in two places, and in
+  both a damaged file could replace the original:
+  - a failed `fsync` or writeback. Linux reports a failed write once, so the `fsync` before the rename could succeed;
+  - a failed write during the close of a dataset (found by the audit of P8, 2026-12-31). Closing a dataset writes its cached
+    compressed chunks, and the close of `indices` in a normalization of a gzip or otherwise filtered matrix came before the
+    flush, unchecked. One failed `pwrite` there and the in-place call replaced the file by one with wrong indices.
+
+  So every written dataset stays open until `finish_destination()` has flushed and synced the file, and the close of the
+  destination file is checked (`Handle::close`).
 
 **Rationale:** the exact `log1p` had made backed normalization 10-14% slower, and most of the rest of the call was avoidable:
 conversions, new zeroed buffers, a second read, waiting for the disk. Seconds, medians, 48 threads (Xeon 8581C, NVMe):
@@ -421,28 +420,36 @@ matrix for every chunk of rows (P9.6).
 **Effect:** T0. Only the fill time property of the output differs.
 
 **Related:** `plans/core_cleanup/P8_NORMALIZE_SPEEDUP_PLAN.md`; `tests/backed/test_normalize_native.py`,
-`tests/backed/test_backed_row_sums.py`; `tests/benchmark_backed_normalize.py`.
+`tests/backed/test_backed_row_sums.py`; `src/libactionet/tests/test_persist_blocks.cpp` (`check_one_failed_write` fails each
+`pwrite` in turn; Linux only, elsewhere the test prints that it did not run); `tests/benchmark_backed_normalize.py`.
 
 ### Open errors, views and lifetime of backed operators (P8.3, P8.5, P8.6, 2026-12-29)
 
 **Decision:**
 
-- **Views are rejected.** `open_backed_operator_for` raises `ValueError` for an AnnData view, and names
-  `subset_anndata` and `to_memory()`. It also raises `ValueError`, after closing the operator, when the matrix in the
-  file does not have the shape of the AnnData object; this covers the decompressed temporary copy of a solve.
+- **Views are rejected,** before anything of the matrix is read (`reject_backed_view`). `open_backed_operator_for` and the
+  solves raise `ValueError` for an AnnData view, and name `subset_anndata` and `to_memory()`. `open_backed_operator_for`
+  also raises `ValueError`, after closing the operator, when the matrix in the file does not have the shape of the AnnData
+  object; this covers the decompressed temporary copy of a solve.
   `read_columns` still accepts views: it passes the parent and the view's own selectors.
+- **`backed_chunk_size` must be a positive integer** in the solves, the corrections, specificity and
+  `open_backed_operator_for`, which guide calling and the other operator callers go through.
 - **Lock errors have a type.** A native read-only open that fails because another handle holds the file raises
   `actionet.io.BackedFileLockError` (`actionet::h5::FileLockError` in C++), a `RuntimeError` subclass. Every other
   open failure stays a `RuntimeError`. Both messages keep the prefix `"<context>: failed to open h5ad file: <path>"`
   and end with HDF5's reason.
-- **Only lock errors are retried.** `_open_backed_operator` retries on `BackedFileLockError`, and on messages that
-  name EAGAIN (errno 11) or "unable to lock file", for errors without the type. After `retry_attempts` (3) it raises
-  `BackedFileLockError` with the last error. The fragments `"createbackedoperator"` and `"failed to open h5ad file"`
-  are gone: they matched every open failure.
+- **Only lock errors are retried.** `_open_backed_operator` retries on the type `BackedFileLockError` and on nothing else.
+  After `retry_attempts` (3) it raises `BackedFileLockError` with the last error. No message text is matched in Python
+  (the fragments for EAGAIN went on 2026-12-31).
 - **What counts as a lock error** (C++, from HDF5's error stacks of the two attempts of `open_h5_readonly`):
   - the attempt without locking reports a lock that could not be taken, a file that a writer has marked as open, or
     mismatched locking or SWMR flags of a handle in the same library, or errno EAGAIN or EWOULDBLOCK;
-  - or the attempt with locking found the lock held (EAGAIN) and the attempt without locking failed for any reason.
+  - or the attempt with locking found the lock held (EAGAIN) and the attempt without locking failed for any reason;
+  - but not a lock that failed because the file system has none (ENOLCK, ENOSYS, ENOTSUP): a retry would fail too. That is
+    a plain `RuntimeError`.
+
+  The path of the file, which HDF5 quotes in its messages, is removed before the text is matched. HDF5's error stacks are
+  not printed to stderr; the exception carries the reason.
 - **Lifetime.** `close()` frees the chunk cache, the resident store (since slice D1 of P8) and the HDF5 handles.
   A closed operator raises `ValueError`
   ("operator is closed") from every binding that reads the matrix; its shape and paths stay readable. The operator
@@ -482,6 +489,40 @@ matrix for every chunk of rows (P9.6).
 - `tests/backed/test_backed_open_operator.py`, `tests/backed/test_backed_operator_lifecycle.py`,
   `tests/backed/test_memory_regression.py` (Part D).
 - "HDF5 version floor and file-locking policy" below; `plans/core_cleanup/P8_backed_compute_operators.md`.
+
+### Layers of a backed AnnData are read from memory (2026-12-31)
+
+**Decision** (user, after the audit of P8):
+
+- **AnnData keeps only `X` on disk.** It loads the layers of a backed object into memory, and its documentation says that only
+  updates of `X` reach the file. The copy in the object is therefore the current one, and every function uses it: `run_svd`,
+  `reduce_kernel`, the corrections, specificity, `annotate_cells`, guide calling and `read_columns` (imputation, expression
+  plots).
+- **`MatrixSource.reads_file` is the one check.** It is true for `X`, and for a layer that is itself a handle into the backing
+  file at its own path; that layer is still streamed. A handle into another file or another path is loaded.
+- **`"auto"` stays Halko** for layers of a backed object. In-memory Halko agrees with the solve over the file to 4e-15 in the
+  singular values, and Lanczos bit for bit. Switching to Lanczos, the default of in-memory sparse input, would have changed the
+  weak singular values by up to 5.6% in the test.
+- **The `backed_*` options have no effect on such a layer.** That includes `backed_n_threads`: the in-memory solve uses all
+  OpenMP threads. `operator_mode` is `False` in the parameter records.
+- **Views are rejected as before,** also with a layer.
+- **`normalize_anndata` stores the indices of the layer in memory.** If the structure of the layer (format, `indptr`,
+  `indices`) differs from the file, the layer is written to the file first.
+
+**Rationale:**
+
+- `reduce_kernel` on an edited layer stored a reduction of the old values and then wrote the new layer to the same file.
+- `normalize_anndata` kept the indices of the file next to the values of the edited layer: an error, or silently the wrong
+  genes when the rows had the same number of values.
+- It costs nothing: the layer is in memory anyway. On a layer of 384 MB with 8 threads, Halko takes 0.65 s and 2 MB more memory
+  instead of 0.74 s and 323 MB from the file, and Lanczos 1.99 instead of 2.61 s.
+
+**Effect:** results of edited layers change, because they were wrong. For unedited layers T0 with Lanczos and rounding with Halko.
+Tested with anndata 0.12.10 and 0.13.5.
+
+**Related:** `src/actionet/io/matrix_source.py`, `src/actionet/decomposition/svd.py` (`_select_svd_algorithm`),
+`src/actionet/preprocessing/normalize.py` (`_save_restructured_layer`); `tests/backed/test_edited_layers.py`; `docs/api/io.md`
+("Layers of a backed object").
 
 ### HDF5 calls are serialized (P8.4, P8.14, 2026-12-29)
 
@@ -532,7 +573,8 @@ matrix for every chunk of rows (P9.6).
 - Cost (conda-forge build, one shared libhdf5 2.3.1, Xeon 8581C; `tests/benchmark_backed_hdf5_guard.py`, one pass
   with `chunk_size=1`, 40,000 sections of 50 values): a section takes 1.86 us with the mutex alone and 2.07 us with
   `phil` as the outer lock. The outer lock costs 0.2 us per section: two GIL round trips and two calls of the lock.
-  A pass over `scale_25k` has 14 sections (7 chunks), and its time is unchanged.
+  Measured before slice C, when a block took two sections. A pass over `scale_25k` (7 blocks) then had 14 sections and has
+  7 now; the lock does not show in its time.
 
 **Effect:** T0. All 3,168 reference hashes of `tests/backed/reference_products.py` and the 216 of `scale_25k` are
 unchanged.
@@ -542,7 +584,7 @@ unchanged.
 - **A Python thread that keeps the GIL busy slows the outer lock down.** Each section then waits for the GIL twice,
   up to the interpreter's switch interval each time (5 ms): 9.8 ms per section, measured with a thread that spins
   in Python, against 0.2 us when the GIL is free. It applies only with one shared libhdf5, and it scales with the
-  number of sections: 2 per chunk of a sparse pass, 1 per slab of a dense one, 2 per selected row of a column take
+  number of sections: 1 per block of a sparse pass, 1 per slab of a dense one, up to 2 per selected row of a column take
   with at most 4,096 rows. Threads that wait, or that run native code, keep the GIL free and cost nothing.
 - Dense operators now open the file with the 4 KiB data sieve buffer of the sparse operator (HDF5's default is
   64 KiB): the file is opened before its kind is known. Slab reads are larger than either buffer.
@@ -593,7 +635,8 @@ unchanged.
 - **Interrupts stop within about one block.** Every pass calls `cancellation_point()` once per block (per slab of
   a dense matrix), outside the HDF5 sections and the OpenMP regions. The backed specificity, `vision`, marker
   statistics, guide calling and column-take bindings run through `interruptible()`; they released the GIL without
-  it before and could not be interrupted.
+  it before and could not be interrupted. The native transfers (subset, copy, normalization) have no cancellation point:
+  Ctrl-C takes effect when the running transfer returns, and the original file is kept.
 - **`for_each_block(visitor, content)`** hands every decoded block to a visitor, in file order, as a
   `backed::DecodedBlock`: a canonical `SparseView` of the block with its outer range and its entry range in the
   file. The backed specificity scans use it; the operator has no `friend` left. It is the boundary the resident
@@ -613,21 +656,9 @@ unchanged.
   changed size between regions (Finding 1 of `plans/core_cleanup/linux_mkl/PRE_P8_LINUX_RESULTS.md`).
 - Adding up per-block results would have made the output depend on the block size. Adding into one output, block
   after block, keeps the order of the additions, which is why the tier is T0 and not T2.
-- Measured on the Xeon 8581C (48 threads, GCC 13, OpenBLAS, libgomp, warm page cache, default `chunk_size=8192`):
-
-  | One pass `S' D` | Before P8 | Now | Raw h5py read of `data` and `indices` |
-  |---|---:|---:|---:|
-  | `scale_25k` (65M nonzeros), 1 / 8 / 40 columns, 48 threads | 1.61 / 1.62 / 1.67 s | 0.22 / 0.22 / 0.26 s | 0.34-0.37 s |
-  | `scale_25k`, 1 thread | 1.72 / 2.48 / 6.46 s | 0.37 / 0.52 / 0.92 s | |
-  | system time and page faults per pass, `scale_25k` | 1.0 s, 0.5M | 0.12-0.22 s, below 1,000 (7,300 with 40 columns) | 0.24-0.27 s, 1,800 |
-  | `scale_200k` (519M nonzeros), 1 / 8 / 40 columns, 48 threads | 14.3 / 17.1 / 17.1 s | 1.57 / 1.65 / 1.84 s | 2.56-2.79 s |
-  | system time and page faults per pass, `scale_200k` | 8.5-9 s, 4.1M | 0.9-1.1 s, 16,000 | 1.9-2.0 s, 17,000 |
-  | peak RSS of a process that runs passes only, `scale_25k` | 501-536 MB | 135-154 MB | |
-  | `run_svd`, `scale_25k`, Lanczos / Halko, 48 threads | 44-46 / 20 s | 6.0 / 3.3 s | |
-  | `run_svd`, `scale_200k`, Lanczos / Halko, 48 threads | 351-353 / 159-160 s | 42 / 21 s | |
-
-  At 48 threads a pass with one column is 93% read, 1% decode and 6% products (82%, 1% and 15% with 40
-  columns). On one thread it is 58% read, 11% decode and 28% products.
+- One pass `S' D` at 48 threads takes 0.22-0.26 s instead of 1.6 s at 25k cells and 1.6-1.8 s instead of 14-17 s at 200k,
+  less than a plain h5py read of `data` and `indices`. The serial HDF5 read is now 82-93% of it. Tables:
+  `plans/core_cleanup/RESULTS.md` (P8, slice C, second part).
 
 **Effect:**
 
@@ -635,7 +666,7 @@ unchanged.
   `scale_25k` are unchanged (products, indicator products, row statistics, column takes, both specificity variants,
   `run_svd`; CSR, CSC and dense files; three chunk sizes; 1, 8 and 48 threads; three transforms), and every
   untransformed product equals the in-memory kernels bit for bit. 832 further hashes of cases the script does not
-  cover are unchanged too: specificity with negative values (the support passes), and dense takes of more than
+  cover are unchanged too: specificity with negative values (the support passes, whose rule changed on 2026-12-31), and dense takes of more than
   4,096 rows.
 - T2 for files that are not canonical: duplicates are summed, and summed before the transform. Before, the
   products added `log1p(a) + log1p(b)`, the dense take of a CSR file kept the last duplicate, and `rowStats`
@@ -645,9 +676,6 @@ unchanged.
 
 **Known edges:**
 
-- **Specificity of a CSC file with a negative minimum** still depends on the thread count in the last digits: with
-  more than one thread and more than one column, the support pass scales the sum of the memberships of a gene;
-  otherwise it adds the scaled memberships one by one. The choice is unchanged (T0); unifying it is T2.
 - **Specificity with non-finite stored values:** `Obs` is now the product `S' H` of the kernels for every thread
   count. The former parallel loop skipped cells with a zero membership, so an infinite value of such a cell gave a
   finite `Obs` with several threads and NaN with one.
@@ -666,7 +694,8 @@ unchanged.
 - The dense operator keeps its threshold of 2^20 values for the `log1p` pass and its BLAS products ("Lazy
   transforms use the exact `log1p`"): a whole-team region between BLAS calls made a 600 x 400 fixture 10 to 20
   times slower at 48 threads. The two loops over the archetypes at the end of a specificity computation keep a
-  team of the number of archetypes for the dense and the in-memory paths, for the same reason.
+  team of the number of archetypes for dense input, backed and in memory, for the same reason. In-memory sparse input
+  uses the whole team there since 2026-12-31, as backed sparse input does.
 
 **Related:**
 
@@ -676,10 +705,41 @@ unchanged.
   operators decode blocks and run the shared kernels".
 - `tests/backed/test_backed_block_products.py` (the permanent gate, stored dtypes, invalid and non-canonical
   files, pattern-only passes), `tests/backed/test_backed_interrupt.py`, `tests/backed/reference_products.py`;
-  `src/libactionet/tests/test_block_decode.cpp`, `test_backed_h5_layer.cpp`.
+  `src/libactionet/tests/test_block_decode.cpp`, `test_backed_h5_layer.cpp`, `test_backed_resident.cpp` (`rowStats` has
+  the bits of the in-memory kernels).
+- Bindings that exist for tests and benchmarks only are in `_core._debug` (since 2026-12-31), for example
+  `operator_product`, `backed_block_profile` and `hdf5_guard_counters`.
 - `tests/benchmark_backed_pass.py`, `tests/benchmark_backed_block_overhead.py`; `plans/core_cleanup/RESULTS.md`
   (P8, slice C).
 - `plans/core_cleanup/P8_backed_compute_operators.md` (P8.7, P8.8, P8.9, P8.14).
+
+### Specificity of negative values: the matrix is shifted by its minimum (2026-12-31)
+
+**Decision** (user, T3): the scores of a matrix with a negative minimum are those of `S - min(S)`, with every quantity
+(sums, counts of values above 0, `Obs`) computed from the shifted values. This is the rule of the first version (2024).
+
+- **Dense input:** every value is shifted, also by a positive minimum.
+- **Sparse input:** every stored value is shifted, explicit zeros included. Implicit zeros stay 0. The minimum is that of the
+  stored values, if it is negative.
+- The rule is the same in memory and backed, for archetypes and labels, in Python and R.
+
+**Rationale:** later optimizations had replaced the counts by shortcuts that hold only for nonnegative values. One sparse matrix
+gave upper scores that were all 0 in memory and lower scores that were all 0 backed. In a simulation with known markers (600 cells,
+300 genes, stored values minus 1), 9% (memory) and 7% (backed) of the 20 best genes per group were markers; now 91%. Shifting the
+implicit zeros too would give 64%.
+
+**Effect:** T3 for sparse input with negative values. In-memory dense input with a nonzero minimum changes slightly; backed dense input
+already followed the rule. T0 for sparse input without negative values and for dense input with minimum 0. Sparse results have the same
+bits in memory and backed, CSR and CSC, for every block size and thread count; a CSC file with a negative minimum used to depend on
+the thread count.
+
+**Known edges:**
+
+- **A sparse and a dense copy of one matrix with negative values differ**, because only the dense one shifts its zeros.
+- A backed sparse matrix with a negative minimum is read twice: the minimum is known only after the first pass.
+
+**Related:** `src/libactionet/src/annotation/specificity.cpp`; `tests/backed/test_specificity_negative_values.py` (against a numpy
+reference).
 
 ### Backed solves keep the matrix in memory when it fits (P8.11, 2026-12-29)
 
@@ -695,20 +755,10 @@ unchanged.
   per block. The operator knows it before it reads anything (`resident_decoded_bytes`).
 - **Default budget:** `min(0.25 * memory limit, 0.5 * memory available now)`, computed in Python
   (`actionet.io._resident`) right before the operator is opened, after an automatic decompression.
-  - *Memory limit:* the smallest of
-    - the physical memory (`MemTotal`);
-    - the limit of the process's cgroup and of every parent, found through `/proc/self/cgroup` and
-      `/proc/self/mountinfo`: `memory.max` and `memory.high` of cgroup v2, `memory.limit_in_bytes` of the v1 memory
-      controller. `max`, negative values and values of 2^60 or more mean no limit;
-    - the address-space limit of the process (`RLIMIT_AS`, `ulimit -v`), if it has one.
-  - *Available memory:* `MemAvailable`; under a cgroup limit, what is left of it if that is less, for every
-    limited level; under `RLIMIT_AS`, what is left of the address space.
-  - What is left of a cgroup limit is the limit minus the usage (`memory.current`, `memory.usage_in_bytes`)
-    **without the file cache of the group** (`inactive_file + active_file` of `memory.stat`; the `total_` fields
-    in v1).
-  - Without `/proc`: the physical memory from `os.sysconf` or, on Windows, `GlobalMemoryStatusEx`; the available
-    memory from `GlobalMemoryStatusEx` or from `psutil` if it is installed. If the available memory is unknown the
-    budget is a quarter of the limit; if the limit is unknown it is 0.
+  - The limit is the smallest of the physical memory, the limits of the process's cgroup and of its parents (v1 and v2),
+    and `RLIMIT_AS`. Inside a limited cgroup, the group's file cache counts as available.
+  - If the available memory is unknown the budget is a quarter of the limit; if the limit is unknown it is 0.
+  - The files and fields that are read, and what platforms without `/proc` use, are in the docstring of the module.
 - **`backed_resident` values:** `False`: budget 0, the solve streams. `True`: the matrix is kept whatever its size
   (the largest budget). `"auto"`: the default budget, or `backed_resident_budget_mb` MiB, which is taken as given
   and is not limited by the memory of the machine. Any other value raises `ValueError`, also for in-memory input;
@@ -728,36 +778,18 @@ unchanged.
 
 **Rationale:**
 
-- A pass over a backed file is limited by its serial HDF5 read, and a solve makes 12 (Halko `run_svd`), 14
-  (Halko `reduce_kernel`) or 28 to 42 (Lanczos) of them. Kept, the matrix is read once.
-- Measured on the Xeon 8581C (48 threads, GCC 13, OpenBLAS, libgomp, files in the page cache; one run per
-  configuration, each in its own process; `tests/benchmark_backed_resident.py`). Streaming -> resident:
-
-  | 30 components, seed 0 | 25k, 8 threads | 25k, 48 threads | 200k, 8 threads | 200k, 48 threads |
-  |---|---:|---:|---:|---:|
-  | `run_svd`, Halko (s) | 4.41 -> 2.34 | 3.08 -> 1.05 | 32.5 -> 17.7 | 22.0 -> 7.61 |
-  | `run_svd`, Lanczos (s) | 6.79 -> 1.45 | 6.30 -> 0.87 | 50.1 -> 10.9 | 47.3 -> 5.87 |
-  | `run_svd`, peak RSS (GB) | 0.41-0.42 -> 1.06-1.07 | 0.40-0.41 -> 1.05-1.06 | 0.56-0.61 -> 6.66-6.72 | 0.55-0.61 -> 6.66-6.71 |
-  | `reduce_kernel`, Halko (s) | 5.76 -> 4.02 | 4.66 -> 2.70 | 38.8 -> 25.4 | 28.5 -> 15.8 |
-  | `reduce_kernel`, Lanczos (s) | 9.50 -> 3.42 | 8.93 -> 2.61 | 52.8 -> 19.8 | 46.7 -> 14.7 |
-  | `reduce_kernel`, peak RSS (GB) | 0.41-0.42 -> 0.82-0.83 | 0.40-0.42 -> 0.81-0.82 | 0.59-0.62 -> 4.66-4.70 | 0.58-0.62 -> 4.66-4.69 |
-
-  `run_svd` reads the raw counts (float64: 0.78 and 6.23 GB kept). `reduce_kernel` reads the file that
-  `normalize_anndata` wrote (float32: 0.52 and 4.16 GB kept), and its time includes writing the result, which
-  rewrites the file: 1.7 s at 25k and 9.5 s at 200k. The peak is that of the whole process (Python and its
-  imports take 0.23-0.33 GB before the call). GB are 10^9 bytes.
-- One pass `S' D` at 48 threads, 1 / 8 / 40 columns (median of 3 runs): streamed 0.23 / 0.24 / 0.26 s at 25k and
-  1.65 / 1.73 / 1.96 s at 200k; over the kept matrix 0.012 / 0.015 / 0.039 s and 0.10 / 0.13 / 0.31 s; the
-  in-memory kernel on the same matrix 0.014 / 0.015 / 0.039 s and 0.13 / 0.14 / 0.33 s. The pass that fills the
-  store takes 0.36 / 0.36 / 0.39 s and 2.73 / 2.73 / 2.97 s: new memory costs page faults and zeroing.
+- A pass over a backed file is limited by its serial HDF5 read, and a solve makes 6 to 14 (Halko) or about 28 to 41
+  (Lanczos, on the real files) of them. Kept, the matrix is read once.
+- At 48 threads `run_svd` takes 1.05 instead of 3.08 s at 25k cells and 7.6 instead of 22.0 s at 200k with Halko, and 0.87
+  instead of 6.30 s and 5.9 instead of 47.3 s with Lanczos (before the fused pass and the read-ahead). The peak of the
+  process rises from 0.6 to 6.7 GB at 200k. A pass over the kept matrix costs what the in-memory kernel costs, and the pass
+  that fills the store 1.5 to 1.7 times a streamed one, because new memory has to be mapped and zeroed. Tables:
+  `plans/core_cleanup/RESULTS.md` (P8, slice D1).
 - The budget follows the job, not the machine: 25% of the physical memory alone can exceed the limit of a SLURM
   job. Half of the available memory keeps a machine that is already full from swapping.
 - The file cache of a cgroup is charged to it, and a backed workflow fills it: the file it has just read or
   written. The limit minus the plain usage would shrink to nothing in a job that has done I/O, although the kernel
   gives that cache up under pressure. `MemAvailable` counts the cache of the machine as available in the same way.
-  (On this machine the user slice was charged 63 GB: 60 GB of file cache and 0.9 GB of anonymous memory.)
-- On this machine the default budget is 50.6 GB (47.2 GiB): a quarter of 202.6 GB of physical memory, with no
-  cgroup limit and 198-199 GB available.
 
 **Effect:**
 
@@ -774,8 +806,8 @@ unchanged.
   `std::bad_alloc`, and the fallback to streaming does not help there. Two solves at a time each take a budget.
   Limits that are set by other means (memory binding, a scheduler that kills by its own accounting) are not seen.
 - **macOS:** without `psutil` the available memory is unknown and the budget is 25% of the physical memory.
-  macOS and Windows were not run. No real cgroup limit was run either: the policy is tested with fake files, and
-  the walk up the hierarchy was checked on this machine's unlimited v2 tree.
+  macOS and Windows were not run. Real cgroup v2 limits were (2026-12-31): `run_svd` at 25k cells keeps the matrix under
+  4 GB and streams under 2 GB (`plans/core_cleanup/linux_mkl/P8_LINUX_RESULTS.md`, "Other builds").
 - **Not covered:** cgroup v1 swap accounting (`memsw`), hierarchies whose memory controller is mounted in more
   than one place (every matching mount is read), and a cgroup path outside the mount's root (only the mount
   point is read).
@@ -822,8 +854,8 @@ unchanged.
   budget, the block size or the thread count.
   - With fewer cells than genes a CSR file stays unfused, also with `fuse_normal=True`: there is no way to force
     the fused pass from Python, and none is needed. Its results are bitwise those of the unfused solve.
-  - CSC files stay unfused (decision 3 of P8). Dense files are unfused and make separate setup products (slice
-    E). Lanczos cannot fuse.
+  - CSC files stay unfused (decision 3 of P8). Dense files are unfused and make separate setup products ("Dense backed
+    matrices stay slow"). Lanczos cannot fuse.
 - **`fuse_normal`** is an option of the operator only: `_core.create_backed_operator(..., fuse_normal=...)`,
   `open_backed_operator_for(..., fuse_normal=None)` and `_open_solver_operator(..., fuse_normal=None)`, where
   `None` is the default of the core (`_core.BACKED_FUSE_NORMAL_DEFAULT`, `backed::kFuseNormalDefault` in
@@ -836,7 +868,7 @@ unchanged.
   was chosen from it and from the evidence: where cells >=
   genes the fused solve is the unfused one up to rounding (gate (a)), and with fewer cells than genes the operator
   does not fuse, so the trade in the accuracy of the cell-side vectors that (b) showed never occurs.
-- Halko's iteration count and the backed solver default are unchanged (slice G).
+- Halko's iteration count and the backed solver default did not change here, and slice G kept both.
 
 **Passes** (blocks read over blocks of a streamed operator; 30 components, the defaults; synthetic 1,200 x 1,000
 in 37 blocks, and test files of 600 x 400, 500 x 500 and 400 x 600; on `scale_200k` Halko reads 6 passes for
@@ -844,72 +876,25 @@ in 37 blocks, and test files of 600 x 400, 500 x 500 and 400 x 600; on `scale_20
 
 | | `run_svd` | `reduce_kernel` | `S' D` + correction |
 |---|---:|---:|---:|
-| Halko, before P8.10 | 12 | 14 | 1 + 13 |
+| Halko, before P8.10; dense files still (`2 * (iters + 1) + 2`) | 12 | 14 | 1 + 13 |
 | Halko, CSR file with cells >= genes (`iters + 1`, `iters + 2`) | 6 | 7 | 1 + 6 |
 | Halko, CSR file with cells < genes, CSC file, or `fuse_normal=False` (`2 * (iters + 1)`, `2 * (iters + 1) + 1`) | 12 | 13 | 1 + 12 |
 | Lanczos on the synthetic data, before P8.10 | 56 | 72 | 1 + 69 |
 | Lanczos on the synthetic data, now | 56 | 71 | 1 + 68 |
 
-**Evidence** (the gate of P8.10, run on the first version of the slice, in which `fuse_normal=True` fused every
-CSR file and the option was off by default; "fused" and "unfused" below are that option on and off. Xeon 8581C,
-48 threads, GCC 13, OpenBLAS, libgomp; 30 components; `run_svd` on raw counts, `run_svd` with the lazy
-log-normalization, and `reduce_kernel` on the log-normalized matrix; `tests/benchmark_backed_fused_halko.py`):
+**Evidence** (the gate of P8.10, 30 components; all tables in `plans/core_cleanup/RESULTS.md`, P8, slice D2):
 
-| Criterion of P8.10 | Result | Verdict |
-|---|---|---|
-| (a) cells >= genes: fused against unfused, sigma within 1e-6 and subspace sines within 1e-4 | `scale_200k` (200,000 x 31,728), seeds 0-4: sigma within 1.6e-14, sines within 1.7e-12. Synthetic (1,200 x 1,000): 6.7e-15 and 1.5e-13. | holds: **fused here** |
-| (b) cells < genes: fused sigma error against a reference no larger than unfused, for every component | `scale_25k` (25,000 x 31,728), against ARPACK (`tol=1e-13`; the library's Lanczos is within 5e-9, 1.5e-7 and 1.2e-8 of it). Seeds 0-4: fused is no worse in 8 to 24 of the 30 components, never in all. | fails as written: **not fused here** |
-| (c) CSR against CSC file of one matrix | The unfused CSC results are the bits of the unfused CSR ones (synthetic and `scale_25k`). Fused CSR against unfused CSC: 6.7e-15 in sigma on the synthetic data; on `scale_25k` 0.05-0.18% (raw counts) and 1.0-2.8% (log-normalized, kernel) in sigma, with largest sines of 0.1-0.2 and 0.5-1.0. | with the rule: rounding apart where cells >= genes, the same bits otherwise |
-| (d) `run_action` on the P0 synthetic from the fused and the unfused reduction is T1 | Assignments and both support patterns identical; `C` and `H` within 1.1e-11. | holds |
-| (e) wall time | below | recorded |
-
-What `scale_25k` shows beyond the verdict on (b):
-
-- **The singular values are as accurate.** Seeds 0-4, fused | unfused: worst error 2.9e-3 | 2.0e-3 (raw counts),
-  4.5e-2 | 4.5e-2 (log-normalized), 4.3e-2 | 4.1e-2 (kernel); mean error 1.2e-4 | 1.3e-4, 2.8e-3 | 2.4e-3,
-  3.7e-3 | 3.2e-3. Over 30 seeds the means are 1.42e-4 | 1.67e-4, 2.59e-3 | 2.56e-3 and 3.42e-3 | 3.35e-3, each
-  pair within 1.5 standard errors, and fused is no worse in 51.9%, 47.9% and 49.2% of the 900 comparisons.
-- **The criterion cannot be met by two equally accurate randomized variants.** The fused variant sketches the
-  genes, the unfused one the cells; each component is then better in one or the other by chance. On `scale_200k`,
-  where the two agree to 14 digits, fused is "no worse" in 6 to 19 of 30 components. For the leading dozen
-  components both errors are below 1e-8, and the comparison depends on the last digits of the reference.
-- **The vectors trade sides.** Each variant is more accurate on the side it does not sketch. Against the subspace
-  of Lanczos, for the leading 20 components over 30 seeds, the fused sine is 1.5, 1.6 and 1.7 times the unfused
-  one on the cell side (kernel: 2.1e-2 against 1.3e-2) and 0.56, 0.60 and 0.67 times on the gene side. With
-  cells >= genes both variants sketch the genes and nothing changes. This is why a file with fewer cells than
-  genes does not fuse: the cell side is what `S_r` and ACTION use.
-- **Fused against unfused is like one seed against another**: two unfused seeds differ by 0.08-0.09% (raw counts)
-  and 1.1-3.3% in sigma, with largest sines of 0.12-0.14 and 0.5-1.0. The weakest of 30 directions is loosely
-  determined at 5 iterations in every regime, fused or not.
-
-Wall time of the gate (e): Halko, seed 0, one run per configuration in its own process, fused pass off -> on
-in the first version, where the 25k file fused too (seconds; `tests/benchmark_backed_resident.py solve --fuse`):
-
-| | 25k, 8 threads | 25k, 48 threads | 200k, 8 threads | 200k, 48 threads |
-|---|---:|---:|---:|---:|
-| `run_svd`, streamed | 4.29 -> 3.23 | 3.29 -> 2.01 | 33.4 -> 23.6 | 22.5 -> 13.3 |
-| `reduce_kernel`, streamed | 5.59 -> 4.69 | 4.43 -> 3.49 | 37.2 -> 31.2 | 26.7 -> 21.2 |
-| `run_svd`, resident | 2.50 -> 2.52 | 1.12 -> 1.09 | 17.7 -> 17.7 | 7.64 -> 7.36 |
-| `reduce_kernel`, resident | 3.91 -> 4.00 | 2.52 -> 2.52 | 26.2 -> 26.8 | 16.7 -> 16.6 |
-
-Streamed, the read time halves (200k `run_svd`: 17.6 -> 8.7 s); the products, the dense work between passes and,
-for `reduce_kernel`, the rewrite of the file remain. Peak memory is within 40 MB in every pair.
-
-Wall time with the rule: streamed (`backed_resident=False`), Halko, seed 0, `fuse_normal=False` -> the default;
-three runs of each, alternating, each in its own process; median and range in seconds:
-
-| | 8 threads | 48 threads | passes read |
-|---|---:|---:|---:|
-| `run_svd`, 200k (fused by default) | 31.6 (30.9-31.8) -> 22.7 (22.5-23.7) | 21.2 (21.0-21.9) -> 13.1 (13.0-13.4) | 12 -> 6 |
-| `reduce_kernel`, 200k (fused by default) | 37.6 (37.0-37.7) -> 31.0 (30.8-31.2) | 27.3 (26.2-27.4) -> 21.5 (21.2-22.0) | 13 -> 7 |
-| `run_svd`, 25k (never fused) | 4.56 (4.38-4.62) -> 4.36 (4.30-4.50) | 3.19 (3.10-3.22) -> 3.13 (3.13-3.21) | 12 -> 12 |
-| `reduce_kernel`, 25k (never fused) | 5.90 (5.83-5.93) -> 5.73 (5.67-5.77) | 4.47 (4.41-4.55) -> 4.39 (4.31-4.47) | 13 -> 13 |
-
-At 200k the default takes 0.72 and 0.62 of the unfused time for `run_svd` and 0.83 and 0.79 for `reduce_kernel`,
-whose time includes the rewrite of the file. At 25k both settings make the same 12 and 13 passes and the times are
-unchanged: the medians differ by 2 to 4% in favour of the setting that runs first in a pair (the default in the
-table; with the order reversed 4.58 -> 4.57, 3.18 -> 3.28, 5.96 -> 5.94 and 4.44 -> 4.51 s). The 200k ratios
-carry the same few percent of uncertainty.
+- **Cells >= genes** (200,000 x 31,728, seeds 0-4): fused and unfused agree within 1.6e-14 in the singular values and
+  1.7e-12 in the sines of the subspaces.
+- **Cells < genes** (25,000 x 31,728, 30 seeds): the singular values are as accurate, but the vectors trade sides. For the
+  leading 20 components the fused variant is 1.5 to 1.7 times less accurate on the cell side and 0.56 to 0.67 times on the
+  gene side.
+- Criterion (b) of the gate, "fused no worse in any component", failed as written. Two equally accurate randomized variants
+  cannot meet it: at 200k, where they agree to 14 digits, fused is "no worse" in 6 to 19 of 30 components.
+- `run_action` on the P0 synthetic makes the same assignments from both reductions (a smaller case is a test in
+  `tests/backed/test_backed_fused_normal.py`).
+- **Time,** 200k, streamed, 8 and 48 threads: the default takes 0.72 and 0.62 of the unfused time for `run_svd`, and 0.83 and
+  0.79 for `reduce_kernel`, which also rewrites the file. With the matrix kept in memory, fusing saves nothing.
 
 **Rationale:**
 
@@ -918,41 +903,31 @@ carry the same few percent of uncertainty.
   no change in results. BLAS does not promise that, so dense input keeps its separate product.
 - **Fused where it is the same computation.** With cells >= genes the fused and the unfused variant of Halko
   sketch the genes and apply the same polynomial of the matrix to the same sketch; they differ in the order of
-  their operations only. Measured: 1.6e-14 in the singular values and 1.7e-12 in the sines of the subspaces at
-  200k. Half the passes at no change in accuracy, for the shape that real data have.
+  their operations only. Half the passes at no change in accuracy, for the shape that real data have.
 - **Not fused where it would be another result.** With fewer cells than genes the two variants are two
-  approximations: equally accurate in the singular values, but the fused one is 1.5 to 1.7 times less accurate in
+  approximations: equally accurate in the singular values, but the fused one is less accurate in
   the leading cell-side vectors, which `S_r` and ACTION use, and a CSR and a CSC file of one matrix would differ
   at the percent level, because a CSC file cannot fuse. With the rule neither happens. The price is that a
   streamed file of that shape keeps its 12 passes (3.3 instead of 2.0 s for `run_svd` on `scale_25k` at 48
   threads); such data are small and almost always fit the resident budget, where fusing saves nothing.
 - **By format and shape only,** so that a result does not depend on the memory of the machine, the block size or
   the thread count.
-- The gate's rule was: default on only if (a), (b) and (d) hold as written. (b) cannot hold for two equally
+- The gate's rule was: default on only if every accuracy criterion holds as written. (b) cannot hold for two equally
   accurate randomized variants (above). The decision replaces it by a rule under which (b) does not arise.
 
 **Effect:**
 
 - **Side products: T0.** With `fuse_normal=False` every result is bitwise what it was before P8.10, for every
-  input kind: 666 hashes of solves, kernel reductions, corrections and their errors agree with the build before
-  the change (Lanczos and Halko; in memory and backed; CSR, CSC and dense input: 514 on the synthetic data, 152
-  on `scale_25k`), and all 3,384 reference hashes of `tests/backed/reference_products.py` (3,168 of the small
-  fixtures, 216 of `scale_25k`) are unchanged, streamed and resident. A backed sparse `reduce_kernel` and a
-  correction read the file once less.
+  input kind. A backed sparse `reduce_kernel` and a correction read the file once less.
 - **The fused default: T3 (item 2 of the program), T1 in size.** Halko results on backed CSR files with cells >=
   genes change in their last digits: `run_svd`, `reduce_kernel` and the corrections, for which Halko is the
-  backed default. Nothing else changes:
-  - of the reference hashes, the 72 `svd_halko` hashes of the four CSR fixtures (3,000 x 2,000) and no other,
-    streamed and resident; the new references are `ref_sliceD2_small.json` and `ref_sliceD2_large.json`;
-  - on `scale_25k` (fewer cells than genes) 120 hashes of solves, kernel reductions and corrections with Halko
-    and Lanczos, on the CSR and the CSC file and in memory, equal the build before P8.10;
-  - CSC files, dense files, every Lanczos result and every in-memory result are bitwise unchanged.
+  backed default. CSR files with fewer cells than genes, CSC files, dense files, every Lanczos result and every in-memory
+  result are bitwise unchanged.
 - **CSR and CSC files of one matrix** gave the same Halko bits before. Now they differ by rounding (T1) when
   cells >= genes (6.7e-15 in sigma and 1.5e-13 in the sines on the synthetic data) and not at all otherwise.
   For the same reason Halko on a backed CSR file with cells >= genes no longer gives the bits of in-memory input.
-- **Goldens:** the `reduce_kernel_backed` step of `synthetic_backed` (1,200 x 1,000) moves in `csr/S_r`, `csr/U`
-  and `csr/sigma` by 2.8e-14, 9.4e-14 and 3.1e-13 (T1); `csr/A`, `csr/B` and every `csc/*` item keep their bits.
-  Whether and when the committed golden was recaptured is recorded in `plans/core_cleanup/RESULTS.md` (slice D2).
+- The hashes that were compared, and the golden of `reduce_kernel_backed` (moved at the 1e-13 level, not captured again):
+  `plans/core_cleanup/RESULTS.md` (P8, slice D2).
 
 **Known edges:**
 
@@ -969,7 +944,8 @@ carry the same few percent of uncertainty.
   fused pass. The backed sparse operator reports it by the rule; an operator written elsewhere that reported it
   with fewer rows than columns would get the other approximation. The dense backed operator reports none; if it
   ever fuses it should follow the same rule.
-- **Not run:** macOS, MKL, LLVM and Intel OpenMP.
+- **Not run:** macOS. Clang with LLVM OpenMP and MKL with Intel OpenMP pass (2026-12-31,
+  `plans/core_cleanup/linux_mkl/P8_LINUX_RESULTS.md`, "Other builds").
 
 **Related:**
 
@@ -999,30 +975,21 @@ carry the same few percent of uncertainty.
   the GIL or an `H5Guard` held; the bindings release the GIL.
 - **The I/O thread needs a CPU.** An operator whose team would run on every CPU of the process uses one thread
   less, in all its regions and in the solver, so the team size stays constant (the libgomp rule). Such a pass reads
-  ahead only while its own work is at least 15% of its read time. With fewer than 6 threads, or with a resident
-  store, a full team is left as it is and does not read ahead.
+  ahead only while its own work is at least 15% of its read time. If the team or the CPUs are fewer than 6, or with a resident
+  store, a full team is left as it is and does not read ahead. (Until 2026-12-31 the limit of 6 looked at the requested
+  threads only: `OMP_NUM_THREADS=8` on 2 CPUs left a team of one, and passes took 1.6-1.9 times as long.)
 - **An error of a read** is raised when its block is due, after the blocks before it, as without prefetch.
 - Blocks below 1 MiB of raw bytes, column takes and dense files do not read ahead.
 
 **Rationale:**
 
-- Reading is 55 to 93% of a streamed pass and was strictly serial with the computation. Median of three alternating
-  runs (Xeon 8581C, 48 hardware threads, file in the page cache; 30 components), off -> on:
-
-  | Streamed | 8 threads | 48 threads |
-  |---|---:|---:|
-  | `run_svd`, 200k, Halko (the criterion) | 25.1 -> 16.0 s | 16.1 -> 12.0 s |
-  | `run_svd`, 200k, Lanczos | 51.3 -> 45.6 s | 52.6 -> 52.7 s |
-  | `run_svd`, 25k, Halko | 4.85 -> 3.20 s | 3.65 -> 3.20 s |
-  | `run_svd`, 25k, Lanczos | 7.63 -> 6.64 s | 7.44 -> 7.13 s |
-  | `reduce_kernel`, 200k, Halko | 34.0 -> 27.0 s | 21.9 -> 19.0 s |
-
-  The rule set beforehand was: on if the criterion saves 10% at 8 and at 48 threads and nothing gets more than 2%
-  slower.
-- Without the CPU rule the 48-thread criterion saved only about 5%: the thread that shared its CPU with the reads
-  held up every region, and the products took twice as long. Without the 15% rule, passes with 1 or 8 columns on a full
-  team were up to 8% slower, since they have almost no work to overlap and the read is up to a tenth slower next to
-  a busy team.
+- Reading is 55 to 93% of a streamed pass and was strictly serial with the computation. Streamed Halko `run_svd` on 200k
+  cells, the criterion, takes 16.0 instead of 25.1 s at 8 threads and 12.0 instead of 16.1 s at 48; Lanczos, which hardly
+  computes, gains 11% at 8 threads and nothing at 48. Tables: `plans/core_cleanup/RESULTS.md` (P8, slice D3).
+- The rule set beforehand was: on if the criterion saves 10% at 8 and at 48 threads and nothing gets more than 2% slower.
+- Without the CPU rule the criterion saved only about 5% at 48 threads: the thread that shared its CPU with the reads
+  held up every region. Without the 15% rule, passes with 1 or 8 columns on a full team were up to 8% slower, since they
+  have almost no work to overlap and the read is slower next to a busy team.
 
 **Effect:** T0. Memory: a pass holds one more raw block (about 125 MB at 200k and the default chunk size).
 The block plan does not count it: counting it would shrink the blocks of an operator at its byte limit.
@@ -1034,11 +1001,11 @@ The block plan does not count it: counting it would shrink the blocks of an oper
 - **HDF5's own buffers.** For compressed files the I/O thread's allocator arena keeps some of the library's
   decompression buffers (14 MB in the memory test, with HDF5 2.3.1). They do not grow from pass to pass.
 - **A resident solve on every CPU** reads its first pass without prefetch.
-- **Not run:** macOS, MKL, LLVM and Intel OpenMP.
+- **Not run:** macOS. Clang with LLVM OpenMP and MKL with Intel OpenMP pass (2026-12-31).
 
 **Related:** `src/libactionet/context/DECISIONS.md` "Read-ahead of the next block"; `docs/api/io.md` ("Reading ahead");
-`tests/backed/test_backed_prefetch.py`, `src/libactionet/tests/test_read_ahead.cpp`; `plans/core_cleanup/RESULTS.md`
-(P8, slice D3).
+`tests/backed/test_backed_prefetch.py` (with the limit per block), `src/libactionet/tests/test_read_ahead.cpp`,
+`test_backed_resident.cpp` (with the 15% rule); `plans/core_cleanup/RESULTS.md` (P8, slice D3).
 
 ### Column takes read the indices, then only the values they need (P8.12, 2026-12-30)
 
@@ -1051,18 +1018,12 @@ The block plan does not count it: counting it would shrink the blocks of an oper
   chunk), as before. New: for at most 50% of the chunks, if a chunk is at most 1 MiB (HDF5's default chunk cache)
   and there is at most one point per 256 values. Else with one read of the block's values.
 - Blocks that are in memory already are used from there.
+- A CSC file is read column by column, and a column that is requested more than once is read once, for both outputs.
 
 **Rationale:**
 
-- Median of three alternating runs, 200k cells (519M nonzeros), 48 threads, file in the page cache:
-
-  | Columns | Dense output | Sparse output |
-  |---:|---:|---:|
-  | 1 | 1.35 -> 0.55 s | 1.99 -> 0.57 s |
-  | 10 | 4.15 -> 1.45 s | 2.08 -> 1.33 s |
-  | 100 | 3.85 -> 1.42 s | 2.46 -> 1.48 s |
-  | 1000 | 5.01 -> 2.57 s | 5.40 -> 2.10 s |
-
+- At 200k cells and 48 threads a take of 1 to 1000 columns takes 0.35 to 0.51 of its former time with dense and 0.29 to 0.64
+  with sparse output. Tables: `plans/core_cleanup/RESULTS.md` (P8, slice F).
 - For contiguous data 5% stays: from a cold disk, points at 5% of the 4 KiB units already take twice as long as the
   whole block (warm, a tenth of it).
 - For chunked data HDF5 reads whole chunks either way. At 50% of the chunks points take 0.3 to 0.7 of the time of the
@@ -1650,7 +1611,7 @@ down from `12.3 s` / `8.7 s` with retired IRLB) and `47-51 s` backed with Halko.
   (with oversampling 10; "Halko oversampling is 10" above).
   Halko is the default for dense and backed data. Pass
   `svd_algorithm="lanczos"` (formerly `"irlb"`) for accurate results.
-- Halko's iteration count is revisited with P8.10.
+- Halko's iteration count stays 5 (P8 slice G, decided by the user on 2026-12-30).
 
 **Effect:** T3 for every reduction and everything computed from it. Results
 from earlier versions cannot be reproduced exactly.
@@ -1767,8 +1728,8 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
   `H5Pset_file_locking`. CMake and a compile-time `#error` both enforce it.
 - Native read-only opens use HDF5's default file-locking flags, the same as
   h5py and AnnData, so `HDF5_USE_FILE_LOCKING` applies to them. If that open
-  fails, they retry once with locking disabled; HDF5 error printing is
-  suppressed for the first attempt only.
+  fails, they retry once with locking disabled. HDF5 error printing is
+  suppressed for both attempts; the exception carries the reason.
 - Native writers (the private temporary destination of a rewrite) use the
   default strict locking with no fallback.
 - actionet never sets `HDF5_USE_FILE_LOCKING`.

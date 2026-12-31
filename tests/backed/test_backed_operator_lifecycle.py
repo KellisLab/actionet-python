@@ -8,13 +8,13 @@ constructor: ``_core.create_backed_operator`` is the only way to make one.
 
 from __future__ import annotations
 
-import anndata as ad
 import numpy as np
-import pandas as pd
 import pytest
 import scipy.sparse as sp
 
 import actionet._core as _core
+
+from .helpers import as_format, open_operator, write_anndata
 
 N_OBS, N_VARS = 60, 24
 FORMATS = ("csr", "csc", "dense")
@@ -28,19 +28,11 @@ def _matrix(seed: int = 21) -> np.ndarray:
 @pytest.fixture(scope="module")
 def paths(tmp_path_factory):
     root = tmp_path_factory.mktemp("lifecycle")
-    X = _matrix()
-    out = {}
-    for fmt in FORMATS:
-        stored = {"csr": sp.csr_matrix, "csc": sp.csc_matrix, "dense": np.asarray}[fmt](X)
-        obs = pd.DataFrame(index=[f"c{i}" for i in range(N_OBS)])
-        var = pd.DataFrame(index=[f"g{i}" for i in range(N_VARS)])
-        out[fmt] = str(root / f"{fmt}.h5ad")
-        ad.AnnData(X=stored, obs=obs, var=var).write_h5ad(out[fmt])
-    return out
+    return {fmt: write_anndata(root / f"{fmt}.h5ad", as_format(_matrix(), fmt)) for fmt in FORMATS}
 
 
 def _open(path: str, **kwargs):
-    return _core.create_backed_operator(file_path=path, group_path="/X", chunk_size=16, n_threads=2, **kwargs)
+    return open_operator(path, chunk_size=16, n_threads=2, **kwargs)
 
 
 def _graph() -> sp.csr_matrix:
@@ -70,12 +62,12 @@ def _consumers(fmt: str):
         "run_svd[halko]": lambda op: _core.run_svd(op, k=3, seed=0, algorithm=1, verbose=False),
         "reduce_kernel": lambda op: _core.reduce_kernel(op, k=3, svd_alg=1, seed=0, verbose=False),
         "reduce_kernel_from_svd": lambda op: _core.reduce_kernel_from_svd(op, u, np.ones(3), v, verbose=False),
-        "operator_product[forward]": lambda op: _core.operator_product(op, forward, "forward"),
-        "operator_product[transpose]": lambda op: _core.operator_product(op, transpose, "transpose"),
-        "operator_product[normal]": lambda op: _core.operator_product(op, forward, "normal"),
+        "operator_product[forward]": lambda op: _core._debug.operator_product(op, forward, "forward"),
+        "operator_product[transpose]": lambda op: _core._debug.operator_product(op, transpose, "transpose"),
+        "operator_product[normal]": lambda op: _core._debug.operator_product(op, forward, "normal"),
         "design_product[labels]": lambda op: _core.design_product(op, labels=labels, n_levels=[3, 2]),
         "design_product[dense]": lambda op: _core.design_product(op, dense=transpose),
-        "backed_row_stats": _core.backed_row_stats,
+        "backed_row_stats": _core._debug.backed_row_stats,
         "backed_take_columns[dense]": lambda op: _core.backed_take_columns(op, cols),
         "backed_take_columns[sparse]": lambda op: _core.backed_take_columns(op, cols, prefer_sparse=True),
         "backed_take_columns[rows]": lambda op: _core.backed_take_columns(op, cols, row_indices=rows),
@@ -125,12 +117,12 @@ def test_closed_operator_rejects_every_reader(paths, fmt, name, capfd):
 def test_closed_operator_with_lazy_transform_rejects_readers(paths, fmt):
     scale = np.linspace(0.5, 2.0, N_OBS)
     op = _open(paths[fmt], row_scale_factors=scale, apply_log1p=True, log_scale=1.0)
-    _core.backed_row_stats(op)
+    _core._debug.backed_row_stats(op)
     _core.close_backed_operator(op)
     for call in (
-        _core.backed_row_stats,
+        _core._debug.backed_row_stats,
         lambda o: _core.backed_take_columns(o, np.array([1], dtype=np.int64)),
-        lambda o: _core.operator_product(o, np.ones((N_VARS, 1)), "forward"),
+        lambda o: _core._debug.operator_product(o, np.ones((N_VARS, 1)), "forward"),
     ):
         with pytest.raises(ValueError, match="operator is closed"):
             call(op)

@@ -142,7 +142,8 @@ only the centering of `reduce_kernel`.
 
 - A correction runs a full truncated SVD and takes about as long as
   `reduce_kernel`: ~6 s in memory (vs ~4 s for `reduce_kernel`) and about
-  45–50 s backed for 200,000 cells on a 14-core laptop.
+  45–50 s backed for 200,000 cells on a 14-core laptop. The backed time was
+  measured with an older version; streamed solves are several times faster now.
 - `svd_algorithm`, `max_iter` and `seed` work as in `reduce_kernel`. Lanczos
   (`"lanczos"`, the default for sparse in-memory data) gives singular values accurate to about `1e-9`–`1e-8`.
   Halko (`"halko"`, the default for dense and backed data) can be 4-7% off in its weakest

@@ -95,12 +95,12 @@ def _resolve_input(
                     f"guide_names length ({inferred_names.size}) does not match n_guides ({source.n_vars})"
                 )
 
-        if source.is_backed:
+        if source.reads_file:
             cm = open_backed_operator_for(
                 X,
                 layer=layer,
                 context="guide_call_gmm",
-                chunk_size=max(1, int(backed_chunk_size)),
+                chunk_size=backed_chunk_size,
                 n_threads=int(n_threads),
             )
             op = cm.__enter__()

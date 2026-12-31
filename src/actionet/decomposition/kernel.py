@@ -30,8 +30,8 @@ from .svd import (
     _lazy_solver_params,
     _normalize_algorithm,
     _open_solver_operator,
+    _select_svd_algorithm,
     _select_svd_algorithm_backed,
-    _select_svd_algorithm_inmemory,
     _svd_diagnostics,
     _warn_if_not_converged,
 )
@@ -71,7 +71,9 @@ def reduce_kernel(
     n_components : int
         Number of SVD components to retain (at least 1).
     layer : str or None
-        Layer to use (None uses ``.X``).
+        Layer to use (None uses ``.X``). A layer of a backed object is used as
+        AnnData holds it in memory; the ``backed_*`` options then have no
+        effect.
     key_added : str
         Base key under which to store results in ``adata.obsm``, ``adata.varm``,
         and ``adata.uns``.
@@ -152,7 +154,8 @@ def reduce_kernel(
     - ``used_precomputed_svd``: True when the caller supplied
       ``precomputed_svd``.
     - ``operator_mode``: True when the kernel ran over a backed HDF5
-      operator (streaming path) instead of an in-memory matrix.
+      operator (streaming path) instead of an in-memory matrix. False for
+      layers, which AnnData holds in memory.
     - ``max_iter``, ``seed``: the solver settings requested, and
       ``svd_converged``, ``svd_n_restarts``, ``svd_n_matvec``: its
       diagnostics (see :func:`.svd.run_svd`). All absent when
@@ -190,7 +193,7 @@ def reduce_kernel(
             UserWarning,
             stacklevel=2,
         )
-    use_operator = source.is_backed
+    use_operator = source.reads_file
     algorithm_name = _normalize_algorithm(svd_algorithm, context="svd_algorithm")
 
     if not inplace:
@@ -229,7 +232,7 @@ def reduce_kernel(
     else:
         S = anndata_to_matrix(adata, layer=layer)
         svd_algorithm_id = (
-            None if used_precomputed_svd else _select_svd_algorithm_inmemory(S, algorithm_name, verbose)
+            None if used_precomputed_svd else _select_svd_algorithm(source, S, algorithm_name, verbose)
         )
 
         if precomputed_svd is None:

@@ -8,10 +8,26 @@ block widths, and stores the SHA-256 of each result.
     python tests/backed/reference_products.py --compare base.json
     python tests/backed/reference_products.py --compare base.json --large /data/.../scale_subset_25k.h5ad
 
-``--compare`` exits with 1 when a hash differs and prints the cases, grouped by
-kind. ``--memory`` also checks every untransformed product against the
-in-memory kernels. Keys that are missing on one side are listed but are not an
-error (``--strict-keys`` makes them one).
+The script imports nothing from the tests, so a copy of it can run with another
+build. Builds in which the test hooks are not yet in ``_core._debug`` need the
+script of their own commit.
+
+**References.** There is no reference file in the repository: write one with the
+build before a change and compare the build after it, on the same machine and
+with the same thread settings. The hashes belong to the machine: dense products
+run in BLAS, whose result depends on the library, on the CPU and on its thread
+count (``OPENBLAS_NUM_THREADS``, ``OMP_NUM_THREADS``), the solves use BLAS and
+LAPACK too, and the transforms use the ``log1p`` of the C library. ``--memory`` needs no reference:
+it checks every untransformed product against the in-memory kernels of the same
+build, sparse ones bit for bit::
+
+    python tests/backed/reference_products.py --memory
+
+``--compare`` prints how many cases have a reference and those that differ,
+grouped by kind. It exits with 1 when a hash differs, or when no case has a
+reference (a file of another script or of other options compares nothing). Keys
+that are missing on one side are listed but are not an error (``--strict-keys``
+makes them one).
 
 ``--resident`` creates every operator with resident mode forced on (the sparse
 operators keep their decoded blocks; dense ones ignore it). The hashes must be
@@ -184,7 +200,7 @@ def run_cases(name, path, memory, *, chunks, threads, widths, heavy, check_memor
                                                   **({} if prefetch is None else {"prefetch": prefetch}),
                                                   **targs)
                 if prefetch and is_sparse:
-                    _core.set_backed_prefetch_min_bytes(op, 0)  # the fixtures' blocks are small
+                    _core._debug.set_backed_prefetch_min_bytes(op, 0)  # the fixtures' blocks are small
                 key = f"{name}|{tname}|chunk={chunk}|threads={nt}"
                 if resident and is_sparse and not op.resident_capable:
                     mismatches.append(f"{key}: the operator is not resident")
@@ -195,13 +211,13 @@ def run_cases(name, path, memory, *, chunks, threads, widths, heavy, check_memor
                                       f"with fuse_normal={fuse_normal}")
                 try:
                     for q in widths:
-                        Y = _core.operator_product(op, blocks_fwd[q], "forward")
+                        Y = _core._debug.operator_product(op, blocks_fwd[q], "forward")
                         results[f"{key}|forward|q={q}"] = digest(Y)
-                        Z = _core.operator_product(op, blocks_t[q], "transpose")
+                        Z = _core._debug.operator_product(op, blocks_t[q], "transpose")
                         results[f"{key}|transpose|q={q}"] = digest(Z)
                         if check_memory and tname == "raw":
-                            Ym = _core.operator_product(memory, blocks_fwd[q], "forward")
-                            Zm = _core.operator_product(memory, blocks_t[q], "transpose")
+                            Ym = _core._debug.operator_product(memory, blocks_fwd[q], "forward")
+                            Zm = _core._debug.operator_product(memory, blocks_t[q], "transpose")
                             if is_sparse and not (np.array_equal(Y, Ym) and np.array_equal(Z, Zm)):
                                 mismatches.append(f"{key}|q={q}: backed product differs from the in-memory kernel")
                             if not is_sparse and not (np.allclose(Y, Ym, rtol=1e-12, atol=1e-12)
@@ -213,7 +229,7 @@ def run_cases(name, path, memory, *, chunks, threads, widths, heavy, check_memor
                         Gm = _core.design_product(memory, labels=labels, n_levels=levels)
                         if not np.array_equal(G, Gm):
                             mismatches.append(f"{key}: backed indicator product differs from the in-memory kernel")
-                    results[f"{key}|rowstats"] = digest(*_core.backed_row_stats(op))
+                    results[f"{key}|rowstats"] = digest(*_core._debug.backed_row_stats(op))
                     results[f"{key}|take_dense"] = digest(_core.backed_take_columns(op, cols))
                     results[f"{key}|take_dense_rows"] = digest(_core.backed_take_columns(op, cols_many, row_indices=rows))
                     results[f"{key}|take_sparse"] = digest(_core.backed_take_columns(op, cols_many, prefer_sparse=True))
@@ -243,12 +259,16 @@ def compare(new, ref, strict_keys):
     for k in different:
         parts = k.split("|")
         by_kind[(parts[1], parts[4])].append(k)
-    print(f"{len(new)} cases, {len(different)} differ, {len(missing)} missing, {len(added)} new")
+    matched = len(new) - len(added)
+    print(f"{len(new)} cases, {matched} with a reference, {len(different)} differ, {len(missing)} missing, "
+          f"{len(added)} without a reference")
+    if matched == 0:
+        print("  nothing was compared: no case of this run is in the reference file")
     for (tname, kind), keys in sorted(by_kind.items()):
         print(f"  {tname:8s} {kind:24s} {len(keys):4d} differ, e.g. {keys[0]}")
     if missing:
         print(f"  missing, e.g. {missing[0]}")
-    return bool(different) or (strict_keys and bool(missing or added))
+    return matched == 0 or bool(different) or (strict_keys and bool(missing or added))
 
 
 def main() -> int:

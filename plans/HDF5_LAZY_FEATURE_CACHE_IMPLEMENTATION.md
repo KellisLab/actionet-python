@@ -3,7 +3,9 @@
 Date: 2026-07-26  
 Status: proposed; revised to preserve the AnnData-only public model  
 Scope: backed CSR feature extraction only  
-Public data model: AnnData remains the sole Python data model
+Public data model: AnnData remains the sole Python data model  
+Note (2026-12-31): `MatrixSource.feature_subset` was removed; plotting and imputation share `read_columns` of `matrix_source.py`,
+which takes its place in this draft
 
 ## Decision
 

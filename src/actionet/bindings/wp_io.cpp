@@ -390,19 +390,6 @@ void init_io(py::module_ &m) {
 
     m.attr("BACKED_FUSE_NORMAL_DEFAULT") = actionet::backed::kFuseNormalDefault;
     m.attr("BACKED_PREFETCH_DEFAULT") = actionet::backed::kPrefetchDefault;
-    m.attr("BACKED_PREFETCH_MIN_BYTES") = actionet::backed::kPrefetchMinBytes;
-
-    m.def("set_backed_prefetch_min_bytes",
-          [](std::shared_ptr<actionet::MatrixOperator> op, std::size_t bytes) {
-              auto* sparse = dynamic_cast<actionet::BackedSparseMatrixOperator*>(op.get());
-              if (sparse == nullptr) {
-                  throw std::runtime_error("set_backed_prefetch_min_bytes: not a backed sparse operator");
-              }
-              sparse->setPrefetchMinBytes(bytes);
-          },
-          "Raw bytes from which a block is read ahead (BACKED_PREFETCH_MIN_BYTES by default), for tests and "
-          "measurements: 0 reads every block ahead",
-          py::arg("op"), py::arg("bytes"));
 
     m.def("close_backed_operator", &close_backed_operator,
           "Release the HDF5 handles and buffers of a backed matrix operator. Later calls that read the "
@@ -426,106 +413,6 @@ void init_io(py::module_ &m) {
               return py::reinterpret_borrow<py::object>(g_installed_outer_lock);
           },
           "The lock object installed by set_hdf5_outer_lock, or None");
-
-    m.def("hdf5_guard_counters",
-          []() {
-              const actionet::h5::GuardCounters counters = actionet::h5::guard_counters();
-              py::dict out;
-              out["guarded_sections"] = counters.guarded_sections;
-              out["outer_lock_sections"] = counters.outer_lock_sections;
-              out["readonly_opens"] = counters.readonly_opens;
-              return out;
-          },
-          "Counters of the core's HDF5 sections since the start of the process, for tests: guarded sections "
-          "entered, those that took the outer lock, and files opened read-only");
-
-    m.def("backed_row_stats",
-          [](std::shared_ptr<actionet::MatrixOperator> op) -> py::tuple {
-              arma::vec row_sum, row_sum_sq, nnz;
-              interruptible([&] {
-                  dispatch_backed_op(op, "backed_row_stats", [&](auto& concrete_op) {
-                      concrete_op.rowStats(row_sum, row_sum_sq, nnz);
-                  });
-              });
-              return py::make_tuple(move_to_numpy(std::move(row_sum)), move_to_numpy(std::move(row_sum_sq)),
-                                    move_to_numpy(std::move(nnz)));
-          },
-          "Sum, sum of squares and stored-entry count of a backed matrix operator's rowStats, for tests",
-          py::arg("op"));
-
-    m.def("backed_pattern_counts",
-          [](std::shared_ptr<actionet::MatrixOperator> op) -> py::array_t<double> {
-              auto* sparse = dynamic_cast<actionet::BackedSparseMatrixOperator*>(op.get());
-              if (sparse == nullptr) {
-                  throw std::runtime_error("backed_pattern_counts: not a backed sparse operator");
-              }
-              arma::vec counts(sparse->cols(), arma::fill::zeros);
-              interruptible([&] {
-                  const bool csr = sparse->isCSR();
-                  sparse->for_each_block(
-                      [&](const actionet::backed::DecodedBlock& block) {
-                          const actionet::SparseView view = block.pattern();
-                          actionet::backed::visit_typed(view, [&](const auto* indptr, const auto* indices, const auto*) {
-                              for (std::int64_t o = 0; o < view.outer(); ++o) {
-                                  if (!csr) {
-                                      counts(block.outer_begin() + static_cast<arma::uword>(o)) +=
-                                          static_cast<double>(indptr[o + 1] - indptr[o]);
-                                      continue;
-                                  }
-                                  for (auto p = indptr[o]; p < indptr[o + 1]; ++p) {
-                                      counts(static_cast<arma::uword>(indices[p])) += 1.0;
-                                  }
-                              }
-                          });
-                      },
-                      actionet::backed::BlockContent::Indices);
-              });
-              return move_to_numpy(std::move(counts));
-          },
-          "Stored entries per column of a backed sparse operator, from one pass that asks for the pattern "
-          "only (for_each_block with BlockContent::Indices; `data` is not read), for tests",
-          py::arg("op"));
-
-    m.def("backed_block_profile",
-          [](std::shared_ptr<actionet::MatrixOperator> op, bool reset) -> py::dict {
-              auto* sparse = dynamic_cast<actionet::BackedSparseMatrixOperator*>(op.get());
-              if (sparse == nullptr) {
-                  throw std::runtime_error("backed_block_profile: not a backed sparse operator");
-              }
-              const actionet::BackedSparseMatrixOperator::BlockProfile profile = sparse->blockProfile();
-              if (reset) {
-                  sparse->resetBlockProfile();
-              }
-              py::dict out;
-              out["n_blocks"] = sparse->blocks().size();
-              out["blocks_loaded"] = profile.blocks_loaded;
-              out["blocks_read"] = profile.blocks_read;
-              out["blocks_from_store"] = profile.blocks_from_store;
-              out["value_reads"] = profile.value_reads;
-              out["nnz_read"] = profile.nnz_read;
-              out["bytes_read"] = profile.bytes_read;
-              out["blocks_canonicalized"] = profile.blocks_canonicalized;
-              out["read_seconds"] = profile.read_seconds;
-              out["decode_seconds"] = profile.decode_seconds;
-              out["visit_seconds"] = profile.visit_seconds;
-              out["blocks_prefetched"] = profile.blocks_prefetched;
-              out["prefetch_read_seconds"] = profile.prefetch_read_seconds;
-              out["prefetch_wait_seconds"] = profile.prefetch_wait_seconds;
-              out["resident_capable"] = profile.resident_capable;
-              out["resident_blocks"] = profile.resident_blocks;
-              out["resident_value_blocks"] = profile.resident_value_blocks;
-              out["resident_bytes"] = profile.resident_bytes;
-              out["resident_decoded_bytes"] = profile.resident_decoded_bytes;
-              return out;
-          },
-          "Accumulated counts and times of the block source of a backed sparse operator, for tests and "
-          "measurements: blocks handed out, blocks read, blocks that came from the resident store, reads that "
-          "included `data`, nonzeros and bytes read, blocks that were canonicalized, and seconds in reads, decodes "
-          "and consumers; the blocks that were read ahead (`prefetch`), the seconds of those reads (part of "
-          "`read_seconds`) and the seconds the calling thread waited for them. `reset` zeroes them. The `resident_*` entries are the state of the resident store now: "
-          "whether blocks are kept, the blocks kept (and those with values), their bytes, and the bytes of the "
-          "whole matrix when every block is kept",
-          py::arg("op"), py::arg("reset") = false);
 
     m.def("backed_take_columns",
           [](std::shared_ptr<actionet::MatrixOperator> op,

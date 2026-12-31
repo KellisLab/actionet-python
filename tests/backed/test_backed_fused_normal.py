@@ -28,6 +28,8 @@ These tests are the permanent form of the slice's checks:
   ``run_svd``, ``reduce_kernel`` and a correction, and do not depend on the
   thread count, the blocking or the resident store; a CSR and a CSC file of
   one tall matrix therefore differ by rounding, and of a wide one not at all;
+- ``run_action`` makes the same decisions from a fused and an unfused
+  reduction, with C and H at the ACTION tolerance;
 - a correction whose stored history does not match still raises its error, now
   from inside the solve, and leaves the operator usable; Ctrl-C during the
   first pass of a solve stops it;
@@ -48,30 +50,24 @@ from actionet.decomposition import svd as svd_module
 from actionet.io.matrix_source import MatrixSource
 from actionet.io.operator import open_backed_operator_for
 
-from .test_backed_block_products import (
+from .helpers import (
+    KEEP,
+    MAX_LATENCY,
+    WIDTHS,
     as_format,
+    assert_same,
     backed,
     count_matrix,
+    interrupted,
     lazy_transforms,
     make_noncanonical,
     real_matrix,
+    write_dense,
+    write_slow_file,
     write_sparse,
 )
-from .test_backed_interrupt import (
-    MAX_LATENCY,
-    MAX_ROWS,
-    MIN_ROWS,
-    PROBE_ROWS,
-    TARGET_PASS_SECONDS,
-    _interrupted,
-    _pass_seconds,
-    _write_sparse,
-)
 
-# Larger than any matrix: the blocks are kept.
-KEEP = 2**64 - 1
 LANCZOS, HALKO = 0, 1
-WIDTHS = (1, 8, 40)
 # (chunk_size, io_target_chunk_bytes): one slice per block, a few slices, the whole file.
 BLOCKINGS = ((1, 0), (7, 0), (10**6, 1 << 30))
 # One thread, several, and all the runtime offers.
@@ -116,15 +112,9 @@ def batch_labels(n_cells):
 
 def passes(op):
     """Passes over the file since the last call: blocks read over blocks. Resets the profile."""
-    profile = _core.backed_block_profile(op, True)
+    profile = _core._debug.backed_block_profile(op, True)
     assert profile["n_blocks"] > 1 and not profile["resident_capable"], "count passes on a streamed operator"
     return profile["blocks_read"] / profile["n_blocks"]
-
-
-def same(got, expected, context):
-    assert got.keys() == expected.keys(), context
-    for name in expected:
-        assert np.array_equal(got[name], expected[name]), f"{context}: {name} differs"
 
 
 def solve_all(S, algorithm, k=10):
@@ -205,7 +195,7 @@ def test_normal_product_has_the_bits_of_matmat_then_rmatmat(product_files, fmt, 
                         assert op.normal_matmat_is_fused == fused, context
                         # The blockings are what they are meant to be: one slice per block, a few
                         # (the planner aims below chunk_size slices), and the whole file.
-                        n_blocks = _core.backed_block_profile(op)["n_blocks"]
+                        n_blocks = _core._debug.backed_block_profile(op)["n_blocks"]
                         n_slices = n_obs if fmt == "csr" else n_var
                         if chunk == 1:
                             assert n_blocks == n_slices, context
@@ -214,11 +204,11 @@ def test_normal_product_has_the_bits_of_matmat_then_rmatmat(product_files, fmt, 
                         else:
                             assert 1 < n_blocks < n_slices, context
                         for q in WIDTHS:
-                            _core.backed_block_profile(op, True)
-                            Y, Z = _core.operator_product(op, blocks[q], "normal")
-                            profile = _core.backed_block_profile(op, True)
-                            Y_two = _core.operator_product(op, blocks[q], "forward")
-                            Z_two = _core.operator_product(op, Y_two, "transpose")
+                            _core._debug.backed_block_profile(op, True)
+                            Y, Z = _core._debug.operator_product(op, blocks[q], "normal")
+                            profile = _core._debug.backed_block_profile(op, True)
+                            Y_two = _core._debug.operator_product(op, blocks[q], "forward")
+                            Z_two = _core._debug.operator_product(op, Y_two, "transpose")
                             assert np.array_equal(Y, Y_two), f"{context}, {q} columns: Y differs from matmat"
                             assert np.array_equal(Z, Z_two), f"{context}, {q} columns: Z differs from rmatmat"
                             # Nothing depends on the blocking, the threads, the store or the option.
@@ -231,9 +221,9 @@ def test_normal_product_has_the_bits_of_matmat_then_rmatmat(product_files, fmt, 
     # The bits of the in-memory kernels on the matrix the transform stands for.
     if tname == "raw":
         for q in WIDTHS:
-            Y = _core.operator_product(M, blocks[q], "forward")
+            Y = _core._debug.operator_product(M, blocks[q], "forward")
             assert np.array_equal(first[q][0], Y)
-            assert np.array_equal(first[q][1], _core.operator_product(M, Y, "transpose"))
+            assert np.array_equal(first[q][1], _core._debug.operator_product(M, Y, "transpose"))
 
 
 @pytest.mark.parametrize("fmt", ["csr", "csc"])
@@ -255,14 +245,14 @@ def test_normal_product_of_a_noncanonical_float32_file(tmp_path, fmt, tname):
                                 resident_budget_bytes=budget, fuse_normal=fuse, **targs) as op:
                         for q in (1, 8):
                             P = np.asfortranarray(np.random.default_rng(q).standard_normal((X.shape[1], q)))
-                            Y, Z = _core.operator_product(op, P, "normal")
-                            Y_two = _core.operator_product(op, P, "forward")
+                            Y, Z = _core._debug.operator_product(op, P, "normal")
+                            Y_two = _core._debug.operator_product(op, P, "forward")
                             assert np.array_equal(Y, Y_two), context
-                            assert np.array_equal(Z, _core.operator_product(op, Y_two, "transpose")), context
+                            assert np.array_equal(Z, _core._debug.operator_product(op, Y_two, "transpose")), context
                             if q not in first:
                                 first[q] = (Y, Z)
                             assert np.array_equal(Y, first[q][0]) and np.array_equal(Z, first[q][1]), context
-                        assert _core.backed_block_profile(op)["blocks_canonicalized"] > 0
+                        assert _core._debug.backed_block_profile(op)["blocks_canonicalized"] > 0
 
 
 @pytest.mark.parametrize("fmt", ["csr", "csc"])
@@ -271,15 +261,15 @@ def test_normal_product_edges(product_files, fmt, fuse):
     path, M = product_files[fmt]
     n_obs, n_var = M.shape
     with backed(path, chunk_size=7, fuse_normal=fuse) as op:
-        Y, Z = _core.operator_product(op, np.zeros((n_var, 0), order="F"), "normal")
+        Y, Z = _core._debug.operator_product(op, np.zeros((n_var, 0), order="F"), "normal")
         assert Y.shape == (n_obs, 0) and Z.shape == (n_var, 0)
         # A product after the empty one is still right.
         P = np.asfortranarray(np.random.default_rng(0).standard_normal((n_var, 2)))
-        Y, Z = _core.operator_product(op, P, "normal")
-        assert np.array_equal(Y, _core.operator_product(M, P, "forward"))
-        assert np.array_equal(Z, _core.operator_product(M, Y, "transpose"))
+        Y, Z = _core._debug.operator_product(op, P, "normal")
+        assert np.array_equal(Y, _core._debug.operator_product(M, P, "forward"))
+        assert np.array_equal(Z, _core._debug.operator_product(M, Y, "transpose"))
     with pytest.raises(ValueError, match="operator is closed"):
-        _core.operator_product(op, P, "normal")
+        _core._debug.operator_product(op, P, "normal")
     # The answer about the format outlives the file handle.
     assert op.normal_matmat_is_fused == (fuse and fmt == "csr")
 
@@ -317,14 +307,14 @@ def test_operator_fuses_by_format_shape_and_option_only(shape_files, shape, fmt)
                         flags.add(op.normal_matmat_is_fused)
                         # A product (it fills the store, if there is one): one pass where the
                         # operator says so, and the bits of the two products either way.
-                        _core.backed_block_profile(op, True)
-                        Y, Z = _core.operator_product(op, P, "normal")
-                        profile = _core.backed_block_profile(op, True)
+                        _core._debug.backed_block_profile(op, True)
+                        Y, Z = _core._debug.operator_product(op, P, "normal")
+                        profile = _core._debug.backed_block_profile(op, True)
                         if budget == 0 and profile["n_blocks"] > 1:
                             assert profile["blocks_read"] == (1 if expected else 2) * profile["n_blocks"], context
-                        Y_two = _core.operator_product(op, P, "forward")
+                        Y_two = _core._debug.operator_product(op, P, "forward")
                         assert np.array_equal(Y, Y_two), context
-                        assert np.array_equal(Z, _core.operator_product(op, Y_two, "transpose")), context
+                        assert np.array_equal(Z, _core._debug.operator_product(op, Y_two, "transpose")), context
                         flags.add(op.normal_matmat_is_fused)
                     flags.add(op.normal_matmat_is_fused)  # closed
         assert flags == {expected}, f"{shape} {fmt}, fuse_normal={fuse}: {flags}"
@@ -332,20 +322,14 @@ def test_operator_fuses_by_format_shape_and_option_only(shape_files, shape, fmt)
 
 def test_dense_operator_is_not_fused(tmp_path):
     """A dense file ignores the option (its fused pass is a later slice): two passes, the same products."""
-    import h5py
-
-    path = str(tmp_path / "dense.h5ad")
-    with h5py.File(path, "w") as f:
-        d = f.create_dataset("X", data=np.random.default_rng(0).random((60, 40)))
-        d.attrs["encoding-type"] = "array"
-        d.attrs["encoding-version"] = "0.2.0"
+    path = write_dense(tmp_path / "dense.h5ad", np.random.default_rng(0).random((60, 40)))
     P = np.asfortranarray(np.random.default_rng(1).standard_normal((40, 3)))
     for fuse in (None, True, False):
         with backed(path, chunk_size=16, **option(fuse)) as op:
             assert not op.normal_matmat_is_fused
-            Y, Z = _core.operator_product(op, P, "normal")
-            np.testing.assert_allclose(Y, _core.operator_product(op, P, "forward"), rtol=1e-12, atol=1e-12)
-            np.testing.assert_allclose(Z, _core.operator_product(op, Y, "transpose"), rtol=1e-12, atol=1e-12)
+            Y, Z = _core._debug.operator_product(op, P, "normal")
+            np.testing.assert_allclose(Y, _core._debug.operator_product(op, P, "forward"), rtol=1e-12, atol=1e-12)
+            np.testing.assert_allclose(Z, _core._debug.operator_product(op, Y, "transpose"), rtol=1e-12, atol=1e-12)
 
 
 @pytest.fixture(scope="module")
@@ -414,15 +398,15 @@ def test_columns_of_a_product_do_not_depend_on_the_block(product_files, fmt):
                             fuse_normal=fuse) as op:
                     for k in (1, 8, 40):
                         X = np.asfortranarray(rng.standard_normal((n_var, k)))
-                        Y = _core.operator_product(op, X, "forward")
-                        Yn, Zn = _core.operator_product(op, X, "normal")
+                        Y = _core._debug.operator_product(op, X, "forward")
+                        Yn, Zn = _core._debug.operator_product(op, X, "normal")
                         for s in (2, 4, 27):
                             context = f"{fmt}, chunk_size={chunk}, n_threads={threads}, fuse={fuse}, {k} + {s} columns"
                             R = np.asfortranarray(rng.standard_normal((n_var, s)))
-                            side = _core.operator_product(op, R, "forward")
-                            wide = _core.operator_product(op, np.asfortranarray(np.hstack([X, R])), "forward")
+                            side = _core._debug.operator_product(op, R, "forward")
+                            wide = _core._debug.operator_product(op, np.asfortranarray(np.hstack([X, R])), "forward")
                             assert np.array_equal(wide[:, :k], Y) and np.array_equal(wide[:, k:], side), context
-                            wide_y, wide_z = _core.operator_product(op, np.asfortranarray(np.hstack([X, R])), "normal")
+                            wide_y, wide_z = _core._debug.operator_product(op, np.asfortranarray(np.hstack([X, R])), "normal")
                             assert np.array_equal(wide_y[:, :k], Yn) and np.array_equal(wide_y[:, k:], side), context
                             assert np.array_equal(wide_z[:, :k], Zn), context
 
@@ -447,7 +431,7 @@ def test_unfused_backed_solves_have_the_bits_of_in_memory_solves(solve_files, fm
                 with backed(path, chunk_size=chunk, io_target_chunk_bytes=target, n_threads=threads,
                             resident_budget_bytes=budget, fuse_normal=False) as op:
                     assert not op.normal_matmat_is_fused
-                    same(solve_all(op, algorithm), expected, context)
+                    assert_same(solve_all(op, algorithm), expected, context)
 
 
 @pytest.mark.parametrize("shape", ["tall", "wide"])
@@ -474,7 +458,7 @@ def test_backed_solves_that_do_not_fuse_have_the_bits_of_in_memory_solves_by_def
                     for name in ("design", "kernel_A", "kernel_B", "batch_A", "batch_B", "basal_A", "basal_B"):
                         assert np.array_equal(got[name], expected[name]), f"{context}: {name} differs"
                 else:
-                    same(got, expected, context)
+                    assert_same(got, expected, context)
 
 
 def public_reductions(adata, algorithm):
@@ -519,7 +503,7 @@ def test_unfused_public_functions_have_the_bits_of_in_memory_input(anndata_files
 
     monkeypatch.setattr(svd_module, "open_backed_operator_for", unfused)
     expected = public_reductions(memory["tall"].copy(), algorithm)
-    same(public_reductions_backed(paths["tall"][fmt], tmp_path, algorithm), expected, f"{fmt}, {algorithm}")
+    assert_same(public_reductions_backed(paths["tall"][fmt], tmp_path, algorithm), expected, f"{fmt}, {algorithm}")
 
 
 @pytest.mark.parametrize("shape", ["tall", "wide"])
@@ -536,7 +520,7 @@ def test_public_functions_at_the_default(anndata_files, tmp_path, shape, fmt, al
     expected = public_reductions(memory[shape].copy(), algorithm)
     got = public_reductions_backed(paths[shape][fmt], tmp_path, algorithm)
     if not (fuses(fmt, SHAPES[shape]) and algorithm == "halko"):
-        same(got, expected, f"{shape} {fmt}, {algorithm}")
+        assert_same(got, expected, f"{shape} {fmt}, {algorithm}")
         return
     assert got.keys() == expected.keys()
     for key in ("action", "action_corrected", "action_basal_corrected"):
@@ -588,20 +572,16 @@ def test_mismatched_history_raises_from_inside_the_solve(solve_files, capfd, fmt
         corrected = _core.orthogonalize(op, *state, Z, algorithm, 0, 0)
         with backed(path, chunk_size=64, n_threads=0, **option(fuse)) as fresh:
             expected = _core.orthogonalize(fresh, *state, Z, algorithm, 0, 0)
-        same(corrected, expected, f"{fmt}, {algorithm}, fuse={fuse}")
+        assert_same(corrected, expected, f"{fmt}, {algorithm}, fuse={fuse}")
         if not (fused and algorithm == HALKO):
-            same(corrected, _core.orthogonalize(M, *state, Z, algorithm, 0, 0), f"{fmt}, {algorithm}: in memory")
+            assert_same(corrected, _core.orthogonalize(M, *state, Z, algorithm, 0, 0), f"{fmt}, {algorithm}: in memory")
 
 
 @pytest.fixture(scope="module")
 def slow_csr(tmp_path_factory):
-    """A CSR file whose pass with one row per block takes about TARGET_PASS_SECONDS (test_backed_interrupt)."""
-    root = tmp_path_factory.mktemp("fused_interrupt")
-    probe, probe_shape = _write_sparse(root / "probe.h5ad", "csr", PROBE_ROWS)
-    _pass_seconds(probe, probe_shape)
-    per_block = _pass_seconds(probe, probe_shape) / PROBE_ROWS
-    n = int(np.clip(TARGET_PASS_SECONDS / per_block, MIN_ROWS, MAX_ROWS))
-    return _write_sparse(root / "slow.h5ad", "csr", n)
+    """A CSR file whose pass with one row per block takes about two seconds."""
+    return write_slow_file(tmp_path_factory.mktemp("fused_interrupt"), "csr", seconds=2.0, probe=50_000,
+                           limits=(200_000, 4_000_000))
 
 
 @pytest.mark.usefixtures("sigint_handler")
@@ -611,19 +591,19 @@ def test_interrupt_in_the_first_pass_of_a_correction(slow_csr, fuse):
     path, (n_cells, n_genes) = slow_csr
     with backed(path, chunk_size=1_000_000, resident_budget_bytes=KEEP) as fast:
         kernel = _core.reduce_kernel(fast, 2, HALKO, 0, 0, False)
-        ones = _core.operator_product(fast, np.ones((n_genes, 1)), "forward")
+        ones = _core._debug.operator_product(fast, np.ones((n_genes, 1)), "forward")
     state = (kernel["S_r"], kernel["U"], kernel["A"], kernel["B"], kernel["sigma"])
     Z = np.asfortranarray(np.random.default_rng(2).standard_normal((n_genes, 1)))
 
     assert n_cells >= n_genes
     with backed(path, chunk_size=1, n_threads=1, **option(fuse)) as op:
         assert op.normal_matmat_is_fused == (fuse is None)
-        latency = _interrupted(lambda o: _core.orthogonalize(o, *state, Z, HALKO, 0, 0), op)
+        latency = interrupted(lambda o: _core.orthogonalize(o, *state, Z, HALKO, 0, 0), op)
         assert latency < MAX_LATENCY, f"interrupted after {latency:.2f} s"
-        profile = _core.backed_block_profile(op)
+        profile = _core._debug.backed_block_profile(op)
         assert 0 < profile["blocks_read"] < profile["n_blocks"]
         # The operator still works, and the interrupt left no cancellation state behind.
-        assert np.array_equal(_core.operator_product(op, np.ones((n_genes, 1)), "forward"), ones)
+        assert np.array_equal(_core._debug.operator_product(op, np.ones((n_genes, 1)), "forward"), ones)
 
 
 # ---------------------------------------------------------------------------
@@ -700,7 +680,7 @@ def test_lanczos_pass_counts(shape_files, shape, fmt):
     # The option changes nothing for Lanczos: the same passes and the same bits.
     assert results[None][0] == results[False][0]
     for a, b in zip(results[None][1:], results[False][1:]):
-        same(a, b, f"{shape} {fmt}: Lanczos with and without fuse_normal")
+        assert_same(a, b, f"{shape} {fmt}: Lanczos with and without fuse_normal")
 
 
 # ---------------------------------------------------------------------------
@@ -825,6 +805,32 @@ def test_fused_halko_equals_unfused_up_to_rounding(shape_files, shape):
     assert_halko_accuracy(unfused, M, f"unfused, {shape}")
 
 
+def test_actions_of_a_fused_and_an_unfused_reduction_are_the_same(solve_files):
+    """ACTION downstream of the two reductions: the same discrete decisions, C and H at the ACTION tolerance (T1)."""
+    path, M = solve_files["csr"]
+    actions = {}
+    for fuse in (True, False):
+        with backed(path, chunk_size=64, n_threads=1, fuse_normal=fuse) as op:
+            assert op.normal_matmat_is_fused is fuse
+            kernel = _core.reduce_kernel(op, 20, HALKO, 0, 0, False)
+        adata = ad.AnnData(obs=pd.DataFrame(index=[f"c{i}" for i in range(M.shape[0])]),
+                           obsm={"action": np.asarray(kernel["S_r"])})
+        an.run_action(adata, reduction_key="action", k_min=2, k_max=8, n_threads=1, return_c_matrices=True)
+        actions[fuse] = {name: as_format(adata.obsm[name], "dense")
+                         for name in ("H_stacked", "H_merged", "C_stacked", "C_merged")}
+        actions[fuse]["assigned"] = adata.obs["assigned_archetype"].to_numpy()
+    fused, unfused = actions[True], actions[False]
+    # The reductions differ in their last digits, or this test shows nothing.
+    assert not np.array_equal(fused["H_stacked"], unfused["H_stacked"])
+    assert np.unique(unfused["assigned"]).size > 2
+    assert np.array_equal(fused["assigned"], unfused["assigned"])
+    for name in ("C_stacked", "C_merged"):
+        # The support as the golden harness counts it: weights of about 1e-17 come and go with the rounding.
+        assert np.array_equal(fused[name] > 1e-6, unfused[name] > 1e-6), f"{name}: another support"
+    for name in ("H_stacked", "H_merged", "C_stacked", "C_merged"):
+        np.testing.assert_allclose(fused[name], unfused[name], rtol=1e-8, atol=1e-10, err_msg=name)
+
+
 def test_wide_csr_file_gives_the_unfused_bits_by_default(wide_files):
     """Fewer cells than genes: no fused pass, so the default is ``fuse_normal=False`` bit for bit."""
     path, M = wide_files["csr"]
@@ -836,7 +842,7 @@ def test_wide_csr_file_gives_the_unfused_bits_by_default(wide_files):
         assert not was_fused
         for seed in SEEDS:
             for a, b in zip(got[seed], unfused[seed]):
-                same(a, b, f"wide CSR, fuse_normal={fuse}, seed {seed}")
+                assert_same(a, b, f"wide CSR, fuse_normal={fuse}, seed {seed}")
     assert_halko_accuracy(unfused, M, "wide")
 
 
@@ -850,7 +856,7 @@ def test_csr_and_csc_files_of_one_matrix(shape_files, shape):
     for seed in (0, 1):
         if not row_fused:
             for a, b in zip(by_row[seed], by_column[seed]):
-                same(a, b, f"{shape}, seed {seed}")
+                assert_same(a, b, f"{shape}, seed {seed}")
             continue
         for name, (sigma, left, right) in agreement(by_row[seed], by_column[seed]).items():
             assert sigma <= SIGMA_AGREEMENT and left <= SINE_AGREEMENT and right <= SINE_AGREEMENT, (shape, seed, name)
@@ -871,4 +877,4 @@ def test_default_results_do_not_depend_on_threads_blocking_or_the_store(shape_fi
                     got = solve_all(op, HALKO)
                 if first is None:
                     first = got
-                same(got, first, context)
+                assert_same(got, first, context)

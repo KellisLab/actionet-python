@@ -10,29 +10,11 @@ from typing import Any, Generator, Optional
 import numpy as np
 from anndata import AnnData
 
+from .._core import BackedFileLockError
 from ._hdf5_runtime import check_hdf5_runtime
 from ._resident import check_resident_arguments, resolve_resident_budget
 
-try:
-    from .._core import BackedFileLockError
-except ImportError:  # extension not built, or built without HDF5
-
-    class BackedFileLockError(RuntimeError):
-        """A backed H5AD file could not be opened because another handle holds it."""
-
-
-# ``BackedFileLockError`` is the signal for a retry. These fragments cover errors
-# that don't carry the type: extensions built before it existed, and EAGAIN
-# from other layers. Messages that every open failure has (the file path, the
-# name of the opening function) must not be added here: they would retry
-# configuration errors such as a wrong path or a missing layer.
-_LOCK_OPEN_ERROR_FRAGMENTS = (
-    "resource temporarily unavailable",
-    "errno = 11",
-    "errno=11",
-    "eagain",
-    "unable to lock file",
-)
+from .chunking import validate_chunk_size
 
 
 def _backed_group_path(layer: Optional[str]) -> str:
@@ -52,14 +34,6 @@ def _flush_backed_handle(adata: AnnData, *, context: str) -> None:
 
     from .backed_adapter import BackedAnnDataAdapter
     BackedAnnDataAdapter(adata).flush(context=context)
-
-
-def _is_lock_open_error(exc: BaseException) -> bool:
-    """Whether a failed open may succeed when retried."""
-    if isinstance(exc, BackedFileLockError):
-        return True
-    msg = str(exc).lower()
-    return any(fragment in msg for fragment in _LOCK_OPEN_ERROR_FRAGMENTS)
 
 
 def _release_backed_handle(adata: Optional[AnnData], *, context: str) -> Optional[str]:
@@ -212,8 +186,7 @@ def _open_backed_operator(
     the options of the same names there.
 
     The open is retried, with backoff, only when it fails because another
-    handle holds the file: :class:`BackedFileLockError`, or an error whose
-    message names EAGAIN or a failed file lock. Every other failure (missing
+    handle holds the file (:class:`BackedFileLockError`). Every other failure (missing
     file, missing layer, not an HDF5 file, wrong matrix type) is raised at
     once, unchanged. After ``retry_attempts`` lock failures a
     :class:`BackedFileLockError` (a ``RuntimeError``) with the last error is
@@ -245,9 +218,7 @@ def _open_backed_operator(
                     prefetch=prefetch,
                 )
                 break
-            except Exception as exc:
-                if not _is_lock_open_error(exc):
-                    raise
+            except BackedFileLockError as exc:
                 lock_errors.append(exc)
                 if attempt + 1 < retry_attempts:
                     time.sleep(
@@ -271,6 +242,23 @@ def _open_backed_operator(
             op = None
     finally:
         _restore_backed_handle(adata, saved_mode, context=context)
+
+
+def reject_backed_view(adata: AnnData, *, context: str) -> None:
+    """Raise for an AnnData view: an operator reads the matrix of the file, not a selection.
+
+    Call it before anything reads the matrix; ``X`` of a view of a backed
+    object is loaded on every access.
+    """
+    if bool(getattr(adata, "is_view", False)):
+        raise ValueError(
+            f"{context}: backed AnnData views are not supported. The operator reads the "
+            f"whole matrix of the file, not the {adata.shape[0]} x {adata.shape[1]} "
+            "selection of the view. Materialize the selection first: "
+            "`actionet.subset_anndata(parent, obs_idx, var_idx, inplace=False, "
+            "output_file=...)` writes a backed subset, and `adata.to_memory()` loads "
+            "the view into memory."
+        )
 
 
 @contextlib.contextmanager
@@ -297,6 +285,10 @@ def open_backed_operator_for(
 ) -> Generator[Any, None, None]:
     """Open a backed operator for the ``.X`` (or a named layer) of ``adata``.
 
+    The operator reads the **file**. AnnData holds the layers of a backed object
+    in memory, where they may differ from the file; use this function for a layer
+    only if :attr:`MatrixSource.reads_file` is true for it.
+
     Consolidates the common preamble used by every backed-operator call site:
 
     - rejects AnnData views,
@@ -308,6 +300,29 @@ def open_backed_operator_for(
 
     Parameters
     ----------
+    adata
+        Backed AnnData, not a view. Its file handle is released while the
+        operator is open, and restored afterwards.
+    layer
+        Name of the layer, or ``None`` for ``.X``.
+    context
+        Name of the calling function, for error messages.
+    chunk_size
+        Largest number of rows (columns of a CSC file) in a block. A positive
+        integer.
+    lazy_transform
+        :class:`~actionet.LazyTransform` to apply to the values that are read.
+    row_scale_factors, apply_log1p, log_scale
+        The transform given directly: every value becomes
+        ``log1p(row_scale * x) * log_scale``, or ``row_scale * x`` without
+        ``apply_log1p``.
+    io_target_chunk_bytes
+        Target size of a block in bytes. ``None`` or 0: chosen from the matrix.
+    n_threads
+        Threads of the operator. ``None`` or 0: all.
+    retry_attempts, retry_backoff_seconds
+        How often an open is tried while another handle holds the file, and the
+        wait after the first failed attempt; it grows with every attempt.
     file_path
         Override for the source file path. Defaults to ``str(adata.filename)``.
         Used e.g. by ``reduce_kernel`` / ``run_svd`` when routing through a
@@ -382,15 +397,8 @@ def open_backed_operator_for(
         If another handle still holds the file after ``retry_attempts`` opens
         (see :func:`_open_backed_operator`). A ``RuntimeError`` subclass.
     """
-    if bool(getattr(adata, "is_view", False)):
-        raise ValueError(
-            f"{context}: backed AnnData views are not supported. The operator reads the "
-            f"whole matrix of the file, not the {adata.shape[0]} x {adata.shape[1]} "
-            "selection of the view. Materialize the selection first: "
-            "`actionet.subset_anndata(parent, obs_idx, var_idx, inplace=False, "
-            "output_file=...)` writes a backed subset, and `adata.to_memory()` loads "
-            "the view into memory."
-        )
+    reject_backed_view(adata, context=context)
+    chunk_size = validate_chunk_size(chunk_size, name="backed_chunk_size")
     check_resident_arguments(resident, resident_budget_bytes)
 
     if lazy_transform is not None:
@@ -402,7 +410,6 @@ def open_backed_operator_for(
         row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
             source,
             lazy_transform=lazy_transform,
-            backed_chunk_size=chunk_size,
         )
 
     resolved_file_path = file_path if file_path is not None else str(adata.filename)

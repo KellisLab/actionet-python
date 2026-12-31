@@ -98,13 +98,13 @@ def test_backed_sparse_parallel_matches_single_thread(tmp_path):
 
 
 def test_backed_sparse_parallel_matches_single_thread_with_negative_values(tmp_path):
-    """Parallel backed sparse path should match single-thread when min-shift support is used."""
+    """Parallel backed sparse path should match single-thread when the matrix is shifted by its minimum."""
     adata_mem = make_test_adata(n_cells=160, n_genes=96, sparse_fmt="csr", seed=106)
     X = adata_mem.X
     if not sp.isspmatrix_csr(X):
         X = X.tocsr()
     X = X.copy()
-    X.data = X.data - 2.0  # force a negative minimum to trigger support-pass correction
+    X.data = X.data - 2.0  # force a negative minimum to trigger the shift
     adata_mem.X = X
 
     adata = open_backed(tmp_path, adata_mem)
@@ -152,7 +152,7 @@ def test_backed_sparse_specificity_independent_of_chunk_target(
     adata_mem = make_test_adata(n_cells=160, n_genes=96, sparse_fmt=fmt, seed=107)
     if negative_values:
         X = adata_mem.X.copy()
-        X.data = X.data - 2.0  # negative minimum enables the support pass
+        X.data = X.data - 2.0  # a negative minimum takes a second pass
         adata_mem.X = X
     path = tmp_path / "specificity_chunks.h5ad"
     adata_mem.write_h5ad(path)

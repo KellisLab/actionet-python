@@ -247,7 +247,8 @@ transaction layer.
 **Addressed (P8 slice B, 2026-12-29).** `_h5_utils.hpp` holds the one set of readers (`read_1d_slice_raw`,
 `read_indices_slice`, `read_integer_1d`, `read_double_slice`, `read_double_points`, `read_2d_rows_raw`,
 `dataset_shape`); `h5ad_matrix_io.cpp` lost its own copies (`read_integer_1d`, `read_1d_raw`, `read_1d_indices`,
-`read_dense_rows`) and the operators read through `chunk_reader.hpp`, which calls the same helpers.
+`read_dense_rows`) and the operators read through `chunk_reader.hpp`, which calls the same helpers. `read_double_slice` and
+`validate_and_cast_index` had no caller left and were removed on 2026-12-31: the decode checks the indices.
 
 Add to `src/libactionet/src/io/backed_h5ad/_h5_utils.hpp` (or a sibling
 `_h5_read.hpp`):

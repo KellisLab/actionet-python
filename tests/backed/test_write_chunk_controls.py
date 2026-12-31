@@ -241,7 +241,7 @@ def test_normalize_routes_compute_and_write_chunks(monkeypatch, write_chunk_size
     fake_source = type(
         "FakeSource",
         (),
-        {"is_backed": True, "is_sparse": False},
+        {"is_backed": True, "is_sparse": False, "reads_file": True},
     )()
     observed = {}
 

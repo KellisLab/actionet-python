@@ -26,7 +26,8 @@ persist still run the old code, except for the error reporting.
 | P9.8 `fsync` pacing | `WritebackPacer` in normalization: early writeback on Linux | Use it in `transfer_compressed` and `transfer_dense`. The planned variable `ACTIONET_H5AD_FSYNC_BYTES` is probably not needed then |
 | P9.8 chunk cache, fill time | In normalization. A source dataset has to be closed and reopened, or HDF5 keeps its old cache | In the transfers |
 | P9.8 pack loop | In normalization (`persist_blocks.hpp`): reused buffers, unconverted `indices`, value loop on the team | The pack loop of the transfers: spans, minor map, narrowing, `indptr` read twice |
-| Failed writes | A failed `fsync` or writeback is raised by every native writer; it was ignored | The same check of the Python writers (`checkpoint.py`, `anndata_io.py`) |
+| Failed writes | A failed `fsync` or writeback is raised by every native writer; it was ignored. Since the audit (2026-12-31) also a failed write when a dataset or the destination file is closed | The same check of the Python writers (`checkpoint.py`, `anndata_io.py`) |
+| Layers | Compute functions and `normalize_anndata` use the layers that AnnData holds in memory (audit, 2026-12-31; `context/DECISIONS.md`, "Layers of a backed AnnData are read from memory") | P9.3: lazy layers must keep `MatrixSource.reads_file` right |
 | P9.4 locks | `BackedFileLockError` (P8.5) | Its use around native inspect and transfer |
 | P9.1, P9.2, P9.3, P9.5, P9.9, P9.10, P9.11 | - | All of it. P9.1 and P9.2: validation and reopening take 0.7 of the 7.1 s of a normalization at 200k. P9.5 also covers the copy of X with `layer_added` |
 

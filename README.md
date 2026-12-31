@@ -287,6 +287,9 @@ Compute reduced kernel matrix using SVD. **Automatically selects the optimal SVD
 
 New in OOM v1:
 - Backed sparse AnnData `.X` is executed through an out-of-memory operator path (Halko by default; Lanczos also supported).
+- The layers of a backed AnnData are in memory (AnnData keeps only `.X` on disk). They are used as they are there, edits
+  included, and the `backed_*` options below have no effect on them. See the
+  [backed I/O guide](docs/api/io.md#layers-of-a-backed-object).
 - You can reuse an external SVD via `precomputed_svd`:
   `an.reduce_kernel(adata, precomputed_svd=an.run_svd(adata.X, n_components=50))`.
   The last component is then unreliable, and a warning says so. Without it,
@@ -518,7 +521,7 @@ Source builds embed the directories of linked libraries outside the system direc
 
 ### Optimized Builds
 
-`install_optimized.sh` wraps `pip install .`, prints the compiler flags and `CMAKE_ARGS` it uses, and forwards other arguments (e.g. `-v`, `-e`) to pip:
+`install_optimized.sh` wraps `pip install .`, prints the compiler flags and `CMAKE_ARGS` it uses, and forwards other arguments (e.g. `-v`) to pip; `-e` makes the install editable:
 
 ```bash
 ./install_optimized.sh                     # portable -O3 build

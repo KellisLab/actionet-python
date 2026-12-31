@@ -16,6 +16,7 @@ from ..io.chunking import (
 from ..io.persist import (
     _flush_pending,
     is_writable_backed,
+    persist_updates,
     _refresh_backed_handle,
 )
 from ..io._hdf5_runtime import check_hdf5_runtime
@@ -149,6 +150,8 @@ def normalize_anndata(
             adata = adata.copy()
 
     source = MatrixSource(adata, layer=layer)
+    if source.is_backed and not source.reads_file:
+        _save_restructured_layer(source)
 
     if layer_added is not None:
         if source.is_backed:
@@ -528,6 +531,39 @@ def _normalize_backed(
 # ---------------------------------------------------------------------------
 # Streamed backed layer_added path
 # ---------------------------------------------------------------------------
+
+
+def _save_restructured_layer(source: MatrixSource) -> None:
+    """Write a layer of a backed AnnData to its file if their structures differ.
+
+    The layer in memory is the current one, but the writers below store new
+    values next to the ``indices`` and ``indptr`` of the file. That is right
+    only while both have the same structure. An edit that changes values alone
+    needs no write here.
+    """
+    if not _layer_structure_matches_file(source):
+        persist_updates(source.adata, layers={source.layer: source.matrix})
+        _flush_pending(source.adata)  # a write is deferred while auto-persist is off
+
+
+def _layer_structure_matches_file(source: MatrixSource, piece: int = 1 << 24) -> bool:
+    """Whether the file stores ``source``'s layer in memory with the same structure."""
+    layers = BackedAnnDataAdapter(source.adata).file_handle.get("layers")
+    if layers is None or source.layer not in layers:
+        return False
+    node, matrix = layers[source.layer], source.matrix
+    if not issparse(matrix):
+        return not hasattr(node, "keys") and tuple(node.shape) == tuple(matrix.shape)
+    if not hasattr(node, "keys") or sparse_group_format(node) != matrix.format:
+        return False
+    if node["indices"].shape[0] != matrix.indices.size or not np.array_equal(
+        node["indptr"][...], matrix.indptr
+    ):
+        return False
+    return all(
+        np.array_equal(node["indices"][start : start + piece], matrix.indices[start : start + piece])
+        for start in range(0, matrix.indices.size, piece)
+    )
 
 
 def _create_backed_normalized_layer(

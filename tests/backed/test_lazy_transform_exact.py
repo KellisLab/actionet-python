@@ -15,13 +15,14 @@ from __future__ import annotations
 import anndata as ad
 import h5py
 import numpy as np
-import pandas as pd
 import pytest
 import scipy.sparse as sp
 
 import actionet as an
 import actionet._core as _core
 from actionet.io.operator import open_backed_operator_for
+
+from .helpers import as_format, write_anndata
 
 RTOL = 1e-12
 N_OBS, N_VARS = 300, 120
@@ -43,21 +44,6 @@ def _counts(seed: int = 5) -> np.ndarray:
     X[7, :] = 0.0
     X[:, 11] = 0.0
     return X
-
-
-def _stored(X: np.ndarray, fmt: str):
-    if fmt == "csr":
-        return sp.csr_matrix(X)
-    if fmt == "csc":
-        return sp.csc_matrix(X)
-    return X
-
-
-def _write(path, X, fmt: str) -> str:
-    obs = pd.DataFrame(index=[f"c{i}" for i in range(X.shape[0])])
-    var = pd.DataFrame(index=[f"g{i}" for i in range(X.shape[1])])
-    ad.AnnData(X=_stored(X, fmt), obs=obs, var=var).write_h5ad(path)
-    return str(path)
 
 
 def _row_scale(seed: int = 9) -> np.ndarray:
@@ -89,7 +75,7 @@ def _blocks():
 def files(tmp_path_factory):
     root = tmp_path_factory.mktemp("lazy_exact")
     X = _counts()
-    return X, {fmt: _write(root / f"{fmt}.h5ad", X, fmt) for fmt in FORMATS}
+    return X, {fmt: write_anndata(root / f"{fmt}.h5ad", as_format(X, fmt)) for fmt in FORMATS}
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
@@ -103,8 +89,8 @@ def test_products_match_float64_reference(files, fmt, transform):
 
     op = _operator(paths[fmt], scale, log_scale)
     try:
-        np.testing.assert_allclose(_core.operator_product(op, forward, "forward"), ref @ forward, rtol=RTOL)
-        np.testing.assert_allclose(_core.operator_product(op, transpose, "transpose"), ref.T @ transpose, rtol=RTOL)
+        np.testing.assert_allclose(_core._debug.operator_product(op, forward, "forward"), ref @ forward, rtol=RTOL)
+        np.testing.assert_allclose(_core._debug.operator_product(op, transpose, "transpose"), ref.T @ transpose, rtol=RTOL)
     finally:
         _core.close_backed_operator(op)
 
@@ -119,7 +105,7 @@ def test_row_stats_match_float64_reference(files, fmt, transform):
 
     op = _operator(paths[fmt], scale, log_scale)
     try:
-        row_sum, row_sum_sq, nnz = _core.backed_row_stats(op)
+        row_sum, row_sum_sq, nnz = _core._debug.backed_row_stats(op)
     finally:
         _core.close_backed_operator(op)
 
@@ -161,7 +147,7 @@ def test_values_are_exact_for_tiny_and_large_counts(tmp_path):
     values = np.array([1e-12, 1e-7, 1e-3, 0.5, 1.0, 3.0, 1e4, 2.0**24 + 1.0, 1e9, 1e15])
     X = np.tile(values, (4, 1))
     for fmt in FORMATS:
-        path = _write(tmp_path / f"values_{fmt}.h5ad", X, fmt)
+        path = write_anndata(tmp_path / f"values_{fmt}.h5ad", as_format(X, fmt))
         op = _operator(path, None, 1.0)
         try:
             out = _core.backed_take_columns(op, np.arange(values.size, dtype=np.int64))
@@ -177,7 +163,7 @@ def test_dense_zeros_stay_exactly_zero(files):
         op = _operator(paths["dense"], scale, log_scale)
         try:
             out = _core.backed_take_columns(op, np.arange(N_VARS, dtype=np.int64))
-            _, _, nnz = _core.backed_row_stats(op)
+            _, _, nnz = _core._debug.backed_row_stats(op)
         finally:
             _core.close_backed_operator(op)
         zeros = X == 0.0
@@ -198,7 +184,7 @@ def test_values_do_not_depend_on_chunks(files, fmt):
     def results(chunk_size):
         op = _operator(paths[fmt], scale, log_scale, chunk_size=chunk_size, n_threads=2)
         try:
-            return (_core.backed_take_columns(op, cols), *_core.backed_row_stats(op))
+            return (_core.backed_take_columns(op, cols), *_core._debug.backed_row_stats(op))
         finally:
             _core.close_backed_operator(op)
 
@@ -231,7 +217,7 @@ def team_files(tmp_path_factory):
     root = tmp_path_factory.mktemp("lazy_exact_team")
     X = _team_counts()
     assert np.count_nonzero(X) >= TEAM_MIN_VALUES
-    return X, {fmt: _write(root / f"{fmt}.h5ad", X, fmt) for fmt in FORMATS}
+    return X, {fmt: write_anndata(root / f"{fmt}.h5ad", as_format(X, fmt)) for fmt in FORMATS}
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
@@ -255,9 +241,9 @@ def test_results_do_not_depend_on_threads(team_files, fmt):
         try:
             return (
                 _core.backed_take_columns(op, cols),
-                *_core.backed_row_stats(op),
-                _core.operator_product(op, forward, "forward"),
-                _core.operator_product(op, transpose, "transpose"),
+                *_core._debug.backed_row_stats(op),
+                _core._debug.operator_product(op, forward, "forward"),
+                _core._debug.operator_product(op, transpose, "transpose"),
             )
         finally:
             _core.close_backed_operator(op)
@@ -280,7 +266,7 @@ def _lazy_and_persisted(tmp_path, monkeypatch, fmt, engine, log_base):
     X = _counts()
     cols = np.arange(N_VARS, dtype=np.int64)
 
-    lazy_path = _write(tmp_path / f"lazy_{fmt}.h5ad", X, fmt)
+    lazy_path = write_anndata(tmp_path / f"lazy_{fmt}.h5ad", as_format(X, fmt))
     backed = ad.read_h5ad(lazy_path, backed="r")
     try:
         transform = an.create_lazy_transform(backed, target_sum=1e4, log_base=log_base)
@@ -288,11 +274,11 @@ def _lazy_and_persisted(tmp_path, monkeypatch, fmt, engine, log_base):
             backed, layer=None, context="test_lazy_exact", chunk_size=64, lazy_transform=transform,
         ) as op:
             lazy = _core.backed_take_columns(op, cols)
-            lazy_stats = _core.backed_row_stats(op)
+            lazy_stats = _core._debug.backed_row_stats(op)
     finally:
         backed.file.close()
 
-    persisted_path = _write(tmp_path / f"persisted_{fmt}.h5ad", X, fmt)
+    persisted_path = write_anndata(tmp_path / f"persisted_{fmt}.h5ad", as_format(X, fmt))
     backed = ad.read_h5ad(persisted_path, backed="r+")
     try:
         an.normalize_anndata(backed, target_sum=1e4, log_base=log_base, dtype_out="float64", inplace=True)
@@ -301,7 +287,7 @@ def _lazy_and_persisted(tmp_path, monkeypatch, fmt, engine, log_base):
     op = _core.create_backed_operator(file_path=persisted_path, group_path="/X", chunk_size=64)
     try:
         persisted = _core.backed_take_columns(op, cols)
-        persisted_stats = _core.backed_row_stats(op)
+        persisted_stats = _core._debug.backed_row_stats(op)
     finally:
         _core.close_backed_operator(op)
     return X, lazy, lazy_stats, persisted, persisted_stats
@@ -336,7 +322,7 @@ def test_native_transform_keeps_log_of_other_pseudocounts(tmp_path, monkeypatch)
     expected = np.log(X * scale[:, None] + 0.5)
     for engine in ("native", "python"):
         monkeypatch.setenv("ACTIONET_BACKED_IO_ENGINE", engine)
-        path = _write(tmp_path / f"pseudo_{engine}.h5ad", X, "dense")
+        path = write_anndata(tmp_path / f"pseudo_{engine}.h5ad", X)
         backed = ad.read_h5ad(path, backed="r+")
         try:
             an.normalize_anndata(backed, target_sum=1e4, pseudocount=0.5, dtype_out="float64", inplace=True)

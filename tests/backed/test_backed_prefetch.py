@@ -22,7 +22,6 @@ that throw and allocations that fail in ``test_backed_resident.cpp``.
 
 from __future__ import annotations
 
-import _thread
 import contextlib
 import os
 import sys
@@ -38,29 +37,35 @@ import actionet._core as _core
 from actionet.decomposition import svd as svd_module
 from actionet.io._hdf5_runtime import check_hdf5_runtime
 
-from .test_backed_block_products import (
+from .helpers import (
+    KEEP,
+    MAX_LATENCY,
+    ahead,
     as_format,
     assert_same,
     backed,
+    backed_adata,
+    everything,
     inputs,
+    interrupted,
     lazy_transforms,
     make_noncanonical,
     real_matrix,
+    solves,
+    write_arrays,
+    write_slow_file,
     write_sparse,
 )
-from .test_backed_resident import BLOCKINGS, DENSITY, KEEP, SHAPE, THREADS, _backed_adata, _solves, _write_rows, everything
 
+SHAPE = (900, 500)
+DENSITY = 0.08
+# (chunk_size, io_target_chunk_bytes): one slice per block, a few slices, and the whole
+# file in one block.
+BLOCKINGS = ((1, 0), (7, 0), (64, 0), (10**6, 1 << 30))
+THREADS = (1, 3, 0)
 CPUS = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
 # On one CPU an operator does not read ahead: there is nothing to run the reads on.
 needs_two_cpus = pytest.mark.skipif(CPUS < 2, reason="reading ahead needs a second CPU")
-
-
-@contextlib.contextmanager
-def ahead(path, **kwargs):
-    """An operator that reads every block ahead, however small."""
-    with backed(path, prefetch=True, **kwargs) as op:
-        _core.set_backed_prefetch_min_bytes(op, 0)
-        yield op
 
 
 def _thread_count():
@@ -104,13 +109,13 @@ def test_results_are_the_bits_without_read_ahead(files, fmt, tname):
             kwargs = dict(chunk_size=chunk, io_target_chunk_bytes=target, n_threads=threads, **targs)
             with backed(path, prefetch=False, **kwargs) as op:
                 expected = everything(op, inp, threads, solves=solves)
-                profile = _core.backed_block_profile(op)
+                profile = _core._debug.backed_block_profile(op)
                 assert not op.prefetch and profile["blocks_prefetched"] == 0
             for budget in (0, KEEP):
                 with ahead(path, resident_budget_bytes=budget, **kwargs) as op:
                     assert op.prefetch
                     assert_same(everything(op, inp, threads, solves=solves), expected, f"{context}, budget={budget}")
-                    got = _core.backed_block_profile(op)
+                    got = _core._debug.backed_block_profile(op)
                     if budget:
                         assert op.resident_bytes == op.resident_decoded_bytes
                         assert got["resident_value_blocks"] == got["n_blocks"]
@@ -148,7 +153,7 @@ def test_noncanonical_file(tmp_path, fmt):
     for targs in ({}, lazy_transforms(X.shape[0])["lognorm"]):
         with backed(path, chunk_size=7, n_threads=1, prefetch=False, **targs) as op:
             expected = everything(op, inp, 1)
-            assert _core.backed_block_profile(op)["blocks_canonicalized"] > 0
+            assert _core._debug.backed_block_profile(op)["blocks_canonicalized"] > 0
         for budget in (0, KEEP):
             with ahead(path, chunk_size=7, n_threads=1, resident_budget_bytes=budget, **targs) as op:
                 assert_same(everything(op, inp, 1), expected, f"{fmt}, not canonical, budget={budget}")
@@ -164,14 +169,14 @@ def test_solves_do_not_depend_on_read_ahead(tmp_path, monkeypatch):
         def opener(*args, **kwargs):
             assert kwargs.pop("prefetch") is None  # the solves leave the default of the core
             with original(*args, prefetch=prefetch, **kwargs) as op:
-                _core.set_backed_prefetch_min_bytes(op, 0)
+                _core._debug.set_backed_prefetch_min_bytes(op, 0)
                 yield op
-                seen.append((op.prefetch, _core.backed_block_profile(op)["blocks_prefetched"]))
+                seen.append((op.prefetch, _core._debug.backed_block_profile(op)["blocks_prefetched"]))
 
         monkeypatch.setattr(svd_module, "open_backed_operator_for", opener)
-        a = _backed_adata(tmp_path, name=f"x_{prefetch}_{resident}.h5ad")
+        a = backed_adata(tmp_path, name=f"x_{prefetch}_{resident}.h5ad")
         out = {}
-        for name, solve in _solves(a).items():
+        for name, solve in solves(a).items():
             result = solve(backed_resident=resident, backed_chunk_size=16, backed_n_threads=1)
             if isinstance(result, dict):
                 out.update({f"{name}_{k}": v for k, v in result.items() if isinstance(v, np.ndarray)})
@@ -225,15 +230,15 @@ def test_a_failed_read_is_reported_when_its_block_is_due(tmp_path, fmt, budget, 
     for prefetch in (False, True):
         with (ahead if prefetch else backed)(path, chunk_size=chunk, n_threads=1, resident_budget_bytes=budget) as op:
             for attempt in range(2):
-                _core.backed_block_profile(op, reset=True)
+                _core._debug.backed_block_profile(op, reset=True)
                 with pytest.raises(RuntimeError, match="Failed to read sparse data slice") as error:
-                    _core.operator_product(op, x, "forward")
-                profile = _core.backed_block_profile(op)
+                    _core._debug.operator_product(op, x, "forward")
+                profile = _core._debug.backed_block_profile(op)
                 outcome.setdefault(prefetch, []).append(
                     (str(error.value), *(profile[k] for k in ("blocks_loaded", "blocks_read", "nnz_read",
                                                               "blocks_from_store", "resident_blocks", "resident_bytes"))))
             # A pass that does not read ``data`` still works on the same operator.
-            assert np.array_equal(_core.backed_pattern_counts(op), want_counts)
+            assert np.array_equal(_core._debug.backed_pattern_counts(op), want_counts)
     assert outcome[True] == outcome[False]
     assert 0 < outcome[True][0][3] <= first_bad
 
@@ -243,34 +248,27 @@ def test_a_failed_read_is_reported_when_its_block_is_due(tmp_path, fmt, budget, 
 @pytest.mark.parametrize("budget", [0, KEEP])
 def test_an_interrupted_pass_leaves_a_correct_operator(tmp_path, fmt, budget):
     # About 2 s per pass: one slice per block, each of them handed over.
-    path, shape = _write_rows(tmp_path / "rows.h5ad", fmt, 200_000)
+    path, shape = write_slow_file(tmp_path, fmt, seconds=2.0, probe=20_000, limits=(50_000, 1_000_000), opened=ahead,
+                                  resident_budget_bytes=budget)
     x = np.random.default_rng(1).standard_normal((shape[1], 2))
     with backed(path, chunk_size=4096, n_threads=1, prefetch=False) as op:
-        expected = _core.operator_product(op, x, "forward")
+        expected = _core._debug.operator_product(op, x, "forward")
     threads_before = _thread_count() if sys.platform == "linux" else None
     with ahead(path, chunk_size=1, n_threads=1, resident_budget_bytes=budget) as op:
-        timer = threading.Timer(0.1, _thread.interrupt_main)
-        timer.start()
-        start = time.perf_counter()
-        try:
-            with pytest.raises(KeyboardInterrupt):
-                _core.operator_product(op, x, "forward")
-        finally:
-            timer.cancel()
-            timer.join()
-        assert time.perf_counter() - start < 0.7
-        profile = _core.backed_block_profile(op)
+        latency = interrupted(lambda op: _core._debug.operator_product(op, x, "forward"), op)
+        assert latency < MAX_LATENCY, f"interrupted after {latency:.2f} s"
+        profile = _core._debug.backed_block_profile(op)
         assert 0 < profile["blocks_read"] < profile["n_blocks"]
         if threads_before is not None:
             assert _no_thread_left(threads_before)
         if budget:
             assert profile["resident_blocks"] == profile["blocks_read"]
-            assert np.array_equal(_core.operator_product(op, x, "forward"), expected)
+            assert np.array_equal(_core._debug.operator_product(op, x, "forward"), expected)
             assert op.resident_bytes == op.resident_decoded_bytes
-            assert _core.backed_block_profile(op)["blocks_read"] == profile["n_blocks"]
+            assert _core._debug.backed_block_profile(op)["blocks_read"] == profile["n_blocks"]
     # Closed right after the interrupt (streamed); a new operator reads the file.
     with ahead(path, chunk_size=4096, n_threads=1) as op:
-        assert np.array_equal(_core.operator_product(op, x, "forward"), expected)
+        assert np.array_equal(_core._debug.operator_product(op, x, "forward"), expected)
 
 
 # ---------------------------------------------------------------------------
@@ -284,30 +282,30 @@ def test_which_blocks_are_read_ahead(files, fmt):
     path, M = files[fmt]
     x = np.ones((M.shape[1], 1))
 
-    def prefetched(op, call=lambda op: _core.operator_product(op, x, "forward")):
-        _core.backed_block_profile(op, reset=True)
-        before = _core.hdf5_guard_counters()["guarded_sections"]
+    def prefetched(op, call=lambda op: _core._debug.operator_product(op, x, "forward")):
+        _core._debug.backed_block_profile(op, reset=True)
+        before = _core._debug.hdf5_guard_counters()["guarded_sections"]
         call(op)
-        profile = _core.backed_block_profile(op)
+        profile = _core._debug.backed_block_profile(op)
         # One guarded section per block that is read, wherever it is read.
-        assert _core.hdf5_guard_counters()["guarded_sections"] - before == profile["blocks_read"]
+        assert _core._debug.hdf5_guard_counters()["guarded_sections"] - before == profile["blocks_read"]
         return profile["blocks_prefetched"], profile["blocks_read"], profile["n_blocks"]
 
     with ahead(path, chunk_size=64, n_threads=1) as op:
         for _ in range(2):
             ahead_, read, n = prefetched(op)
             assert n > 2 and read == n and ahead_ == n - 1
-        ahead_, read, n = prefetched(op, _core.backed_pattern_counts)
-        assert read == n and ahead_ == n - 1 and _core.backed_block_profile(op)["value_reads"] == 0
+        ahead_, read, n = prefetched(op, _core._debug.backed_pattern_counts)
+        assert read == n and ahead_ == n - 1 and _core._debug.backed_block_profile(op)["value_reads"] == 0
         # Small blocks are read on the calling thread.
-        _core.set_backed_prefetch_min_bytes(op, _core.BACKED_PREFETCH_MIN_BYTES)
+        _core._debug.set_backed_prefetch_min_bytes(op, _core._debug.BACKED_PREFETCH_MIN_BYTES)
         assert prefetched(op) == (0, n, n)
     # The store: one filling pass, also when it starts from patterns; then nothing is read.
     with ahead(path, chunk_size=64, n_threads=1, resident_budget_bytes=KEEP) as op:
-        assert prefetched(op, _core.backed_pattern_counts) == (n - 1, n, n)
+        assert prefetched(op, _core._debug.backed_pattern_counts) == (n - 1, n, n)
         assert prefetched(op) == (n - 1, n, n)
         assert prefetched(op) == (0, 0, n)
-        assert prefetched(op, _core.backed_pattern_counts) == (0, 0, n)
+        assert prefetched(op, _core._debug.backed_pattern_counts) == (0, 0, n)
     # A file of one block: no second block, and later passes use the buffers.
     with ahead(path, chunk_size=10**6, io_target_chunk_bytes=1 << 30, n_threads=1) as op:
         assert prefetched(op) == (0, 1, 1)
@@ -316,22 +314,67 @@ def test_which_blocks_are_read_ahead(files, fmt):
         assert op.prefetch is _core.BACKED_PREFETCH_DEFAULT
 
 
+def test_the_default_is_on():
+    assert _core.BACKED_PREFETCH_DEFAULT is True
+
+
+@needs_two_cpus
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_the_size_limit_holds_for_each_block(tmp_path, fmt):
+    """Of one matrix, the blocks from 1 MiB of raw bytes are read ahead, and the smaller ones are not."""
+    # One slice per block. An entry takes 12 bytes in the file, and 4 when only the pattern is read.
+    limit = _core._debug.BACKED_PREFETCH_MIN_BYTES
+    assert limit == 1 << 20
+    small, large, huge = 1000, limit // 12 + 1, limit // 4 + 1
+    sizes = [large, small, large, small, small, huge, large, small]
+    indptr = np.concatenate([[0], np.cumsum(sizes)]).astype(np.int64)
+    shape = (len(sizes), huge) if fmt == "csr" else (huge, len(sizes))
+    values = np.random.default_rng(6).random(indptr[-1])
+    path = write_arrays(tmp_path / "mixed.h5ad", fmt, shape, values,
+                        np.concatenate([np.arange(n, dtype=np.int32) for n in sizes]), indptr)
+    x = np.ones((shape[1], 1))
+
+    def prefetched(op, call):
+        _core._debug.backed_block_profile(op, reset=True)
+        result = call(op)
+        profile = _core._debug.backed_block_profile(op)
+        assert profile["blocks_read"] == profile["n_blocks"] == len(sizes)
+        return profile["blocks_prefetched"], result
+
+    def product(op):
+        return _core._debug.operator_product(op, x, "forward")
+
+    with backed(path, chunk_size=1, n_threads=1, prefetch=False) as op:
+        assert prefetched(op, product)[0] == 0
+        expected = product(op)
+    with backed(path, chunk_size=1, n_threads=1, prefetch=True) as op:
+        # The first block is never read ahead: nothing runs before it.
+        count, result = prefetched(op, product)
+        assert count == sum(n >= large for n in sizes[1:]) == 3
+        assert np.array_equal(result, expected)
+        # The limit counts the bytes that the pass reads: without values, one block is large enough.
+        assert prefetched(op, _core._debug.backed_pattern_counts)[0] == 1
+        # It is the limit that kept the others back.
+        _core._debug.set_backed_prefetch_min_bytes(op, 0)
+        assert prefetched(op, product)[0] == len(sizes) - 1
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="counts the threads in /proc")
 def test_many_short_passes_leave_no_thread(files):
     path, M = files["csr"]
     x = np.random.default_rng(2).standard_normal((M.shape[1], 1))
     with backed(path, chunk_size=300, n_threads=1, prefetch=False) as op:
-        expected = _core.operator_product(op, x, "forward")
+        expected = _core._debug.operator_product(op, x, "forward")
     before = _thread_count()
     for round_ in range(20):
         with ahead(path, chunk_size=300, n_threads=1) as op:
             for _ in range(25):
-                assert np.array_equal(_core.operator_product(op, x, "forward"), expected)
+                assert np.array_equal(_core._debug.operator_product(op, x, "forward"), expected)
             assert _no_thread_left(before)
 
 
 def test_open_backed_operator_for_passes_the_option(tmp_path):
-    a = _backed_adata(tmp_path)
+    a = backed_adata(tmp_path)
     for value, want in ((None, _core.BACKED_PREFETCH_DEFAULT), (True, True), (False, False)):
         with an.io.operator.open_backed_operator_for(a, layer=None, context="test", chunk_size=16, prefetch=value) as op:
             assert op.prefetch is want
@@ -349,7 +392,7 @@ def test_a_busy_python_thread_does_not_deadlock_a_pass(files):
     path, M = files["csr"]
     x = np.random.default_rng(3).standard_normal((M.shape[1], 2))
     with backed(path, chunk_size=64, n_threads=1, prefetch=False) as op:
-        expected = _core.operator_product(op, x, "forward")
+        expected = _core._debug.operator_product(op, x, "forward")
 
     stop = threading.Event()
     done = threading.Event()
@@ -363,7 +406,7 @@ def test_a_busy_python_thread_does_not_deadlock_a_pass(files):
     def passes():
         with ahead(path, chunk_size=64, n_threads=1) as op:
             for _ in range(5):
-                results.append(np.array_equal(_core.operator_product(op, x, "forward"), expected))
+                results.append(np.array_equal(_core._debug.operator_product(op, x, "forward"), expected))
         done.set()
 
     threads = [threading.Thread(target=spin, daemon=True), threading.Thread(target=passes, daemon=True)]

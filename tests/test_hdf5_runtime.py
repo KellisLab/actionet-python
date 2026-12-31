@@ -117,6 +117,21 @@ def test_failing_lock_installation_never_raises(monkeypatch):
         _hdf5_runtime.check_hdf5_runtime()
 
 
+def test_interrupted_check_runs_again(monkeypatch, installed_locks):
+    """Ctrl-C during the first check must not leave h5py's lock uninstalled for good."""
+    def interrupted():
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(_hdf5_runtime, "_mismatch_message", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _hdf5_runtime.check_hdf5_runtime()
+    assert not _hdf5_runtime._checked
+
+    monkeypatch.setattr(_hdf5_runtime, "_mismatch_message", lambda: None)
+    _hdf5_runtime.check_hdf5_runtime()
+    assert _hdf5_runtime._checked and len(installed_locks) == 1
+
+
 def test_backed_operator_factory_runs_the_check(monkeypatch):
     simulate(monkeypatch, TWO, "2.3.0", "2.3.0")
     monkeypatch.setattr(_core, "create_backed_operator", lambda **kwargs: "op")

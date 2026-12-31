@@ -13,70 +13,44 @@ import scipy.sparse as sp
 from anndata import AnnData
 
 from .. import _core
+from ..io.chunking import validate_chunk_size
 from ..io.persist import persist_updates
 from ..io.matrix_source import MatrixSource
 from ..tools.anndata import anndata_to_matrix, as_plain_labels, require_copyable
 from ..io.operator import open_backed_operator_for
 from ..io.lazy_transform import (
     LazyTransform,
-    _resolve_lazy_backed_transform,
     _validate_lazy_transform,
 )
 
 
-def _run_specificity_backed_sparse(
-    adata: AnnData,
-    layer: Optional[str],
-    chunk_size: int,
+def _run_specificity_backed(
+    source: MatrixSource,
     *,
+    chunk_size: int,
+    n_threads: int,
+    lazy_transform: Optional[LazyTransform],
     H: Optional[np.ndarray] = None,
     labels_int: Optional[np.ndarray] = None,
-    n_threads: int = 0,
-    row_scale_factors: Optional[np.ndarray] = None,
-    apply_log1p: bool = False,
-    log_scale: float = 1.0,
 ) -> dict:
-    """Dispatch backed sparse specificity through the C++ ABI."""
+    """Specificity over the file of ``source``: for a membership matrix ``H``, or for labels."""
+    kind = "sparse" if source.is_sparse else "dense"
     with open_backed_operator_for(
-        adata,
-        layer=layer,
-        context="compute_feature_specificity_sparse",
+        source.adata,
+        layer=source.layer,
+        context=f"compute_feature_specificity_{kind}",
         chunk_size=chunk_size,
-        row_scale_factors=row_scale_factors,
-        apply_log1p=apply_log1p,
-        log_scale=log_scale,
+        lazy_transform=lazy_transform,
+        source=source,
         n_threads=n_threads,
     ) as op:
+        if source.is_sparse:
+            if H is not None:
+                return _core.archetype_feature_specificity_backed_operator(op, H, n_threads)
+            return _core.compute_feature_specificity_backed_operator(op, labels_int, n_threads)
         if H is not None:
-            return _core.archetype_feature_specificity_backed_operator(op, H, n_threads)
-        return _core.compute_feature_specificity_backed_operator(op, labels_int, n_threads)
-
-
-def _run_specificity_backed_dense(
-    adata: AnnData,
-    layer: Optional[str],
-    chunk_size: int,
-    *,
-    H: Optional[np.ndarray] = None,
-    labels_int: Optional[np.ndarray] = None,
-    n_threads: int = 0,
-    row_scale_factors: Optional[np.ndarray] = None,
-    apply_log1p: bool = False,
-    log_scale: float = 1.0,
-) -> dict:
-    """Dispatch backed dense specificity through the C++ ABI."""
-    with open_backed_operator_for(
-        adata,
-        layer=layer,
-        context="compute_feature_specificity_dense",
-        chunk_size=chunk_size,
-        row_scale_factors=row_scale_factors,
-        apply_log1p=apply_log1p,
-        log_scale=log_scale,
-        n_threads=n_threads,
-    ) as op:
-        if H is not None:
-            return _core.archetype_feature_specificity_backed_dense_operator(op, H, n_threads)
+            result = _core.archetype_feature_specificity_backed_dense_operator(op, H, n_threads)
+            return {key: result[key] for key in ("archetypes", "upper_significance", "lower_significance")}
         return _core.compute_feature_specificity_backed_dense_operator(op, labels_int, n_threads)
 
 
@@ -179,7 +153,11 @@ def compute_feature_specificity(
         labels are encoded via pandas ``Categorical``.
     layer : str, optional
         Layer of ``adata`` to use as the expression matrix.  If ``None``,
-        ``adata.X`` is used.
+        ``adata.X`` is used.  A layer of a backed object is used as AnnData
+        holds it in memory.
+        If the smallest value is negative, the scores are those of the matrix
+        minus that value.  For sparse input this shifts the stored values
+        only: zeros that are not stored stay 0.
     n_threads : int, default 0
         Number of threads for the C++ backend.  ``0`` lets the backend choose.
     key_added : str, default ``"specificity"``
@@ -222,6 +200,7 @@ def compute_feature_specificity(
     """
     require_copyable(adata, inplace or return_raw, "compute_feature_specificity")
 
+    backed_chunk_size = validate_chunk_size(backed_chunk_size, name="backed_chunk_size")
     source = MatrixSource(adata, layer=layer)
     _validate_lazy_transform(lazy_transform, layer=layer, source=source)
 
@@ -236,34 +215,14 @@ def compute_feature_specificity(
 
     labels_int = _encode_labels_for_specificity(labels_arr, n_obs=source.n_obs)
 
-    if source.is_backed:
-        row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
+    if source.reads_file:
+        result = _run_specificity_backed(
             source,
+            chunk_size=backed_chunk_size,
+            n_threads=n_threads,
             lazy_transform=lazy_transform,
-            backed_chunk_size=backed_chunk_size,
+            labels_int=labels_int,
         )
-        if source.is_sparse:
-            result = _run_specificity_backed_sparse(
-                adata,
-                layer=layer,
-                chunk_size=backed_chunk_size,
-                labels_int=labels_int,
-                n_threads=n_threads,
-                row_scale_factors=row_scale_factors,
-                apply_log1p=apply_log1p,
-                log_scale=log_scale,
-            )
-        else:
-            result = _run_specificity_backed_dense(
-                adata,
-                layer=layer,
-                chunk_size=backed_chunk_size,
-                labels_int=labels_int,
-                n_threads=n_threads,
-                row_scale_factors=row_scale_factors,
-                apply_log1p=apply_log1p,
-                log_scale=log_scale,
-            )
     else:
         S = anndata_to_matrix(adata, layer=layer)  # cells x genes, native
         if sp.issparse(S):
@@ -316,7 +275,11 @@ def compute_archetype_feature_specificity(
         (cells x archetypes), or the matrix itself as an ndarray.
     layer : str, optional
         Layer of ``adata`` to use as the expression matrix.  If ``None``,
-        ``adata.X`` is used.
+        ``adata.X`` is used.  A layer of a backed object is used as AnnData
+        holds it in memory.
+        If the smallest value is negative, the scores are those of the matrix
+        minus that value.  For sparse input this shifts the stored values
+        only: zeros that are not stored stay 0.
     n_threads : int, default 0
         Number of threads for the C++ backend.  ``0`` lets the backend choose.
     key_added : str, default ``"archetype"``
@@ -359,6 +322,7 @@ def compute_archetype_feature_specificity(
     """
     require_copyable(adata, inplace or return_raw, "compute_archetype_feature_specificity")
 
+    backed_chunk_size = validate_chunk_size(backed_chunk_size, name="backed_chunk_size")
     source = MatrixSource(adata, layer=layer)
     _validate_lazy_transform(lazy_transform, layer=layer, source=source)
 
@@ -371,39 +335,14 @@ def compute_archetype_feature_specificity(
 
     H = _validate_archetype_membership(H, n_obs=source.n_obs)
 
-    if source.is_backed:
-        row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
+    if source.reads_file:
+        result = _run_specificity_backed(
             source,
+            chunk_size=backed_chunk_size,
+            n_threads=n_threads,
             lazy_transform=lazy_transform,
-            backed_chunk_size=backed_chunk_size,
+            H=H,
         )
-        if source.is_sparse:
-            result = _run_specificity_backed_sparse(
-                adata,
-                layer=layer,
-                chunk_size=backed_chunk_size,
-                H=H,
-                n_threads=n_threads,
-                row_scale_factors=row_scale_factors,
-                apply_log1p=apply_log1p,
-                log_scale=log_scale,
-            )
-        else:
-            result_stream = _run_specificity_backed_dense(
-                adata,
-                layer=layer,
-                chunk_size=backed_chunk_size,
-                H=H,
-                n_threads=n_threads,
-                row_scale_factors=row_scale_factors,
-                apply_log1p=apply_log1p,
-                log_scale=log_scale,
-            )
-            result = {
-                "archetypes": result_stream["archetypes"],
-                "upper_significance": result_stream["upper_significance"],
-                "lower_significance": result_stream["lower_significance"],
-            }
     else:
         S = anndata_to_matrix(adata, layer=layer)  # cells x genes, native
         if sp.issparse(S):

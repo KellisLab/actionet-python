@@ -53,11 +53,11 @@ def _write_fixture(path: str, rows: int, cols: int, per_row: int) -> None:
 def _time_passes(op, block: np.ndarray, repeats: int, record: dict) -> None:
     """Append the wall time and the section counts of ``repeats`` passes to ``record``."""
     for _ in range(repeats):
-        before = _core.hdf5_guard_counters()
+        before = _core._debug.hdf5_guard_counters()
         t0 = time.perf_counter()
         _core.design_product(op, dense=block)
         record["times"].append(time.perf_counter() - t0)
-        after = _core.hdf5_guard_counters()
+        after = _core._debug.hdf5_guard_counters()
         record["sections"].append(after["guarded_sections"] - before["guarded_sections"])
         record["outer"].append(after["outer_lock_sections"] - before["outer_lock_sections"])
 

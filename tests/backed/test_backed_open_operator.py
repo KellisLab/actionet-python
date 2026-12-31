@@ -453,37 +453,6 @@ def test_lock_error_type_and_export():
     assert actionet.io.BackedFileLockError is _core.BackedFileLockError
     assert "BackedFileLockError" in actionet.io.__all__
     assert issubclass(_core.BackedFileLockError, RuntimeError)
-    assert backed_io._is_lock_open_error(_core.BackedFileLockError("anything"))
-
-
-@requires_actionet
-@pytest.mark.parametrize(
-    "message",
-    [
-        "unable to lock file, errno = 11, error message = 'Resource temporarily unavailable'",
-        "open failed: errno=11",
-        "read failed with EAGAIN",
-        "Unable to lock file",
-    ],
-)
-def test_message_fallback_retries_lock_messages_without_the_type(tmp_path, monkeypatch, message):
-    """Errors that name EAGAIN or a failed lock are retried even as plain RuntimeError."""
-    calls: list[str] = []
-    sentinel = _FakeOperator()
-
-    def fake_create(**kwargs):
-        calls.append(kwargs["file_path"])
-        if len(calls) == 1:
-            raise RuntimeError(message)
-        return sentinel
-
-    monkeypatch.setattr(backed_io, "_create_backed_operator", fake_create)
-    with backed_io._open_backed_operator(
-        adata=None, file_path=str(tmp_path / "x.h5ad"), group_path="/X", context="unit_fallback",
-        chunk_size=8, retry_attempts=3, retry_backoff_seconds=0.0,
-    ) as op:
-        assert op is sentinel
-    assert len(calls) == 2
 
 
 @requires_actionet
@@ -495,6 +464,9 @@ def test_message_fallback_retries_lock_messages_without_the_type(tmp_path, monke
         "createBackedOperator: path not found: /layers/counts",
         "BackedSparseMatrixOperator requires a sparse H5AD matrix",
         "file locking disabled",
+        # The text decides nothing: HDF5 quotes the path, and errno 110 is not 11.
+        "unable to lock file, errno = 110, error message = 'Connection timed out'",
+        "createBackedOperator: failed to open h5ad file: /data/meagain/x.h5ad",
     ],
 )
 def test_generic_open_messages_are_not_retried(tmp_path, monkeypatch, message):
@@ -514,6 +486,37 @@ def test_generic_open_messages_are_not_retried(tmp_path, monkeypatch, message):
     assert str(excinfo.value) == message, "the original error is raised unchanged"
     assert not isinstance(excinfo.value, backed_io.BackedFileLockError)
     assert len(calls) == 1
+
+
+@requires_actionet
+@pytest.mark.parametrize("name", ["unable to lock.h5ad", "Errno = 11.h5ad", "already open for write.h5ad"])
+def test_path_that_reads_like_a_lock_error(tmp_path, name, capfd):
+    """HDF5 quotes the path in its messages; a missing file is no lock error, whatever its name."""
+    from actionet import _core
+
+    with pytest.raises(RuntimeError, match="No such file") as excinfo:
+        _core.create_backed_operator(file_path=str(tmp_path / name))
+    assert not isinstance(excinfo.value, _core.BackedFileLockError)
+    assert "HDF5-DIAG" not in capfd.readouterr().err, "the exception carries the reason"
+
+
+@requires_actionet
+@pytest.mark.parametrize("fixed", [False, True])
+def test_encoding_attribute_must_hold_one_string(tmp_path, fixed):
+    """An array of strings used to be read into room for one."""
+    import h5py
+    import numpy as np
+    from actionet import _core
+
+    path = _write_small_h5ad(tmp_path / "attr.h5ad")
+    dtype = "S16" if fixed else h5py.string_dtype()
+    with h5py.File(path, "r+") as f:
+        f["X"].attrs["encoding-type"] = np.array(["array"], dtype=dtype)
+    assert _core.h5ad_inspect_matrix(path, "/X")["encoding_type"] == "array"
+    with h5py.File(path, "r+") as f:
+        f["X"].attrs["encoding-type"] = np.array(["array"] * 200, dtype=dtype)
+    with pytest.raises(RuntimeError, match="must hold one string"):
+        _core.h5ad_inspect_matrix(path, "/X")
 
 
 @requires_actionet
@@ -746,33 +749,33 @@ def pipeline_file(tmp_path_factory):
     return str(path)
 
 
-def _view_callers():
+_OPERATOR_CALLERS = [
+    "run_svd", "reduce_kernel", "correct_batch_effect", "correct_basal_expression",
+    "compute_feature_specificity", "compute_feature_specificity[return_raw]",
+    "annotate_cells[vision]", "guide_call_gmm",
+]
+
+
+def _view_callers(**options):
     import actionet as an
 
     markers = {f"CT_{c}": [f"G{i}" for i in range(c * 6, c * 6 + 6)] for c in range(3)}
     return {
-        "run_svd": lambda v: an.run_svd(v, n_components=5, verbose=False),
-        "reduce_kernel": lambda v: an.reduce_kernel(v, n_components=5, inplace=True, verbose=False),
-        "correct_batch_effect": lambda v: an.correct_batch_effect(v, batch_key="batch", inplace=True),
-        "correct_basal_expression": lambda v: an.correct_basal_expression(v, ["G0", "G1"], inplace=True),
+        "run_svd": lambda v: an.run_svd(v, n_components=5, verbose=False, **options),
+        "reduce_kernel": lambda v: an.reduce_kernel(v, n_components=5, inplace=True, verbose=False, **options),
+        "correct_batch_effect": lambda v: an.correct_batch_effect(v, batch_key="batch", inplace=True, **options),
+        "correct_basal_expression": lambda v: an.correct_basal_expression(v, ["G0", "G1"], inplace=True, **options),
         "compute_feature_specificity": lambda v: an.compute_feature_specificity(
-            v, labels="CellLabel", inplace=True),
+            v, labels="CellLabel", inplace=True, **options),
         "compute_feature_specificity[return_raw]": lambda v: an.compute_feature_specificity(
-            v, labels="CellLabel", return_raw=True),
-        "annotate_cells[vision]": lambda v: an.annotate_cells(v, markers, method="vision"),
-        "guide_call_gmm": lambda v: an.guide_call_gmm(v, result_mode="simple", n_threads=1),
+            v, labels="CellLabel", return_raw=True, **options),
+        "annotate_cells[vision]": lambda v: an.annotate_cells(v, markers, method="vision", **options),
+        "guide_call_gmm": lambda v: an.guide_call_gmm(v, result_mode="simple", n_threads=1, **options),
     }
 
 
 @requires_actionet
-@pytest.mark.parametrize(
-    "caller",
-    [
-        "run_svd", "reduce_kernel", "correct_batch_effect", "correct_basal_expression",
-        "compute_feature_specificity", "compute_feature_specificity[return_raw]",
-        "annotate_cells[vision]", "guide_call_gmm",
-    ],
-)
+@pytest.mark.parametrize("caller", _OPERATOR_CALLERS)
 @pytest.mark.parametrize("selection", ["rows", "columns"])
 def test_backed_view_is_rejected_by_every_operator_caller(pipeline_file, monkeypatch, caller, selection):
     """An operator reads the file, so a view would silently get the whole matrix."""
@@ -783,13 +786,59 @@ def test_backed_view_is_rejected_by_every_operator_caller(pipeline_file, monkeyp
     try:
         view = backed[:40] if selection == "rows" else backed[:, :30]
         assert view.is_view
-        with pytest.raises(ValueError, match="backed AnnData views are not supported") as excinfo:
-            _view_callers()[caller](view)
+
+        X = ad.AnnData.X
+
+        def loaded(self):
+            assert not self.is_view, "the matrix of the view was loaded before it was rejected"
+            return X.fget(self)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ad.AnnData, "X", property(loaded))
+            with pytest.raises(ValueError, match="backed AnnData views are not supported") as excinfo:
+                _view_callers()[caller](view)
         assert "subset_anndata" in str(excinfo.value) and "to_memory()" in str(excinfo.value)
         assert attempts == [], "no operator is opened for a view"
         assert backed.file.is_open
     finally:
         backed.file.close()
+
+
+@requires_actionet
+@pytest.mark.parametrize("caller", _OPERATOR_CALLERS)
+@pytest.mark.parametrize("chunk_size, error", [(0, ValueError), (-1, ValueError), (2.7, TypeError), (True, TypeError)])
+def test_chunk_size_is_validated_by_every_operator_caller(pipeline_file, caller, chunk_size, error):
+    import anndata as ad
+
+    backed = ad.read_h5ad(pipeline_file, backed="r+")
+    try:
+        with pytest.raises(error, match="backed_chunk_size"):
+            _view_callers(backed_chunk_size=chunk_size)[caller](backed)
+    finally:
+        backed.file.close()
+
+
+@requires_actionet
+@pytest.mark.parametrize("rows", [59, 61])
+def test_specificity_checks_the_rows_of_the_membership(tmp_path, rows):
+    """The scan of a backed matrix walks the rows of H next to those of the matrix."""
+    import numpy as np
+    from actionet import _core
+
+    path = _write_small_h5ad(tmp_path / "dense.h5ad", shape=(60, 5))
+    H = np.asfortranarray(np.ones((rows, 2)))
+    with pytest.raises(ValueError, match="H has"):
+        op = _core.create_backed_operator(file_path=path)
+        _core.archetype_feature_specificity_backed_dense_operator(op, H, 1)
+
+    import anndata as ad
+    import scipy.sparse as sp
+
+    sparse_path = str(tmp_path / "sparse.h5ad")
+    ad.AnnData(sp.random(60, 5, 0.5, format="csr", random_state=0)).write_h5ad(sparse_path)
+    op = _core.create_backed_operator(file_path=sparse_path)
+    with pytest.raises(ValueError, match="H has"):
+        _core.archetype_feature_specificity_backed_operator(op, H, 1)
 
 
 @requires_actionet
@@ -844,7 +893,7 @@ def test_shape_mismatch_raises_and_closes_the_operator(tmp_path, monkeypatch):
         assert len(created) == 1
         assert tuple(created[0].shape) == (5, 4)
         with pytest.raises(ValueError, match="operator is closed"):
-            _core.backed_row_stats(created[0])
+            _core._debug.backed_row_stats(created[0])
         assert adata.file.is_open, "the AnnData handle is restored"
 
         # The same file opens normally.
@@ -852,7 +901,7 @@ def test_shape_mismatch_raises_and_closes_the_operator(tmp_path, monkeypatch):
             adata, layer=None, context="unit_shape", chunk_size=8,
         ) as op:
             assert tuple(op.shape) == (6, 4)
-            np.testing.assert_array_equal(_core.backed_row_stats(op)[0], adata.X[:, :].sum(axis=1))
+            np.testing.assert_array_equal(_core._debug.backed_row_stats(op)[0], adata.X[:, :].sum(axis=1))
     finally:
         adata.file.close()
 

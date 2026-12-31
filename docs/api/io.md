@@ -137,9 +137,38 @@ values to about `6e-8`).
         - LazyTransform
         - create_lazy_transform
 
+## Layers of a backed object
+
+AnnData keeps only `X` of a backed object on disk. It loads the layers into
+memory when it opens the file, and only updates of `X` reach the file by
+themselves. The layer in `adata.layers` is therefore the current one, and every
+function uses it, also if you edited it:
+
+```python
+adata = ad.read_h5ad("counts.h5ad", backed="r+")
+adata.layers["counts"].data *= 2                  # changes the object, not the file
+an.reduce_kernel(adata, layer="counts")           # uses the changed values
+```
+
+- The layer is solved in memory, so the `backed_*` options (chunk sizes,
+  `backed_resident`, `backed_n_threads`) have no effect on it. The solve uses
+  all OpenMP threads (`OMP_NUM_THREADS`).
+- `"auto"` selects Halko for a layer of a backed object, as for its `X`. Pass
+  `"lanczos"` for more exact singular values.
+- `adata.uns["<key>_reduction_params"]["operator_mode"]` is `False` for a
+  reduction of a layer.
+- `normalize_anndata(adata, layer=...)` writes a layer to the file first if its
+  nonzero positions differ from those in the file.
+- `lazy_transform` works on `X` only.
+- A layer that you replaced by an open handle into the same file, at the
+  layer's own path (`anndata.io.sparse_dataset`), is streamed like `X`. A handle
+  to anything else is loaded into memory.
+
+If the layers do not fit in memory, keep the matrix that you compute on in `X`.
+
 ## Backed operators: views, shapes and open errors
 
-Functions that stream a backed matrix (`run_svd`, `reduce_kernel`, the batch
+Functions that stream a backed `X` (`run_svd`, `reduce_kernel`, the batch
 corrections, feature specificity, `annotate_cells(method="vision")`, guide
 calling) read it through a native operator opened on the file.
 
@@ -158,7 +187,8 @@ calling) read it through a native operator opened on the file.
   subclass. The open is attempted up to three times, with a short backoff;
   if the file is still held, `BackedFileLockError` is raised with HDF5's
   reason. Every other failure (missing file or layer, not an HDF5 file,
-  permissions) is raised at once, with HDF5's reason in the message.
+  permissions, a file system without locks when locking is forced) is raised
+  at once, with HDF5's reason in the message.
 
 ```python
 try:
@@ -170,6 +200,28 @@ except an.io.BackedFileLockError:
 Operators are created only by the library (`open_backed_operator_for`,
 `_core.create_backed_operator`); the operator classes have no constructor.
 A closed operator raises `ValueError` ("operator is closed") when used.
+
+### Opening an operator yourself
+
+::: actionet.io.operator.open_backed_operator_for
+    options:
+      heading_level: 4
+
+### Interrupting a call
+
+Ctrl-C stops solves, corrections, specificity, `annotate_cells`, guide calling
+and column reads within about one block of the file. The native transfers
+(subsetting, filtering, normalization, decompression, compaction) have no such
+point: Ctrl-C takes effect when the transfer of the matrix ends. The original
+file is kept, because the new one replaces it only at the end.
+
+### Files with unsorted or duplicate indices
+
+A backed sparse matrix may store the indices of a row unsorted, or an index more
+than once. Such a row is sorted while it is read, and its duplicate values are
+summed, as for in-memory input. With a lazy transform they are summed **before**
+the transform: two entries `a` and `b` give `log1p(a + b)`. The file is not
+changed.
 
 ### Threads
 
@@ -190,8 +242,9 @@ inside HDF5 together. The computation between the reads still runs in parallel.
 ## Keeping the matrix in memory during a solve
 
 A solve makes many passes over the matrix: 6 or 12 for `run_svd` and 7 or 13
-for `reduce_kernel` with Halko, 30 to 40 with Lanczos, and as many again for
-each correction ("Passes over the file, and the fused pass" below). `run_svd`, `reduce_kernel`, `reduce_kernel_from_svd`,
+for `reduce_kernel` with Halko, about 28 to 41 with Lanczos on real data, and as
+many again for each correction ("Passes over the file, and the fused pass"
+below). `run_svd`, `reduce_kernel`, `reduce_kernel_from_svd`,
 `correct_batch_effect` and `correct_basal_expression` therefore keep a backed
 **sparse** matrix in memory once the first pass has read it, when it fits a
 memory budget. The other passes then read nothing. This is *resident mode*.
@@ -271,8 +324,8 @@ happens by itself, and results are bitwise the same.
   11% with 8 threads and nothing with 48. With the matrix kept in memory, only
   the first pass reads ahead.
 - **It needs a CPU.** If the solve would use every CPU of the process, it uses
-  one less for its computation. With fewer than 6 CPUs, all of them in use, or
-  with the matrix kept in memory, it does not read ahead then.
+  one less for its computation. With fewer than 6 CPUs or threads, or with the
+  matrix kept in memory, it keeps them all and does not read ahead then.
 - **Memory.** A pass holds one more block of the file: about 125 MB for the
   file above at the default chunk size.
 - Blocks below 1 MiB, column reads and dense matrices are read as before.
@@ -361,7 +414,9 @@ iterations:
   changes no result. A correction therefore finds out during its solve, not
   before it, that a reduction was computed from other data; the error is the
   same.
-- Lanczos makes one pass per product it needs, about 30 to 40, and cannot fuse.
+- Lanczos makes one pass per product it needs and cannot fuse. The number depends
+  on the data: 28 for `run_svd` and 33 to 41 for `reduce_kernel` on the real
+  files measured here, and about twice as many on small synthetic data.
 
 ## Persistence and auto-write
 

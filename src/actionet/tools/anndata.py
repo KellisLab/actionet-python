@@ -8,6 +8,7 @@ and the C++ bindings' expected inputs. These used to live in
 import warnings
 from typing import Optional, Union
 
+import h5py
 import numpy as np
 import scipy.sparse as sp
 from anndata import AnnData
@@ -23,8 +24,18 @@ def anndata_to_matrix(
     Returns cells × genes (obs × var) orientation.  ``transpose`` is
     deprecated (the C++ core now expects the native orientation) and
     only left for compatibility.
+
+    A layer that is a handle into an HDF5 file is loaded: the C++ core takes
+    arrays only.
     """
     X = adata.X if layer is None else adata.layers[layer]
+    if layer is not None:
+        from ..io.anndata_io import is_live_backed_wrapper
+
+        if isinstance(X, h5py.Dataset):
+            X = X[()]
+        elif is_live_backed_wrapper(X):
+            X = X.to_memory()
 
     if transpose:
         warnings.warn(

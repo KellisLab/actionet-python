@@ -88,6 +88,7 @@ decision stability". Evidence: noise past the rank at most 1.6e-15 against a tol
 | Optional deterministic network build; graphs depend on the CPU's SIMD level (P6.13) | P6.10, P6.13 | New: "Network determinism" |
 | One orthogonalization core with two bindings; label designs; both layers named when the matrix does not match | P7.1, P7.3, P7.4 | "Batch correction" |
 | Serialized HDF5 calls; backed products on the shared kernels; matrices kept in memory within a budget; reading ahead; selective column takes; dense backed files stay slow | P8.4, P8.7-P8.14 | "Backed compute operators" |
+| Layers of a backed AnnData are read from memory (user, 2026-12-31) | P8, audit | "Backed compute operators" |
 | Backed solver (Halko), Lanczos block size (8) and Halko iterations (5) kept (user, 2026-12-30) | P8.15 | "Backed operator path: Halko as default" |
 | Metadata-only validation; replace-not-merge persist; visible fallback; identity copies; fsync pacing | P9 | "Native H5AD backed-I/O boundary" |
 | uwot-derived code treated as GPL-3 and removed; provenance protocol; `THIRD_PARTY_NOTICES.md`; `leopold`/`leopold2`/`ai`/`aj` removed; `pcg_rand`/`rng_type`/`grain_size` deprecated | PL.0, PL.2, PL.4 | New: "UMAP layout implemented in libactionet" (with item 10) |
@@ -110,6 +111,9 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | Non-converged IRLB assembly | P4.2 | Invalid partial SVD |
 | Small-scale Halko rank collapse | P4.3 | Zeroed sketch |
 | `annotate_cells(method="actionet")` with `lazy_transform` on backed input | P8.2 | Ran on raw counts |
+| Edited layers of a backed AnnData in solves, corrections, specificity, `annotate_cells(method="vision")` and guide calling | P8, audit (bug older than P8) | The values in the file were used, not the current ones in memory |
+| `normalize_anndata` of a backed layer whose structure was edited | P8, audit | Error, or values stored next to the wrong genes |
+| Failed write while a filtered (gzip) backed matrix is normalized | P8, audit | Ignored: the file was replaced by one with wrong indices |
 | Persist deletions (replace-not-merge) | P9.5 | Deleted keys and columns survived on disk |
 | `basal_genes` or `features` as a string | P7.4 | Split into characters |
 
@@ -139,6 +143,7 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | D20 | The columns a correction adds to `A` and `B` are an arbitrary basis that rounding rotates, so they differ between platforms and input formats (added in the P7 review) | P7.2 | **Decided 2026-12-27 (user): make them reproducible.** T3 for those columns only, in R too | Keep them; the `batch_correction` goldens stay soft for `A` and `B` |
 | D21 | Replace the dominance threshold `max(max_batch_frac, min(0.95, 1.5 / n_batches))` by one per batch, `max(max_batch_frac, min(0.95, 1.5 x share_b))`, with `share_b` the batch's share of all cells (added after P7.8) | P7.8 | **Decided 2026-12-27 (user): adopt.** T3 for merging and for the warning. On 2-8-batch subsets of MSN and Scn4b, cell-type labels warn in 3% of runs instead of 47% and never raise (8%), while runs with batch-driven clusters still warn in 98.5% (100%). With many batches the two rules agree | n/a |
 | D22 | IRLB's vector products (`irlb_orthog`, `RightFilteredOperator`) go to pthreads OpenBLAS, whose pool competes with the OpenMP team: on 48 hardware threads, corrections of 600 to 20k cells take 6-130x longer than with one OpenBLAS thread, and `reduce_kernel` with IRLB is affected too (added after the P7 Linux check) | own change, after P7 | **Decided 2026-12-27 (user): run them in blocks on the OpenMP team, with sums that do not depend on the thread count.** Implemented 2026-12-28, with an SVD of the projected matrix that does not call LAPACK. T1 for IRLB on sparse and backed input, in R too; dense input unchanged. The goldens pass without a recapture | Document `OPENBLAS_NUM_THREADS=1` for OpenBLAS builds |
+| D23 | Feature specificity with negative values: in-memory sparse, backed sparse and dense input gave different results for one matrix (added after the audit of P8, 2026-12-31; older than P8) | own change, after P8 | **Decided 2026-12-31 (user): restore the rule of the first version**, scores of `S - min(S)`; sparse input shifts its stored values only. Implemented the same day. T3 for sparse input with negative values, in R too | n/a |
 
 Record each answer here (date, decision, by whom) and then in `DECISIONS.md` if it lands.
 
@@ -184,7 +189,11 @@ commit.
 | P7.6 | Smoothing semantics on corrected reductions | Behavior (T3) |
 | PI | Clean-room Block Lanczos replaces GPL-3 IRLB: `ALG_IRLB -> ALG_LANCZOS`, `svdIRLB -> svdLanczos`, `"irlb" -> "lanczos"`; `cache_transpose()` deleted; `matvec`/`rmatvec` are non-virtual 1-column wrappers | **Breaking for direct `ALG_IRLB`/`svdIRLB` refs**; Behavior (T3) for `algorithm = 0` |
 | P8.1 | Exact `log1p` in backed lazy transforms (if R uses backed operators) | Behavior (T3) |
+| P8.1 | fastapprox (`include/extern/fastapprox`) is removed. R code that includes it must drop the include; the `jsd` distance keeps its own copy of the `fasterlog2` formula | Note |
+| P8.5 | A read-only open that fails because another handle holds the file throws `actionet::h5::FileLockError` (a `std::runtime_error`); every other open error ends with HDF5's reason. A file system without locks is not a lock error | Behavior (errors) |
+| P8.6 | A closed backed operator throws `std::invalid_argument` ("operator is closed") from every method that reads the matrix | Behavior (errors) |
 | P8.7 | Non-canonical backed files are canonicalized when read | Behavior (T2 for such files) |
+| P8, audit | Native transfers throw when closing the destination file fails; the backed specificity throws `std::invalid_argument` when `H` has the wrong number of rows | Behavior (errors) |
 | P8.10, P8.11 | `createBackedOperator` gains `resident_budget_bytes`, `fuse_normal` and `prefetch`, all with defaults. Halko on CSR files with rows >= columns is fused | Compatible; Behavior (T3, rounding level) |
 | P8.14 | The public backed headers no longer include `<hdf5.h>` | Note |
 | P8 | `actionet-r` (`bfaf1e8`) builds against the P8 core without changes: no warnings, 94 of 94 expectations (Linux, 2026-12-31). It builds without HDF5, so the rows above concern a future R binding | Checked |

@@ -7,7 +7,8 @@ set -euo pipefail
 #   ./install_optimized.sh [--native] [--fp-contract-fast] [--library-lto] [pip args...]
 #
 # Without options this is a portable -O3 build. All other arguments (e.g.
-# --verbose/-v, -e) are forwarded to `python -m pip install .`.
+# --verbose/-v) are forwarded to `python -m pip install .`; with -e/--editable
+# the install is editable (`pip install -e .`).
 #
 # Options:
 #   --native            Tune for this machine's CPU: -march=native -mtune=native
@@ -45,6 +46,7 @@ is_on() {
 native=0
 fp_contract_fast=0
 library_lto=0
+target=(.)
 if is_on "${ACTIONET_NATIVE:-}"; then
     native=1
 fi
@@ -63,6 +65,7 @@ for arg in "$@"; do
             ;;
         --fp-contract-fast) fp_contract_fast=1 ;;
         --library-lto) library_lto=1 ;;
+        -e | --editable) target=(-e .) ;;
         *) pip_args+=("$arg") ;;
     esac
 done
@@ -139,5 +142,5 @@ if [[ "$native" == 1 ]]; then
 fi
 echo "[INFO] C++ flags: ${cxx_flags}"
 echo "[INFO] CMAKE_ARGS=${CMAKE_ARGS}"
-echo "[INFO] Running: python -m pip install .${pip_args[*]:+ ${pip_args[*]}}"
-python -m pip install . ${pip_args[@]+"${pip_args[@]}"}
+echo "[INFO] Running: python -m pip install ${target[*]}${pip_args[*]:+ ${pip_args[*]}}"
+python -m pip install "${target[@]}" ${pip_args[@]+"${pip_args[@]}"}

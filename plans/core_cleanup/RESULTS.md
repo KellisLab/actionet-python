@@ -1177,7 +1177,7 @@ Changelog:
 Spec: [P8_backed_compute_operators.md](P8_backed_compute_operators.md); steps: [P8_IMPLEMENTATION_PLAN.md](P8_IMPLEMENTATION_PLAN.md).
 Branch `core-cleanup/p8-backed-ops` in both repos, base `113020e` / `d4a30cf`. Machine: Xeon 8581C, 48 threads; GCC 13.3, OpenBLAS
 (pthreads), libgomp. Builds, scripts and raw results: `/data/actionet_p8_check/`. Everything here is Verified on that machine unless
-marked Reported. Not yet run: macOS, MKL, CI.
+marked Reported. Not yet run: macOS and CI (MKL and Clang ran on 2026-12-31, "Other builds").
 
 ### Setup
 
@@ -1221,9 +1221,21 @@ marked Reported. Not yet run: macOS, MKL, CI.
   pass; the harness compares by tier on this machine, so a last-digit change would show only on the capture machine.
 - **Time of a transformed pass,** 25k, 8 columns: 2.04 -> 1.65 s at 48 threads (the transform now runs on the team), 3.03 -> 3.03 s
   at 1 thread; with 1 column at 1 thread 2.10 -> 2.39 s. Untransformed passes are unchanged.
+- **Cost of the exact transform** (moved here from `DECISIONS.md`; one pass `S' D` with 8 columns over `scale_25k`, median of 3 alternating
+  rounds of 3 warm passes; before slice C):
+
+  | | `fastlog`, serial transform | `log1p`, transform on the team |
+  |---|---:|---:|
+  | 1 thread | 2.83 s | 2.99 s |
+  | 48 threads | 2.00 s | 1.76 s |
+  | untransformed, 1 / 48 threads | 2.40 / 1.68 s | 2.42 / 1.68 s |
+
+  The transform itself takes 0.57 s on one thread (was 0.43 s) and 0.08 s on 48 (was 0.32 s, serial).
 - **Deviation:** the transform uses the team only from 2^20 values per chunk. Below that, a whole-team region between products that
-  size their own teams made small chunks up to 100x slower with libgomp (Reported). To be lowered when the products use the whole
-  team (P8.9).
+  size their own teams made small chunks up to 100x slower with libgomp (Reported): a 3,000 x 2,000 fixture in 22 chunks took 280-820 ms
+  per product at 48 threads with a threshold of 4,096 values, against 3-9 ms untransformed. Below 2^20 values (9-13 ms of `log1p`) the
+  serial transform is cheaper. Since slice C only the dense operator uses this threshold, and it stays there for another reason (slice C,
+  "the dense operator keeps the threshold").
 - **Cost found later** (closing checks): backed `normalize_anndata` takes about 10-14% longer, 26.5 -> 30.4 s at 200k. See "Closing checks".
 - **Found:** `HDF5_USE_FILE_LOCKING=TRUE` or `BEST_EFFORT` overrides the unlocked retry of a read-only open, so a file held by a
   writer then fails with a lock error. Recorded as a known edge in `DECISIONS.md`.
@@ -1340,8 +1352,9 @@ are marked Reported: made by the implementing agent, alone on the machine.
   | raw h5py read of `data` and `indices` | 0.34 | | | 2.56 | | |
 
   A pass with one column takes 0.65 (25k) and 0.61 (200k) times the raw read; the target was 1.5. System time per
-  pass: 0.12-0.22 s at 25k (was 1.0 s) and 0.9-1.1 s at 200k (was 8.5-9 s); the raw read has 0.24 and 1.9 s. Page
-  faults per pass: 0 to 700 at 25k, 7,300 with 40 columns (was 0.5M), and up to 16,000 at 200k (was 4.1M).
+  pass: 0.12-0.22 s at 25k (was 1.0 s) and 0.9-1.1 s at 200k (was 8.5-9 s); the raw read has 0.24-0.27 and 1.9-2.0 s. Page
+  faults per pass: 0 to 700 at 25k, 7,300 with 40 columns (was 0.5M), and up to 16,000 at 200k (was 4.1M); the raw read has
+  1,800 and 17,000. Over all runs the raw read took 0.34-0.37 s at 25k and 2.56-2.79 s at 200k.
 - **Share of a pass** (Reported; `_core.backed_block_profile`, read / decode / products in percent of the pass):
 
   | | 48 threads | 8 threads | 1 thread |
@@ -1479,6 +1492,7 @@ The other measurements were made by the implementing agent, alone on the machine
   | peak RSS of the process, 8 threads (GB) | 0.41 -> 1.06 | 0.42 -> 1.07 | 0.56 -> 6.66 | 0.61 -> 6.72 |
   | peak RSS of the process, 48 threads (GB) | 0.40 -> 1.05 | 0.41 -> 1.06 | 0.55 -> 6.66 | 0.61 -> 6.71 |
 
+  The peak is that of the whole process: Python and its imports take 0.23-0.33 GB before the call.
   The store holds 0.78 GB at 25k and 6.23 GB at 200k (12 bytes per nonzero plus the offsets). Halko makes 12
   passes and Lanczos 28; one of them reads the file (0.33-0.35 s at 25k, 2.4-2.6 s at 200k). With the matrix kept,
   Lanczos is faster than Halko in all four cases; streamed it is slower in all four. The streaming times are
@@ -2379,7 +2393,7 @@ Full page: [linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Code:
 - **Slower:** backed `normalize_anndata`, 26.5 -> 30.4 s at 200k and 3.6 -> 3.9 s at 25k. The likely cause is the exact `log1p` on one thread in
   the native persisted transform. Fixed afterwards, see below.
 - **Found:** `benchmark_backed_annotation.py` calls a function that no longer exists. It was run through an adapter; the script is unchanged.
-- **Acceptance:** met, except for dense files (13-14 passes, own team sizes), which are left out by decision.
+- **Acceptance:** met, except for dense files (14 passes for `reduce_kernel`, own team sizes), which are left out by decision.
 - **Open:** macOS, CI and the merge. MKL, LLVM and Intel OpenMP were tested afterwards, see "Other builds".
 
 ### Faster backed normalization (2026-12-31)
@@ -2444,3 +2458,60 @@ Intel OpenMP, and the real cgroup limit of slice D1.
 Changelog:
 
 - `install_optimized.sh --native` on x86_64 no longer changes the rounding of compiled loops. Add `--fp-contract-fast` for the previous flags.
+
+### Audit after P8 (2026-12-31)
+
+An audit of the whole phase, and the fixes the user asked for. Base: `f088834` / `36bf7a1`. Rows marked Verified were measured or tested on the
+Linux machine; the others follow from the code. Decisions: `context/DECISIONS.md`, "Backed compute operators".
+
+| Finding | Fix | Evidence |
+|---|---|---|
+| **Edited layers of a backed object.** The solves read the layer from the file, AnnData holds the current copy in memory. `reduce_kernel` stored a reduction of the old values and then wrote the new layer to the same file | Layers are read from memory (user decision). `MatrixSource.reads_file` is the one check. `"auto"` stays Halko | Verified: `tests/backed/test_edited_layers.py`; anndata 0.12.10 and 0.13.5 |
+| **`normalize_anndata` of a restructured layer** kept the indices of the file: an error, or silently wrong genes when the row counts agreed | The layer is written first when its structure differs from the file | Verified: the same tests |
+| **Lost writes.** The normalization of a gzip or filtered matrix closed `indices` before the flush and dropped a failed write of that close. One failed `pwrite` replaced the file with wrong indices | Every written dataset stays open until `finish_destination()`; closing the destination file is checked | Verified: `check_one_failed_write` in `test_persist_blocks.cpp` (Linux only) |
+| **Lock errors by text.** Python retried on text fragments, and the C++ matched HDF5's message with the path of the file in it | Only the type `BackedFileLockError` is retried. The C++ ignores the path, and a file system without locks (ENOLCK, ENOSYS, ENOTSUP) is no lock to retry. Failed opens print no HDF5 stack | Verified: `tests/backed/test_backed_open_operator.py`; the file system without locks from the code only |
+| **Read-ahead on few CPUs.** The minimum of 6 looked at the requested threads: `OMP_NUM_THREADS=8` on 2 CPUs left a team of one thread | It uses the smaller of team and CPUs | Verified: passes had taken 1.6-1.9 times as long |
+| **Views** of a backed object could be read before they were rejected | Rejected before anything is read | Verified: `tests/backed/test_backed_open_operator.py` |
+| **Arguments.** `backed_chunk_size` was not checked everywhere; `install_optimized.sh -e` did not work; the backed specificity did not check the rows of `H` and took its team from another argument than the operator | A positive integer is required in corrections, specificity, guide calling and `open_backed_operator_for`; `-e` works; `H` is checked, and the scans use the operator's team | Verified: `tests/backed/test_backed_open_operator.py`; `-e` with a stand-in for `pip` |
+| **Smaller crashes and gaps.** An `encoding-type` attribute with several strings overflowed the stack; Ctrl-C during the first HDF5 check left h5py's lock uninstalled for the process | The attribute must hold one string; the check runs again on the next call | Verified: `test_backed_open_operator.py`, `tests/test_hdf5_runtime.py` |
+| **Dead code** | Removed: unused reader methods, `plan_dense_slabs` and `dense_slab_rows`, `detail::invalidate`, `validate_and_cast_index`, `MatrixSource.row_sum_of_squares` and `MatrixSource.feature_subset` | - |
+| **Test-only bindings among those the package uses** | Moved to `_core._debug`: `operator_product`, `backed_row_stats`, `backed_pattern_counts`, `backed_block_profile`, `hdf5_guard_counters`, `set_backed_prefetch_min_bytes`, `BACKED_PREFETCH_MIN_BYTES`. The sections above use the old names | - |
+| **A source file of 1,500 lines; one rule in two places** | Column takes are in `backed_sparse_column_takes.cpp` with the private header `block_stream.hpp`. `SideProductOperator::applies_to(S)` holds the rule for side products. A CSC take reads a repeated column once for dense output too | - |
+| **Docs** | Superseded statements corrected in both `DECISIONS.md` files, the I/O guide, the chunking API and the plans; measurement tables of `DECISIONS.md` moved here | - |
+
+**Layers, file against memory** (Verified; a layer of 384 MB, 8 threads; time and additional peak memory):
+
+| | From the file | From memory |
+|---|---:|---:|
+| Halko | 0.74 s, +323 MB | 0.65 s, +2 MB |
+| Lanczos | 2.61 s | 1.99 s |
+
+In-memory Halko agrees with the solve over the file to 4e-15 in the singular values, Lanczos bit for bit. Choosing Lanczos for such layers would have
+changed the weak singular values by up to 5.6% in the test.
+
+**Suites after the fixes** (Verified; GCC 13.3, OpenBLAS, libgomp):
+
+| Check | Result |
+|---|---|
+| Python, default engine | 2,111 passed, 3 skipped, 1 xfailed (with the specificity change below) |
+| `tests/backed`, native / python engine | 1,072 passed, 20 xfailed / 1,090 passed, 2 xfailed; 2 skipped in each |
+| anndata 0.12.10 with pandas 3 | 2,033 passed; 15 fail as on `f088834` (dtype of string indices, a pandas deprecation), none new |
+| C++ with / without HDF5 | 23/23 and 17/17; 0 warnings in the changed files |
+| ASan and UBSan, the 8 C++ programs of this code | no report |
+| `reference_products.py` against the hashes of slice D2, streamed and resident | 3,168 cases each, 0 differ |
+| Random comparisons with numpy, scipy and the in-memory code | 17,525, 0 mismatches |
+| `actionet-r` (`bfaf1e8`) | no warnings, 94 of 94 expectations |
+| Time on 25k cells, 48 threads, before and after in alternation | product pass, takes, specificity, Halko solve, normalization: 0.94 to 1.02 |
+
+**Specificity with negative values** (Verified; older than P8): in-memory sparse, backed sparse and dense input gave three different
+answers. The user chose the rule of the first version, scores of `S - min(S)`. All paths agree with a numpy reference
+(`tests/backed/test_specificity_negative_values.py`), and sparse results have the same bits in memory and backed. Simulated markers
+among the 20 best genes: 9% (memory) and 7% (backed) before, 91% after.
+
+Changelog:
+
+- Functions use the current values of the layers of a backed AnnData. Before, solves, corrections and specificity used the values in the file, and
+  results from a layer that was edited after the file was opened were wrong.
+- A write that fails while a gzip-compressed backed matrix is normalized raises an error; the original file is kept.
+- Feature specificity of sparse data with negative values is corrected; its scores change. Nonnegative data are unaffected.
+- Test-only functions of `actionet._core` moved to `actionet._core._debug`.

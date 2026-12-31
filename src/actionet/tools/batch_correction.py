@@ -16,12 +16,12 @@ from ..decomposition.svd import (
     _lazy_solver_params,
     _normalize_algorithm,
     _open_solver_operator,
+    _select_svd_algorithm,
     _select_svd_algorithm_backed,
-    _select_svd_algorithm_inmemory,
     _svd_diagnostics,
     _warn_if_not_converged,
 )
-from ..io.chunking import DEFAULT_BACKED_WRITE_CHUNK_SIZE
+from ..io.chunking import DEFAULT_BACKED_WRITE_CHUNK_SIZE, validate_chunk_size
 from ..io.lazy_transform import LazyTransform, _validate_lazy_transform
 from ..io.matrix_source import MatrixSource
 from ..io.persist import persist_updates
@@ -98,9 +98,6 @@ def _solve_correction(
     ``S`` is the matrix itself, or its operator if it is backed. Returns the ``_core`` result
     and the solver and transform provenance for ``uns``.
     """
-    if backed_n_threads < 0:
-        raise ValueError("`backed_n_threads` must be >= 0")
-    _check_backed_resident(backed_resident, backed_resident_budget_mb)
     algorithm_name = _normalize_algorithm(svd_algorithm, context="svd_algorithm")
 
     def solve(S, algorithm_id: int) -> dict:
@@ -117,7 +114,8 @@ def _solve_correction(
                 f"this correction reads {_matrix_name(layer)}."
             ) from None
 
-    if source.is_backed:
+    reads_file = source.reads_file
+    if reads_file:
         algorithm_id = _select_svd_algorithm_backed(algorithm_name, verbose=False)
         with _open_solver_operator(
             adata,
@@ -136,7 +134,7 @@ def _solve_correction(
         S = anndata_to_matrix(adata, layer=layer)  # cells x genes, native
         if not sp.issparse(S):
             S = np.asarray(S)
-        algorithm_id = _select_svd_algorithm_inmemory(S, algorithm_name, verbose=False)
+        algorithm_id = _select_svd_algorithm(source, S, algorithm_name, verbose=False)
         result = solve(S, algorithm_id)
 
     params: dict[str, Any] = {
@@ -147,7 +145,7 @@ def _solve_correction(
         "svd_backend_resolved": _SVD_BACKEND_CPU,
         "max_iter": int(max_iter),
         "seed": int(seed),
-        "operator_mode": source.is_backed,
+        "operator_mode": reads_file,
         **_svd_diagnostics(result),
     }
     params.update(_lazy_solver_params(lazy_transform))
@@ -204,7 +202,9 @@ def correct_batch_effect(
     reduction_key : str
         Key prefix for the existing reduction in ``adata.obsm``.
     layer : str or None
-        Layer to use.  ``None`` uses ``adata.X``.
+        Layer to use.  ``None`` uses ``adata.X``.  A layer of a backed object
+        is used as AnnData holds it in memory; the ``backed_*`` options then
+        have no effect.
     corrected_suffix : str
         Suffix appended to *reduction_key* for storing corrected results.
     inplace : bool
@@ -306,6 +306,7 @@ def correct_batch_effect(
         )
     if group_kwargs is not None and not grouped:
         raise ValueError("'group_kwargs' only applies when groups='auto'.")
+    backed_chunk_size = validate_chunk_size(backed_chunk_size, name="backed_chunk_size")
     if backed_n_threads < 0:
         raise ValueError("`backed_n_threads` must be >= 0")
     _check_backed_resident(backed_resident, backed_resident_budget_mb)
@@ -458,7 +459,9 @@ def correct_basal_expression(
     reduction_key : str
         Key prefix for the existing reduction.
     layer : str or None
-        Layer to use.  ``None`` uses ``adata.X``.
+        Layer to use.  ``None`` uses ``adata.X``.  A layer of a backed object
+        is used as AnnData holds it in memory; the ``backed_*`` options then
+        have no effect.
     corrected_key : str
         Key for storing corrected results.
     inplace : bool
@@ -516,6 +519,7 @@ def correct_basal_expression(
     RuntimeWarning
         If Lanczos does not converge within ``max_iter`` iterations.
     """
+    backed_chunk_size = validate_chunk_size(backed_chunk_size, name="backed_chunk_size")
     if backed_n_threads < 0:
         raise ValueError("`backed_n_threads` must be >= 0")
     _check_backed_resident(backed_resident, backed_resident_budget_mb)

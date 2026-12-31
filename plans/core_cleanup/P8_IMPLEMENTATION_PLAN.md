@@ -4,7 +4,7 @@
 [RESULTS.md](RESULTS.md). Slice E is left out. G (solver defaults) is measured and decided: no default changes. The closing Linux checks ran:
 [linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Afterwards: faster backed
 normalization ([P8_NORMALIZE_SPEEDUP_PLAN.md](P8_NORMALIZE_SPEEDUP_PLAN.md), slices 1 to 3), and tests with Clang, MKL, `-march=native` and
-`actionet-r`. Open (2026-12-31): CI, the Mac and the merge.
+`actionet-r`, and an audit with fixes ([RESULTS.md](RESULTS.md), "Audit after P8"). Open (2026-12-31): CI, the Mac and the merge.
 **Spec:** [P8_backed_compute_operators.md](P8_backed_compute_operators.md), reviewed on 2026-12-29. This file gives the
 order of work, the commits, the gates and the points where the work stops for the user. The spec holds the evidence and
 the details of each item.
@@ -47,8 +47,8 @@ Details and the alternatives are in the spec, "Decisions".
 Work:
 - `lazy_transform.hpp` with the exact transform; both operators call it, on the team. With decision 2, the native
   `transform_value` calls it too.
-- Remove `fastapprox` (directory, `vendored.toml` entry, header includes). Its notice stays in
-  `_hnsw_jensen_shannon.hpp`.
+- Remove `fastapprox` (directory, `vendored.toml` entry, header includes). Its notice is in
+  `src/libactionet/vendor/notices/fastapprox.txt`; `_hnsw_jensen_shannon.hpp`, which uses its `fasterlog2` formula, names it.
 - `operator.py`: reject views; check `op.shape == adata.shape`; retry only on `BackedFileLockError` (and the EAGAIN
   fragments).
 - C++: `FileLockError` from the HDF5 error stack of the failed open; other failures carry HDF5's message.
@@ -157,7 +157,7 @@ ACTIONET_BACKED_IO_ENGINE=native pytest tests/backed -q
 ACTIONET_BACKED_IO_ENGINE=python pytest tests/backed -q
 pytest tests/core_cleanup -q
 (cd src/libactionet && cmake -B build -DLIBACTIONET_BUILD_TESTS=ON && cmake --build build -j && ctest --test-dir build --output-on-failure)
-python tests/backed/reference_products.py --compare
+python tests/backed/reference_products.py --compare REFERENCE.json   # written before the change with --write, on the same machine
 ```
 
 Plus the build without HDF5, and a section in `RESULTS.md` with Verified and Reported labels.

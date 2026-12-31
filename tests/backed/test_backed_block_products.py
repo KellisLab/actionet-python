@@ -20,8 +20,6 @@ slice's gate:
 
 from __future__ import annotations
 
-import contextlib
-
 import h5py
 import numpy as np
 import pytest
@@ -29,7 +27,21 @@ import scipy.sparse as sp
 
 import actionet._core as _core
 
-WIDTHS = (1, 8, 40)
+from .helpers import (
+    WIDTHS,
+    all_results,
+    as_format,
+    assert_same,
+    backed,
+    count_matrix,
+    inputs,
+    lazy_transforms,
+    make_noncanonical,
+    real_matrix,
+    write_dense,
+    write_sparse,
+)
+
 # (chunk_size, io_target_chunk_bytes): one slice per block, a few slices, blocks of
 # about 150,000 entries (above the kernels' threshold of 32,768, so they run on the
 # team), and the whole file in one block of about 300,000 entries (above the decode's
@@ -39,65 +51,6 @@ BLOCKINGS = ((1, 0), (7, 0), (1500, 1 << 30), (10**6, 1 << 30))
 THREADS = (1, 3, 0)
 SHAPE = (3000, 1200)
 DENSITY = 0.09
-
-
-def write_sparse(path, X, *, indices=None, data=None, indptr=None):
-    """Write ``X`` (CSR or CSC, taken as it is) as the ``/X`` of an h5ad file, with the given dtypes.
-
-    ``indptr`` gets the dtype of the indices when that has 32 bits or more, else int64.
-    """
-    fmt = "csr" if sp.isspmatrix_csr(X) else "csc"
-    index_dtype = np.dtype(indices or X.indices.dtype)
-    indptr_dtype = index_dtype if index_dtype.itemsize >= 4 else np.dtype(np.int64)
-    with h5py.File(path, "w") as f:
-        g = f.create_group("X")
-        g.attrs["encoding-type"] = f"{fmt}_matrix"
-        g.attrs["encoding-version"] = "0.1.0"
-        g.attrs["shape"] = np.asarray(X.shape, dtype=np.int64)
-        g.create_dataset("data", data=X.data.astype(data or X.data.dtype))
-        g.create_dataset("indices", data=X.indices.astype(index_dtype))
-        g.create_dataset("indptr", data=(X.indptr if indptr is None else indptr).astype(indptr_dtype))
-    return str(path)
-
-
-@contextlib.contextmanager
-def backed(path, **kwargs):
-    op = _core.create_backed_operator(file_path=str(path), group_path="/X", **kwargs)
-    try:
-        yield op
-    finally:
-        _core.close_backed_operator(op)
-
-
-def as_format(X, fmt):
-    return sp.csr_matrix(X) if fmt == "csr" else sp.csc_matrix(X)
-
-
-def count_matrix(shape=SHAPE, density=DENSITY, seed=0):
-    """Canonical CSR of small positive integers, with some empty rows and columns."""
-    rng = np.random.default_rng(seed)
-    X = sp.random(*shape, density=density, random_state=rng, format="csr", dtype=np.float64)
-    X.data = np.ceil(X.data * 9.0)
-    X = sp.csr_matrix(X.multiply(rng.random((shape[0], 1)) > 0.03))
-    X = sp.csr_matrix(X.multiply(rng.random((1, shape[1])) > 0.03))
-    X.eliminate_zeros()
-    X.sort_indices()
-    return X
-
-
-def real_matrix(**kwargs):
-    X = count_matrix(**kwargs)
-    X.data = X.data + np.random.default_rng(1).random(X.nnz)
-    return X
-
-
-def lazy_transforms(n_obs):
-    scale = 0.5 + np.random.default_rng(11).random(n_obs)
-    return {
-        "raw": {},
-        "scaled": {"row_scale_factors": scale},
-        "lognorm": {"row_scale_factors": scale, "apply_log1p": True, "log_scale": 1.0 / np.log(2.0)},
-    }
 
 
 def transformed(X, targs):
@@ -112,54 +65,12 @@ def transformed(X, targs):
     return as_format(out, "csr" if sp.isspmatrix_csr(X) else "csc")
 
 
-def inputs(shape, seed=7):
-    n_obs, n_var = shape
-    rng = np.random.default_rng(seed)
-    return {
-        "fwd": {q: np.asfortranarray(rng.standard_normal((n_var, q))) for q in WIDTHS},
-        "tr": {q: np.asfortranarray(rng.standard_normal((n_obs, q))) for q in WIDTHS},
-        "labels": np.stack([rng.integers(-1, 5, n_obs), rng.integers(0, 3, n_obs)], axis=1).astype(np.int64),
-        "levels": [5, 3],
-        "cols": np.array([5, 0, n_var - 1, 5, 17, 3], dtype=np.int64),
-        "cols_many": rng.choice(n_var, size=min(150, n_var), replace=False).astype(np.int64),
-        "rows": rng.choice(n_obs, size=n_obs // 3, replace=True).astype(np.int64),
-        # More than 4,096 selected rows: the dense take of a CSR file then scans every block.
-        "rows_many": rng.choice(n_obs, size=4500, replace=True).astype(np.int64),
-        "spec_labels": (rng.integers(0, 4, n_obs) + 1).astype(np.int32),
-        "H": rng.random((n_obs, 4)),
-    }
-
-
-def all_results(op, inp, widths=WIDTHS):
-    """Every product, the row statistics and the takes of an operator, by name."""
-    out = {}
-    for q in widths:
-        out[f"forward_{q}"] = _core.operator_product(op, inp["fwd"][q], "forward")
-        out[f"transpose_{q}"] = _core.operator_product(op, inp["tr"][q], "transpose")
-    out["indicator"] = _core.design_product(op, labels=inp["labels"], n_levels=inp["levels"])
-    out["row_sum"], out["row_sum_sq"], out["row_nnz"] = _core.backed_row_stats(op)
-    out["take_dense"] = _core.backed_take_columns(op, inp["cols"])
-    out["take_dense_rows"] = _core.backed_take_columns(op, inp["cols_many"], row_indices=inp["rows"])
-    out["take_dense_rows_many"] = _core.backed_take_columns(op, inp["cols"], row_indices=inp["rows_many"])
-    take = _core.backed_take_columns(op, inp["cols_many"], prefer_sparse=True)
-    out["take_sparse"] = take.toarray()
-    take = _core.backed_take_columns(op, inp["cols"], row_indices=inp["rows"], prefer_sparse=True)
-    out["take_sparse_rows"] = take.toarray()
-    return out
-
-
-def assert_same(got, expected, context):
-    assert got.keys() == expected.keys()
-    for name in expected:
-        assert np.array_equal(got[name], expected[name]), f"{context}: {name} differs"
-
-
 def reference_results(M, inp, widths=WIDTHS):
     """``all_results`` of the in-memory matrix ``M``: products through the kernels, the rest through numpy."""
     out = {}
     for q in widths:
-        out[f"forward_{q}"] = _core.operator_product(M, inp["fwd"][q], "forward")
-        out[f"transpose_{q}"] = _core.operator_product(M, inp["tr"][q], "transpose")
+        out[f"forward_{q}"] = _core._debug.operator_product(M, inp["fwd"][q], "forward")
+        out[f"transpose_{q}"] = _core._debug.operator_product(M, inp["tr"][q], "transpose")
     out["indicator"] = _core.design_product(M, labels=inp["labels"], n_levels=inp["levels"])
     csr = sp.csr_matrix(M)
     out["row_sum"] = np.asarray(csr.sum(axis=1)).ravel()
@@ -200,7 +111,7 @@ def test_products_equal_the_in_memory_kernels_for_every_blocking(gate_files, fmt
             context = f"{fmt}, chunk_size={chunk}, target_bytes={target}, n_threads={threads}"
             with backed(path, chunk_size=chunk, io_target_chunk_bytes=target, n_threads=threads) as op:
                 got = all_results(op, inp)
-                n_blocks = _core.backed_block_profile(op)["n_blocks"]
+                n_blocks = _core._debug.backed_block_profile(op)["n_blocks"]
             if chunk == 1:
                 assert n_blocks == M.shape[0 if fmt == "csr" else 1]
             if chunk == 10**6:
@@ -250,16 +161,16 @@ def test_a_matrix_of_one_block_is_read_once(gate_files):
     path, M = gate_files["csr"]
     inp = inputs(M.shape)
     with backed(path, chunk_size=10**6, io_target_chunk_bytes=1 << 30, n_threads=2) as op:
-        sections = _core.hdf5_guard_counters()["guarded_sections"]
+        sections = _core._debug.hdf5_guard_counters()["guarded_sections"]
         for q in (1, 8):
-            _core.operator_product(op, inp["fwd"][q], "forward")
-            _core.operator_product(op, inp["tr"][q], "transpose")
+            _core._debug.operator_product(op, inp["fwd"][q], "forward")
+            _core._debug.operator_product(op, inp["tr"][q], "transpose")
         _core.design_product(op, labels=inp["labels"], n_levels=inp["levels"])
-        _core.backed_row_stats(op)
+        _core._debug.backed_row_stats(op)
         _core.backed_take_columns(op, inp["cols_many"], prefer_sparse=True)
         _core.compute_feature_specificity_backed_operator(op, inp["spec_labels"], 2)
-        profile = _core.backed_block_profile(op)
-        sections = _core.hdf5_guard_counters()["guarded_sections"] - sections
+        profile = _core._debug.backed_block_profile(op)
+        sections = _core._debug.hdf5_guard_counters()["guarded_sections"] - sections
     assert profile["n_blocks"] == 1
     assert profile["blocks_loaded"] == 8
     # One read, in one guarded HDF5 section, of 12 bytes per nonzero (float64 and int32).
@@ -374,10 +285,10 @@ def test_invalid_indices_raise(tmp_path, fmt, index_dtype, chunk):
         for threads in (1, 3):
             with backed(path, chunk_size=chunk, n_threads=threads) as op:
                 calls = {
-                    "matmat": lambda: _core.operator_product(op, inp["fwd"][8], "forward"),
-                    "rmatmat": lambda: _core.operator_product(op, inp["tr"][1], "transpose"),
+                    "matmat": lambda: _core._debug.operator_product(op, inp["fwd"][8], "forward"),
+                    "rmatmat": lambda: _core._debug.operator_product(op, inp["tr"][1], "transpose"),
                     "indicator": lambda: _core.design_product(op, labels=inp["labels"], n_levels=inp["levels"]),
-                    "rowStats": lambda: _core.backed_row_stats(op),
+                    "rowStats": lambda: _core._debug.backed_row_stats(op),
                     "specificity": lambda: _core.compute_feature_specificity_backed_operator(op, inp["spec_labels"], 1),
                     "svd": lambda: _core.run_svd(op, k=3, seed=0, algorithm=1, verbose=False),
                     "sparse take": lambda: _core.backed_take_columns(
@@ -392,7 +303,7 @@ def test_invalid_indices_raise(tmp_path, fmt, index_dtype, chunk):
                     _core.backed_take_columns(op, np.arange(X.shape[1], dtype=np.int64))
                 # The operator is still usable: the same error again, not a stale block.
                 with pytest.raises(RuntimeError, match=message):
-                    _core.backed_row_stats(op)
+                    _core._debug.backed_row_stats(op)
 
 
 @pytest.mark.parametrize("fmt", ["csr", "csc"])
@@ -404,7 +315,7 @@ def test_unsigned_index_out_of_range_raises(tmp_path, fmt):
     path = write_sparse(tmp_path / "bad.h5ad", bad, indices="uint32")
     with backed(path, chunk_size=16, n_threads=2) as op:
         with pytest.raises(RuntimeError, match="Sparse index exceeds minor-axis bounds"):
-            _core.backed_row_stats(op)
+            _core._debug.backed_row_stats(op)
 
 
 @pytest.mark.parametrize("fmt", ["csr", "csc"])
@@ -421,40 +332,6 @@ def test_decreasing_indptr_is_rejected_at_open(tmp_path, fmt):
 # ---------------------------------------------------------------------------
 # Files that are not canonical
 # ---------------------------------------------------------------------------
-
-
-def make_noncanonical(X, kind, seed=0):
-    """``X`` (canonical CSR or CSC) with entries split in parts and/or its slices shuffled.
-
-    Returns a matrix of the same format whose arrays are used as they are. With
-    integer values the parts are integers, so their sum is exact in any order.
-    """
-    rng = np.random.default_rng(seed)
-    indptr = [0]
-    indices, data = [], []
-    for o in range(X.indptr.size - 1):
-        idx = X.indices[X.indptr[o]:X.indptr[o + 1]].astype(np.int64)
-        val = X.data[X.indptr[o]:X.indptr[o + 1]].astype(np.float64)
-        if kind in ("duplicates", "both") and idx.size:
-            # Four entries in ten become three: the rest, half of the value, and 1 or an explicit 0.
-            split = rng.random(idx.size) < 0.4
-            half = np.floor(val[split] / 2.0)
-            third = np.where(val[split] > 4.0, 1.0, 0.0)
-            rest = val.copy()
-            rest[split] -= half + third
-            idx = np.concatenate([idx, idx[split], idx[split]])
-            val = np.concatenate([rest, half, third])
-            order = np.argsort(idx, kind="stable")  # sorted: the parts of an entry follow each other
-            idx, val = idx[order], val[order]
-        if kind in ("unsorted", "both") and idx.size > 1 and o % 5 != 4:  # every fifth slice stays as it is
-            order = rng.permutation(idx.size)
-            idx, val = idx[order], val[order]
-        indices.append(idx)
-        data.append(val)
-        indptr.append(indptr[-1] + idx.size)
-    ctor = sp.csr_matrix if sp.isspmatrix_csr(X) else sp.csc_matrix
-    # From the three arrays: scipy neither sorts them nor sums duplicates.
-    return ctor((np.concatenate(data), np.concatenate(indices), np.asarray(indptr, dtype=np.int64)), shape=X.shape)
 
 
 @pytest.mark.parametrize("fmt", ["csr", "csc"])
@@ -481,7 +358,7 @@ def test_noncanonical_files_give_the_results_of_the_canonical_matrix(tmp_path, f
         context = f"{fmt}, {kind}, {tname}, chunk_size={chunk}, n_threads={threads}"
         with backed(path, chunk_size=chunk, io_target_chunk_bytes=target, n_threads=threads, **targs) as op:
             got = all_results(op, inp)
-            profile = _core.backed_block_profile(op)
+            profile = _core._debug.backed_block_profile(op)
             spec = _core.compute_feature_specificity_backed_operator(op, inp["spec_labels"], max(threads, 1))
             arch = _core.archetype_feature_specificity_backed_operator(op, inp["H"], max(threads, 1))
             svd = _core.run_svd(op, k=6, seed=0, algorithm=0, verbose=False)
@@ -526,8 +403,8 @@ def test_noncanonical_input_equals_the_in_memory_path_on_the_same_arrays(tmp_pat
         with backed(path, chunk_size=chunk, n_threads=threads) as op:
             for q in WIDTHS:
                 for kind, key in (("forward", "fwd"), ("transpose", "tr")):
-                    got = _core.operator_product(op, inp[key][q], kind)
-                    expected = _core.operator_product(messy, inp[key][q], kind)
+                    got = _core._debug.operator_product(op, inp[key][q], kind)
+                    expected = _core._debug.operator_product(messy, inp[key][q], kind)
                     assert np.array_equal(got, expected), f"{fmt}, chunk_size={chunk}: {kind}, {q} columns"
             got = _core.design_product(op, labels=inp["labels"], n_levels=inp["levels"])
             assert np.array_equal(got, _core.design_product(messy, labels=inp["labels"], n_levels=inp["levels"]))
@@ -545,7 +422,7 @@ def test_duplicates_are_summed_before_the_transform(tmp_path):
     scale = np.array([2.0, 1.0, 0.5])
     with backed(path, chunk_size=1, row_scale_factors=scale, apply_log1p=True) as op:
         dense = _core.backed_take_columns(op, np.arange(4, dtype=np.int64))
-        row_sum, _, row_nnz = _core.backed_row_stats(op)
+        row_sum, _, row_nnz = _core._debug.backed_row_stats(op)
     expected = np.zeros(shape)
     expected[0, 0] = np.log1p(2.0 * 5.0)
     expected[0, 2] = np.log1p(2.0 * (3.0 + 4.0))
@@ -563,63 +440,51 @@ def test_duplicates_are_summed_before_the_transform(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Pattern-only passes
+# Passes of the specificity
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("fmt", ["csr", "csc"])
-def test_specificity_support_passes_do_not_read_data(tmp_path, fmt):
+def test_specificity_makes_a_second_pass_for_a_negative_minimum(tmp_path, fmt):
     X = real_matrix(shape=(600, 300), density=0.1, seed=13)
-    X.data = X.data - 3.0  # a negative minimum: the support pass runs
+    X.data = X.data - 3.0  # a negative minimum: known after the first pass
     X = as_format(X, fmt)
     path = write_sparse(tmp_path / "negative.h5ad", X)
     inp = inputs(X.shape)
-    # The whole file in one block, on one thread. (The in-memory path treats a negative
-    # minimum differently, so it is not the reference here.)
+    reference = _core.compute_feature_specificity_sparse(X, inp["spec_labels"], 1)
     with backed(path, chunk_size=10**6, io_target_chunk_bytes=1 << 30, n_threads=1) as op:
-        reference = _core.compute_feature_specificity_backed_operator(op, inp["spec_labels"], 1)
-        profile = _core.backed_block_profile(op)
-    # One block: the support pass finds it in the buffers.
+        _core.compute_feature_specificity_backed_operator(op, inp["spec_labels"], 1)
+        profile = _core._debug.backed_block_profile(op)
+    # One block: the second pass finds it in the buffers.
     assert profile["blocks_loaded"] == 2 and profile["blocks_read"] == 1
     for threads in (1, 3):
         with backed(path, chunk_size=64, n_threads=threads) as op:
-            n_blocks = _core.backed_block_profile(op)["n_blocks"]
+            n_blocks = _core._debug.backed_block_profile(op)["n_blocks"]
             assert n_blocks > 4
-            sections = _core.hdf5_guard_counters()["guarded_sections"]
+            sections = _core._debug.hdf5_guard_counters()["guarded_sections"]
             got = _core.compute_feature_specificity_backed_operator(op, inp["spec_labels"], threads)
-            read_sections = _core.hdf5_guard_counters()["guarded_sections"] - sections
-            profile = _core.backed_block_profile(op)
-        # Two passes over the blocks; only the first one reads `data`.
+            read_sections = _core._debug.hdf5_guard_counters()["guarded_sections"] - sections
+            profile = _core._debug.backed_block_profile(op)
+        # Two passes over the blocks, both with values: the counts depend on the shift.
         assert profile["blocks_read"] == 2 * n_blocks
-        assert profile["value_reads"] == n_blocks
+        assert profile["value_reads"] == 2 * n_blocks
         assert profile["nnz_read"] == 2 * X.nnz
-        assert profile["bytes_read"] == X.nnz * (12 + 4)
+        assert profile["bytes_read"] == 2 * X.nnz * 12
         assert read_sections == 2 * n_blocks
         for key in reference:
-            if fmt == "csr" or threads == 1:
-                # Every sum is formed in the same order for every blocking and thread count.
-                assert np.array_equal(got[key], reference[key]), f"{fmt}, {threads} threads: {key}"
-            else:
-                # A CSC file sums the memberships of a gene before it scales them when
-                # more than one thread is used: the last digits differ.
-                np.testing.assert_allclose(got[key], reference[key], rtol=1e-9, atol=1e-9,
-                                           err_msg=f"{fmt}, {threads} threads: {key}")
+            # The bits of the in-memory path, for every blocking and thread count.
+            assert np.array_equal(got[key], reference[key]), f"{fmt}, {threads} threads: {key}"
 
     # Without negative values there is one pass.
     positive = as_format(abs(X), fmt)
     path = write_sparse(tmp_path / "positive.h5ad", positive)
     with backed(path, chunk_size=64, n_threads=2) as op:
         _core.compute_feature_specificity_backed_operator(op, inp["spec_labels"], 2)
-        profile = _core.backed_block_profile(op)
+        profile = _core._debug.backed_block_profile(op)
     assert profile["blocks_read"] == profile["value_reads"] == profile["n_blocks"]
 
 
 def test_block_profile_rejects_dense_operators(tmp_path):
-    path = tmp_path / "dense.h5ad"
-    with h5py.File(path, "w") as f:
-        d = f.create_dataset("X", data=np.arange(12.0).reshape(3, 4))
-        d.attrs["encoding-type"] = "array"
-        d.attrs["encoding-version"] = "0.2.0"
-    with backed(path) as op:
+    with backed(write_dense(tmp_path / "dense.h5ad", np.arange(12.0).reshape(3, 4))) as op:
         with pytest.raises(RuntimeError, match="not a backed sparse operator"):
-            _core.backed_block_profile(op)
+            _core._debug.backed_block_profile(op)

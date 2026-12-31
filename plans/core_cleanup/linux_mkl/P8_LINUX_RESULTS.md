@@ -127,9 +127,9 @@ summary needs `tabulate`, which neither environment has; the CSV files were writ
 | HDF5 calls serialized; stress test passes | Met (B), with separate and shared libhdf5 |
 | Products bitwise equal to the in-memory kernels for every chunk size and thread count | Met for sparse files (C, D, F) |
 | Time of a pass recorded against the raw read | Met (above) |
-| `reduce_kernel` passes 14 -> 7 for CSR and dense files | **Partly met:** 7 for CSR with at least as many cells as genes, 13 for other sparse files. Dense files keep 13-14: slice E is left out by decision |
+| `reduce_kernel` passes 14 -> 7 for CSR and dense files | **Partly met:** 7 for CSR with at least as many cells as genes, 13 for other sparse files. Dense files keep 14: slice E is left out by decision |
 | Resident speedups recorded; prefetch kept or dropped with its numbers; peak RSS within budget | Met (D1, D3): prefetch kept |
-| No backed region sizes its own team | **Met for sparse files.** The dense operator and the archetype loops of the dense and in-memory specificity still do (documented, slice E) |
+| No backed region sizes its own team | **Met for sparse files.** The dense operator and the archetype loops of the dense and in-memory specificity still do (documented, slice E; in-memory sparse input no longer does since 2026-12-31) |
 | Block-size and backed-solver tables; defaults confirmed by the user | Met (G): all three kept |
 | Goldens T0, except the approved changes | Met. The committed `reduce_kernel_backed` golden is older than the P8 base and differs from the base too, at rounding level; it was not captured again |
 
@@ -213,6 +213,12 @@ ACTIONET_BACKED_IO_ENGINE=native pytest tests/backed -q
 
 ```bash
 python tests/benchmark_backed_pass.py FILE --threads 12,4,1 --json pass_mac.json
+```
+
+The solver grid needs a normalized copy of the file in its working directory:
+
+```bash
+python tests/benchmark_backed_resident.py prepare FILE --workdir bench_mac
 ```
 
 ```bash

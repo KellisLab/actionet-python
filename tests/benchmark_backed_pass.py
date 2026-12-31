@@ -5,7 +5,7 @@ For one ``.h5ad`` file, times
 - one product ``S' D`` through a backed operator, for several block widths and
   thread counts, with and without a lazy transform, reporting wall time, user
   and system time, and minor page faults; on builds that have
-  ``_core.backed_block_profile`` (core-cleanup P8, slice C), also the seconds of
+  ``_core._debug.backed_block_profile`` (core-cleanup P8, slice C), also the seconds of
   the pass spent in HDF5 reads, in the decode and in the products;
 - column takes (dense and sparse output) for 1, 10, 100 and 1000 columns;
 - the peak resident memory of the process up to that point;
@@ -24,6 +24,7 @@ import argparse
 import json
 import resource
 import statistics
+import sys
 import time
 
 import h5py
@@ -32,15 +33,21 @@ import numpy as np
 import actionet._core as _core
 
 
+def _peak_rss_kib() -> float:
+    """Peak resident memory of the process so far (``ru_maxrss``: KiB on Linux, bytes on macOS)."""
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak / 1024.0 if sys.platform == "darwin" else float(peak)
+
+
 def _measure(fn, repeats, op=None):
     """Medians over ``repeats`` calls. With a sparse operator ``op``, also its block profile per call."""
-    profiled = op is not None and hasattr(_core, "backed_block_profile") and isinstance(
+    profiled = op is not None and hasattr(_core._debug, "backed_block_profile") and isinstance(
         op, _core.BackedSparseMatrixOperator)
     rows = []
     phases = []
     for _ in range(repeats):
         if profiled:
-            _core.backed_block_profile(op, reset=True)
+            _core._debug.backed_block_profile(op, reset=True)
         r0 = resource.getrusage(resource.RUSAGE_SELF)
         t0 = time.perf_counter()
         fn()
@@ -48,7 +55,7 @@ def _measure(fn, repeats, op=None):
         r1 = resource.getrusage(resource.RUSAGE_SELF)
         rows.append((wall, r1.ru_utime - r0.ru_utime, r1.ru_stime - r0.ru_stime, r1.ru_minflt - r0.ru_minflt))
         if profiled:
-            p = _core.backed_block_profile(op)
+            p = _core._debug.backed_block_profile(op)
             phases.append((p["read_seconds"], p["decode_seconds"], p["visit_seconds"], p["blocks_read"],
                            p.get("prefetch_read_seconds", 0.0), p.get("prefetch_wait_seconds", 0.0)))
     wall, user, system, faults = (statistics.median(c) for c in zip(*rows))
@@ -133,7 +140,7 @@ def main() -> None:
     out["takes"] = takes
 
     # Before the raw read below, which holds both datasets in memory.
-    out["peak_rss_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1)
+    out["peak_rss_mb"] = round(_peak_rss_kib() / 1024.0, 1)
     print(f"peak RSS {out['peak_rss_mb']} MB")
 
     with h5py.File(args.file, "r") as f:

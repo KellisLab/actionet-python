@@ -70,39 +70,6 @@ py::array_t<double> design_product(py::object S, std::optional<LabelArray> label
     }));
 }
 
-// One product with S, for tests and benchmarks of operators: "forward" is S X, "transpose" is
-// S' X, and "normal" returns (S X, S' S X) from a single normal_matmat call.
-py::object operator_product(py::object S, py::object X, const std::string& kind) {
-    const Held<actionet::DenseView> held = held_dense_f(X, "X");
-    if (kind == "normal") {
-        auto result = with_operator(S, [&](const actionet::MatrixOperator& op) {
-            const arma::mat P = actionet::alias_const(held.view);
-            actionet::throw_if(P.n_rows != op.cols(), "operator_product: ", P.n_rows, " rows for ", op.cols(),
-                               " columns of S");
-            std::pair<arma::mat, arma::mat> out;
-            op.normal_matmat(P, out.first, out.second);
-            return out;
-        });
-        return py::make_tuple(move_to_numpy(std::move(result.first)), move_to_numpy(std::move(result.second)));
-    }
-    if (kind != "forward" && kind != "transpose") {
-        throw std::invalid_argument("operator_product: kind must be 'forward', 'transpose' or 'normal'");
-    }
-    const bool transpose = kind == "transpose";
-    return move_to_numpy(with_operator(S, [&](const actionet::MatrixOperator& op) {
-        const arma::mat P = actionet::alias_const(held.view);
-        const arma::uword expected = transpose ? op.rows() : op.cols();
-        actionet::throw_if(P.n_rows != expected, "operator_product: ", P.n_rows, " rows, expected ", expected);
-        arma::mat Y;
-        if (transpose) {
-            op.rmatmat(P, Y);
-        } else {
-            op.matmat(P, Y);
-        }
-        return Y;
-    }));
-}
-
 py::dict orthogonalize(py::object S, py::array_t<double> old_S_r, py::array_t<double> old_U, py::array_t<double> old_A,
                        py::array_t<double> old_B, py::array_t<double> old_sigma, py::array_t<double> Z, int svd_alg,
                        int max_it, int seed) {
@@ -155,11 +122,6 @@ void init_decomposition(py::module_ &m) {
           "negative = none), then the dense columns.",
           py::arg("S"), py::arg("labels") = py::none(), py::arg("n_levels") = std::vector<arma::uword>{},
           py::arg("dense") = py::none());
-
-    m.def("operator_product", &operator_product,
-          "One product with S (scipy sparse matrix, array or backed operator), for tests: S X ('forward'), "
-          "S' X ('transpose'), or the pair (S X, S' S X) of one normal product ('normal').",
-          py::arg("S"), py::arg("X"), py::arg("kind") = "forward");
 
     m.def("orthogonalize", &orthogonalize,
           "Remove the gene-space directions Z (genes x q) from a reduction of S",

@@ -88,7 +88,12 @@ def read_columns(
     *prefer_sparse*. Backed AnnData views are resolved against their parent
     matrix (without *lazy_transform*).
     """
-    if not source.is_backed:
+    if not source.reads_file:
+        if source.is_backed and lazy_transform is not None:
+            raise ValueError(
+                f"{context}: lazy_transform needs a matrix that is read from the file; "
+                f"layer '{source.layer}' is in memory."
+            )
         if row_indices is None:
             return source.matrix[:, indices]
         row_arr = np.asarray(row_indices, dtype=np.int64)
@@ -146,17 +151,6 @@ def read_columns(
                 prefer_sparse=prefer_sparse,
             )
 
-    if (
-        source.layer is not None
-        and lazy_transform is None
-        and BackedAnnDataAdapter(source.adata).matrix_location(
-            source.matrix, _backed_group_path(source.layer)
-        ) is None
-    ):
-        if row_arr is None:
-            return source.matrix[:, indices]
-        return source.matrix[row_arr, :][:, indices]
-
     if row_arr is not None and row_arr.size == 0:
         if prefer_sparse:
             return sp.csc_matrix((0, col_arr.size), dtype=np.float64)
@@ -202,7 +196,8 @@ class MatrixSource:
     n_vars : int
         Number of variables (columns / genes).
     is_backed : bool
-        Whether the underlying AnnData is in backed mode.
+        Whether the underlying AnnData is in backed mode. Its layers are
+        normally in memory all the same; see :attr:`reads_file`.
     is_sparse : bool
         Whether the underlying matrix is sparse (or sparse-on-disk).
     """
@@ -228,6 +223,29 @@ class MatrixSource:
         self.shape = tuple(int(v) for v in matrix.shape)
         self.n_obs, self.n_vars = self.shape
         self.is_sparse = _is_sparse_matrix_like(matrix)
+
+    @property
+    def reads_file(self) -> bool:
+        """Whether this matrix is read from the backing file, not from memory.
+
+        AnnData keeps only ``X`` of a backed object on disk. It loads the
+        layers into memory, and the copy in the object is the current one:
+        edits to it do not reach the file until the object is written. A
+        native operator over the file would miss them, so only ``X`` and
+        layers that are themselves handles into the backing file count here.
+        ``True`` for every backed view: operators reject views.
+        """
+        if not self.is_backed:
+            return False
+        if self.layer is None or getattr(self.adata, "is_view", False):
+            return True
+        from .backed_adapter import BackedAnnDataAdapter
+        from .operator import _backed_group_path
+
+        location = BackedAnnDataAdapter(self.adata).matrix_location(
+            self.matrix, _backed_group_path(self.layer)
+        )
+        return location is not None
 
     @property
     def matrix(self):
@@ -700,41 +718,6 @@ class MatrixSource:
             pos += size
         return out
 
-    def row_sum_of_squares(
-        self,
-        chunk_size: int = 8192,
-        col_indices: Optional[Sequence[int]] = None,
-        row_indices: Optional[Sequence[int]] = None,
-    ) -> np.ndarray:
-        """Return per-row sum of squared elements as a 1-D float64 array."""
-        if row_indices is None:
-            out = np.zeros(self.n_obs, dtype=np.float64)
-            for chunk in self.iter_row_chunks(chunk_size=chunk_size, col_indices=col_indices):
-                block = chunk.block
-                if sp.issparse(block):
-                    out[chunk.start:chunk.end] = np.asarray(block.power(2).sum(axis=1)).ravel()
-                else:
-                    arr = np.asarray(block, dtype=np.float64)
-                    out[chunk.start:chunk.end] = np.sum(arr * arr, axis=1)
-            return out
-
-        row_indices = np.asarray(row_indices, dtype=np.int64).reshape(-1)
-        out = np.zeros(row_indices.size, dtype=np.float64)
-        pos = 0
-        for rows, block in self.iter_selected_row_chunks(
-            row_indices,
-            chunk_size=chunk_size,
-            col_indices=col_indices,
-        ):
-            size = rows.size
-            if sp.issparse(block):
-                out[pos:pos + size] = np.asarray(block.power(2).sum(axis=1)).ravel()
-            else:
-                arr = np.asarray(block, dtype=np.float64)
-                out[pos:pos + size] = np.sum(arr * arr, axis=1)
-            pos += size
-        return out
-
     def nnz_col_counts(
         self,
         chunk_size: int = 8192,
@@ -763,54 +746,6 @@ class MatrixSource:
             else:
                 out += np.count_nonzero(np.asarray(block), axis=0)
         return out
-
-    # ------------------------------------------------------------------
-    # Feature / column extraction
-    # ------------------------------------------------------------------
-
-    def feature_subset(
-        self,
-        feature_indices: Sequence[int],
-        *,
-        chunk_size: int = 8192,
-        prefer_sparse: bool | None = None,
-        row_indices: Optional[Sequence[int]] = None,
-    ):
-        """Extract a subset of columns (features), returning a full matrix.
-
-        Backed-only fast path via the C++ operator. In-memory callers
-        should slice ``self.matrix`` directly instead.
-
-        Parameters
-        ----------
-        feature_indices : array-like of int
-            Column indices to extract.
-        chunk_size : int
-            Rows per streaming chunk.
-        prefer_sparse : bool or None
-            Force sparse (True) or dense (False) output.  ``None`` infers
-            from the source data.
-        row_indices : array-like of int, optional
-            If given, only these rows are extracted.
-        """
-        if not self.is_backed:
-            raise NotImplementedError(
-                "MatrixSource.feature_subset is only implemented for backed sources; "
-                "for in-memory data, slice `source.matrix[:, indices]` directly."
-            )
-
-        feature_indices = np.asarray(feature_indices, dtype=np.int64)
-        if feature_indices.ndim != 1:
-            raise ValueError("feature_indices must be a 1D sequence")
-
-        return read_columns(
-            self,
-            feature_indices,
-            context="MatrixSource.feature_subset",
-            chunk_size=chunk_size,
-            prefer_sparse=prefer_sparse if prefer_sparse is not None else self.is_sparse,
-            row_indices=row_indices,
-        )
 
     # ------------------------------------------------------------------
     # Row-wise in-place transform

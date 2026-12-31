@@ -26,11 +26,8 @@ class LazyTransform:
 
     Notes
     -----
-    ``LazyTransform`` operates exclusively on ``.X``.  AnnData does not
-    currently support backed streaming over layers; only ``.X`` is
-    accessible in backed (HDF5-streamed) mode.  A ``layer`` parameter may
-    be introduced in a future release once this AnnData limitation is
-    lifted.
+    ``LazyTransform`` operates exclusively on ``.X``, the only matrix that
+    AnnData leaves on disk in backed mode.  It loads the layers into memory.
 
     Create instances with :func:`create_lazy_transform`, which optionally
     writes reconstruction parameters to ``adata.uns[key_added]`` so the
@@ -145,9 +142,8 @@ def create_lazy_transform(
 
     Notes
     -----
-    Operates exclusively on ``.X``.  AnnData does not support backed streaming
-    over layers; a ``layer`` parameter may be added in future once AnnData
-    lifts this restriction.
+    Operates exclusively on ``.X``: AnnData loads the layers of a backed
+    object into memory, so there is nothing to stream.
 
     The transform is linked to the AnnData object's current state via a
     fingerprint.  If the underlying matrix changes after initialization,
@@ -209,9 +205,9 @@ def _validate_lazy_transform(
 
     if layer is not None:
         raise ValueError(
-            "`lazy_transform` is restricted to .X: AnnData does not support backed streaming "
-            "over layers. Pass `layer=None` (or omit `layer`) when using `lazy_transform`. "
-            "Layer support may be added in a future release once AnnData lifts this limitation."
+            "`lazy_transform` is restricted to .X: it is applied while the matrix is streamed, "
+            "and AnnData holds the layers of a backed object in memory. Pass `layer=None` (or "
+            "omit `layer`) when using `lazy_transform`."
         )
 
     if not source.is_backed:
@@ -331,7 +327,6 @@ def _resolve_lazy_backed_transform(
     source: MatrixSource,
     *,
     lazy_transform: Optional[LazyTransform],
-    backed_chunk_size: int,
 ) -> tuple[Optional[np.ndarray], bool, float]:
     """Validate a pre-resolved :class:`LazyTransform` against the current source.
 
@@ -339,8 +334,6 @@ def _resolve_lazy_backed_transform(
     (which enforces the ``layer=None`` and ``is_backed`` preconditions)
     before reaching this function.
     """
-    del backed_chunk_size  # The transform must already be fully initialized.
-
     if lazy_transform is None:
         return None, False, 1.0
 

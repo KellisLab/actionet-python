@@ -6,7 +6,7 @@ after a serial gap has a fixed cost, because the team has to be woken. This
 script measures it in the real setting: one ``S' D`` pass over a sparse ``.h5ad``
 file for several ``chunk_size`` values (blocks from a few thousand nonzeros to
 the default size), at several thread counts, with the time per block spent in
-the read, the decode and the product (``_core.backed_block_profile``).
+the read, the decode and the product (``_core._debug.backed_block_profile``).
 
     python tests/benchmark_backed_block_overhead.py FILE [--threads 1,8,48] [--json OUT]
 
@@ -65,11 +65,11 @@ def main() -> None:
                 for q in widths:
                     samples = []
                     for _ in range(args.repeats):
-                        _core.backed_block_profile(op, reset=True)
+                        _core._debug.backed_block_profile(op, reset=True)
                         t0 = time.perf_counter()
                         _core.design_product(op, dense=blocks[q])
                         wall = time.perf_counter() - t0
-                        p = _core.backed_block_profile(op)
+                        p = _core._debug.backed_block_profile(op)
                         samples.append((wall, p["read_seconds"], p["decode_seconds"], p["visit_seconds"], p["blocks_read"]))
                     wall, read, decode, product, n_blocks = (statistics.median(c) for c in zip(*samples))
                     n_blocks = max(int(n_blocks), 1)

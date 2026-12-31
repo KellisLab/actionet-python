@@ -9,22 +9,28 @@ Part B prints peak RSS deltas per stage (informational, always passes).
 Part C bounds the backed sparse operator's automatic NNZ chunk target.
 Part D checks that closing a backed sparse operator frees its block buffers.
 Part E checks the memory of the resident store: kept within the budget, streamed over it.
+
+Parts D and E bound how much the memory of a process grows. Each of their measurements
+runs in a process of its own: an allocator builds buffers from memory that earlier code
+freed, without any growth, so in the process of the tests the numbers would depend on
+the tests that ran before.
 """
 
+import concurrent.futures
 import gc
 import math
+import multiprocessing
 import os
 import sys
 import threading
 import time
 
-import anndata as ad
 import numpy as np
-import pandas as pd
 import pytest
 import scipy.sparse as sp
 
 from .conftest import make_test_adata, open_backed
+from .helpers import open_operator, write_anndata, write_arrays
 
 try:
     import actionet as an
@@ -281,16 +287,11 @@ def _write_fixed_row_nnz(path, fmt, *, n_obs, n_var, nnz_per_row, seed=7):
     cols = (rows + np.tile(np.arange(nnz_per_row), n_obs)) % n_var
     vals = rng.integers(1, 10, size=rows.size).astype(np.float64)
     X = sp.coo_matrix((vals, (rows, cols)), shape=(n_obs, n_var)).asformat(fmt)
-    obs = pd.DataFrame(index=[f"c{i}" for i in range(n_obs)])
-    var = pd.DataFrame(index=[f"g{i}" for i in range(n_var)])
-    ad.AnnData(X=X, obs=obs, var=var).write_h5ad(path)
-    return str(path), int(X.nnz)
+    return write_anndata(path, X), int(X.nnz)
 
 
 def _resolved_target_chunk_nnz(path, **kwargs):
-    op = an._core.create_backed_operator(
-        file_path=path, group_path="/X", n_threads=1, **kwargs,
-    )
+    op = open_operator(path, n_threads=1, **kwargs)
     try:
         return int(op.target_chunk_nnz)
     finally:
@@ -374,6 +375,8 @@ _CACHE_NNZ = 16_000_000
 # The fixture stores uint8 values and int32 indices: a nonzero takes its raw value (1 byte),
 # its decoded double (8) and its index (4, decoded in place).
 _CACHE_BYTES_PER_NNZ = 13
+# macOS may count memory that was freed as resident until the system needs it.
+_FREED_MEMORY_LEAVES_THE_RSS = sys.platform != "darwin"
 
 
 def _write_compressible_sparse(path, fmt, *, nnz):
@@ -381,60 +384,73 @@ def _write_compressible_sparse(path, fmt, *, nnz):
 
     Rows (CSR) or columns (CSC) each hold 200 entries at regular positions.
     """
-    import h5py
-
     per_major, n_minor = 200, 2_000
     n_major = nnz // per_major
-    with h5py.File(path, "w") as f:
-        group = f.create_group("X")
-        group.attrs["encoding-type"] = f"{fmt}_matrix"
-        group.attrs["encoding-version"] = "0.1.0"
-        shape = (n_major, n_minor) if fmt == "csr" else (n_minor, n_major)
-        group.attrs["shape"] = np.asarray(shape, dtype=np.int64)
-        opts = dict(compression="gzip", compression_opts=1, shuffle=True, chunks=(1 << 20,))
-        group.create_dataset("data", data=np.ones(nnz, dtype=np.uint8), **opts)
-        indices = np.tile(np.arange(0, n_minor, n_minor // per_major, dtype=np.int32), n_major)
-        group.create_dataset("indices", data=indices, **opts)
-        group.create_dataset("indptr", data=np.arange(0, nnz + 1, per_major, dtype=np.int64))
+    shape = (n_major, n_minor) if fmt == "csr" else (n_minor, n_major)
+    indices = np.tile(np.arange(0, n_minor, n_minor // per_major, dtype=np.int32), n_major)
+    write_arrays(path, fmt, shape, np.ones(nnz, dtype=np.uint8), indices, np.arange(0, nnz + 1, per_major, dtype=np.int64),
+                 compression="gzip", compression_opts=1, shuffle=True, chunks=(1 << 20,))
     return str(path), shape
+
+
+def _in_fresh_process(measure, *args, **kwargs):
+    """``measure(*args, **kwargs)`` in a new process, which imports the package and nothing else."""
+    spawn = multiprocessing.get_context("spawn")
+    with concurrent.futures.ProcessPoolExecutor(1, mp_context=spawn) as pool:
+        return pool.submit(measure, *args, **kwargs).result()
+
+
+def _settled_rss_mb():
+    """The RSS without garbage and, with glibc, without the free pages of the heap (left by the imports)."""
+    gc.collect()
+    try:
+        import ctypes
+
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+    return _get_rss_mb()
+
+
+def _one_block_operator_memory(path, shape):
+    """RSS in MB before, after a pass and after ``close()``, for two operators in turn."""
+    samples = []
+    for _ in range(2):
+        # One block holds the whole matrix, so it stays in the buffers after the pass.
+        op = open_operator(path, n_threads=1, chunk_size=max(shape),
+                           io_target_chunk_bytes=2 * _CACHE_NNZ * _CACHE_BYTES_PER_NNZ)
+        try:
+            assert tuple(op.shape) == shape
+            before = _settled_rss_mb()
+            row_sum, _, _ = an._core._debug.backed_row_stats(op)
+            assert row_sum.sum() == _CACHE_NNZ
+            del row_sum
+            cached = _settled_rss_mb()
+        finally:
+            an._core.close_backed_operator(op)
+        samples.append((before, cached, _settled_rss_mb()))
+    return samples
 
 
 @requires_ext
 @pytest.mark.parametrize("fmt", ["csr", "csc"])
 def test_close_frees_chunk_cache(tmp_path, fmt):
     """The block buffers (13 bytes per stored value here) leave the process at ``close()``."""
-    psutil = pytest.importorskip("psutil")
-    process = psutil.Process(os.getpid())
-
-    def rss_mb():
-        return process.memory_info().rss / (1024 * 1024)
-
+    pytest.importorskip("psutil")
     path, shape = _write_compressible_sparse(tmp_path / f"cache_{fmt}.h5ad", fmt, nnz=_CACHE_NNZ)
     cache_mb = _CACHE_NNZ * _CACHE_BYTES_PER_NNZ / (1024 * 1024)
 
-    # One block holds the whole matrix, so it stays in the buffers after the pass.
-    op = an._core.create_backed_operator(
-        file_path=path, group_path="/X", n_threads=1,
-        chunk_size=max(shape), io_target_chunk_bytes=2 * _CACHE_NNZ * _CACHE_BYTES_PER_NNZ,
-    )
-    try:
-        assert tuple(op.shape) == shape
-        gc.collect()
-        before = rss_mb()
-        row_sum, _, _ = an._core.backed_row_stats(op)
-        assert row_sum.sum() == _CACHE_NNZ
-        del row_sum
-        gc.collect()
-        cached = rss_mb()
-    finally:
-        an._core.close_backed_operator(op)
-    closed = rss_mb()
+    (before, cached, closed), (_, cached_again, _) = _in_fresh_process(_one_block_operator_memory, path, shape)
 
     # Tolerant bounds: other allocations move by a few MB between the samples.
     assert cached - before > 0.7 * cache_mb, (
         f"expected the {cache_mb:.0f} MB of block buffers in memory after a pass, RSS grew {cached - before:.0f} MB")
-    assert cached - closed > 0.7 * cache_mb, (
-        f"close() freed {cached - closed:.0f} MB of the {cache_mb:.0f} MB of block buffers")
+    # Buffers that close() leaked would add to those of the next operator.
+    assert cached_again - cached < 0.3 * cache_mb, (
+        f"a second operator raised the RSS by {cached_again - cached:.0f} MB: the first did not free its buffers")
+    if _FREED_MEMORY_LEAVES_THE_RSS:
+        assert cached - closed > 0.7 * cache_mb, (
+            f"close() freed {cached - closed:.0f} MB of the {cache_mb:.0f} MB of block buffers")
 
 
 # ===================================================================
@@ -446,32 +462,40 @@ _RESIDENT_NNZ = 24_000_000
 _RESIDENT_BYTES_PER_NNZ = 12
 
 
-def _release_free_heap():
-    """Return the allocator's free memory to the OS (glibc ``malloc_trim``; a no-op elsewhere).
-
-    Buffers below glibc's mmap threshold (up to 32 MB) come from the heap, which keeps
-    memory that earlier tests freed. A store built from it does not raise the RSS, so
-    a lower bound on the growth needs a heap without free pages.
-    """
-    gc.collect()
-    try:
-        import ctypes
-
-        ctypes.CDLL(None).malloc_trim(0)
-    except (OSError, AttributeError):
-        pass
-
-
 def _resident_operator(path, shape, *, n_blocks, budget, prefetch=False):
     """Operator on the fixture with ``n_blocks`` blocks of equal size, on one thread.
 
     Without read-ahead: its second raw block has a test of its own below.
     """
-    return an._core.create_backed_operator(
-        file_path=path, group_path="/X", n_threads=1, chunk_size=max(shape),
-        io_target_chunk_bytes=_RESIDENT_NNZ * _CACHE_BYTES_PER_NNZ // n_blocks,
-        resident_budget_bytes=budget, prefetch=prefetch,
-    )
+    op = open_operator(path, n_threads=1, chunk_size=max(shape),
+                       io_target_chunk_bytes=_RESIDENT_NNZ * _CACHE_BYTES_PER_NNZ // n_blocks,
+                       resident_budget_bytes=budget, prefetch=prefetch)
+    assert an._core._debug.backed_block_profile(op)["n_blocks"] == n_blocks
+    return op
+
+
+def _resident_store_memory(path, shape, budget):
+    """RSS in MB before and after the filling pass, after later passes and after ``close()``; the decoded bytes."""
+    # Two blocks: 48 MB of indices and 96 MB of values each, above glibc's largest mmap
+    # threshold (32 MB), so the allocator returns them to the OS when they are freed.
+    op = _resident_operator(path, shape, n_blocks=2, budget=budget)
+    try:
+        assert op.resident_capable
+        before = _settled_rss_mb()
+        row_sum, _, _ = an._core._debug.backed_row_stats(op)
+        assert row_sum.sum() == _RESIDENT_NNZ
+        del row_sum
+        kept = _settled_rss_mb()
+        assert op.resident_bytes == op.resident_decoded_bytes
+        # Later passes read nothing and allocate nothing that stays.
+        for _ in range(2):
+            an._core._debug.backed_row_stats(op)
+        later = _settled_rss_mb()
+        assert an._core._debug.backed_block_profile(op)["blocks_read"] == 2
+        decoded = op.resident_decoded_bytes
+    finally:
+        an._core.close_backed_operator(op)
+    return before, kept, later, _settled_rss_mb(), decoded
 
 
 @requires_ext
@@ -480,45 +504,40 @@ def test_resident_store_is_in_memory_until_close(tmp_path, fmt):
     """Under budget the process grows by about the decoded matrix, once, and ``close()`` gives it back."""
     from actionet.io._resident import resolve_resident_budget
 
-    psutil = pytest.importorskip("psutil")
-    process = psutil.Process(os.getpid())
-
-    def rss_mb():
-        return process.memory_info().rss / (1024 * 1024)
-
+    pytest.importorskip("psutil")
     path, shape = _write_compressible_sparse(tmp_path / f"resident_{fmt}.h5ad", fmt, nnz=_RESIDENT_NNZ)
-    # Two blocks: 48 MB of indices and 96 MB of values each, above glibc's largest mmap
-    # threshold (32 MB), so the allocator returns them to the OS when they are freed.
-    op = _resident_operator(path, shape, n_blocks=2, budget=resolve_resident_budget(True))
-    try:
-        decoded_mb = op.resident_decoded_bytes / (1024 * 1024)
-        assert op.resident_capable and an._core.backed_block_profile(op)["n_blocks"] == 2
-        assert _RESIDENT_NNZ * _RESIDENT_BYTES_PER_NNZ <= op.resident_decoded_bytes <= 1.01 * _RESIDENT_NNZ * _RESIDENT_BYTES_PER_NNZ
-        gc.collect()
-        before = rss_mb()
-        row_sum, _, _ = an._core.backed_row_stats(op)
-        assert row_sum.sum() == _RESIDENT_NNZ
-        del row_sum
-        gc.collect()
-        kept = rss_mb()
-        assert op.resident_bytes == op.resident_decoded_bytes
-        # Later passes read nothing and allocate nothing that stays.
-        for _ in range(2):
-            an._core.backed_row_stats(op)
-        gc.collect()
-        later = rss_mb()
-        assert an._core.backed_block_profile(op)["blocks_read"] == 2
-    finally:
-        an._core.close_backed_operator(op)
-    closed = rss_mb()
+    before, kept, later, closed, decoded = _in_fresh_process(
+        _resident_store_memory, path, shape, resolve_resident_budget(True))
+    assert _RESIDENT_NNZ * _RESIDENT_BYTES_PER_NNZ <= decoded <= 1.01 * _RESIDENT_NNZ * _RESIDENT_BYTES_PER_NNZ
+    decoded_mb = decoded / (1024 * 1024)
 
     # Tolerant bounds: other allocations move by a few MB between the samples.
     assert 0.8 * decoded_mb < kept - before < 1.25 * decoded_mb, (
         f"the store holds {decoded_mb:.0f} MB, RSS grew by {kept - before:.0f} MB in the filling pass")
     assert abs(later - kept) < 0.1 * decoded_mb, (
         f"RSS moved by {later - kept:.0f} MB in passes over the store")
-    assert kept - closed > 0.8 * decoded_mb, (
-        f"close() freed {kept - closed:.0f} MB of the {decoded_mb:.0f} MB of the store")
+    if _FREED_MEMORY_LEAVES_THE_RSS:
+        assert kept - closed > 0.8 * decoded_mb, (
+            f"close() freed {kept - closed:.0f} MB of the {decoded_mb:.0f} MB of the store")
+
+
+def _peaks_over_passes(path, shape, n_blocks, budget, passes=(3,), prefetch=False):
+    """Peak growth of the RSS in MB over each group of passes, and what the operator then reports."""
+    op = _resident_operator(path, shape, n_blocks=n_blocks, budget=budget, prefetch=prefetch)
+
+    def run(count):
+        for _ in range(count):
+            row_sum, _, _ = an._core._debug.backed_row_stats(op)
+            assert row_sum.sum() == _RESIDENT_NNZ
+
+    try:
+        _settled_rss_mb()
+        peaks = [_measure_peak_rss(lambda: run(count)) for count in passes]
+        return {"peaks": peaks, "capable": op.resident_capable, "held": op.resident_bytes,
+                "decoded": op.resident_decoded_bytes,
+                "blocks_prefetched": an._core._debug.backed_block_profile(op)["blocks_prefetched"]}
+    finally:
+        an._core.close_backed_operator(op)
 
 
 @requires_ext
@@ -533,21 +552,9 @@ def test_over_budget_auto_streams_at_the_streaming_level(tmp_path, fmt):
     # While a block is decoded a nonzero takes 13 bytes (Part D): 39 MB per block here.
     streaming_mb = _RESIDENT_NNZ * _CACHE_BYTES_PER_NNZ / n_blocks / (1024 * 1024)
 
-    def passes(op):
-        for _ in range(3):
-            row_sum, _, _ = an._core.backed_row_stats(op)
-            assert row_sum.sum() == _RESIDENT_NNZ
-
     def peak_of(budget):
-        op = _resident_operator(path, shape, n_blocks=n_blocks, budget=budget)
-        try:
-            assert an._core.backed_block_profile(op)["n_blocks"] == n_blocks
-            # Eight blocks: their buffers (23 and 12 MB) are below the mmap threshold.
-            _release_free_heap()
-            peak = _measure_peak_rss(lambda: passes(op))
-            return peak, op.resident_capable, op.resident_bytes, op.resident_decoded_bytes
-        finally:
-            an._core.close_backed_operator(op)
+        got = _in_fresh_process(_peaks_over_passes, path, shape, n_blocks, budget)
+        return got["peaks"][0], got["capable"], got["held"], got["decoded"]
 
     peak_streaming, capable, held, decoded = peak_of(resolve_resident_budget(False))
     assert not capable and held == 0
@@ -564,8 +571,7 @@ def test_over_budget_auto_streams_at_the_streaming_level(tmp_path, fmt):
     scarce = MemoryState(physical=1 << 40, limit=1 << 40, available=2 * (decoded - 1), cgroup_limit=None)
     assert resolve_resident_budget("auto", state=scarce) == decoded - 1
 
-    # Streaming holds one block at a time; the matrix is eight blocks. (After the first
-    # operator the allocator may reuse its memory, so the second peak can be smaller.)
+    # Streaming holds one block at a time; the matrix is eight blocks.
     for name, peak in (("streaming", peak_streaming), ("auto over budget", peak_auto)):
         assert peak < 2.5 * streaming_mb, f"{name}: peak RSS grew by {peak:.0f} MB, a block takes {streaming_mb:.0f} MB"
         assert peak < 0.4 * decoded_mb, f"{name}: peak RSS grew by {peak:.0f} MB of the {decoded_mb:.0f} MB matrix"
@@ -597,15 +603,9 @@ def test_read_ahead_adds_one_raw_block(tmp_path, fmt):
     hdf5_mb = 24
 
     def peaks(prefetch):
-        op = _resident_operator(path, shape, n_blocks=n_blocks, budget=0, prefetch=prefetch)
-        try:
-            _release_free_heap()
-            first = _measure_peak_rss(lambda: an._core.backed_row_stats(op))
-            later = _measure_peak_rss(lambda: [an._core.backed_row_stats(op) for _ in range(5)])
-            assert (an._core.backed_block_profile(op)["blocks_prefetched"] > 0) is prefetch
-            return first, later
-        finally:
-            an._core.close_backed_operator(op)
+        got = _in_fresh_process(_peaks_over_passes, path, shape, n_blocks, 0, passes=(1, 5), prefetch=prefetch)
+        assert (got["blocks_prefetched"] > 0) is prefetch
+        return got["peaks"]
 
     without, _ = peaks(False)
     first, later = peaks(True)

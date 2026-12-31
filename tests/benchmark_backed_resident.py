@@ -66,7 +66,7 @@ Six commands, each for one ``.h5ad`` file with a sparse ``/X``:
 ``passes``
     One product ``S' D`` of 1, 8 and 40 columns: a streamed pass, the pass that
     fills the resident store, a later pass over the store, and the in-memory
-    kernel on the same matrix (``_core.operator_product`` on a scipy matrix).
+    kernel on the same matrix (``_core._debug.operator_product`` on a scipy matrix).
     The in-memory kernel takes its thread count from the OpenMP runtime, so
     ``--threads`` also sets ``OMP_NUM_THREADS`` for this process::
 
@@ -264,7 +264,7 @@ def solve(args) -> None:
             opened_at = time.perf_counter()
             yield op
             solve_s = time.perf_counter() - opened_at
-            profile = _core.backed_block_profile(op)
+            profile = _core._debug.backed_block_profile(op)
             opened.append({
                 "solve_s": round(solve_s, 2),
                 "fused": bool(op.normal_matmat_is_fused),
@@ -351,28 +351,28 @@ def passes(args) -> None:
     for q in (int(w) for w in args.widths.split(",")):
         X = np.asfortranarray(rng.standard_normal((shape[0], q)))
         op = operator(0)
-        _core.operator_product(op, X, "transpose")  # the buffers and the page cache
-        streamed = timed(lambda: _core.operator_product(op, X, "transpose"), args.repeats)
-        reference = _core.operator_product(op, X, "transpose")
+        _core._debug.operator_product(op, X, "transpose")  # the buffers and the page cache
+        streamed = timed(lambda: _core._debug.operator_product(op, X, "transpose"), args.repeats)
+        reference = _core._debug.operator_product(op, X, "transpose")
         _core.close_backed_operator(op)
 
         fills = []
         for _ in range(args.repeats):
             op = operator(RESIDENT_KEEP)
             start = time.perf_counter()
-            first = _core.operator_product(op, X, "transpose")
+            first = _core._debug.operator_product(op, X, "transpose")
             fills.append(time.perf_counter() - start)
             if len(fills) < args.repeats:
                 _core.close_backed_operator(op)
-        later = timed(lambda: _core.operator_product(op, X, "transpose"), max(args.repeats, 5))
-        kept = _core.operator_product(op, X, "transpose")
+        later = timed(lambda: _core._debug.operator_product(op, X, "transpose"), max(args.repeats, 5))
+        kept = _core._debug.operator_product(op, X, "transpose")
         decoded_mb = op.resident_decoded_bytes / 2**20
         _core.close_backed_operator(op)
 
-        _core.operator_product(memory, X, "transpose")
-        in_memory = timed(lambda: _core.operator_product(memory, X, "transpose"), max(args.repeats, 5))
+        _core._debug.operator_product(memory, X, "transpose")
+        in_memory = timed(lambda: _core._debug.operator_product(memory, X, "transpose"), max(args.repeats, 5))
         same = bool(np.array_equal(first, reference) and np.array_equal(kept, reference)
-                    and np.array_equal(_core.operator_product(memory, X, "transpose"), reference))
+                    and np.array_equal(_core._debug.operator_product(memory, X, "transpose"), reference))
         _emit({"file": os.path.basename(args.file), "threads": args.threads, "columns": q, "prefetch": args.prefetch,
                "streamed_pass_s": round(streamed, 4), "filling_pass_s": round(statistics.median(fills), 4),
                "later_pass_s": round(later, 4), "in_memory_s": round(in_memory, 4),

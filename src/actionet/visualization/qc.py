@@ -272,7 +272,6 @@ def get_feature_abundance(
         row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
             source,
             lazy_transform=lazy_transform,
-            backed_chunk_size=chunk_size,
         )
 
     # --- streaming pass 1: per-cell total sum (needed for fraction / ratio) ---

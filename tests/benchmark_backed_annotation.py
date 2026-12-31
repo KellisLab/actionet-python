@@ -3,15 +3,17 @@
 Usage:
     python tests/benchmark_backed_annotation.py [--n-cells N] [--n-genes N]
 
-Generates a synthetic dataset in three backed modes (CSR, CSC, dense) plus
-in-memory, and times annotate_cells (vision + actionet) and impute_features.
+Generates a synthetic dataset, runs the ACTIONet pipeline on it in memory, and
+times annotate_cells (vision + actionet) and impute_features in memory and on
+backed copies of it (CSR, CSC, dense). The table is printed, and written to
+``--output``.
 """
 
 from __future__ import annotations
 
 import argparse
 import gc
-import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -19,8 +21,6 @@ import anndata as ad
 import numpy as np
 import pandas as pd
 import scipy.sparse as sp
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 
 def _make_synthetic(n_cells: int, n_genes: int, seed: int = 42) -> ad.AnnData:
@@ -57,10 +57,11 @@ def _make_markers(n_genes: int, n_types: int = 5) -> dict:
 
 
 def _prep_adata(adata):
-    """Run reduce + build_network in-memory."""
+    """Everything annotate_cells and impute_features need: the network, the archetypes and their specificity."""
     import actionet
-    actionet.reduce(adata, n_comps=min(20, adata.n_obs - 1), verbose=False)
-    actionet.build_network(adata, verbose=False)
+    actionet.normalize_anndata(adata, target_sum=1e4)
+    actionet.reduce_kernel(adata, n_components=min(20, adata.n_obs - 1), verbose=False)
+    actionet.run_actionet(adata, k_max=10, layout_3d=False)
 
 
 def _write_backed(adata, tmp_dir, fmt):
@@ -92,16 +93,15 @@ def _time_fn(fn, label: str, repeats: int = 1) -> float:
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--n-cells", type=int, default=2000)
     parser.add_argument("--n-genes", type=int, default=5000)
     parser.add_argument("--repeats", type=int, default=2)
+    parser.add_argument("--output", type=Path,
+                        default=Path(__file__).resolve().parent / "benchmark_results" / "backed_annotation_bench.csv")
     args = parser.parse_args()
 
     import actionet
-
-    tmp_dir = Path("/tmp/actionet_bench")
-    tmp_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"Creating synthetic data: {args.n_cells} cells x {args.n_genes} genes")
     adata = _make_synthetic(args.n_cells, args.n_genes)
@@ -122,16 +122,18 @@ def main():
                      _time_fn(lambda: actionet.impute_features(adata, features), "impute_features", args.repeats)))
 
     # Backed modes
-    for fmt in ["csr", "csc", "dense"]:
-        print(f"\n[backed-{fmt}]")
-        adata_b = _write_backed(adata, tmp_dir, fmt)
+    with tempfile.TemporaryDirectory(prefix="actionet_bench_") as tmp:
+        for fmt in ["csr", "csc", "dense"]:
+            print(f"\n[backed-{fmt}]")
+            adata_b = _write_backed(adata, Path(tmp), fmt)
 
-        results.append((f"backed-{fmt}", "annotate_vision",
-                         _time_fn(lambda: actionet.annotate_cells(adata_b, markers, method="vision"), "annotate_cells(vision)", args.repeats)))
-        results.append((f"backed-{fmt}", "annotate_actionet",
-                         _time_fn(lambda: actionet.annotate_cells(adata_b, markers, method="actionet"), "annotate_cells(actionet)", args.repeats)))
-        results.append((f"backed-{fmt}", "impute_features",
-                         _time_fn(lambda: actionet.impute_features(adata_b, features), "impute_features", args.repeats)))
+            results.append((f"backed-{fmt}", "annotate_vision",
+                             _time_fn(lambda: actionet.annotate_cells(adata_b, markers, method="vision"), "annotate_cells(vision)", args.repeats)))
+            results.append((f"backed-{fmt}", "annotate_actionet",
+                             _time_fn(lambda: actionet.annotate_cells(adata_b, markers, method="actionet"), "annotate_cells(actionet)", args.repeats)))
+            results.append((f"backed-{fmt}", "impute_features",
+                             _time_fn(lambda: actionet.impute_features(adata_b, features), "impute_features", args.repeats)))
+            adata_b.file.close()
 
     # Summary table
     print("\n--- Summary ---")
@@ -140,7 +142,7 @@ def main():
     print(pivot.to_string(float_format="%.3f"))
 
     # Save
-    out_path = Path(__file__).resolve().parent / "benchmark_results" / "backed_annotation_bench.csv"
+    out_path = args.output
     out_path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_path, index=False)
     print(f"\nResults saved to {out_path}")

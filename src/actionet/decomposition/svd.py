@@ -35,7 +35,7 @@ from ..io.lazy_transform import (
 )
 from ..io._resident import format_bytes, normalize_resident, resolve_resident_budget
 from ..io.matrix_source import MatrixSource
-from ..io.operator import open_backed_operator_for
+from ..io.operator import open_backed_operator_for, reject_backed_view
 
 _logger = logging.getLogger("actionet")
 
@@ -128,7 +128,8 @@ def _select_svd_algorithm_backed(algorithm: str, verbose: bool = True) -> int:
     :func:`~actionet.io.operator.open_backed_operator_for`), and
     ``2*(iters+1)`` over a CSR file with fewer cells than genes, a CSC file
     or a dense matrix. A kernel reduction adds one pass, a correction the
-    pass of its design product. That is easier to reason about for
+    pass of its design product; over a dense matrix both add one more for
+    their other setup product. That is easier to reason about for
     atlas-scale streaming than Lanczos's convergence-driven iteration count.
     See ``context/DECISIONS.md`` ("Backed SVD algorithm default") and
     ``docs/svd_algorithm_benchmark.md``. Lanczos remains available as an
@@ -136,10 +137,27 @@ def _select_svd_algorithm_backed(algorithm: str, verbose: bool = True) -> int:
     """
     if algorithm == "auto":
         if verbose:
-            _logger.info("Detected backed matrix: selecting Halko operator path")
+            _logger.info("Detected backed AnnData: selecting Halko")
         return _SVD_ALGORITHM_TO_ID["halko"]
 
     return _SVD_ALGORITHM_TO_ID[algorithm]
+
+
+def _select_svd_algorithm(
+    source: Optional[MatrixSource],
+    S: Union[np.ndarray, sp.spmatrix],
+    algorithm: str,
+    verbose: bool = True,
+) -> int:
+    """Algorithm for the in-memory matrix ``S``, which is that of ``source`` if given.
+
+    The layers of a backed AnnData are in memory, but ``"auto"`` selects
+    Halko for them as for ``.X``: the default belongs to the storage mode of
+    the object, and both agree to rounding with a solve over the file.
+    """
+    if source is not None and source.is_backed:
+        return _select_svd_algorithm_backed(algorithm, verbose)
+    return _select_svd_algorithm_inmemory(S, algorithm, verbose)
 
 
 def _chunk_target_bytes(backed_target_chunk_mb: Optional[float]) -> int:
@@ -280,12 +298,12 @@ def _open_solver_operator(
     solve. ``prefetch`` is the option of the same name there (``None``: the
     default of the core, on); it changes no result.
     """
+    reject_backed_view(adata, context=context)
     resident_mode = normalize_resident(resident, name="backed_resident")
     resident_explicit_bytes = _resident_budget_bytes(resident_budget_mb)
     row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
         source,
         lazy_transform=lazy_transform,
-        backed_chunk_size=chunk_size,
     )
     io_target_chunk_bytes = _chunk_target_bytes(target_chunk_mb)
 
@@ -371,7 +389,10 @@ def run_svd(
         Row/element chunk size for backed **read/compute** streaming
         (default ``8192``).
     layer : str or None
-        Layer to use when ``X`` is an AnnData (None uses ``.X``).
+        Layer to use when ``X`` is an AnnData (None uses ``.X``). AnnData
+        holds the layers of a backed object in memory; the solve uses that
+        copy, which may differ from the file, and the ``backed_*`` options
+        then have no effect.
     allow_compressed : bool
         Allow compressed backed storage without decompression.
     backed_target_chunk_mb : float or None
@@ -406,8 +427,8 @@ def run_svd(
         - ``True``: always kept, whatever its size.
 
         The memory is freed when the solve ends. Dense backed matrices are
-        always read from the file; the option has no effect on them yet.
-        In-memory inputs ignore it.
+        always read from the file; the option has no effect on them.
+        In-memory inputs, and layers of a backed AnnData, ignore it.
     backed_resident_budget_mb : float or None
         Budget in MiB for ``backed_resident="auto"``, replacing the default
         budget. It is taken as given, without regard to the memory of the
@@ -456,7 +477,6 @@ def run_svd(
     source_ctx: Optional[MatrixSource] = (
         MatrixSource(X, layer=layer) if isinstance(X, AnnData) else None
     )
-    matrix = source_ctx.matrix if source_ctx is not None else X
 
     if lazy_transform is not None:
         if not is_backed_anndata:
@@ -466,7 +486,7 @@ def run_svd(
             )
         _validate_lazy_transform(lazy_transform, layer=layer, source=source_ctx)
 
-    if is_backed_anndata:
+    if source_ctx is not None and source_ctx.reads_file:
         algorithm_id = _select_svd_algorithm_backed(algorithm_name, verbose)
         with _open_solver_operator(
             X,
@@ -484,7 +504,11 @@ def run_svd(
         ) as op:
             result = _core.run_svd(op, n_components, max_iter, seed, algorithm_id, verbose)
     else:
-        algorithm_id = _select_svd_algorithm_inmemory(matrix, algorithm_name, verbose)
+        # Imported here: the package ``tools`` imports this module.
+        from ..tools.anndata import anndata_to_matrix
+
+        matrix = anndata_to_matrix(X, layer=layer) if source_ctx is not None else X
+        algorithm_id = _select_svd_algorithm(source_ctx, matrix, algorithm_name, verbose)
         result = _core.run_svd(matrix, n_components, max_iter, seed, algorithm_id, verbose)
 
     diagnostics = _svd_diagnostics(result)

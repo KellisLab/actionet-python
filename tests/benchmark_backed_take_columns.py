@@ -26,6 +26,7 @@ import argparse
 import json
 import os
 import resource
+import sys
 import time
 from pathlib import Path
 
@@ -56,6 +57,12 @@ def _process_io() -> dict[str, int]:
             key, value = line.rstrip().split(": ", maxsplit=1)
             values[key] = int(value)
     return values
+
+
+def _peak_rss_kib() -> float:
+    """Peak resident memory of the process so far (``ru_maxrss``: KiB on Linux, bytes on macOS)."""
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak / 1024.0 if sys.platform == "darwin" else float(peak)
 
 
 def _drop_cache(path: Path) -> None:
@@ -131,7 +138,7 @@ def main() -> None:
             _drop_cache(source)
 
         before_io = _process_io()
-        before_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        before_rss = _peak_rss_kib()
         started = time.perf_counter()
         operator = _core.create_backed_operator(
             file_path=str(source),
@@ -148,7 +155,7 @@ def main() -> None:
         )
         finished = time.perf_counter()
         after_io = _process_io()
-        after_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        after_rss = _peak_rss_kib()
 
         checksum = float(result.sum())
         print(

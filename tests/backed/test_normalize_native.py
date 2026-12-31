@@ -10,6 +10,7 @@ import hashlib
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import anndata as ad
 import h5py
@@ -20,6 +21,8 @@ import scipy.sparse as sp
 import actionet as an
 from actionet import _core
 
+from .helpers import write_arrays, write_dense
+
 ROWS, COLS = 600, 900  # 216,000 values: above the threshold of the team (65,536)
 FORMATS = ["csr", "csc", "dense"]
 
@@ -28,18 +31,12 @@ def _write_source(path, fmt: str, *, chunks=(1000,), index_dtype=np.int32, **fil
     rng = np.random.default_rng(0)
     dense = np.where(rng.random((ROWS, COLS)) < 0.4, np.exp(rng.normal(0, 4, (ROWS, COLS))), 0.0)
     dense[[0, 7, 8, ROWS - 1]] = 0
-    with h5py.File(path, "w") as handle:
-        if fmt == "dense":
-            x = handle.create_dataset("X", data=dense, chunks=None if chunks is None else (64, 100), **filters)
-            x.attrs["encoding-type"], x.attrs["encoding-version"] = "array", "0.2.0"
-            return
-        matrix = sp.csr_matrix(dense).asformat(fmt)
-        x = handle.create_group("X")
-        x.attrs["encoding-type"], x.attrs["encoding-version"] = f"{fmt}_matrix", "0.1.0"
-        x.attrs["shape"] = np.array(matrix.shape, dtype=np.int64)
-        x.create_dataset("data", data=matrix.data, chunks=chunks, **filters)
-        x.create_dataset("indices", data=matrix.indices.astype(index_dtype), chunks=chunks, **filters)
-        x.create_dataset("indptr", data=matrix.indptr.astype(np.int64))
+    if fmt == "dense":
+        write_dense(path, dense, chunks=None if chunks is None else (64, 100), **filters)
+        return
+    matrix = sp.csr_matrix(dense).asformat(fmt)
+    write_arrays(path, fmt, matrix.shape, matrix.data, matrix.indices.astype(index_dtype), matrix.indptr.astype(np.int64),
+                 chunks=chunks, **filters)
 
 
 def _scale() -> np.ndarray:
@@ -121,12 +118,8 @@ def test_bits_do_not_depend_on_the_buffers(tmp_path, fmt, output_dtype, options)
 
 def test_one_value_per_batch(tmp_path):
     source, out = tmp_path / "in.h5", tmp_path / "out.h5"
-    with h5py.File(source, "w") as handle:
-        x = handle.create_group("X")
-        x.attrs["encoding-type"], x.attrs["encoding-version"] = "csr_matrix", "0.1.0"
-        x.attrs["shape"] = np.array([ROWS, 5], dtype=np.int64)
-        x["data"], x["indices"] = np.arange(1.0, 8.0), np.array([0, 1, 4, 2, 0, 1, 3], dtype=np.int32)
-        x["indptr"] = np.minimum(np.arange(ROWS + 1) * 3, 7)
+    write_arrays(source, "csr", (ROWS, 5), np.arange(1.0, 8.0), np.array([0, 1, 4, 2, 0, 1, 3], dtype=np.int32),
+                 np.minimum(np.arange(ROWS + 1) * 3, 7))
     digests = set()
     for budget in (1, 128 << 20):
         _transform(source, out, max_buffer_bytes=budget)
@@ -137,7 +130,7 @@ def test_one_value_per_batch(tmp_path):
 _CHILD = """
 import sys, pathlib
 sys.path.insert(0, sys.argv[1])
-import test_normalize_native as t
+import backed.test_normalize_native as t
 folder = pathlib.Path(sys.argv[2])
 for fmt in t.FORMATS:
     for dtype in ("float32", "float64"):
@@ -155,7 +148,7 @@ def test_bits_do_not_depend_on_the_threads(tmp_path):
             expected.append(f"DIGEST {fmt} {dtype} {_digest(tmp_path / 'out.h5')}")
     for threads in ("1", "2", "5"):
         result = subprocess.run(
-            [sys.executable, "-c", _CHILD, os.path.dirname(__file__), str(tmp_path)],
+            [sys.executable, "-c", _CHILD, str(Path(__file__).parents[1]), str(tmp_path)],
             env={**os.environ, "OMP_NUM_THREADS": threads},
             capture_output=True, text=True, check=True, timeout=300,
         )
@@ -203,14 +196,8 @@ def test_large_compressed_chunks_are_read_once(tmp_path):
     """A chunk larger than a batch: every batch that touches a part of it would decompress all of it."""
     chunk, nnz = 6_000_000, 12_000_000
     source, out = tmp_path / "in.h5", tmp_path / "out.h5"
-    with h5py.File(source, "w") as handle:
-        x = handle.create_group("X")
-        x.attrs["encoding-type"], x.attrs["encoding-version"] = "csr_matrix", "0.1.0"
-        x.attrs["shape"] = np.array([ROWS, nnz // ROWS], dtype=np.int64)
-        layout = {"chunks": (chunk,), "compression": "gzip", "compression_opts": 1}
-        x.create_dataset("data", data=np.ones(nnz, dtype=np.float32), **layout)
-        x.create_dataset("indices", data=np.zeros(nnz, dtype=np.int32), **layout)
-        x["indptr"] = np.arange(ROWS + 1, dtype=np.int64) * (nnz // ROWS)
+    write_arrays(source, "csr", (ROWS, nnz // ROWS), np.ones(nnz, dtype=np.float32), np.zeros(nnz, dtype=np.int32),
+                 np.arange(ROWS + 1, dtype=np.int64) * (nnz // ROWS), chunks=(chunk,), compression="gzip", compression_opts=1)
     stats = _transform(source, out, apply_log=False)
     assert stats["span_count"] == 2
     np.testing.assert_array_equal(_arrays(out)["data"], np.repeat(_scale().astype(np.float32), nnz // ROWS))

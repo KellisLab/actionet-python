@@ -27,15 +27,15 @@ import sys
 import threading
 import time
 
-import anndata as ad
 import h5py
 import numpy as np
-import pandas as pd
 import pytest
 import scipy.sparse as sp
 
 import actionet._core as _core
 from actionet.io._hdf5_runtime import check_hdf5_runtime
+
+from .helpers import as_format, open_operator, write_anndata
 
 N_OBS, N_VARS = 480, 64
 FORMATS = ("csr", "csc", "dense", "csr_gzip")
@@ -54,26 +54,17 @@ def _matrix() -> np.ndarray:
 def paths(tmp_path_factory):
     root = tmp_path_factory.mktemp("hdf5_concurrency")
     X = _matrix()
-    out = {}
-    for fmt in FORMATS:
-        stored = {"csr": sp.csr_matrix, "csc": sp.csc_matrix, "dense": np.asarray, "csr_gzip": sp.csr_matrix}[fmt](X)
-        obs = pd.DataFrame(index=[f"c{i}" for i in range(N_OBS)])
-        var = pd.DataFrame(index=[f"g{i}" for i in range(N_VARS)])
-        out[fmt] = str(root / f"{fmt}.h5ad")
-        ad.AnnData(X=stored, obs=obs, var=var).write_h5ad(
-            out[fmt], compression="gzip" if fmt.endswith("gzip") else None
-        )
+    out = {fmt: write_anndata(root / f"{fmt}.h5ad", as_format(X, fmt)) for fmt in FORMATS if fmt != "csr_gzip"}
+    out["csr_gzip"] = write_anndata(root / "csr_gzip.h5ad", as_format(X, "csr"), compression="gzip")
     return out
 
 
 def _open(path: str, *, n_threads: int = 2, prefetch: bool = False, **kwargs):
     # Many chunks per pass, so that the threads meet inside HDF5. With ``prefetch`` a sparse
     # operator reads every block but the first of a pass on a thread of its own.
-    op = _core.create_backed_operator(
-        file_path=path, group_path="/X", chunk_size=48, n_threads=n_threads, prefetch=prefetch, **kwargs
-    )
+    op = open_operator(path, chunk_size=48, n_threads=n_threads, prefetch=prefetch, **kwargs)
     if prefetch and isinstance(op, _core.BackedSparseMatrixOperator):
-        _core.set_backed_prefetch_min_bytes(op, 0)
+        _core._debug.set_backed_prefetch_min_bytes(op, 0)
     return op
 
 
@@ -92,9 +83,9 @@ class _Inputs:
 def _operations(inputs: _Inputs):
     """``name -> callable(op)``: every kind of read an operator has."""
     return {
-        "forward": lambda op: _core.operator_product(op, inputs.forward, "forward"),
-        "transpose": lambda op: _core.operator_product(op, inputs.transpose, "transpose"),
-        "row_stats": lambda op: np.column_stack(_core.backed_row_stats(op)),
+        "forward": lambda op: _core._debug.operator_product(op, inputs.forward, "forward"),
+        "transpose": lambda op: _core._debug.operator_product(op, inputs.transpose, "transpose"),
+        "row_stats": lambda op: np.column_stack(_core._debug.backed_row_stats(op)),
         "take_dense": lambda op: _core.backed_take_columns(op, inputs.cols),
         "take_rows": lambda op: _core.backed_take_columns(op, inputs.cols, row_indices=inputs.rows),
         "take_sparse": lambda op: _core.backed_take_columns(op, inputs.cols, prefer_sparse=True).toarray(),
@@ -258,7 +249,7 @@ def test_operators_h5py_and_the_collector_run_concurrently(paths):
     check_hdf5_runtime()  # as every Python entry point does before its first native HDF5 call
     inputs = _Inputs()
     expected = _expected(paths, inputs)
-    opens_before = _core.hdf5_guard_counters()["readonly_opens"]
+    opens_before = _core._debug.hdf5_guard_counters()["readonly_opens"]
 
     run = _Run(seconds=2.5)
     for i in range(4):
@@ -275,7 +266,7 @@ def test_operators_h5py_and_the_collector_run_concurrently(paths):
 
     # One file open per operator, also under concurrency.
     gc.collect()
-    opened = _core.hdf5_guard_counters()["readonly_opens"] - opens_before
+    opened = _core._debug.hdf5_guard_counters()["readonly_opens"] - opens_before
     created = run.counts["operators"] + len(FORMATS) * run.counts["collections"]
     assert opened == created, (opened, created, run.counts)
 
@@ -377,5 +368,5 @@ def test_hdf5_stress_two_operators_four_threads_and_h5py(paths, prefetch):
     finally:
         for _, op, _lock in operators:
             _core.close_backed_operator(op)
-    print(f"\nHDF5 stress, {seconds:.0f} s, prefetch={prefetch}: {run.counts}; counters {_core.hdf5_guard_counters()}")
+    print(f"\nHDF5 stress, {seconds:.0f} s, prefetch={prefetch}: {run.counts}; counters {_core._debug.hdf5_guard_counters()}")
     assert run.counts.get("operator reads", 0) > 50 and run.counts.get("h5py reads", 0) > 50, run.counts

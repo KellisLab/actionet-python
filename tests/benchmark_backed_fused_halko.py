@@ -109,7 +109,7 @@ def lazy_parameters(path):
     try:
         lazy = an.create_lazy_transform(adata)
         scale, apply_log1p, log_scale = _resolve_lazy_backed_transform(
-            MatrixSource(adata, layer=None), lazy_transform=lazy, backed_chunk_size=8192)
+            MatrixSource(adata, layer=None), lazy_transform=lazy)
         return {"row_scale_factors": np.array(scale, dtype=np.float64), "apply_log1p": bool(apply_log1p),
                 "log_scale": float(log_scale)}
     finally:

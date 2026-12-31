@@ -24,10 +24,10 @@ import zlib
 import numpy as np
 import pytest
 import scipy.sparse as sp
-import pandas as pd
-import anndata as ad
 
 import actionet._core as _core
+
+from .helpers import write_anndata
 
 
 # ---------------------------------------------------------------------------
@@ -53,18 +53,6 @@ def _make_matrix(shape, density, fmt, seed):
     if fmt == "csr":
         return sp.csr_matrix(S)
     return sp.csc_matrix(S)
-
-
-def _write_h5ad(path, X, fmt):
-    n_obs, n_var = X.shape
-    obs = pd.DataFrame(index=[f"c{i}" for i in range(n_obs)])
-    var = pd.DataFrame(index=[f"g{i}" for i in range(n_var)])
-    if fmt == "dense":
-        adata = ad.AnnData(X=np.asarray(X, dtype=np.float64), obs=obs, var=var)
-    else:
-        adata = ad.AnnData(X=X, obs=obs, var=var)
-    adata.write_h5ad(path)
-    return str(path)
 
 
 def _apply_transform_reference(X_orig, row_scale, apply_log1p, log_scale):
@@ -173,7 +161,7 @@ def test_take_columns_dense_unique(tmp_path, _matrices, fmt, shape, tid, rs_fn,
     else:
         X_ref = np.asarray(X_ref)
 
-    path = _write_h5ad(tmp_path / "m.h5ad", X_orig, fmt=fmt)
+    path = write_anndata(tmp_path / "m.h5ad", X_orig)
     op = _open_op(
         path, chunk_size=17,
         row_scale=(rs_fn(shape[0]) if rs_fn is not None else None),
@@ -204,7 +192,7 @@ def test_take_columns_dense_duplicates(tmp_path, _matrices, fmt, shape, tid, rs_
     else:
         X_ref = np.asarray(X_ref)
 
-    path = _write_h5ad(tmp_path / "m.h5ad", X_orig, fmt=fmt)
+    path = write_anndata(tmp_path / "m.h5ad", X_orig)
     op = _open_op(
         path, chunk_size=17,
         row_scale=(rs_fn(shape[0]) if rs_fn is not None else None),
@@ -234,7 +222,7 @@ def test_take_columns_dense_row_indices(tmp_path, _matrices, fmt, shape, tid, rs
     else:
         X_ref = np.asarray(X_ref)
 
-    path = _write_h5ad(tmp_path / "m.h5ad", X_orig, fmt=fmt)
+    path = write_anndata(tmp_path / "m.h5ad", X_orig)
     op = _open_op(
         path, chunk_size=17,
         row_scale=(rs_fn(shape[0]) if rs_fn is not None else None),
@@ -262,7 +250,7 @@ def test_take_columns_sparse_duplicates(tmp_path, _matrices, fmt, shape, tid, rs
     X_orig, refs = _matrices[(fmt, shape)]
     X_ref_dense = refs[tid].toarray() if sp.issparse(refs[tid]) else np.asarray(refs[tid])
 
-    path = _write_h5ad(tmp_path / "m.h5ad", X_orig, fmt=fmt)
+    path = write_anndata(tmp_path / "m.h5ad", X_orig)
     op = _open_op(
         path, chunk_size=17,
         row_scale=(rs_fn(shape[0]) if rs_fn is not None else None),
@@ -283,7 +271,7 @@ def test_take_columns_sparse_duplicates(tmp_path, _matrices, fmt, shape, tid, rs
 def test_backed_svd_sigma_parity(tmp_path, fmt):
     shape = (128, 64)
     X_orig = _make_matrix(shape, 0.20, fmt, seed=13)
-    path = _write_h5ad(tmp_path / "svd.h5ad", X_orig, fmt=fmt)
+    path = write_anndata(tmp_path / "svd.h5ad", X_orig)
 
     op = _core.create_backed_operator(
         file_path=path, group_path="/X", chunk_size=32, n_threads=1,
@@ -314,7 +302,7 @@ def test_backed_svd_sigma_parity(tmp_path, fmt):
 def test_backed_svd_sigma_parity_with_transform(tmp_path, fmt):
     shape = (128, 64)
     X_orig = _make_matrix(shape, 0.20, fmt, seed=17)
-    path = _write_h5ad(tmp_path / "svd_t.h5ad", X_orig, fmt=fmt)
+    path = write_anndata(tmp_path / "svd_t.h5ad", X_orig)
 
     row_scale = 1.0 + np.arange(shape[0]) / shape[0]
     log_scale = 1.0 / np.log(2.0)
@@ -366,7 +354,7 @@ def test_backed_products_independent_of_chunk_target(tmp_path, fmt):
     chunk_size = 16
     k = 8
     X_orig = _make_matrix(shape, 0.20, fmt, seed=23)
-    path = _write_h5ad(tmp_path / "target.h5ad", X_orig, fmt=fmt)
+    path = write_anndata(tmp_path / "target.h5ad", X_orig)
     row_scale = 1.0 + np.arange(shape[0]) / shape[0]
     former_bytes = _per_major_entry_target_bytes(X_orig, chunk_size, fmt)
 

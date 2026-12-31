@@ -134,6 +134,8 @@ def decompress_backed_storage(
         Row/element chunk size used while copying dataset payloads.
         Atlas-scale rewrites may benefit from starting with ``32768``;
         larger values use proportionally more temporary memory.
+    chunk_size : int or None, optional
+        Older name of ``backed_write_chunk_size``; it takes precedence if given.
     verbose : bool, optional (default: True)
         Print a brief status line when work is done.
 

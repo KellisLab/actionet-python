@@ -3,7 +3,8 @@
     python tests/benchmark_backed_normalize.py FILE.h5ad [FILE.h5ad ...] [--rounds 3] [--threads 48 8 1]
         [--build old=/path/to/old/venv/bin/python new=/path/to/venv/bin/python] [--cold] [--workdir DIR] [--json OUT]
 
-Every call runs in a process of its own on a fresh copy of the file in ``--workdir``, which needs room for two copies.
+Every call runs in a process of its own on a fresh copy of the file in ``--workdir`` (created if missing), which needs
+room for two copies.
 The copy is read into the page cache first (``--cold``: dropped from it). Files are never changed. Run it alone on the
 machine. Phases: the row sums, the native transform (HDF5 reads, value loop, HDF5 writes, waiting for the disk), and
 the rest (other parts of the file, validation, commit). ``bits`` is a hash of the stored X; it must be the same for all
@@ -111,6 +112,7 @@ def main() -> None:
         return
 
     builds = [item.split("=", 1) for item in args.build]
+    Path(args.workdir).mkdir(parents=True, exist_ok=True)
     copy = str(Path(args.workdir) / f"benchmark_backed_normalize_{os.getpid()}.h5ad")
     try:
         for file in args.files:
