@@ -90,15 +90,22 @@ an.normalize_anndata(adata)                       # saves both edits too
 - Arrays that did not change keep their compression, chunks and shared
   datasets. A changed one keeps the compression that it had; a new one is
   stored uncompressed.
-- A value that cannot be stored (an arbitrary Python object in `uns`) raises an
-  error. The file is then unchanged, and so is the object.
-- Content that something else added to the open file is lost with the next
-  rewrite, because the object does not know it. Open a file for writing once.
+- Content that cannot be stored or read back raises an error, and the file is
+  unchanged: an arbitrary Python object in `uns`, a key with `/` in `obsm` and
+  the like, or a data frame in `obsm` whose index is not `obs_names` (rename
+  cells with `adata.obs_names = ...`, which changes both). Results that a
+  function had computed stay in the object, so `checkpoint_backed` saves them
+  once the problem is solved.
+- Open a file for writing once. Content that something else added to the file is
+  lost with the next rewrite, because the object does not know it. An object
+  whose file was replaced through another object is refused from then on: its
+  annotations and the new `X` do not belong together.
 - `set_auto_persist(adata, False)` keeps results in memory until
   `checkpoint_backed` or another rewrite. The setting belongs to the object in
   this session and is not stored in the file.
 - In place, a subset of a view (`an.subset_anndata(adata[mask])`) rewrites the
-  file of its parent once. The parent becomes the same selection.
+  file of its parent once. The parent becomes the same selection. Go on with one
+  of the two: the next rewrite through it makes the other one outdated.
 
 **What a save costs.** The file is never changed in place: a complete new file
 replaces it.

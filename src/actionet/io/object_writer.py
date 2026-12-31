@@ -140,9 +140,11 @@ def coerce_nullable_strings_for_write(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _writable(value: Any) -> Any:
-    """``value`` in a form that AnnData's codec accepts, data frames inside mappings included."""
+    """``value`` in a form that AnnData's codec accepts, also inside mappings: tuples are stored like lists."""
     if isinstance(value, pd.DataFrame):
         return coerce_nullable_strings_for_write(value)
+    if isinstance(value, tuple):
+        return list(value)
     if isinstance(value, Mapping):
         return {key: _writable(item) for key, item in value.items()}
     return value
@@ -250,6 +252,20 @@ def _stored_bytes(node) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _check_aligned(container: str, key: Any, value: Any, names: pd.Index) -> None:
+    """Raise for an element of an aligned container that AnnData could not read back from a file."""
+    if "/" in str(key):
+        raise ValueError(f"adata.{container}[{key!r}] cannot be stored: HDF5 uses '/' to separate groups. Rename the key.")
+    if isinstance(value, pd.DataFrame) and not np.array_equal(
+        np.asarray(value.index, dtype=object), np.asarray(names, dtype=object)
+    ):
+        axis = "obs" if container.startswith("obs") else "var"
+        raise ValueError(
+            f"adata.{container}[{key!r}] is a data frame with another index than adata.{axis}, and AnnData cannot read a "
+            f"file with it. Set its index to adata.{axis}_names. (`adata.{axis}_names = ...` renames both at once.)"
+        )
+
+
 def object_elements(
     adata: AnnData,
     *,
@@ -303,7 +319,9 @@ def object_elements(
         if not keys and name not in adapter.file_handle and not any(path.startswith(prefix) for path in skip):
             continue
         yield Element(name, group="dict")
+        names = adata.obs_names if row_axis == "obs" else adata.var_names
         for key in keys:
+            _check_aligned(name, key, container[key], names)
             if f"{prefix}{key}" not in skip and container[key] is not None:
                 yield element(f"{prefix}{key}", container[key], axes[row_axis], axes[col_axis])
 
@@ -581,8 +599,13 @@ def _write_value(destination, element: Element) -> str:
     """Write an in-memory value with AnnData's codec, and return its kind for the profile."""
     parent, name = _parent(destination, element.path)
     value = _writable(element.value)
-    ad.io.write_elem(parent, name, value, dataset_kwargs=element.kwargs)
-    return "dataframe" if isinstance(value, pd.DataFrame) else "value"
+    if not isinstance(value, pd.DataFrame):
+        ad.io.write_elem(parent, name, value, dataset_kwargs=element.kwargs)
+        return "value"
+    # A column "B/T ratio" is read back as it was. AnnData 0.13 refuses it because of the keys of mappings.
+    with ad.settings.override(disallow_forward_slash_in_h5ad=False):
+        ad.io.write_elem(parent, name, value, dataset_kwargs=element.kwargs)
+    return "dataframe"
 
 
 def _make_group(destination, element: Element) -> None:

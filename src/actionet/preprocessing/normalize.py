@@ -284,8 +284,16 @@ def _normalize_backed(
             normalized.data = _normalize_values(normalized.data, scale, **value_parameters)
         else:
             normalized = _normalize_values(source.matrix, scaling[:, np.newaxis], **value_parameters)
+        previous = adata.layers.get(target)
         adata.layers[target] = normalized
-        run_rewrite(adata, chunk_size=write_chunk_size)
+        try:
+            run_rewrite(adata, chunk_size=write_chunk_size)
+        except BaseException:  # a second try must not normalize twice
+            if previous is None:
+                del adata.layers[target]
+            else:
+                adata.layers[target] = previous
+            raise
         return
 
     source_path = "X" if source.layer is None else f"layers/{source.layer}"

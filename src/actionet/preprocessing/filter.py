@@ -202,6 +202,7 @@ def _iterate_filter_native(
 
     context = "compute_filter_masks"
     adapter = BackedAnnDataAdapter(adata)
+    adapter.check_file()
     location = BackedMatrixLocation(adapter.filename, _backed_group_path(layer))
     info = read_natively(adapter, lambda: native_matrix_info(location, preserve_layout=False))
     if info is None:

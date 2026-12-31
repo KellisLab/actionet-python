@@ -8,6 +8,7 @@ of AnnData or h5py handles.
 from __future__ import annotations
 
 import os
+import weakref
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +28,16 @@ class BackedMatrixLocation:
 
     filename: str
     h5_path: str
+
+
+#: The file that each backed object describes, by id of the object: (path, (device, inode)).
+_described_files: dict[int, tuple[str, tuple[int, int]]] = {}
+
+
+def _identity(target: str | int) -> tuple[int, int]:
+    """Device and inode of a path or of an open file."""
+    status = os.stat(target)
+    return status.st_dev, status.st_ino
 
 
 class BackedAnnDataAdapter:
@@ -57,7 +68,40 @@ class BackedAnnDataAdapter:
             raise RuntimeError("AnnData did not provide an open HDF5 file handle")
         return handle
 
+    def remember_file(self, identity: tuple[int, int] | None = None) -> None:
+        """Note that the object describes the file that is at its path now (or the given one)."""
+        key = id(self.adata)
+        if key not in _described_files:
+            weakref.finalize(self.adata, _described_files.pop, key, None)
+        _described_files[key] = (self.filename, identity or _identity(self.filename))
+
+    def check_file(self) -> None:
+        """Raise if the file at the object's path is not the one that the object describes.
+
+        A rewrite replaces the file. Another object on the same path then still has the old one, and
+        what it holds in memory belongs to that: with the ``X`` of the new file it would make a file whose
+        rows do not belong together.
+        """
+        manager = self.adata.file
+        if manager.is_open and os.path.realpath(manager._file.filename) != self.filename:
+            # adata.write_h5ad(other) of AnnData 0.12 changes the path and leaves the old file open.
+            self.restore_file_handle(self.release_file_handle())
+        opened = _identity(manager._file.id.get_vfd_handle()) if manager.is_open else None
+        path, described = _described_files.get(id(self.adata), (None, None))
+        if path != self.filename:  # seen for the first time, or written to another file by AnnData
+            described = opened or _identity(self.filename)
+            self.remember_file(described)
+        if described != _identity(self.filename) or opened not in (None, described):
+            raise RuntimeError(
+                f"The file of this AnnData object was replaced after the object was opened, for example by "
+                f"another object on the same file: {self.filename}. The object no longer matches the file, so it is "
+                "not used with it. Open the file again with `ad.read_h5ad(path, backed=...)`; `adata.to_memory()` "
+                "still gives the content of this object."
+            )
+
     def flush(self, *, context: str = "backed I/O") -> None:
+        """Hand pending writes to the system, for a second reader; the object must match its file."""
+        self.check_file()
         try:
             self.file_handle.flush()
         except Exception as exc:
@@ -222,6 +266,7 @@ def reattach(adata: AnnData, mode: str, *, load: tuple[str, ...] = ()) -> None:
     for path in load:
         slot, _, key = path.partition("/")
         getattr(adata, slot)[key] = ad.io.read_elem(file[path])
+    BackedAnnDataAdapter(adata).remember_file()
 
 
 def _init_arguments(values: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
@@ -255,4 +300,5 @@ def attach_values(adata: AnnData | None, path: str, values: dict[str, Any], *, m
         adata._init_as_actual(None, filename=path, filemode=mode, **arguments)
     for slot, key in in_file:
         getattr(adata, slot)[key] = open_element(adata.file._file[slot][key])
+    BackedAnnDataAdapter(adata).remember_file()
     return adata

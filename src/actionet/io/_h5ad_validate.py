@@ -106,9 +106,9 @@ class _Checker:
         """Check that a value of ``uns`` and everything in it says how it is stored."""
         node = self.file[path]
         encoding = _encoding(node)
-        if not encoding:
+        if not encoding and not _is_group(node):  # AnnData 0.12 stores "a/b" in a group "a" without attributes
             self.fail(path, "has no encoding-type")
-        if encoding == "dict":
+        if encoding in ("", "dict"):
             for name in node:
                 self.encoded(f"{path}/{name}")
         elif encoding == "dataframe":
@@ -133,6 +133,10 @@ def validate_h5ad_structure(path: str, shape: tuple[int, int], *, deep: bool | N
         check.frame("var", n_vars)
         for name in (["X"] if "X" in handle else []) + check.members("layers"):
             check.matrix(name, (n_obs, n_vars))
+        for container in ("layers", "obsm", "varm", "obsp", "varp"):
+            for name in check.members(container):
+                if _is_group(handle[name]) and not _encoding(handle[name]):
+                    check.fail(name, "is a group without encoding-type")
         for container, size in (("obsm", n_obs), ("varm", n_vars), ("obsp", n_obs), ("varp", n_vars)):
             for name in check.members(container):
                 if container in ("obsp", "varp"):

@@ -2586,14 +2586,30 @@ indices) and `scale_subset_25k`:
 
 | Check | Result |
 |---|---|
-| Python, default engine | 2,667 passed, 5 skipped (base: 2,111) |
-| `tests/backed` and `tests/test_subset_anndata.py`, native / python engine | 1,747 passed, 4 skipped, 0 xfailed on each |
-| anndata 0.12.10 with pandas 2.3, and 0.13.5: rewrite, subset, filter and normalization tests | 796 and 798 passed; 3 and 1 skipped |
+| Python, default engine | 2,706 passed, 5 skipped (base: 2,111) |
+| `tests/backed` and `tests/test_subset_anndata.py`, native / python engine | 1,786 passed, 4 skipped, 0 xfailed on each |
+| anndata 0.12.10 with pandas 2.3, and 0.13.5: rewrite, subset, filter and normalization tests | 835 and 837 passed; 3 and 1 skipped |
 | C++ | 23/23; 17/17 without HDF5 |
 | Backed operators, `reference_products.py` against the base, 1 and 8 threads | 2,112 hashes, 0 differ |
-| Random sequences of 14 kinds of operations, against an in-memory twin and a fresh read of the file after each rewrite | 19,300 rewrites, 0 differences; copy, clone and mixed mode, three formats, the python engine, anndata 0.12.10 |
+| Random sequences of 14 kinds of operations, against an in-memory twin and a fresh read of the file after each rewrite | 23,700 rewrites, 0 differences; copy, clone and mixed mode, three formats, the python engine, anndata 0.12.10 |
 
 The `native_gap` and `python_engine_gap` marks are gone: no expected failure is left in the backed suites.
+
+### Independent review
+
+A review by an agent that had not seen the work found five defects in the new code and two wrong statements in the docs. All are fixed, each with a test in
+`tests/backed/test_rewrite_keeps_edits.py`.
+
+| Finding | Effect | Now |
+|---|---|---|
+| Two objects on one file (for example view and parent after an in-place subset) | A rewrite through the outdated one stored `X` rows with the annotations of other cells, or left out elements | `RuntimeError` before anything is read or written |
+| Data frame in `obsm` with old cell names after `adata.obs.index = ...`, anndata 0.13 | The file could not be opened afterwards | `ValueError`; the file is unchanged |
+| A view that selects everything, in place | `KeyError` after the rewrite | Works |
+| Key with `/` in `obsm` and the like, anndata 0.12 | The file could not be opened afterwards | `ValueError`; the file is unchanged |
+| Column names with `/`, anndata 0.13 | Normalization and decompression raised | Kept |
+| `normalize_anndata(layer=...)` that failed while writing (older than P9) | A second call normalized twice | The layer is put back |
+
+It also raised an error at about 2,400 points and sent Ctrl-C at 70 more, and simulated a full disk 432 times: the file was always the complete old or the complete new one.
 
 ### Findings on the way
 

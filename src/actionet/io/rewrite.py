@@ -372,6 +372,7 @@ def run_rewrite(
             elements = list(object_elements(adata, plain=plain, skip=frozenset(fill or ())))
             if plain is None and not compact and _update_clone(adata, transaction, elements, fill, profile_callback):
                 method = "clone"
+                values = {element.path: element.value for element in elements if element.group is None}
         if method == "copy":
             values = write_object(
                 adata,

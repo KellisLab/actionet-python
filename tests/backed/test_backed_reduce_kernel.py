@@ -36,22 +36,24 @@ def _procrustes_rel_error(X_ref: np.ndarray, X_test: np.ndarray) -> float:
     return float(np.linalg.norm(X_test @ Q - X_ref, ord="fro") / denom)
 
 
-def test_flush_backed_handle_raises_on_flush_failure():
+def test_flush_backed_handle_raises_on_flush_failure(tmp_path):
     """Flush failures should fail fast to avoid stale operator reads."""
+    adata = open_backed(tmp_path, make_test_adata(n_cells=12, n_genes=8))
+    handle = adata.file._file
+
     class _BrokenHandle:
+        def __getattr__(self, name):
+            return getattr(handle, name)
+
         def flush(self):
             raise OSError("simulated flush failure")
 
-    class _DummyFile:
-        is_open = True
-        _file = _BrokenHandle()
-
-    class _DummyAdata:
-        isbacked = True
-        file = _DummyFile()
-
-    with pytest.raises(RuntimeError, match="failed to flush backed AnnData handle"):
-        backed_io._flush_backed_handle(_DummyAdata(), context="reduce_kernel")
+    adata.file._file = _BrokenHandle()
+    try:
+        with pytest.raises(RuntimeError, match="failed to flush backed AnnData handle"):
+            backed_io._flush_backed_handle(adata, context="reduce_kernel")
+    finally:
+        handle.close()
 
 
 @pytest.mark.parametrize("sparse_fmt", ["csr", "csc"])

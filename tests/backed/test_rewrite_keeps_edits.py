@@ -273,6 +273,148 @@ def test_view_in_place_is_one_rewrite_and_its_parent_follows(make, extra, monkey
     assert adata.obsm["pca"][0, 0] != 123.0
 
 
+def test_view_that_selects_everything(make):
+    adata = make()
+    view = adata[np.ones(N, dtype=bool)]
+    an.materialize_backed(view)
+    other = adata[:, :]
+    an.subset_anndata(other)
+    for obj in (other, adata):
+        assert not obj.is_view and obj.shape == (N, M)
+        assert_is_stored(obj)
+    other.obsm["pca"][0, 0] = 5.0
+    assert adata.obsm["pca"][0, 0] != 5.0
+
+
+# --------------------------------------------------------------------------- an object and another file
+
+
+def _stale(adata):
+    """``adata`` after another object replaced its file with rows in another order."""
+    other = ad.read_h5ad(adata.filename, backed="r+")
+    an.subset_anndata(other, np.arange(adata.n_obs)[::-1], None)
+    other.file.close()
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+def test_an_object_whose_file_was_replaced_is_refused(make, reopen):
+    """Its annotations and the X of the new file do not belong together."""
+    adata = make()
+    persist_updates(adata, obs={"x": np.zeros(N)})
+    _stale(adata)
+    if reopen:  # as operators do, and AnnData 0.12 after view.to_memory()
+        adata.file.close()
+        adata.file.open(filemode="r+")
+    before = open(adata.filename, "rb").read()
+    adata.obs["mine"] = 1
+    for operation in (an.checkpoint_backed, an.normalize_anndata, _subset,
+                      lambda a: persist_updates(a, obs={"y": np.zeros(N)}),
+                      lambda a: an.subset_anndata(a, np.arange(5), None, inplace=False),
+                      lambda a: an.run_svd(a, n_components=2, verbose=False),
+                      lambda a: an.compute_filter_masks(a, min_feats_per_cell=1)):
+        with pytest.raises(RuntimeError, match="was replaced after the object was opened"):
+            operation(adata)
+    assert open(adata.filename, "rb").read() == before
+    assert "mine" in adata.obs
+
+
+def test_an_object_opened_by_the_user_whose_file_was_replaced(make):
+    adata = make()  # nothing of the package has seen it yet
+    _stale(adata)
+    with pytest.raises(RuntimeError, match="was replaced"):
+        an.checkpoint_backed(adata)
+    assert adata.to_memory().shape == (N, M)
+
+
+def test_parent_and_view_are_refused_only_after_the_other_wrote(make):
+    adata = make()
+    view = adata[:20]
+    an.subset_anndata(view)
+    persist_updates(view, obs={"x": np.zeros(20)})
+    assert_is_stored(view)
+    with pytest.raises(RuntimeError, match="was replaced"):
+        persist_updates(adata, obs={"x": np.zeros(20)})
+    persist_updates(view, obs={"y": np.zeros(20)})
+    assert_is_stored(view)
+
+
+def test_an_object_that_anndata_wrote_to_another_file(make, tmp_path):
+    adata = make()
+    persist_updates(adata, obs={"x": np.zeros(N)})
+    adata.write_h5ad(tmp_path / "elsewhere.h5ad")  # the object belongs to the new file afterwards
+    if str(adata.filename).endswith("elsewhere.h5ad"):
+        persist_updates(adata, obs={"y": np.ones(N)})
+        assert_is_stored(adata)
+
+
+# --------------------------------------------------------------------------- content that cannot be read back
+
+
+@pytest.mark.parametrize("slot", ["obsm", "varm", "obsp", "varp", "layers"])
+def test_a_key_with_a_slash_is_refused(make, slot):
+    adata = make()
+    before = open(adata.filename, "rb").read()
+    n, m = (N, M) if slot in ("obsm", "obsp", "layers") else (M, N)
+    getattr(adata, slot)["a/b"] = np.ones((n, {"obsp": N, "varp": M, "layers": M}.get(slot, 2)))
+    for operation in (an.checkpoint_backed, _subset):
+        with pytest.raises(ValueError, match="a/b.*cannot be stored"):
+            operation(adata)
+    assert open(adata.filename, "rb").read() == before
+
+
+@pytest.mark.parametrize("operation", [an.checkpoint_backed, an.normalize_anndata, _subset], ids=["checkpoint", "normalize", "subset"])
+def test_a_frame_with_the_old_cell_names_is_refused(make, operation):
+    """AnnData 0.13 cannot read such a file. Renaming through ``obs_names`` keeps both together."""
+    adata = make()
+    adata.obsm["qc"] = pd.DataFrame({"q": np.arange(N)}, index=adata.obs_names)
+    an.checkpoint_backed(adata)
+    before = open(adata.filename, "rb").read()
+    names = pd.Index([f"x{i}" for i in range(N)])
+    adata.obs.index = names
+    with pytest.raises(ValueError, match="index"):
+        operation(adata)
+    assert open(adata.filename, "rb").read() == before and adata.shape == (N, M)
+
+    adata = make()
+    adata.obsm["qc"] = pd.DataFrame({"q": np.arange(N)}, index=adata.obs_names)
+    adata.obs_names = names
+    operation(adata)
+    assert_is_stored(adata)
+
+
+def test_columns_with_a_slash_are_kept(make):
+    adata = make()
+    adata.obs["B/T ratio"] = np.arange(N) * 0.5
+    adata.var["a/b"] = 1
+    adata.obsm["frame"] = pd.DataFrame({"x/y": np.arange(N)}, index=adata.obs_names)
+    for operation in (an.checkpoint_backed, an.normalize_anndata, _subset):
+        operation(adata)
+        assert_is_stored(adata)
+    assert "B/T ratio" in adata.obs
+
+
+def test_tuples_are_stored_like_lists(make):
+    adata = make()
+    adata.uns["range"] = (1, 5)
+    adata.uns["nested"] = {"names": ("a", "b")}
+    an.checkpoint_backed(adata)
+    assert adata.uns["range"] == (1, 5)
+    stored = ad.read_h5ad(adata.filename)
+    assert list(stored.uns["range"]) == [1, 5] and list(stored.uns["nested"]["names"]) == ["a", "b"]
+
+
+@pytest.mark.parametrize("added", [None, "new"])
+def test_a_failed_normalization_leaves_the_layer(make, added):
+    """A second try must not normalize the values twice."""
+    adata = make()
+    before = adata.layers["other"].copy()
+    adata.uns["bad"] = object()
+    with pytest.raises(Exception):
+        an.normalize_anndata(adata, layer="other", layer_added=added)
+    np.testing.assert_array_equal(_dense(adata.layers["other"]), _dense(before))
+    assert "new" not in adata.layers
+
+
 # --------------------------------------------------------------------------- the file
 
 

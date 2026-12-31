@@ -86,6 +86,7 @@ CASES = {
     "short varp": (_shorten("varp/g"), r"varp/g has shape \(7, 8\)"),
     "wrong sparse shape": (lambda f: f["obsm/sparse"].attrs.__setitem__("shape", [11, 3]), "obsm/sparse"),
     "raw rows": (lambda f: f["raw/var"].attrs.__setitem__("_index", "nothing"), "raw/var has no index"),
+    "nested key": (lambda f: f.move("obsm/m", "obsm/a/b"), "obsm/a is a group without encoding-type"),
     "uns without encoding": (lambda f: f["uns/d/y/z"].attrs.__delitem__("encoding-type"), "uns/d/y/z has no encoding-type"),
 }
 

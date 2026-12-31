@@ -2152,6 +2152,11 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
   (ext4) always gets the complete file, without a message.
 - The new file is checked by metadata (`_h5ad_validate.py`), not by loading it.
   `ACTIONET_H5AD_DEEP_VALIDATE=1` adds the check with AnnData.
+- **An object belongs to one file.** `BackedAnnDataAdapter.check_file` compares device and inode of the file at
+  the path with those of the file that the object describes, before every rewrite and every native operator. An
+  object whose file was replaced (by another object, or a restored backup) raises.
+- **Refused before anything is written**, because AnnData could not read it back: keys with `/` in the aligned
+  containers, and data frames in `obsm`/`varm` with another index than `obs`/`var`. Column names with `/` are allowed.
 - The auto-persist setting belongs to the Python object. It is not written, and the key
   `uns["_actionet_auto_persist"]` of older files is ignored and dropped.
 - String columns with missing values are stored as nullable strings, the only encoding that can
@@ -2172,7 +2177,9 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 
 - Content that another process adds to an open file is dropped by the next rewrite, where a persist
   used to merge it. It cannot be told from a key that the user deleted.
-- A value in `uns` that cannot be stored now stops every rewrite, not only a persist.
+- A value in `uns` that cannot be stored now stops every rewrite, not only a persist. Tuples are stored like lists.
+- After an in-place subset of a view, parent and view are two objects on one file. The next rewrite through one makes
+  the other unusable. Before, a rewrite through the outdated one could store `X` rows with the annotations of other cells.
 - `normalize_anndata` raises on a read-only backed object; it used to replace the file.
 - The object keeps the types of the user until the file is opened again (a tuple in `uns` is
   an array then).
