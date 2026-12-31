@@ -19,8 +19,9 @@ temporary file, the validation, the atomic replacement and the object's new hand
 from __future__ import annotations
 
 import copy
+import math
 import os
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any, Literal
@@ -218,6 +219,14 @@ def stored_compression(node) -> dict[str, Any]:
     return {}
 
 
+def _storage_key(node) -> tuple[int, int]:
+    """Identity of a stored object: the same for all hard links to it."""
+    import h5py
+
+    info = h5py.h5o.get_info(node.id)
+    return info.fileno, info.addr
+
+
 def is_filtered(node) -> bool:
     """Whether any dataset of a stored object is compressed or has another HDF5 filter."""
     return any(dataset.id.get_create_plist().get_nfilters() > 0 for dataset in _datasets(node))
@@ -238,13 +247,13 @@ def object_elements(
     *,
     rows: np.ndarray | None = None,
     cols: np.ndarray | None = None,
-    plain: Callable[[str], bool] = lambda path: False,
+    plain: Callable[[str], bool] | None = None,
     skip: frozenset[str] = frozenset(),
 ) -> Iterator[Element]:
     """Yield the elements of the new file, in file order; values are selected when they are asked for.
 
     ``source`` is the open backing file. ``rows`` and ``cols`` are ``None`` for a whole axis in its
-    order. ``plain(path)`` tells whether an element is to be stored without filters. The paths in
+    order. ``plain(path)`` tells whether an element will be stored without filters. The paths in
     ``skip`` are written by the caller.
     """
     adapter = BackedAnnDataAdapter(adata)
@@ -263,7 +272,7 @@ def object_elements(
         node = source.get(path)
         if node is None:
             return Element(path, value=value, rows=row_sel, cols=col_sel)
-        make_plain = plain(path)
+        make_plain = plain is not None and plain(path)
         if (
             compare
             and row_sel is None
@@ -372,17 +381,11 @@ class _SharedDatasets:
 
     def register(self, path: str, node, plain: bool) -> dict[str, str]:
         """Note the datasets of an element that is copied; return those that are copied already, by name."""
-        import h5py
-
         shared = {}
-        if not hasattr(node, "keys"):
-            return shared
-        for name in node:
-            info = h5py.h5o.get_info(node[name].id)
-            if info.rc > 1:
-                first = self._copies.setdefault((info.fileno, info.addr, plain), f"{path}/{name}")
-                if first != f"{path}/{name}":
-                    shared[name] = first
+        for name in node if hasattr(node, "keys") else ():
+            first = self._copies.setdefault((*_storage_key(node[name]), plain), f"{path}/{name}")
+            if first != f"{path}/{name}":
+                shared[name] = first
         return shared
 
 
@@ -393,8 +396,9 @@ def write_object(
     rows: np.ndarray | None = None,
     cols: np.ndarray | None = None,
     fill: Mapping[str, FillCallback] | None = None,
-    plain: Callable[[str], bool] = lambda path: False,
+    plain: Callable[[str], bool] | None = None,
     chunk_size: int,
+    elements: Iterable[Element] | None = None,
     keep: Literal["share", "copy"] | None = None,
     profile_callback: ProfileCallback | None = None,
 ) -> dict[str, Any]:
@@ -410,9 +414,11 @@ def write_object(
         ``{"X": write}`` or ``{"layers/<name>": write}`` for matrices that the caller computes.
         ``write(destination_path)`` runs after everything else is in the file.
     plain
-        Whether the element at a path is stored without filters.
+        ``plain(path)`` tells whether an element is stored without filters. Default: as it is stored now.
     chunk_size
         Rows per batch of the matrix transfers.
+    elements
+        What :func:`object_elements` gave for the same arguments, if the caller has it already.
     keep
         Return the in-memory content of the new object by path, for
         :func:`~actionet.io.backed_adapter.attach_values`. Elements that stay in the file get ``None``.
@@ -438,7 +444,7 @@ def write_object(
         if element.path.partition("/")[0] not in _KNOWN_TOP_LEVEL:
             source.copy(node, parent, name=name)
             return "h5copy"
-        make_plain = plain(element.path) and is_filtered(node)
+        make_plain = plain is not None and plain(element.path) and is_filtered(node)
         shared = shared_datasets.register(element.path, node, make_plain)
         if shared and not make_plain:
             linked.append((element.path, element.stored, shared))
@@ -469,9 +475,7 @@ def write_object(
 
     def write(destination, element: Element) -> str:
         if element.group is not None:
-            group = destination.create_group(element.path)
-            group.attrs["encoding-type"] = element.group
-            group.attrs["encoding-version"] = "0.1.0"
+            _make_group(destination, element)
             return "group"
         if keep is not None:
             selected = element.rows is not None or element.cols is not None
@@ -480,14 +484,13 @@ def write_object(
             return transfer(destination, element)
         if element.stored is not None:
             return copy_stored(destination, element)
-        parent, name = _parent(destination, element.path)
-        value = _writable(element.value)
-        ad.io.write_elem(parent, name, value, dataset_kwargs=element.kwargs)
-        return "dataframe" if isinstance(value, pd.DataFrame) else "value"
+        return _write_value(destination, element)
 
     with ad.settings.override(allow_write_nullable_strings=True), h5py.File(destination_path, "w") as destination:
         copy_h5_attrs(source, destination)
-        for element in object_elements(adata, source, rows=rows, cols=cols, plain=plain, skip=frozenset(fill)):
+        if elements is None:
+            elements = object_elements(adata, source, rows=rows, cols=cols, plain=plain, skip=frozenset(fill))
+        for element in elements:
             if profile_callback is None:
                 write(destination, element)
                 continue
@@ -531,6 +534,77 @@ def write_object(
     _emit(profile_callback, "filtered_write", component=destination_path, total_s=perf_counter() - started,
           output_bytes=os.path.getsize(destination_path))
     return kept
+
+
+def _write_value(destination, element: Element) -> str:
+    """Write an in-memory value with AnnData's codec, and return its kind for the profile."""
+    parent, name = _parent(destination, element.path)
+    value = _writable(element.value)
+    ad.io.write_elem(parent, name, value, dataset_kwargs=element.kwargs)
+    return "dataframe" if isinstance(value, pd.DataFrame) else "value"
+
+
+def _make_group(destination, element: Element) -> None:
+    group = destination.create_group(element.path)
+    group.attrs["encoding-type"] = element.group
+    group.attrs["encoding-version"] = "0.1.0"
+
+
+def stale_fraction(adata: AnnData, elements: list[Element]) -> float:
+    """Share of the file that would hold nothing if ``elements`` were written into a clone of it.
+
+    That is what the file does not use now, plus what the elements replace. Infinite if a clone cannot be
+    used because an element has to come from another place of this file or from another one.
+    """
+    source = BackedAnnDataAdapter(adata).file_handle
+    if any(element.matrix is not None or element.stored not in (None, element.path) for element in elements):
+        return math.inf
+    kept = {
+        _storage_key(dataset): int(dataset.id.get_storage_size())
+        for element in elements
+        if element.stored is not None
+        for dataset in _datasets(source[element.path])
+    }
+    size = int(source.id.get_filesize())
+    return 1.0 - sum(kept.values()) / size
+
+
+def update_clone(
+    clone_path: str,
+    elements: list[Element],
+    *,
+    fill: Mapping[str, FillCallback] | None = None,
+    profile_callback: ProfileCallback | None = None,
+) -> None:
+    """Make a clone of the backing file what :func:`write_object` would write, by changing only what differs."""
+    import h5py
+
+    fill = dict(fill or {})
+    started = perf_counter()
+    unchanged = {element.path for element in elements if element.stored is not None}
+    groups = {element.path for element in elements if element.group is not None}
+    with ad.settings.override(allow_write_nullable_strings=True), h5py.File(clone_path, "r+") as clone:
+        # First everything that goes, so that HDF5 can use its space for what comes.
+        for name in list(clone):
+            if name in _KNOWN_TOP_LEVEL | _LEGACY_RAW and name not in unchanged and name not in groups:
+                del clone[name]
+        for container in groups:
+            for name in list(clone.get(container, ())):
+                if f"{container}/{name}" not in unchanged | groups:
+                    del clone[container][name]
+        for element in elements:
+            if element.group is not None:
+                if element.path not in clone:
+                    _make_group(clone, element)
+            elif element.stored is None:
+                begin = perf_counter()
+                kind = _write_value(clone, element)
+                _emit(profile_callback, "component", component=element.path, kind=kind, write_s=perf_counter() - begin,
+                      hdf5_flush_s=0.0, total_s=perf_counter() - begin)
+    for write_matrix in fill.values():
+        write_matrix(clone_path)
+    _emit(profile_callback, "clone_update", component=clone_path, total_s=perf_counter() - started,
+          output_bytes=os.path.getsize(clone_path))
 
 
 def _run_native(callback: ProfileCallback | None, destination_path: str, path: str, chunk_size: int,

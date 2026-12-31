@@ -99,4 +99,4 @@ def checkpoint_backed(
         _validate_results(str(adata.filename), results, verbose)
     if verbose:
         print(f"[INFO] Checkpointing to {adata.filename}")
-    run_rewrite(adata, chunk_size=backed_write_chunk_size)
+    run_rewrite(adata, chunk_size=backed_write_chunk_size, compact=compact)

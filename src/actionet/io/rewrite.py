@@ -2,24 +2,43 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import os
 import stat
+import sys
 import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from time import perf_counter
 from typing import Any, Literal
 
+import h5py
 import numpy as np
 from anndata import AnnData
 
 from ._h5ad_validate import validate_h5ad_structure
 from .backed_adapter import BackedAnnDataAdapter, attach_values, reattach
 from .chunking import DEFAULT_BACKED_WRITE_CHUNK_SIZE
-from .object_writer import AUTO_PERSIST_UNS_KEY, FillCallback, ProfileCallback, _emit, write_object
+from .object_writer import (
+    AUTO_PERSIST_UNS_KEY,
+    Element,
+    FillCallback,
+    ProfileCallback,
+    _emit,
+    object_elements,
+    stale_fraction,
+    update_clone,
+    write_object,
+)
 
 _logger = logging.getLogger("actionet.io.rewrite")
+
+#: ``ioctl`` request of Linux that makes one file a clone of another (``linux/fs.h``).
+_FICLONE = 0x40049409
+#: A rewrite changes a clone of the file only while less than this share of the file is unused afterwards.
+#: Otherwise it writes a complete new file, which has no unused space.
+_MAX_STALE_FRACTION = 0.1
 
 
 @dataclass(frozen=True)
@@ -70,6 +89,36 @@ class RewriteTransaction:
 
     def __enter__(self) -> "RewriteTransaction":
         return self
+
+    def clone_source(self) -> bool:
+        """Make the temp file a clone of the source, which shares its blocks until they are changed.
+
+        ``False``, with an empty temp file, where the file system has no clones: they exist on APFS,
+        Btrfs and XFS (with reflinks), not on ext4 or most network file systems.
+        """
+        try:
+            if sys.platform == "darwin":
+                os.unlink(self.temp_path)  # clonefile() creates its target
+                libc = ctypes.CDLL(None, use_errno=True)
+                if libc.clonefile(os.fsencode(self.source_path), os.fsencode(self.temp_path), 0) == 0:
+                    return True
+            elif sys.platform == "linux":
+                import fcntl
+
+                with open(self.source_path, "rb") as source, open(self.temp_path, "wb") as clone:
+                    fcntl.ioctl(clone, _FICLONE, source.fileno())
+                return True
+        except (OSError, AttributeError):
+            pass
+        self.empty_temp()
+        return False
+
+    def empty_temp(self) -> None:
+        """Start again with an empty temp file."""
+        if os.path.exists(self.temp_path):
+            os.truncate(self.temp_path, 0)
+        else:
+            os.close(os.open(self.temp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
 
     def _fsync_temp(self) -> None:
         descriptor = os.open(self.temp_path, os.O_RDONLY)
@@ -224,6 +273,27 @@ def _selection(indices: np.ndarray | None, size: int) -> np.ndarray | None:
     return indices
 
 
+def _update_clone(
+    adata: AnnData,
+    transaction: RewriteTransaction,
+    elements: list[Element],
+    fill: Mapping[str, FillCallback] | None,
+    profile_callback: ProfileCallback | None,
+) -> bool:
+    """Write the changed elements into a clone of the file, or return ``False`` with an empty temp file."""
+    if stale_fraction(adata, elements) > _MAX_STALE_FRACTION or not transaction.clone_source():
+        return False
+    try:
+        with h5py.File(transaction.temp_path, "r+"):
+            pass
+    except OSError:
+        # Files with the newest HDF5 format are marked while they are open for writing, and so is their clone.
+        transaction.empty_temp()
+        return False
+    update_clone(transaction.temp_path, elements, fill=fill, profile_callback=profile_callback)
+    return True
+
+
 def run_rewrite(
     adata: AnnData,
     destination: str | os.PathLike | None = None,
@@ -232,15 +302,20 @@ def run_rewrite(
     cols: np.ndarray | None = None,
     fill: Mapping[str, FillCallback] | None = None,
     load: tuple[str, ...] = (),
-    plain: Callable[[str], bool] = lambda path: False,
+    plain: Callable[[str], bool] | None = None,
     chunk_size: int = DEFAULT_BACKED_WRITE_CHUNK_SIZE,
     keep: Literal["share", "copy"] | None = None,
+    compact: bool = False,
     profile_callback: ProfileCallback | None = None,
 ) -> dict[str, Any]:
     """Write a backed object, as it is in memory, over its own file or to another one.
 
     The new file replaces the old one only when it is complete, valid and on disk. If anything fails
     before that, the file and the object are unchanged.
+
+    Where the file system can clone files, a rewrite that keeps the shape starts from a clone and writes
+    only what changed. The space of what it replaces stays in the file, so ``compact=True``, or more than
+    a tenth of the file without content, makes it write a complete new file.
 
     In place, the object keeps its content and gets a handle into the new file; ``rows`` and ``cols``
     select its content too. See :func:`actionet.io.object_writer.write_object` for the other
@@ -265,17 +340,26 @@ def run_rewrite(
 
     adapter.flush(context="rewrite")
     with RewriteTransaction(source_path, destination_path) as transaction:
-        values = write_object(
-            adata,
-            transaction.temp_path,
-            rows=rows,
-            cols=cols,
-            fill=fill,
-            plain=plain,
-            chunk_size=chunk_size,
-            keep=keep,
-            profile_callback=profile_callback,
-        )
+        elements: list[Element] | None = None
+        values: dict[str, Any] = {}
+        method = "copy"
+        if in_place and not reshaped:
+            elements = list(object_elements(adata, adapter.file_handle, plain=plain, skip=frozenset(fill or ())))
+            if plain is None and not compact and _update_clone(adata, transaction, elements, fill, profile_callback):
+                method = "clone"
+        if method == "copy":
+            values = write_object(
+                adata,
+                transaction.temp_path,
+                rows=rows,
+                cols=cols,
+                fill=fill,
+                plain=plain,
+                chunk_size=chunk_size,
+                elements=elements,
+                keep=keep,
+                profile_callback=profile_callback,
+            )
         validate_h5ad_structure(transaction.temp_path, shape)
         stats = transaction.commit(
             close_source=adapter.close if in_place else None,
@@ -285,6 +369,7 @@ def run_rewrite(
         profile_callback,
         "transaction_commit",
         component=destination_path,
+        method=method,
         temp_fsync_s=stats.temp_fsync_seconds,
         fingerprint_s=stats.fingerprint_seconds,
         source_close_s=stats.source_close_seconds,
@@ -294,7 +379,8 @@ def run_rewrite(
     )
     # The fsync of the temporary file is most of the wait after the last write of a large file.
     _logger.debug(
-        "backed rewrite commit: temp_fsync=%.3fs replace=%.3fs parent_fsync=%.3fs total=%.3fs (%s)",
+        "backed rewrite commit (%s): temp_fsync=%.3fs replace=%.3fs parent_fsync=%.3fs total=%.3fs (%s)",
+        method,
         stats.temp_fsync_seconds,
         stats.replace_seconds,
         stats.parent_fsync_seconds,

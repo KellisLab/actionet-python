@@ -21,6 +21,13 @@ from actionet.io.persist import persist_updates
 N, M = 60, 40
 
 
+@pytest.fixture(params=["copy", "clone"], autouse=True)
+def method(request, monkeypatch):
+    """Every test runs with complete new files and, where the file system has clones, with changed clones."""
+    monkeypatch.setattr(rewrite, "_MAX_STALE_FRACTION", -1.0 if request.param == "copy" else 1.0)
+    return request.param
+
+
 @pytest.fixture
 def make(tmp_path):
     """``make(**write)``: a writable backed object with something in every slot."""
@@ -267,8 +274,8 @@ def test_view_in_place_is_one_rewrite_and_its_parent_follows(make, extra, monkey
 # --------------------------------------------------------------------------- the file
 
 
-@pytest.mark.parametrize("fail", ["element", "native", "validation", "replace"])
-def test_a_failed_rewrite_changes_nothing(make, tmp_path, monkeypatch, fail):
+@pytest.mark.parametrize("fail", ["compare", "value", "native", "validation", "replace"])
+def test_a_failed_rewrite_changes_nothing(make, tmp_path, monkeypatch, fail, method):
     adata = make()
     path = adata.filename
     before = open(path, "rb").read()
@@ -276,8 +283,11 @@ def test_a_failed_rewrite_changes_nothing(make, tmp_path, monkeypatch, fail):
     def boom(*args, **kwargs):
         raise RuntimeError("synthetic failure")
 
-    target = {"element": (object_writer, "stored_equals"), "native": (object_writer, "native_matrix_info"),
-              "validation": (rewrite, "validate_h5ad_structure"), "replace": (rewrite.os, "replace")}[fail]
+    if fail == "native" and method == "clone":
+        pytest.skip("a clone copies no matrix")
+    target = {"compare": (object_writer, "stored_equals"), "value": (object_writer.ad.io, "write_elem"),
+              "native": (object_writer, "native_matrix_info"), "validation": (rewrite, "validate_h5ad_structure"),
+              "replace": (rewrite.os, "replace")}[fail]
     _new_column(adata)
     with monkeypatch.context() as patch:
         patch.setattr(*target, boom)
@@ -424,3 +434,101 @@ def test_stored_equals_ignores_the_index_width(tmp_path):
         ad.io.write_elem(f, "x", matrix)
         matrix.indices, matrix.indptr = matrix.indices.astype(np.int64), matrix.indptr.astype(np.int64)
         assert stored_equals(f["x"], matrix)
+
+
+# --------------------------------------------------------------------------- clones
+
+
+def _clones(tmp_path):
+    """Whether this file system can clone files."""
+    path = tmp_path / "clone_probe"
+    path.write_bytes(b"x" * 10000)
+    with rewrite.RewriteTransaction(str(path), str(path)) as transaction:
+        return transaction.clone_source()
+
+
+@pytest.fixture
+def events(monkeypatch):
+    """Profile events of every rewrite."""
+    out = []
+    original = rewrite._emit
+    monkeypatch.setattr(rewrite, "_emit", lambda callback, event, **details: out.append({"event": event, **details}) or original(callback, event, **details))
+    return out
+
+
+def _methods(events):
+    return [event["method"] for event in events if event["event"] == "transaction_commit"]
+
+
+def test_which_rewrites_use_a_clone(make, tmp_path, events, method):
+    expected = "clone" if method == "clone" and _clones(tmp_path) else "copy"
+    adata = make(compression="gzip")
+    persist_updates(adata, obs={"x": np.zeros(N)})
+    an.normalize_anndata(adata, layer_added="norm")
+    an.checkpoint_backed(adata)
+    assert _methods(events) == [expected] * 3
+    events.clear()
+    an.checkpoint_backed(adata, compact=True)
+    an.decompress_backed_storage(adata, verbose=False)
+    _subset(adata)
+    assert _methods(events) == ["copy"] * 3
+    assert _filters(adata.filename)["X/data"] is None
+    assert_is_stored(adata)
+
+
+def test_unused_space_is_limited(make, tmp_path, events, monkeypatch):
+    """Repeated results are written into clones until a tenth of the file is unused, then into a new file."""
+    if not _clones(tmp_path):
+        pytest.skip("no clones on this file system")
+    monkeypatch.setattr(rewrite, "_MAX_STALE_FRACTION", 0.1)
+    adata = make(change=lambda a: a.obsm.__setitem__("large", np.random.default_rng(0).random((N, 20000))))
+    sizes = []
+    for i in range(24):
+        # About 5% of the file, and growing, so that it does not fit into the space of its predecessor.
+        persist_updates(adata, obsm={"x": np.random.default_rng(i).random((N, 900 + 20 * i))})
+        sizes.append(adata.filename.stat().st_size)
+    assert_is_stored(adata)
+    methods = _methods(events)
+    assert methods.count("clone") > methods.count("copy") > 0
+    an.checkpoint_backed(adata, compact=True)
+    assert max(sizes) < 1.2 * adata.filename.stat().st_size
+
+
+def test_large_replacements_write_a_new_file(make, tmp_path, events, monkeypatch):
+    monkeypatch.setattr(rewrite, "_MAX_STALE_FRACTION", 0.1)
+    adata = make()
+    an.normalize_anndata(adata)  # replaces X
+    assert _methods(events) == ["copy"]
+
+
+def test_newest_hdf5_format(make, tmp_path, method):
+    """A file with superblock version 3 is marked while it is open for writing, so its clone cannot be opened."""
+    adata = make()
+    path = tmp_path / "latest.h5ad"
+    with h5py.File(adata.filename, "r") as old, h5py.File(path, "w", libver="latest") as new:
+        new.attrs.update(old.attrs)
+        for name in old:
+            old.copy(name, new)
+    latest = ad.read_h5ad(path, backed="r+")
+    for _ in range(2):
+        persist_updates(latest, obs={"x": np.random.default_rng().random(N)})
+        assert_is_stored(latest)
+    latest.file.close()
+
+
+def test_a_file_system_without_clones(make, monkeypatch):
+    def refuse(self):
+        self.empty_temp()
+        return False
+
+    monkeypatch.setattr(rewrite.RewriteTransaction, "clone_source", refuse)
+    adata = make()
+    persist_updates(adata, obs={"x": np.zeros(N)})
+    assert_is_stored(adata)
+
+
+def test_mode_of_the_file_is_kept(make):
+    adata = make()
+    adata.filename.chmod(0o640)
+    persist_updates(adata, obs={"x": np.zeros(N)})
+    assert adata.filename.stat().st_mode & 0o777 == 0o640

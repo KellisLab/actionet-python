@@ -100,6 +100,19 @@ an.normalize_anndata(adata)                       # saves both edits too
 - In place, a subset of a view (`an.subset_anndata(adata[mask])`) rewrites the
   file of its parent once. The parent becomes the same selection.
 
+**What a save costs.** The file is never changed in place: a complete new file
+replaces it.
+
+- On a file system that can clone files (APFS on macOS; XFS with reflinks and
+  Btrfs on Linux), the new file starts as a clone, and only what changed is
+  written. Storing one `obs` column takes 0.2 s for a file of 6 GB.
+- On other file systems (ext4, most network file systems), `X` is copied at the
+  speed of the disk. With several results to store, use
+  `set_auto_persist(adata, False)` and one `checkpoint_backed(adata)` at the end.
+- What a clone replaces leaves unused space in the file. A full copy removes it
+  before a tenth of the file is unused, and `checkpoint_backed(adata,
+  compact=True)` removes it at once.
+
 Before a new file replaces the old one, its structure is checked: attributes,
 lengths, shapes and the offsets of sparse matrices. Set
 `ACTIONET_H5AD_DEEP_VALIDATE=1` to load it with AnnData as well, for debugging.

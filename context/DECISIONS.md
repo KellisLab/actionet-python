@@ -2134,6 +2134,11 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
   after a subset it gets the selected values that were written. Nothing is loaded again.
 - An array that equals its stored copy bit for bit keeps its stored form (compression, chunks,
   hard links). A value that replaces a stored one keeps its compression.
+- **Clones (P9.5).** A rewrite in place that keeps the shape starts from a clone of the file where the
+  file system has them (`clonefile`, `FICLONE`), and writes only what changed. It is as atomic as a copy.
+  Unless `compact=True`, or more than 10% of the file would be unused afterwards
+  (`rewrite._MAX_STALE_FRACTION`): then a complete new file is written. A file system without clones
+  (ext4) always gets the complete file, without a message.
 - The new file is checked by metadata (`_h5ad_validate.py`), not by loading it.
   `ACTIONET_H5AD_DEEP_VALIDATE=1` adds the check with AnnData.
 - The auto-persist setting belongs to the Python object. It is not written, and the key
@@ -2148,6 +2153,9 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
   lost without a message. Deleted keys came back with every persist.
 - Loading everything except `X` twice per rewrite (validation, reopen) was most of the overhead on
   files with large `obsm` and `obsp`.
+- `H5Ocopy` alone still copies all of `X` for one new column. Changing the file in place would avoid
+  that without clones, but a crash could then destroy it. Storing one `obs` column takes 0.2 s with a
+  clone (6 GB file), against 3.1 s before.
 
 **Consequences:**
 
