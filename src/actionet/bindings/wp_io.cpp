@@ -52,6 +52,19 @@ namespace {
         return out;
     }
 
+    // One element per entry of a 1D boolean mask: 1 where it is set.
+    arma::uvec bool_mask_to_uvec(const py::array_t<bool>& mask, const char* name) {
+        if (mask.ndim() != 1) {
+            throw std::invalid_argument(std::string(name) + " must be a 1D boolean array");
+        }
+        const auto view = mask.unchecked<1>();
+        arma::uvec out(static_cast<arma::uword>(view.shape(0)));
+        for (py::ssize_t i = 0; i < view.shape(0); ++i) {
+            out[static_cast<arma::uword>(i)] = view(i) ? 1 : 0;
+        }
+        return out;
+    }
+
     const char* matrix_encoding_name(actionet::h5ad::MatrixEncoding encoding) {
         switch (encoding) {
             case actionet::h5ad::MatrixEncoding::Dense:
@@ -459,6 +472,35 @@ void init_io(py::module_ &m) {
           py::arg("col_indices"),
           py::arg("row_indices") = py::none(),
           py::arg("prefer_sparse") = false);
+
+    m.def("backed_filter_stats",
+          [](std::shared_ptr<actionet::MatrixOperator> op,
+             py::array_t<bool> row_mask,
+             py::array_t<bool> col_mask,
+             bool with_sums) -> py::object {
+              auto* sparse = dynamic_cast<actionet::BackedSparseMatrixOperator*>(op.get());
+              if (sparse == nullptr) {
+                  throw std::runtime_error("backed_filter_stats: not a backed sparse operator");
+              }
+              const arma::uvec rows = bool_mask_to_uvec(row_mask, "row_mask");
+              const arma::uvec cols = bool_mask_to_uvec(col_mask, "col_mask");
+              auto stats = interruptible([&] { return sparse->filterStats(rows, cols, with_sums); });
+              if (stats.has_duplicates) {
+                  return py::none();
+              }
+              return py::make_tuple(with_sums ? py::object(move_to_numpy(std::move(stats.row_sum))) : py::none(),
+                                    move_to_numpy(std::move(stats.row_count)),
+                                    move_to_numpy(std::move(stats.col_count)));
+          },
+          "Row sums, stored entries per row and stored entries per column of the submatrix that two boolean masks "
+          "select, from one pass over a backed sparse operator: three float64 arrays over all rows, all rows and all "
+          "columns, 0 where not selected. with_sums=False returns None for the sums and does not read `data`. Returns "
+          "None if the file has duplicate indices: blocks are decoded with duplicates merged, so the stored entries "
+          "cannot be counted",
+          py::arg("op"),
+          py::arg("row_mask").noconvert(),
+          py::arg("col_mask").noconvert(),
+          py::arg("with_sums") = true);
 
     m.def("h5ad_inspect_matrix",
           [](const std::string& file_path, const std::string& group_path) {

@@ -763,9 +763,11 @@ reference).
   (the largest budget). `"auto"`: the default budget, or `backed_resident_budget_mb` MiB, which is taken as given
   and is not limited by the memory of the machine. Any other value raises `ValueError`, also for in-memory input;
   a budget must be finite and above 0. In-memory inputs ignore valid values, like the other `backed_*` options.
-- **Only solves keep the matrix.** `open_backed_operator_for(..., resident=False, resident_budget_bytes=None)`
+- **Only solves and filters keep the matrix.** `open_backed_operator_for(..., resident=False, resident_budget_bytes=None)`
   defaults to off: column reads, specificity, `annotate_cells`, guide calling and row statistics make one or two
-  passes and keep nothing. `run_actionet` does not read the expression matrix and has no such option.
+  passes and keep nothing. `compute_filter_masks` makes one pass per iteration and opens its operator with `"auto"`
+  (P9.6): it saves 15-27% from 5 iterations on an uncompressed file in the page cache, nothing below, and more
+  where reading is slow. `run_actionet` does not read the expression matrix and has no such option.
 - **The C++ core has no policy.** `_core.create_backed_operator(..., resident_budget_bytes=0)` passes bytes, and
   the operator keeps its blocks when all of them fit (`src/libactionet/context/DECISIONS.md`, "Resident store of
   decoded blocks"). If an allocation for the store fails, the operator frees it and streams.

@@ -135,6 +135,9 @@ During the compatibility rollout, the private environment variable
 - `native`: require native support for genuinely backed matrices;
 - `python`: use the previous Python/SciPy transfer path.
 
+The variable also decides how `compute_filter_masks` and `filter_anndata` read a
+backed sparse matrix for their statistics.
+
 An error after a native transfer begins aborts the transaction and is never
 silently retried with the Python engine.
 
@@ -337,6 +340,8 @@ The times without resident mode were measured before the fused pass (below):
 with it and with reading ahead ("Reading ahead" below), streamed Halko on the
 200,000-cell file takes 16.0 s at 8 threads and 10.8 to 12.0 s at 48.
 
+`compute_filter_masks` and `filter_anndata` make one pass per iteration and
+keep the matrix between them by the rule of `"auto"`; they have no option for it.
 Functions that make one pass over the matrix (column reads, feature
 specificity, `annotate_cells`, guide calling) keep nothing. Code that opens an
 operator itself chooses with

@@ -1,8 +1,14 @@
 """Rollback-switch and native preflight behavior."""
 
+import logging
+
+import anndata as ad
+import h5py
 import numpy as np
 import pytest
+import scipy.sparse as sp
 
+import actionet as an
 from actionet import _core
 from actionet.io.backed_adapter import BackedMatrixLocation
 from actionet.io.native_h5ad import (
@@ -79,3 +85,46 @@ def test_filter_capability_is_rejected_during_preflight(
             call()
     else:
         assert call() is None
+
+
+def _lzf_file(path):
+    """AnnData whose X has the LZF filter: h5py brings it, the native HDF5 library does not know it."""
+    rng = np.random.default_rng(0)
+    X = sp.csr_matrix(rng.poisson(0.5, (60, 30)).astype(np.float64))
+    ad.AnnData(X).write_h5ad(path)
+    with h5py.File(path, "r+") as f:
+        for name in ("data", "indices"):
+            values = f["X"][name][...]
+            del f["X"][name]
+            f["X"].create_dataset(name, data=values, chunks=True, compression="lzf")
+    return X
+
+
+def _native_reads_lzf(path):
+    datasets = _core.h5ad_inspect_matrix(str(path), "/X")["datasets"]
+    return all(f["decode_available"] for d in datasets for f in d["filters"])
+
+
+def test_fallback_is_reported_once_per_matrix_and_reason(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "lzf.h5ad"
+    X = _lzf_file(path)
+    if _native_reads_lzf(path):
+        pytest.skip("h5py and the native engine share one HDF5 library here, which knows LZF")
+    monkeypatch.setenv("ACTIONET_BACKED_IO_ENGINE", "auto")
+    adata = ad.read_h5ad(path, backed="r+")
+    with caplog.at_level(logging.WARNING, logger="actionet"):
+        for i in range(2):
+            new = an.subset_anndata(adata, np.arange(20), None, inplace=False, output_file=str(tmp_path / f"{i}.h5ad"))
+            np.testing.assert_array_equal(new.X[...].toarray(), X[:20].toarray())
+            new.file.close()
+        an.compute_filter_masks(adata, min_feats_per_cell=1)
+        an.normalize_anndata(adata)
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(messages) == len(set(messages)) == 1, messages
+    assert "/X of" in messages[0] and "lzf" in messages[0].lower()
+
+    monkeypatch.setenv("ACTIONET_BACKED_IO_ENGINE", "native")
+    for operation in (lambda: an.subset_anndata(adata, np.arange(20), None), lambda: an.normalize_anndata(adata)):
+        with pytest.raises(NativeCapabilityError, match="(?i)lzf"):
+            operation()
+    adata.file.close()

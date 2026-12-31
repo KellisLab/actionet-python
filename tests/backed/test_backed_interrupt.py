@@ -65,6 +65,7 @@ def _calls(kind, shape):
         calls["specificity"] = lambda op: _core.compute_feature_specificity_backed_operator(op, labels, 1)
         calls["indicator product"] = lambda op: _core.design_product(
             op, labels=(labels - 1).astype(np.int64)[:, None], n_levels=[3])
+        calls["filter statistics"] = lambda op: _core.backed_filter_stats(op, np.ones(n_obs, bool), np.ones(n_var, bool))
         calls["sparse take"] = lambda op: _core.backed_take_columns(op, cols, prefer_sparse=True)
     return calls
 
@@ -72,8 +73,10 @@ def _calls(kind, shape):
 CASES = [
     ("csr", "matmat"), ("csr", "rmatmat"), ("csr", "indicator product"), ("csr", "row statistics"),
     ("csr", "dense take"), ("csr", "sparse take"), ("csr", "specificity"), ("csr", "run_svd"),
+    ("csr", "filter statistics"),
     # The takes of a CSC file read the selected columns only: no pass to interrupt.
     ("csc", "matmat"), ("csc", "rmatmat"), ("csc", "row statistics"), ("csc", "specificity"), ("csc", "run_svd"),
+    ("csc", "filter statistics"),
     ("dense", "matmat"), ("dense", "rmatmat"), ("dense", "row statistics"), ("dense", "dense take"),
     ("dense", "specificity"), ("dense", "run_svd"),
 ]

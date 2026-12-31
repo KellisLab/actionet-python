@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from typing import Literal
@@ -18,6 +19,9 @@ NativeEngine = Literal["auto", "native", "python"]
 _ENGINE_ENV = "ACTIONET_BACKED_IO_ENGINE"
 _MAX_BUFFER_BYTES = 128 * 1024 * 1024
 _GAP_MERGE_BYTES = 64 * 1024
+
+_logger = logging.getLogger("actionet.io.native_h5ad")
+_reported_fallbacks: set[tuple[str, str, str]] = set()
 
 
 class NativeCapabilityError(RuntimeError):
@@ -51,6 +55,19 @@ def backed_io_engine() -> NativeEngine:
     return value  # type: ignore[return-value]
 
 
+def report_fallback(source: BackedMatrixLocation, reason: str) -> None:
+    """Warn, once per matrix and reason, that the Python engine takes over in ``auto`` mode."""
+    key = (source.filename, source.h5_path, reason)
+    if key not in _reported_fallbacks:
+        _reported_fallbacks.add(key)
+        _logger.warning(
+            "%s of %s is processed by the Python engine, which is slower: %s",
+            source.h5_path,
+            source.filename,
+            reason,
+        )
+
+
 def native_matrix_info(
     source: BackedMatrixLocation | None,
     *,
@@ -74,12 +91,14 @@ def native_matrix_info(
             raise NativeCapabilityError(
                 f"native H5AD inspection rejected {source.h5_path}: {exc}"
             ) from exc
+        report_fallback(source, str(exc))
         return None
     if not supported:
         if engine == "native":
             raise NativeCapabilityError(
                 f"native H5AD transfer rejected {source.h5_path}: {reason}"
             )
+        report_fallback(source, reason)
         return None
     return info
 
