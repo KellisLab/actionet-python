@@ -146,6 +146,8 @@ T3 items approved for this program, each landing in its own phase:
     dense Halko. Completed 2026-12-28.
 19. ACTION `k_max` lowered to the numerical rank of the reduction (P5, "Rank tolerance"). Changes output only for low-rank
     reductions. Approved on 2026-12-28.
+20. Normalization of layers in memory of backed objects, and of the Python engine, rounds once like the native engine (P9.9). Last
+    digit of about 6% of the float32 values. Approved on 2026-12-31.
 
 ## Evidence labels
 

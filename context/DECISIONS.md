@@ -339,6 +339,10 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
   lazy transform therefore counts the nonzero entries, as without the transform.
 - The native persisted transform (backed `normalize_anndata`) calls the same function when the pseudocount is exactly
   1. Other pseudocounts keep `log(x + pseudocount)`.
+- **Every persisted normalization computes in double and rounds once** (user, 2026-12-31; T3, last digit). The Python engine,
+  and layers that a backed object holds in memory, computed in the output dtype: with float32, 6% of the values of a count
+  matrix differed from the native engine by one unit in the last place. `X` under both engines and such layers now store
+  the same bits (`tests/backed/test_normalize_native.py`). Values of the native engine did not change.
 - The sparse operator transforms in its decode pass, on the team from about 11,000 values on ("Backed sparse products
   run on the shared kernels, block by block"). The dense operator transforms slabs of 2^20 values or more on the team
   and smaller ones on the calling thread. Results do not depend on the thread count.

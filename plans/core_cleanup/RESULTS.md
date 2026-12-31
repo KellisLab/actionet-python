@@ -2577,7 +2577,7 @@ save about 0.2 s.
 indices) and `scale_subset_25k`:
 
 - **Native transfers:** 1,404 hashes (15 selectors and 2 copies per file) are unchanged in values and layout, for 1, 2 and all threads and three batch budgets.
-- **Whole objects** (subset to a file and in place, views, checkpoint, normalization, decompression): all values of `X`, `raw` and every other element are unchanged. The layout differs
+- **Whole objects** (subset to a file and in place, views, checkpoint, normalization, decompression): all values of `X`, `raw` and every other element are unchanged, except normalized layers of layers (rounding, below). The layout differs
   where intended: compression of `obs`, `obsm`, `obsp` and `uns` is kept, small arrays are contiguous, unlimited dimensions of copied datasets stay.
 - **Written into a clone**, elements that did not change keep their stored form. `X` with 64-bit indices then keeps them, where a complete file narrows them.
 - **Python engine:** dense output has the requested dtype (float64 values were written into a float32 dataset), and normalized CSC stays CSC. Seven dense selectors that raised now work.
@@ -2586,12 +2586,12 @@ indices) and `scale_subset_25k`:
 
 | Check | Result |
 |---|---|
-| Python, default engine | 2,706 passed, 5 skipped (base: 2,111) |
-| `tests/backed` and `tests/test_subset_anndata.py`, native / python engine | 1,786 passed, 4 skipped, 0 xfailed on each |
+| Python, default engine | 2,742 passed, 5 skipped (base: 2,111) |
+| `tests/backed` and `tests/test_subset_anndata.py`, native / python engine | 1,822 passed, 4 skipped, 0 xfailed on each |
 | anndata 0.12.10 with pandas 2.3, and 0.13.5: rewrite, subset, filter and normalization tests | 835 and 837 passed; 3 and 1 skipped |
 | C++ | 23/23; 17/17 without HDF5 |
 | Backed operators, `reference_products.py` against the base, 1 and 8 threads | 2,112 hashes, 0 differ |
-| Random sequences of 14 kinds of operations, against an in-memory twin and a fresh read of the file after each rewrite | 23,700 rewrites, 0 differences; copy, clone and mixed mode, three formats, the python engine, anndata 0.12.10 |
+| Random sequences of 14 kinds of operations, against an in-memory twin and a fresh read of the file after each rewrite | 25,800 rewrites, 0 differences; copy, clone and mixed mode, three formats, the python engine, anndata 0.12.10 |
 
 The `native_gap` and `python_engine_gap` marks are gone: no expected failure is left in the backed suites.
 
@@ -2614,8 +2614,8 @@ It also raised an error at about 2,400 points and sent Ctrl-C at 70 more, and si
 ### Findings on the way
 
 - **Missing strings.** A persist of an object with a missing value in a string column raised `TypeError`. Such columns are now stored as nullable strings.
-- **Engines differ in the last digit.** The native engine stores the correctly rounded double result. The Python engine, and normalization of a layer in memory, compute in float32 and
-  round twice: 6.4% of the values of a count matrix differ by one unit in the last place. Not changed, because it would change stored values. **Open, for the user.**
+- **Engines differed in the last digit** (P0.1). The native engine stores the correctly rounded double result. The Python engine, and normalization of a layer in memory, computed in float32 and
+  rounded several times: 6.4% of the values of a count matrix differed by one unit in the last place. They now compute in double too (user decision, T3), and all three store the same bits.
 - **The filter keeps only compressed matrices in memory**, unlike the plan (`resident="auto"` for all). A gzip file takes 0.9 instead of 3.5 s. For the uncompressed 200k file it saved 0-13% and took
   6.6 instead of 0.6 GB.
 - **A persist into a clone** adds about 7 MB to the 50k file and 20 MB to the 200k file (`obs`, `var` and `uns` are written again). The 10% limit bounds it.
@@ -2627,6 +2627,7 @@ Changelog:
 - **Fixed:** `normalize_anndata`, `decompress_backed_storage`, and subsets after unsaved results no longer discard direct edits of a backed object. Keys and columns deleted from the object are deleted from its file.
 - Backed subsets, filters and saves are faster; see "Times".
 - `normalize_anndata` raises on a backed object opened read-only. It used to replace the file.
+- Normalized layers of backed objects change in the last digit of about 6% of their float32 values.
 - `set_auto_persist` is no longer stored in `adata.uns` or the file.
 - New environment variables: `ACTIONET_SCRATCH_DIR`, `ACTIONET_H5AD_DEEP_VALIDATE`.
 - Removed: `MatrixSource.set_rows` and `MatrixSource.apply_rowwise`, which wrote into the open file.

@@ -267,3 +267,38 @@ def test_failure_leaves_the_file_alone(adata_path, monkeypatch):
     with open(path, "rb") as handle:
         assert hashlib.sha256(handle.read()).hexdigest() == before
     assert os.listdir(os.path.dirname(path)) == [os.path.basename(path)]
+
+
+@pytest.mark.parametrize("fmt", ["csr", "csc", "dense"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int64])
+@pytest.mark.parametrize("options", [{}, {"log_base": 2.0}, {"log_transform": False}, {"pseudocount": 0.5}],
+                         ids=["log1p", "base2", "scale", "pseudocount"])
+def test_every_path_rounds_once(tmp_path, monkeypatch, fmt, dtype, options):
+    """X with both engines and a layer in memory get the same float32 bits: the double result, rounded once."""
+    import actionet.preprocessing.normalize as normalize_module
+
+    monkeypatch.setattr(normalize_module, "_ENTRIES_PER_PIECE", 700)
+    rng = np.random.default_rng(3)
+    counts = sp.random(150, 80, density=0.25, format="csr", random_state=3, data_rvs=lambda k: rng.integers(1, 90, k))
+    X = counts.toarray().astype(dtype)
+    stored = X if fmt == "dense" else sp.csr_matrix(X).asformat(fmt)
+    results = {}
+    for name, engine, layer in (("native", "native", None), ("python", "python", None), ("layer", "auto", "L")):
+        monkeypatch.setenv("ACTIONET_BACKED_IO_ENGINE", engine)
+        a = ad.AnnData(stored.copy())
+        a.layers["L"] = stored.copy()
+        path = tmp_path / f"{name}.h5ad"
+        a.write_h5ad(path)
+        backed = ad.read_h5ad(path, backed="r+")
+        an.normalize_anndata(backed, layer=layer, backed_write_chunk_size=37, **options)
+        backed.file.close()
+        found = ad.read_h5ad(path)
+        value = found.X if layer is None else found.layers[layer]
+        results[name] = value.toarray() if sp.issparse(value) else value
+        assert results[name].dtype == np.float32
+    memory = ad.AnnData(stored.copy())
+    an.normalize_anndata(memory, **options)  # float64
+    memory = memory.X.toarray() if sp.issparse(memory.X) else memory.X
+    np.testing.assert_array_equal(results["python"], memory.astype(np.float32))
+    np.testing.assert_array_equal(results["layer"], results["python"])
+    np.testing.assert_array_equal(results["native"], results["python"])

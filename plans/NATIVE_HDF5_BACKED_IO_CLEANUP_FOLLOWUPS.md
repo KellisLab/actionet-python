@@ -354,8 +354,8 @@ threshold in `src/libactionet/src/io/backed_h5ad/h5ad_matrix_io.cpp:860-874,
 ### 4.11 Retiring the Python engine (note from P9)
 
 `ACTIONET_BACKED_IO_ENGINE=python` cannot go yet: `python_writers.py` and `_write_normalized` also serve matrices that the native library cannot
-read (LZF and other plugins with two HDF5 libraries) and handles into other files. Its remaining differences from the native engine: subsets of a CSC
-matrix are stored as CSR, and normalized values are rounded twice, so about 6% of the float32 values differ in the last digit.
+read (LZF and other plugins with two HDF5 libraries) and handles into other files. Its remaining difference from the native engine: subsets of a CSC
+matrix are stored as CSR.
 
 ## 5. Suggested execution order
 

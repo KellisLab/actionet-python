@@ -1,8 +1,8 @@
 # P9 implementation plan: backed subset, read and persist
 
 **Status (2026-12-31):** approved by the user, with all six decisions as recommended. Slices A to F are done on macOS and committed on `core-cleanup/p9-backed-subset` in both repos, not
-pushed or merged. Results: [RESULTS.md](RESULTS.md), "P9". Open: the Linux check with the atlas ([linux_mkl/P9_LINUX_CHECK.md](linux_mkl/P9_LINUX_CHECK.md)), and whether the Python engine should round
-as the native one does ("Where the work stops", 4).
+pushed or merged. Results: [RESULTS.md](RESULTS.md), "P9". Open: the Linux check with the atlas ([linux_mkl/P9_LINUX_CHECK.md](linux_mkl/P9_LINUX_CHECK.md)). The user decided that the Python engine and layers in memory
+round once, as the native engine does ("Where the work stops", 4).
 **Deviations:** slice A is one commit, not three. The filter keeps a matrix in memory only if it is compressed. Normalization of CSC under the Python engine now keeps its orientation, so the
 two orientation tests need no exception (D13).
 **Spec:** [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md), reviewed on 2026-12-31. This file gives the order of work, the commits,

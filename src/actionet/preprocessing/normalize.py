@@ -235,12 +235,40 @@ def _normalize_values(
     pseudocount: float,
     dtype_out: np.dtype,
 ) -> np.ndarray:
-    """A scaled and log-transformed copy of ``values``; ``scale`` broadcasts to it."""
-    values = np.array(values, dtype=dtype_out)
+    """A scaled and log-transformed copy of ``values``; ``scale`` broadcasts to it.
+
+    Computed in double and rounded once, at the end, like the native engine.
+    """
+    values = np.array(values, dtype=np.float64)
     values *= scale
     if log_transform:
         _apply_log_transform(values, pseudocount, log_scale)
-    return values
+    return values.astype(dtype_out, copy=False)
+
+
+def _entry_scales(scaling: np.ndarray, indptr: np.ndarray, start: int, stop: int) -> np.ndarray:
+    """The scale of the row of each stored entry of a CSR matrix in ``[start, stop)``."""
+    return np.repeat(scaling, np.diff(np.clip(indptr, start, stop)))
+
+
+def _normalize_in_memory_layer(matrix, scaling: np.ndarray, chunk_size: int, **value_parameters):
+    """A normalized copy of a layer that AnnData holds in memory: CSR if it is sparse. In pieces, for the memory."""
+    dtype_out = value_parameters["dtype_out"]
+    if issparse(matrix):
+        normalized = matrix.tocsr(copy=True)
+        values, count = normalized.data, normalized.data.size
+        out = np.empty(count, dtype=dtype_out)
+        for start in range(0, count, _ENTRIES_PER_PIECE):
+            stop = min(start + _ENTRIES_PER_PIECE, count)
+            scale = _entry_scales(scaling, normalized.indptr, start, stop)
+            out[start:stop] = _normalize_values(values[start:stop], scale, **value_parameters)
+        normalized.data = out
+        return normalized
+    out = np.empty(matrix.shape, dtype=dtype_out)
+    for start in range(0, matrix.shape[0], chunk_size):
+        rows = slice(start, start + chunk_size)
+        out[rows] = _normalize_values(matrix[rows], scaling[rows, np.newaxis], **value_parameters)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -278,14 +306,8 @@ def _normalize_backed(
     )
 
     if not source.reads_file:  # AnnData keeps layers in memory
-        if source.is_sparse:
-            normalized = source.matrix.tocsr(copy=True)
-            scale = np.repeat(scaling, np.diff(normalized.indptr))
-            normalized.data = _normalize_values(normalized.data, scale, **value_parameters)
-        else:
-            normalized = _normalize_values(source.matrix, scaling[:, np.newaxis], **value_parameters)
         previous = adata.layers.get(target)
-        adata.layers[target] = normalized
+        adata.layers[target] = _normalize_in_memory_layer(source.matrix, scaling, write_chunk_size, **value_parameters)
         try:
             run_rewrite(adata, chunk_size=write_chunk_size)
         except BaseException:  # a second try must not normalize twice
@@ -399,7 +421,7 @@ def _write_normalized(
         for start in range(0, count, _ENTRIES_PER_PIECE):
             stop = min(start + _ENTRIES_PER_PIECE, count)
             if by_row:
-                scale = np.repeat(scaling, np.diff(np.clip(indptr, start, stop)))
+                scale = _entry_scales(scaling, indptr, start, stop)
             else:
                 scale = scaling[stored["indices"][start:stop]]
             data[start:stop] = _normalize_values(stored["data"][start:stop], scale, **value_parameters)
