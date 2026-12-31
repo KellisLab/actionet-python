@@ -114,7 +114,10 @@ Outputs change only where the old behavior crashed, hung or was wrong.
 | Edited layers of a backed AnnData in solves, corrections, specificity, `annotate_cells(method="vision")` and guide calling | P8, audit (bug older than P8) | The values in the file were used, not the current ones in memory |
 | `normalize_anndata` of a backed layer whose structure was edited | P8, audit | Error, or values stored next to the wrong genes |
 | Failed write while a filtered (gzip) backed matrix is normalized | P8, audit | Ignored: the file was replaced by one with wrong indices |
-| Persist deletions (replace-not-merge) | P9.5 | Deleted keys and columns survived on disk |
+| Persist deletions (replace-not-merge) | P9.0 | Deleted keys and columns survived on disk |
+| Direct edits of a backed object before normalization, decompression, or a subset with unsaved results | P9.0 | Lost, in the object and the file |
+| `normalize_anndata` on a read-only backed object | P9.0 | Replaced the file; raises now |
+| Persist of a string column with missing values | P9.0 | `TypeError` |
 | `basal_genes` or `features` as a string | P7.4 | Split into characters |
 
 ### X.1.4 Pending decisions (not approved; do not implement the output-changing variant until approved)
@@ -196,6 +199,7 @@ commit.
 | P8, audit | Native transfers throw when closing the destination file fails; the backed specificity throws `std::invalid_argument` when `H` has the wrong number of rows | Behavior (errors) |
 | P8.10, P8.11 | `createBackedOperator` gains `resident_budget_bytes`, `fuse_normal` and `prefetch`, all with defaults. Halko on CSR files with rows >= columns is fused | Compatible; Behavior (T3, rounding level) |
 | P8.14 | The public backed headers no longer include `<hdf5.h>` | Note |
+| P9.7, P9.8 | `copy_matrix` gains `structure_path`; `TransferStats` gains `bytes_copied_raw` and `bytes_decoded`; transfers can be cancelled. `filterStats` of the sparse operator is new. `h5ad_matrix_io.cpp` is six files now: a build that lists sources by name must add them | Compatible; Opportunity |
 | P8 | `actionet-r` (`bfaf1e8`) builds against the P8 core without changes: no warnings, 94 of 94 expectations (Linux, 2026-12-31). It builds without HDF5, so the rows above concern a future R binding | Checked |
 
 Also carry forward the existing open R items (Feng/PRIMME binding removal, per `DECISIONS.md` "Public
@@ -215,8 +219,8 @@ Each phase PR updates, where applicable:
 - `src/libactionet/docs/`: `batch_orthogonalization_algorithm.md` (P7.9),
   `backed_io_chunking_api.md` (P1.7, P8.14);
 - `src/libactionet/plans/GPU_BACKEND_PLAN.md`: the seam pointers (P3, P4.5, P5.9, P8.14);
-- `plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md`: mark 4.1/4.2/4.3/4.4/4.10 as addressed (4.2 and 4.3 done in P8; the others in
-  P9), plus the Python-engine retirement note (P9.10);
+- `plans/NATIVE_HDF5_BACKED_IO_CLEANUP_FOLLOWUPS.md`: 4.1, 4.2, 4.3, 4.4 and 4.10 are marked as addressed, with the
+  Python-engine retirement note as 4.11 (done);
 - `README.md`: install (P2.8, P2.11, P2.12);
 - `THIRD_PARTY_NOTICES.md` in both repos (PL.0; umap-learn added in PL.6 if its source was consulted),
   and the `layout_network` docstring rendered by `docs/api/visualization.md` (PL.4, PL.6);

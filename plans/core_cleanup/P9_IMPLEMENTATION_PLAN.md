@@ -1,6 +1,10 @@
 # P9 implementation plan: backed subset, read and persist
 
-**Status (2026-12-31):** approved by the user, with all six decisions as recommended. In progress on `core-cleanup/p9-backed-subset`.
+**Status (2026-12-31):** approved by the user, with all six decisions as recommended. Slices A to F are done on macOS and committed on `core-cleanup/p9-backed-subset` in both repos, not
+pushed or merged. Results: [RESULTS.md](RESULTS.md), "P9". Open: the Linux check with the atlas ([linux_mkl/P9_LINUX_CHECK.md](linux_mkl/P9_LINUX_CHECK.md)), and whether the Python engine should round
+as the native one does ("Where the work stops", 4).
+**Deviations:** slice A is one commit, not three. The filter keeps a matrix in memory only if it is compressed. Normalization of CSC under the Python engine now keeps its orientation, so the
+two orientation tests need no exception (D13).
 **Spec:** [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md), reviewed on 2026-12-31. This file gives the order of work, the commits,
 the gates and the points where the work stops for the user. The spec holds the evidence and the details of each item.
 **Base:** `dev-core-cleanup` at `bfbd54d`, libactionet `54087ac`.
@@ -68,7 +72,7 @@ Exit: `DECISIONS.md` entry "A rewrite stores the object as it is in memory"; `do
 
 ### B. Native transfer (P9.8, P9.11) - submodule
 
-Start from [p9_prototype/](p9_prototype/), which has only float64 values, 32-bit indices, ordered columns and unfiltered chunks. Work:
+Start from the prototype (`p9_prototype/`, in the history of this branch), which has only float64 values, 32-bit indices, ordered columns and unfiltered chunks. Work:
 - One loop for CSR and CSC in place of the present paths, for every dtype and selector. Duplicate and reordered columns use a list per column.
 - Filtered sources keep a chunk cache, sized so that a batch decompresses each chunk once.
 - Checks that the prototype lacks: index bounds, offsets, overflow, short reads. `cancellation_point()` per batch.
@@ -147,7 +151,7 @@ Plus the profiler cases that the slice changes, and a section in `RESULTS.md` wi
 - **Atlas profile** (check 10): `ACTIONET_ATLAS_H5AD=/data/tau_project/tmp/adata_agg_ALL_fil.h5ad`. It needs about 180 GB of free space; 248 GB were free at the last look. The spec's
   acceptance is confirmed or corrected there.
 - Docs: both `DECISIONS.md` files, `docs/api/io.md`, `src/libactionet/docs/backed_io_chunking_api.md`, the follow-ups file, `X_decisions_docs_r_coordination.md`, `README.md`, the
-  spec's status. Delete `p9_prototype/`.
+  spec's status. Delete `p9_prototype/` (done).
 
 ## Where the work stops for the user
 

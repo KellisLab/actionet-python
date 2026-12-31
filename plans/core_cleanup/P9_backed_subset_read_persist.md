@@ -1,6 +1,7 @@
 # P9 - Backed subset, read and persist (the "subsetting is extremely slow" fix)
 
-**Status (2026-12-31):** reviewed against the code after P8 ("Review", below); in progress. Order of work, gates and decisions:
+**Status (2026-12-31):** reviewed against the code after P8 ("Review", below); implemented and checked on macOS, results in [RESULTS.md](RESULTS.md), "P9". Open: the Linux check
+with the atlas ([linux_mkl/P9_LINUX_CHECK.md](linux_mkl/P9_LINUX_CHECK.md)). Order of work, gates and decisions:
 [P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). P1.11 is done. The atlas run of P0.4 is still missing
 ([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 10), deferred by the user until the end of the program (2026-12-29); it is
 part of the closing checks of P9.
@@ -48,7 +49,7 @@ Checked at `bfbd54d` (libactionet `54087ac`). Measured on macOS (arm64, 14 CPUs,
 | P9.2 | Needs `_init_as_actual` | Only if the shape changes. Otherwise reopening the file handle is enough, and the object keeps its arrays |
 | P9.4, D4 | LZF inputs may be common | None of the 6 real files in `data/` is compressed |
 
-**3. Prototype of the transfer (P9.8, P9.11)** ([p9_prototype/](p9_prototype/)). One loop for every selector: batches of 64 MB, `indices` kept as int32, values packed on the team, no
+**3. Prototype of the transfer (P9.8, P9.11)** (`p9_prototype/`, removed after slice B). One loop for every selector: batches of 64 MB, `indices` kept as int32, values packed on the team, no
 chunk cache, whole chunks written. Seconds for the X transfer; every stored value equals today's:
 
 | Selection | Today | Prototype |
@@ -351,7 +352,8 @@ replacement that adds from left to right changes the normalized matrix.
 - **One native pass per iteration.** A new function takes a mask of rows and one of columns, and returns row sums, row counts and column counts. It is a visitor
   of `BackedSparseMatrixOperator::for_each_block` (P8), so it runs on the team, reads ahead and works for CSR and CSC. Dense files keep the
   present path.
-- **Resident mode** (P8.11): with `"auto"`, passes 2 and later read nothing if the matrix fits the budget.
+- **Resident mode** (P8.11): with `"auto"`, passes 2 and later read nothing if the matrix fits the budget. Implemented for compressed files only: for others it
+  saves up to 13% and takes 11 times the memory.
 - **Counts** include stored zeros, as `getnnz` does. Exception: `for_each_block` merges duplicate indices, so a file with duplicates (not canonical) would get
   other counts. Such files keep the present path; the operator reports them (`blocks_canonicalized`).
 - **Sums** are added in double, from left to right. For count matrices that is exact, so the

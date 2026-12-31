@@ -1,7 +1,7 @@
 # Core cleanup and optimization program
 
 Date: 2026-11-30
-Status (2026-12-31): P0-P7 and PI are complete. P8 is complete on Linux and macOS, audited and merged into `dev-core-cleanup`. P9 is in progress (below). PL has not started.
+Status (2026-12-31): P0-P7 and PI are complete. P8 is complete on Linux and macOS, audited and merged into `dev-core-cleanup`. P9 is implemented and checked on macOS, not merged (below). PL has not started.
 
 | Phases | State | Branch |
 |---|---|---|
@@ -10,13 +10,12 @@ Status (2026-12-31): P0-P7 and PI are complete. P8 is complete on Linux and macO
 | P6-7 audit, vendored-code update, PI and its audit | Complete, checked on Linux | `dev-core-cleanup` |
 | P8 (without slice E, dense files; with faster backed normalization) | Complete, checked on Linux with GCC, Clang, MKL and `actionet-r` ([linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md)). Audited on 2026-12-31 ([RESULTS.md](RESULTS.md), "Audit after P8"). Checked on macOS ([P8_MACOS_RESULTS.md](P8_MACOS_RESULTS.md)). Merged into `dev-core-cleanup` on 2026-12-31. CI: "Still open" in the Linux results | `core-cleanup/p8-backed-ops` |
 | PL | Next | - |
-| P9 | In progress. Reviewed on 2026-12-31 ([P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md), "Review"): in-place rewrites lose edits of the user, and that comes first. The plan ([P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md)) and its 6 decisions were approved the same day. The atlas subset profile is part of its closing checks | `core-cleanup/p9-backed-subset` |
+| P9 (without lazy opening, P9.3) | Complete on macOS: backed rewrites keep the user's edits; subsets, saves and filters are faster ([RESULTS.md](RESULTS.md), "P9"). Plan and decisions: [P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). Not merged. Open: Linux with the atlas profile ([linux_mkl/P9_LINUX_CHECK.md](linux_mkl/P9_LINUX_CHECK.md)) | `core-cleanup/p9-backed-subset` |
 
 **Before P8 and PL:** the checks of [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md) ran on 2026-12-29 ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)).
 Open: the OpenBLAS ACTION workflow (check 7). Atlas-scale runs (check 10) are deferred until the end of the program, decided by the user. Merging `dev-core-cleanup` into `dev` is a separate step that needs approval.
 
-The 3 known D13 gaps in the two `python`-engine CI legs
-(P9.9) carry strict `python_engine_gap` xfails. Results are in [RESULTS.md](RESULTS.md). PL (UMAP
+The D13 gaps of the `python` engine and the gaps of the `native` one were closed in P9; no backed test is an expected failure any more. Results are in [RESULTS.md](RESULTS.md). PL (UMAP
 layout rewrite) was added on 2026-12-13 and took over P6's layout slice.
 
 This directory holds the phased plan for a cleanup, bug-fix, speed/memory, and GPU-seam pass over the

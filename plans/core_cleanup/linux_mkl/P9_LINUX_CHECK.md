@@ -50,8 +50,10 @@ and one save of an `obs` column in `scale_subset_200k.h5ad` on that disk (macOS:
 `tests/core_cleanup/profile_backed_subset.py --matrix full` on `scale_subset_200k.h5ad`, on ext4, base and P9. The base needs the script of its own commit. Do the 48-thread
 default and 8 threads. Look at: X transfers, saves (a copy of `X` at the speed of the disk), filter masks, and the time of the final `fsync`.
 
-`filter_anndata` with `resident="auto"` against streaming (`_iterate_filter_native`, `resident=False`), 2 and 5 iterations: on the Mac, keeping the matrix pays from 5 iterations on
-and costs 1.3 GB at 50k cells.
+Filter masks on an uncompressed file that is not in the page cache: `compute_filter_masks` streams it on every pass. If storage is slow enough that keeping it in memory pays (`resident="auto"` in
+`_iterate_filter_native`), record the numbers. On the Mac it saved 0-13% and took 6.6 instead of 0.6 GB at 200k cells.
+
+`actionet-r` against the new core: it globs or lists the sources; `h5ad_matrix_io.cpp` is six files now.
 
 ## 5. Atlas
 

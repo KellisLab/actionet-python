@@ -2516,3 +2516,101 @@ Changelog:
 - A write that fails while a gzip-compressed backed matrix is normalized raises an error; the original file is kept.
 - Feature specificity of sparse data with negative values is corrected; its scores change. Nonnegative data are unaffected.
 - Test-only functions of `actionet._core` moved to `actionet._core._debug`.
+
+## P9 - Backed subset, read and persist (2026-12-31, macOS)
+
+Spec: [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md); steps: [P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). Branch
+`core-cleanup/p9-backed-subset` in both repos, base `bfbd54d` / `54087ac`. Machine: macOS arm64, 14 CPUs, 48 GB, APFS, two HDF5 libraries. Everything here is
+Verified on that machine unless marked otherwise. **Linux has not run it**: [linux_mkl/P9_LINUX_CHECK.md](linux_mkl/P9_LINUX_CHECK.md), which includes the
+atlas profile.
+
+| Item | Result | Tier |
+|---|---|---|
+| P9.0 rewrites keep edits | Every rewrite goes through `run_rewrite` and stores the object as it is in memory. Direct edits and deletions survive; the auto-persist setting stays out of the file | Fix |
+| P9.1, P9.2 | The new file is checked by metadata. The object keeps its content: 0 calls of `ad.read_h5ad` in a rewrite | T0 |
+| P9.3 lazy opening | Left out (user) | - |
+| P9.4 | One warning per matrix and reason when the Python engine takes over. Locked files are read again without AnnData's handle | T0 |
+| P9.5 cheap persist | A clone of the file is changed where the file system has clones; otherwise a complete file with `X` copied as it is stored | T0 |
+| P9.6 filter | One native pass per iteration, CSR and CSC, also for views | T1 (sums of values that are not integers); the masks are the same |
+| P9.7 | Copies without decompression; shared `indices` stay shared | T0 |
+| P9.8, P9.11, 4.10 | One transfer loop for every selector, packed on the team | T0 |
+| P9.9 | One rewrite for a view in place, dense rows in any order, objects without `X`, `ACTIONET_SCRATCH_DIR` | Fix |
+| P9.10 | `h5ad_matrix_io.cpp` split into six files | T0 |
+
+### Times
+
+Best of 2, each run in its own process on a copy of the file with a warm cache; base and P9 one after the other. The whole call, not only the transfer.
+
+| Operation | File | Before | After | Peak memory, before -> after |
+|---|---|---:|---:|---|
+| Subset, 50% of the rows | 200k cells, 6.2 GB | 1.72 s | 1.02 s | 0.53 -> 0.43 GB |
+| Subset, 99.9% of the rows | 200k | 2.91 s | 1.47 s | 0.65 -> 0.46 |
+| Subset, 50% of the rows, 1% twice | 200k | 3.59 s | 1.05 s | 0.61 -> 0.43 |
+| Subset, 50% of the rows, shuffled | 200k | 5.71 s | 2.01 s | 0.52 -> 0.44 |
+| Subset, 50% of the columns | 200k | 6.40 s | 1.12 s | 0.67 -> 0.42 |
+| Subset, 50% of the rows, with an unsaved column | 200k | 4.84 s | 1.03 s | 0.57 -> 0.43 |
+| Save one `obs` column (clone) | 200k | 3.23 s | 0.14 s | 0.56 -> 0.36 |
+| The same as a complete file (no clones) | 200k | 3.10 s | 1.23 s | 0.55 -> 0.38 |
+| `checkpoint_backed(compact=True)` | 200k | 6.25 s | 1.22 s | 0.68 -> 0.38 |
+| `normalize_anndata` | 200k | 2.00 s | 1.73 s | 0.46 -> 0.42 |
+| `normalize_anndata(layer_added=...)` | 200k | 5.53 s | 2.03 s | 8.8 -> 4.6 (the layer in memory) |
+| `compute_filter_masks`, 5 to 7 iterations | 200k | 15.15 s | 2.1 s | 0.80 -> 0.6 |
+| `compute_filter_masks` | 50k | 5.05 s | 0.7 s | 0.73 -> 0.5 |
+| `compute_filter_masks` | `test_adata`, CSC, 6,790 cells | 3.69 s | 0.14 s | 0.64 -> 0.47 |
+| Subset, 50% of the rows | 13 GB, of it 3.7 GB `obsm`, `obsp` | 3.65 s | 2.29 s | 6.0 -> 6.6 |
+| Save one `obs` column (clone) | 13 GB | 8.85 s | 0.72 s | 8.0 -> 4.4 |
+| The same as a complete file | 13 GB | 8.32 s | 3.41 s | 8.0 -> 4.4 |
+
+The memory of the 13 GB file is mostly its own content, which AnnData loads when the file is opened. Its subset keeps the old and the new arrays for a moment, 0.6 GB more
+than before.
+
+**Transfers of `X` alone** (200k cells, best of 3): rows 1.48 -> 0.83 s, 1% duplicates 3.17 -> 0.83, shuffled 5.36 -> 1.78, columns 6.05 -> 0.92, 99.9% of the rows 2.53 -> 1.35,
+copy 2.63 -> 1.03. gzip (8k cells): rows 0.93 -> 0.92, shuffled 1.46 -> 1.12, columns 1.13 -> 0.95, copy 1.65 -> 0.01. The buffers stay within the budget of 128 MB.
+
+**Acceptance.** Every target of the spec is met except one: the work besides `X` in the 50% subset of the 13 GB file takes 1.1 s (target 0.9, before 1.3). Of that, 0.56 s select
+values in memory, mostly SciPy's selection of columns in the cell graph of 163M entries (0.39 s, one thread), and 0.4 s write 1.8 GB. It loads nothing twice. Not pursued: threads would
+save about 0.2 s.
+
+### Stored output
+
+`tests/backed/reference_rewrites.py`, base against P9, on 11 small files (CSR, CSC, dense; float32, float64, int32, int64; 32 and 64-bit indices; gzip, chunked, duplicate
+indices) and `scale_subset_25k`:
+
+- **Native transfers:** 1,404 hashes (15 selectors and 2 copies per file) are unchanged in values and layout, for 1, 2 and all threads and three batch budgets.
+- **Whole objects** (subset to a file and in place, views, checkpoint, normalization, decompression): all values of `X`, `raw` and every other element are unchanged. The layout differs
+  where intended: compression of `obs`, `obsm`, `obsp` and `uns` is kept, small arrays are contiguous, unlimited dimensions of copied datasets stay.
+- **Written into a clone**, elements that did not change keep their stored form. `X` with 64-bit indices then keeps them, where a complete file narrows them.
+- **Python engine:** dense output has the requested dtype (float64 values were written into a float32 dataset), and normalized CSC stays CSC. Seven dense selectors that raised now work.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| Python, default engine | 2,667 passed, 5 skipped (base: 2,111) |
+| `tests/backed` and `tests/test_subset_anndata.py`, native / python engine | 1,747 passed, 4 skipped, 0 xfailed on each |
+| anndata 0.12.10 with pandas 2.3, and 0.13.5: rewrite, subset, filter and normalization tests | 796 and 798 passed; 3 and 1 skipped |
+| C++ | 23/23; 17/17 without HDF5 |
+| Backed operators, `reference_products.py` against the base, 1 and 8 threads | 2,112 hashes, 0 differ |
+| Random sequences of 14 kinds of operations, against an in-memory twin and a fresh read of the file after each rewrite | 19,300 rewrites, 0 differences; copy, clone and mixed mode, three formats, the python engine, anndata 0.12.10 |
+
+The `native_gap` and `python_engine_gap` marks are gone: no expected failure is left in the backed suites.
+
+### Findings on the way
+
+- **Missing strings.** A persist of an object with a missing value in a string column raised `TypeError`. Such columns are now stored as nullable strings.
+- **Engines differ in the last digit.** The native engine stores the correctly rounded double result. The Python engine, and normalization of a layer in memory, compute in float32 and
+  round twice: 6.4% of the values of a count matrix differ by one unit in the last place. Not changed, because it would change stored values. **Open, for the user.**
+- **The filter keeps only compressed matrices in memory**, unlike the plan (`resident="auto"` for all). A gzip file takes 0.9 instead of 3.5 s. For the uncompressed 200k file it saved 0-13% and took
+  6.6 instead of 0.6 GB.
+- **A persist into a clone** adds about 7 MB to the 50k file and 20 MB to the 200k file (`obs`, `var` and `uns` are written again). The 10% limit bounds it.
+
+Decisions: `context/DECISIONS.md`, "A rewrite stores the object as it is in memory" and "Native H5AD backed-I/O boundary"; `src/libactionet/context/DECISIONS.md`, "Transfers of H5AD matrices".
+
+Changelog:
+
+- **Fixed:** `normalize_anndata`, `decompress_backed_storage`, and subsets after unsaved results no longer discard direct edits of a backed object. Keys and columns deleted from the object are deleted from its file.
+- Backed subsets, filters and saves are faster; see "Times".
+- `normalize_anndata` raises on a backed object opened read-only. It used to replace the file.
+- `set_auto_persist` is no longer stored in `adata.uns` or the file.
+- New environment variables: `ACTIONET_SCRATCH_DIR`, `ACTIONET_H5AD_DEEP_VALIDATE`.
+- Removed: `MatrixSource.set_rows` and `MatrixSource.apply_rowwise`, which wrote into the open file.
