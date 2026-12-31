@@ -23,6 +23,10 @@ if TYPE_CHECKING:
     from .lazy_transform import LazyTransform
 
 
+# Bytes of ``data`` (and ``indices``) that a sum over a whole backed sparse matrix reads at a time.
+_ROW_SUM_BUFFER_BYTES = 16 * 1024 * 1024
+
+
 def _is_sparse_matrix_like(X: object) -> bool:
     """Return ``True`` if *X* looks like a sparse matrix.
 
@@ -481,6 +485,100 @@ class MatrixSource:
     # Aggregations
     # ------------------------------------------------------------------
 
+    def _backed_sparse_row_sums(self) -> Optional[np.ndarray]:
+        """Row sums of a whole backed sparse matrix, or ``None`` if not possible here.
+
+        Reads each stored value once, in pieces of ``_ROW_SUM_BUFFER_BYTES``:
+        a CSR matrix without its ``indices``, a CSC matrix in stored order. The
+        general path reads the ``indices`` of a CSR matrix too, and loads a
+        whole CSC matrix for every chunk of rows.
+
+        The result has the bits of ``block.sum(axis=1)``, because
+        normalization stores values that depend on it. For CSR, scipy sums each
+        row with ``np.add.reduceat`` (pairwise); for CSC it adds the values in
+        stored order. Both use scipy's result dtype.
+
+        ``None`` for views, for layers in memory, for dtypes scipy would
+        convert first, and for a structure that is not valid. The general path
+        then gives its own result or error.
+        """
+        if not (self.is_backed and self.is_sparse) or getattr(self.adata, "is_view", False):
+            return None
+        matrix = self.matrix
+        group = getattr(matrix, "group", None)
+        fmt = getattr(matrix, "format", None)
+        if group is None or fmt not in ("csr", "csc"):
+            return None
+
+        data, indices = group["data"], group["indices"]
+        value_dtype = data.dtype
+        if not value_dtype.isnative or not (
+            value_dtype.kind in "iub" or value_dtype in (np.float32, np.float64)
+        ):
+            return None
+        indptr = np.asarray(group["indptr"][...]).astype(np.int64)
+        n_major = self.n_obs if fmt == "csr" else self.n_vars
+        nnz = int(data.shape[0])
+        if (
+            indptr.size != n_major + 1
+            or indptr[0] != 0
+            or indptr[-1] != nnz
+            or indices.shape[0] != nnz
+            or np.any(np.diff(indptr) < 0)
+        ):
+            return None
+
+        # The dtype in which scipy adds: int64 for signed integers, float32 for float32.
+        sum_dtype = sp.csr_matrix((1, 1), dtype=value_dtype).sum(axis=1).dtype
+        if fmt == "csr":
+            return self._csr_row_sums(data, indptr, sum_dtype)
+        return self._csc_row_sums(data, indices, sum_dtype)
+
+    def _csr_row_sums(self, data, indptr: np.ndarray, sum_dtype: np.dtype) -> np.ndarray:
+        """Sum whole rows at a time; a row longer than the buffer is read in one piece."""
+        out = np.zeros(self.n_obs, dtype=np.float64)
+        capacity = max(1, _ROW_SUM_BUFFER_BYTES // data.dtype.itemsize)
+        buffer = np.empty(0, dtype=data.dtype)
+        start = 0
+        while start < self.n_obs:
+            first = int(indptr[start])
+            end = int(np.searchsorted(indptr, first + capacity, side="right")) - 1
+            end = min(max(end, start + 1), self.n_obs)
+            count = int(indptr[end]) - first
+            if count:
+                if buffer.size < count:
+                    buffer = np.empty(max(count, min(capacity, int(indptr[-1]))), dtype=data.dtype)
+                data.read_direct(buffer, np.s_[first:first + count], np.s_[:count])
+                values = buffer[:count].astype(sum_dtype, copy=False)
+                offsets = indptr[start:end] - first
+                filled = np.flatnonzero(np.diff(indptr[start:end + 1]))
+                out[start + filled] = np.add.reduceat(values, offsets[filled])
+            start = end
+        return out
+
+    def _csc_row_sums(self, data, indices, sum_dtype: np.dtype) -> np.ndarray:
+        """Add every value to its row, in stored order.
+
+        Entries with a row outside the matrix are left out, as scipy's row
+        slices leave them out; the consumers of the matrix report them.
+        """
+        sums = np.zeros(self.n_obs, dtype=sum_dtype)
+        nnz = int(data.shape[0])
+        capacity = max(1, _ROW_SUM_BUFFER_BYTES // (data.dtype.itemsize + indices.dtype.itemsize))
+        value_buffer = np.empty(min(capacity, nnz), dtype=data.dtype)
+        row_buffer = np.empty(min(capacity, nnz), dtype=indices.dtype)
+        for start in range(0, nnz, capacity):
+            count = min(capacity, nnz - start)
+            data.read_direct(value_buffer, np.s_[start:start + count], np.s_[:count])
+            indices.read_direct(row_buffer, np.s_[start:start + count], np.s_[:count])
+            values = value_buffer[:count].astype(sum_dtype, copy=False)
+            rows = row_buffer[:count]
+            if rows.min() < 0 or rows.max() >= self.n_obs:
+                inside = (rows >= 0) & (rows < self.n_obs)
+                rows, values = rows[inside], values[inside]
+            np.add.at(sums, rows, values)
+        return sums.astype(np.float64)
+
     def row_sums(
         self,
         chunk_size: int = 8192,
@@ -492,7 +590,8 @@ class MatrixSource:
         Parameters
         ----------
         chunk_size : int
-            Rows per streaming chunk.
+            Rows per streaming chunk. Not used for a whole backed sparse
+            matrix, which is summed in one pass over its stored arrays.
         col_indices : array-like of int, optional
             Restrict summation to these columns.
         row_indices : array-like of int, optional
@@ -500,6 +599,10 @@ class MatrixSource:
             same length as *row_indices*).
         """
         if row_indices is None:
+            if col_indices is None:
+                whole = self._backed_sparse_row_sums()
+                if whole is not None:
+                    return whole
             out = np.zeros(self.n_obs, dtype=np.float64)
             for chunk in self.iter_row_chunks(chunk_size=chunk_size, col_indices=col_indices):
                 block = chunk.block

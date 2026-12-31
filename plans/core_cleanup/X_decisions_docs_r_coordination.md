@@ -187,6 +187,7 @@ commit.
 | P8.7 | Non-canonical backed files are canonicalized when read | Behavior (T2 for such files) |
 | P8.10, P8.11 | `createBackedOperator` gains `resident_budget_bytes`, `fuse_normal` and `prefetch`, all with defaults. Halko on CSR files with rows >= columns is fused | Compatible; Behavior (T3, rounding level) |
 | P8.14 | The public backed headers no longer include `<hdf5.h>` | Note |
+| P8 | `actionet-r` (`bfaf1e8`) builds against the P8 core without changes: no warnings, 94 of 94 expectations (Linux, 2026-12-31). It builds without HDF5, so the rows above concern a future R binding | Checked |
 
 Also carry forward the existing open R items (Feng/PRIMME binding removal, per `DECISIONS.md` "Public
 SVD surface"), so the R patch can be done in one pass.

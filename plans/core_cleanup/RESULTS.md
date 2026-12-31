@@ -2377,7 +2377,70 @@ Full page: [linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Code:
   `run_actionet_backed` 395 -> 221 s; one pass 14-17 -> 1.5-1.6 s. Peak memory 0.9 GB -> 0.7 GB streamed, 4.5-6.4 GB in memory.
 - **In-memory code is not slower:** sparse kernels T0 at 0.99 of the time (median), `reduce_kernel` 4.56 -> 4.43 s (Lanczos).
 - **Slower:** backed `normalize_anndata`, 26.5 -> 30.4 s at 200k and 3.6 -> 3.9 s at 25k. The likely cause is the exact `log1p` on one thread in
-  the native persisted transform. Not fixed.
+  the native persisted transform. Fixed afterwards, see below.
 - **Found:** `benchmark_backed_annotation.py` calls a function that no longer exists. It was run through an adapter; the script is unchanged.
 - **Acceptance:** met, except for dense files (13-14 passes, own team sizes), which are left out by decision.
-- **Open:** macOS, CI, MKL, LLVM and Intel OpenMP, and the merge.
+- **Open:** macOS, CI and the merge. MKL, LLVM and Intel OpenMP were tested afterwards, see "Other builds".
+
+### Faster backed normalization (2026-12-31)
+
+Plan: [P8_NORMALIZE_SPEEDUP_PLAN.md](P8_NORMALIZE_SPEEDUP_PLAN.md), slices 1 to 3. Everything is Verified on the Linux machine unless marked.
+
+| Slice | Result | Tier |
+|---|---|---|
+| 1 Row sums | One pass over the stored arrays, with scipy's bits. A CSC matrix is no longer loaded once per chunk of rows | T0 |
+| 2 Native transform | Value loop and float32 conversion on the team; reused buffers; `indices` copied as stored; no chunk cache for whole chunks | T0 |
+| 3 Writeback | Starts after every write instead of an `fsync` stop every 512 MB; failed writes are raised, also in subset and copy | T0 |
+
+`tests/benchmark_backed_normalize.py`, seconds, medians of alternating runs on fresh copies ("before" is `9cfa73a`). The stored bits are equal in
+every row with a "before":
+
+| File | Threads | Before | After | Runs |
+|---|---:|---:|---:|---|
+| 25k CSR | 48 / 8 / 1 | 4.06 / 3.92 / 4.12 | 0.98 / 1.12 / 1.75 | 3 each |
+| 25k CSC | 48 | 6.93 | 1.13 | 3 |
+| 25k CSR, gzip | 48 | 15.0 | 11.7 | 2 |
+| Dense, 4,000 x 31,728 | 48 | 2.38 | 0.94 | 3 |
+| 200k CSR | 48 | 29.2 (28.1-30.0) | 7.11 (7.06-7.16) | 3 |
+| 200k CSR | 8 / 1 | - | 7.58 / 12.4 | 1 |
+| 200k CSC | 48 | 122 | 8.55 | 1 / 2 |
+| 200k CSR, cold cache | 48 | 43.7 | 23.6 | 1 |
+| 3,000 x 2,000, 300,000 nonzeros | 48 | 0.064 | 0.066 (0.055-0.068) | 5 |
+
+- **Where the time goes at 200k CSR,** before -> after: row sums 4.9 -> 1.2, HDF5 reads 6.2 -> 1.3, value loop 6.1 -> 0.3, HDF5 writes 3.2 -> 1.6,
+  waiting for the disk 3.4 -> 0.8.
+- **Peak memory:** 1.16 -> 0.38 GB (200k CSR), 7.2 -> 0.33 GB (200k CSC). Dense stays at 1.2 GB: its row sums keep the general path.
+- **Checks:** suites 1991 passed (default), 1007 (native), 1014 (python), 1017 (shared libhdf5 2.3.1); 113 new tests in each. ctest 23/23, 17/17 without HDF5.
+  AddressSanitizer and UBSan clean on the three C++ tests of this code. 3,384 reference hashes, 0 differ. 0 compiler warnings. 54 edge cases
+  (values around `FLT_MAX`, NaN, denormals, invalid indices) give the results and errors of the old build.
+- **Found: failed writes were ignored** by every native writer, since before P8. `flush_and_fsync_file` returned false and no caller looked. The new
+  C++ test makes `fsync` and `sync_file_range` fail and expects an error. That a damaged file could have been published follows from how
+  Linux reports write errors (Reported; not reproduced).
+- **Deviations from the plan:** source datasets are closed and reopened to turn off the chunk cache (a second open, as in the prototype, has no effect);
+  a compressed chunk larger than a batch gets a batch of its own, up to the 128 MB limit.
+- **Left:** gzip compression on one thread (slice 4, P9.7), 8 of the 11.7 s.
+- **Not verified here:** macOS (no early writeback there; `fsync` as before), network storage. For MKL, Clang and `-march=native` see "Other builds".
+
+Changelog:
+
+- Backed `normalize_anndata` is about 4 times as fast for CSR and 14 times for large CSC files, with a third of the memory or less. Results are bitwise unchanged.
+- A write to disk that fails during a backed normalization, subset or copy raises an error; the original file is kept.
+
+### Other builds (2026-12-31)
+
+Tables: [linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md), "Other builds". This covers what the slices above list as not verified for MKL, LLVM and
+Intel OpenMP, and the real cgroup limit of slice D1.
+
+- **Clang 18 with LLVM OpenMP, and GCC with MKL and Intel OpenMP:** every suite passes with the counts of the reference build; ctest 23/23. 0 warnings.
+- **`actionet-r`** against the P8 core: 94 of 94, no warnings.
+- **Real cgroup limits:** the budget follows the limit; `run_svd` keeps the matrix at 4 GB and streams at 2 GB, also at 200k. Nothing was killed.
+- **`-march=native`:** fails tests that compare bits, because GCC then fuses multiplications and additions in some loops only: 2 Python and 3 C++ tests. The
+  differences are one unit in the last place. With `-ffp-contract=off` they pass. Two of the three C++ tests fail on the pre-P8 core too. With Clang and the same flags only the AVX-512 `jsd`
+  bound is missed. The default builds are not affected.
+- **Fixed:** `install_optimized.sh --native` adds `-ffp-contract=off` on x86_64 (user, 2026-12-31), and every suite passes with it. It costs 5-9% in SVD and
+  correction at 4 threads, up to 26% in Halko at 48 (0.65 -> 0.82 s), and nothing measurable in `run_action`. `--fp-contract-fast` brings the old flags back.
+- **Open:** CI, macOS and the merge.
+
+Changelog:
+
+- `install_optimized.sh --native` on x86_64 no longer changes the rounding of compiled loops. Add `--fp-contract-fast` for the previous flags.

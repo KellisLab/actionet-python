@@ -9,7 +9,7 @@ Machine: Xeon 8581C, 24 cores / 48 threads, 203 GB; GCC 13.3, OpenBLAS 0.3.26 (p
 - Raw results and scripts: `/data/actionet_p8_check/scratch/wrapup/`.
 
 **Outcome:** all checks pass, and backed Halko solves at 200k take 5-11% of the time they took. One step got slower:
-`normalize_anndata` on backed files, by about 10-14% (Finding 1).
+`normalize_anndata` on backed files, by about 10-14% (Finding 1; **fixed** on 2026-12-31, now 4 times as fast as before P8).
 
 ## Checks
 
@@ -111,7 +111,8 @@ summary needs `tabulate`, which neither environment has; the CSV files were writ
    The extra time is CPU time, about 7 ns per nonzero. The likely cause is the exact `log1p` of slice A (approved, T3), which replaced
    `log(x + 1)` in the native persisted transform: `transform_compressed` in `h5ad_matrix_io.cpp` computes it value by value on one
    thread. The cause was not isolated in a build of its own, and slice A did not record this cost.
-   **Not fixed.** Running that loop on the thread team would change no bits and should win back more than was lost.
+   **Fixed on 2026-12-31:** an experiment confirmed the cause, and the call now takes 7.1 s at 200k and 1.0 s at 25k with the same stored
+   bits ([../RESULTS.md](../RESULTS.md), "Faster backed normalization"). The tables on this page show the state before that.
 2. **`benchmark_backed_annotation.py` does not run** in either build: it calls `actionet.reduce`, which no longer exists, and builds the
    network without an ACTION run. It was run through an adapter (`annot.py` in the scratch directory) that replaces only this
    preparation. The script itself is unchanged.
@@ -132,20 +133,75 @@ summary needs `tabulate`, which neither environment has; the CSV files were writ
 | Block-size and backed-solver tables; defaults confirmed by the user | Met (G): all three kept |
 | Goldens T0, except the approved changes | Met. The committed `reduce_kernel_backed` golden is older than the P8 base and differs from the base too, at rounding level; it was not captured again |
 
+## Other builds (2026-12-31)
+
+The same checks on the code with the faster normalization (`RESULTS.md`, "Faster backed normalization"), in builds of their own. All compile
+without warnings. Scripts and logs: `/data/actionet_p8_check/scratch/variants/`.
+
+| Build | Python: default / native / python engine | C++ |
+|---|---|---|
+| GCC 13.3, OpenBLAS, libgomp (the reference) | 1991 / 1007 / 1014 passed | 23/23 |
+| Clang 18.1, OpenBLAS, LLVM OpenMP | 1991 / 1007 / 1014 passed | 23/23 |
+| GCC 13.3, MKL 2026.1, Intel OpenMP | 1991 / 1007 / 1014 passed | 23/23 |
+| Clang 18.1 `-march=native`, LLVM OpenMP | 1991 / 1007 / 1014 passed | 22/23: `jsd_distance` (Finding 3) |
+| GCC 13.3 `-march=native`, OpenBLAS, libgomp (the old `--native`) | 1989 / 1005 / 1012 passed, **2 failed** in each | 20/23 (Finding 3) |
+| **`install_optimized.sh --native`** as fixed (`-ffp-contract=off -march=native`) | 1991 / 1007 / 1014 passed | 23/23 |
+
+- **`actionet-r`** (`bfaf1e8`) against the P8 core: no warnings, 94 of 94 expectations. It does not build the HDF5 code.
+- **Stored bits:** `normalize_anndata` on `scale_25k` writes the same bits in the GCC, Clang, MKL and GCC `-march=native` builds.
+- **Speed,** 25k: normalization 1.0-1.1 s in these four builds. `run_svd` with Halko at 48 threads 0.89-1.09 s in memory and 2.8-3.1 s streamed; Lanczos 0.80-0.88 and
+  6.6-6.9 s (one run each).
+- **Real cgroup limits** (`systemd-run --user --scope -p MemoryMax=...`, no swap). Nothing was killed:
+
+  | Limit | Call | Budget | What it did | Peak of the cgroup | Time |
+  |---|---|---:|---|---:|---:|
+  | 2 GB | `run_svd`, 25k | 537 MB | streamed (the matrix takes 744 MB) | 0.46 GB | 3.1 s |
+  | 4 GB | `run_svd`, 25k | 1,074 MB | kept the matrix | 0.98 GB | 1.2 s |
+  | 2 GB | `run_svd`, 200k | 537 MB | streamed | 0.63 GB | 11.3 s |
+  | 600 MB | `normalize_anndata`, 25k | - | as without a limit (0.3 GB), the rest page cache | 0.63 GB | 7.6 s |
+
+**Finding 3 (fixed): `-march=native` changed last digits, and tests that compare bits failed there.** With FMA instructions GCC fuses a multiplication and an addition
+in some loops and not in others, so a product with one column can differ from the same column of a wider product by one unit in the last
+place (at most 3.4e-16 relative in a 600 x 400 example; products of 8 and 40 columns did not differ).
+
+- **Cause isolated:** the same GCC build with `-ffp-contract=off` passes the three C++ tests and the Python test file.
+- **Older than P8:** `sparse_kernels` and `jsd_distance` fail the same way on the pre-P8 core (53 and 1 checks). New with P8 are tests that rely on the same
+  property: `test_columns_of_a_product_do_not_depend_on_the_block` (Python, CSR and CSC) and one check of `SideProductOperator` (`decomp_utils`).
+- `jsd_distance` misses its rounding bound in the AVX-512 kernel (4.35e-6, 1 of 33 checks). x86 only.
+- **Default builds were never affected.** `install_optimized.sh --native` is opt-in. Its documentation had left the fusing to `--fp-contract-fast`; GCC fuses
+  by default as soon as the CPU flags allow it.
+- **Fixed** (user, 2026-12-31): on x86_64 `--native` adds `-ffp-contract=off`. `--native --fp-contract-fast` gives the old flags, and an `-ffp-contract` in
+  `CXXFLAGS` is kept. ARM is unchanged: its portable builds have FMA and fuse as well. A build with `-march=native` in `CMAKE_ARGS` instead of the script still fuses.
+- **Cost,** `scale_25k`, seconds, medians of 3 alternating runs, old -> new `--native`:
+
+  | Step | 4 threads | 48 threads |
+  |---|---|---|
+  | `run_action` | 27.0 -> 25.8 | 4.54 -> 4.49 |
+  | `build_network`, k\*nn / 30-NN | 8.88 -> 9.21 / 2.51 -> 2.60 | 1.25 -> 1.27 / 0.39 -> 0.38 |
+  | `reduce_kernel`, Lanczos | 2.52 -> 2.69 | 0.57 -> 0.64 |
+  | `reduce_kernel`, Halko | 3.41 -> 3.57 | 0.65 -> 0.82 |
+  | Batch correction, plain / within groups | 3.72 -> 4.04 / 3.04 -> 3.22 | 0.84 -> 0.95 / 1.09 -> 0.96 |
+  | Diffusion | 0.18 -> 0.21 | 0.046 -> 0.053 |
+
+  Sparse kernels (20M nonzeros): 0.83-1.21 of the time, median 1.01. Products of rows with 8 or 40 columns lose 13-21%.
+
 ## Still open
 
-These need the user's machine or a push.
+| What | Where | State |
+|---|---|---|
+| CI: `Tests` (Python 3.12 and 3.14, three engines, vendored code, C++ with and without HDF5) | GitHub, on a push | Not run with P8 |
+| OpenBLAS ACTION workflow (check 7 of the pre-P8 list) | GitHub, on a pull request or by hand | Its OpenMP half has never run |
+| Suites, C++ tests and timings on the Mac (M4 Pro) | The user's machine | Not run with P8 |
+| Merge into `dev-core-cleanup` and `dev` | - | Needs approval |
 
-**CI.** Push libactionet first, because the workflows check out the submodule. Pushing `core-cleanup/p8-backed-ops` in the parent starts `Tests`:
-Python 3.12 and 3.14 with the default, native and python engines, vendored code, and the C++ tests with and without HDF5. The OpenBLAS ACTION
-workflow (open since check 7 of the pre-P8 list; its OpenMP half has never run) starts with a pull request, or by hand:
+**CI.** Push libactionet first, because the workflows check out the submodule. Pushing `core-cleanup/p8-backed-ops` in the parent starts `Tests`. The
+other workflow by hand:
 
 ```bash
 gh workflow run openblas-action.yml --ref core-cleanup/p8-backed-ops
 ```
 
-**Mac (M4 Pro).** Not run there: the suites, the C++ tests, and all timings. `FILE` is a CSR `.h5ad` file, for example `scale_25k`; choose the
-thread counts for the machine:
+**Mac.** `FILE` is a CSR `.h5ad` file, for example `scale_25k`; choose the thread counts for the machine:
 
 ```bash
 pytest tests -q -m "not benchmark"
@@ -163,7 +219,11 @@ python tests/benchmark_backed_pass.py FILE --threads 12,4,1 --json pass_mac.json
 python tests/benchmark_backed_svd_algorithm.py --grid FILE --threads 12 4 --solvers halko-5 lanczos --rounds 3 --workdir bench_mac --output-dir grid_mac
 ```
 
-Look there at read-ahead and the thread rules: LLVM and Accelerate take branches that never ran on this machine.
+```bash
+python tests/benchmark_backed_normalize.py FILE --threads 12 4 1 --workdir bench_mac
+```
 
-**Not verified anywhere:** MKL, LLVM and Intel OpenMP with the P8 code; a real cgroup memory limit; network storage; a cold page cache for full
-solves; atlas-scale files (deferred to the end of the program).
+What is left to see there is Accelerate, Apple's Clang and the ARM kernels. LLVM OpenMP and fused arithmetic with Clang pass on Linux. macOS has no
+early writeback; normalization uses `fsync` every 512 MB there.
+
+**Not verified anywhere:** network storage; a cold page cache for full solves; atlas-scale files (deferred to the end of the program).

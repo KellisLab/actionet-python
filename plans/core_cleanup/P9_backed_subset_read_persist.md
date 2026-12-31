@@ -1,6 +1,6 @@
 # P9 - Backed subset, read and persist (the "subsetting is extremely slow" fix)
 
-**Status (2026-12-28):** not started. P1.11 is done. The atlas run of P0.4 is still missing, so the priorities below are provisional
+**Status (2026-12-31):** not started; P8 did parts of it ("What P8 did", below). P1.11 is done. The atlas run of P0.4 is still missing, so the priorities below are provisional
 ([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 10). Deferred by the user until the end of the program (2026-12-29).
 
 **Repos:** mostly the parent (Python I/O layer). The submodule gets the native H5AD transfer and
@@ -12,6 +12,26 @@ HDF5 tuning.
 
 **Unblocks:** later retirement of the Python engine for non-X content (not in this program).
 **Suggested topic branch:** `core-cleanup/p9-backed-subset`, in both repos.
+
+## What P8 did, and what is left (2026-12-31)
+
+P8 rewrote the read and write path of backed **normalization** ([RESULTS.md](RESULTS.md), "Faster backed normalization"). Subset, copy and
+persist still run the old code, except for the error reporting.
+
+| Item | Done in P8 | Left |
+|---|---|---|
+| P9.6 row statistics | `MatrixSource.row_sums` of whole sparse matrices: one pass, CSC included | `col_sums`, nonzero counts, subsets of rows and columns, views. The general path loads **a backed CSC matrix once per chunk of rows** (the row sums took 91 of 122 s at 200k that way) |
+| P9.6 handle | - | One cached dataset handle; contiguous reads in iterative filtering; one shared branch |
+| P9.7 | - | All of it: copies without decoding, the compression option, parallel gzip (a prototype normalized the 25k gzip file in 3.5 s instead of 11-12 s and wrote the same bytes) |
+| P9.8 `fsync` pacing | `WritebackPacer` in normalization: early writeback on Linux | Use it in `transfer_compressed` and `transfer_dense`. The planned variable `ACTIONET_H5AD_FSYNC_BYTES` is probably not needed then |
+| P9.8 chunk cache, fill time | In normalization. A source dataset has to be closed and reopened, or HDF5 keeps its old cache | In the transfers |
+| P9.8 pack loop | In normalization (`persist_blocks.hpp`): reused buffers, unconverted `indices`, value loop on the team | The pack loop of the transfers: spans, minor map, narrowing, `indptr` read twice |
+| Failed writes | A failed `fsync` or writeback is raised by every native writer; it was ignored | The same check of the Python writers (`checkpoint.py`, `anndata_io.py`) |
+| P9.4 locks | `BackedFileLockError` (P8.5) | Its use around native inspect and transfer |
+| P9.1, P9.2, P9.3, P9.5, P9.9, P9.10, P9.11 | - | All of it. P9.1 and P9.2: validation and reopening take 0.7 of the 7.1 s of a normalization at 200k. P9.5 also covers the copy of X with `layer_added` |
+
+The `file:line` references below are from before P8; `h5ad_matrix_io.cpp`, `_h5_utils.hpp` and `matrix_source.py` have changed since. Do P9.10
+(the split of `h5ad_matrix_io.cpp`) last.
 
 ## Diagnosis (from the subset audit; confirm with P0.4)
 
@@ -243,6 +263,9 @@ records the reason; `native` still raises `NativeCapabilityError`.
 
 ## P9.6 Filter read path (T0)
 
+**Update (2026-12-31):** row sums of whole sparse matrices are done (P8). They must keep scipy's order of additions: a native
+replacement that adds from left to right changes the normalized matrix.
+
 **Evidence:**
 - (Verified) `matrix_source.py:196-203` `iter_selected_row_chunks` does `self.matrix[rows, :]` with
   fancy row indices on backed data, which anndata and h5py turn into per-row reads (Reported).
@@ -275,7 +298,8 @@ records the reason; `native` still raises `NativeCapabilityError`.
   the source layout, as today.
 - **Later sub-phase (separate PR):** serial HDF5 chunk I/O with OpenMP inflate and deflate. Read raw
   chunks serially, decompress or compress in parallel with zlib, and write raw chunks serially, all
-  under the P8.4 guard.
+  under the P8.4 guard. A measured design for the compression half is slice 4 of
+  [P8_NORMALIZE_SPEEDUP_PLAN.md](P8_NORMALIZE_SPEEDUP_PLAN.md).
 
 **Tests:**
 - `tests/backed/test_checkpoint.py` (compact): output equals input element by element, and stats show
@@ -285,12 +309,15 @@ records the reason; `native` still raises `NativeCapabilityError`.
 
 ## P9.8 Native pack loop and HDF5 tuning (T0)
 
+**Update (2026-12-31):** normalization has these changes already ("What P8 did"). Use the same helpers (`persist_blocks.hpp`) in
+`transfer_compressed` and `transfer_dense`.
+
 **Evidence:**
 - (Verified) `h5ad_matrix_io.cpp:28-30, 1234-1239`: an incremental `fsync` every 512 MiB. That is
   expensive on network filesystems.
 - (Reported) Pack-loop overheads: per-span zeroed buffers, no fast path for fully selected runs, hashed
   minor-index remap, scalar int64-to-int32 narrowing, `indptr` read twice.
-- (Verified) No `H5Pset_chunk_cache` / `H5Pset_fill_time` anywhere.
+- (Verified) No `H5Pset_chunk_cache` / `H5Pset_fill_time` in the transfers.
 
 **Change:**
 - fsync pacing becomes configurable (`ACTIONET_H5AD_FSYNC_BYTES`, default 4 GiB; `0` means final fsync

@@ -84,8 +84,9 @@ Subsetting, materialization, repacking, decompression, backed normalization,
 and persistence publish through one same-directory rewrite transaction. A
 completed temporary H5AD is validated and synced before atomic replacement.
 For in-place work, ACTIONet also verifies the source inode, size, and
-modification time immediately before commit. Failures before commit remain
-confined to the temporary file.
+modification time immediately before commit. Failures before commit, including
+failed writes to disk, raise an error and remain confined to the temporary
+file.
 
 On very large outputs, the final `fsync` can take longer than serialization:
 it is the point where the operating system must make buffered writes durable.

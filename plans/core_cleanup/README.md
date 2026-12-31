@@ -1,16 +1,16 @@
 # Core cleanup and optimization program
 
 Date: 2026-11-30
-Status (2026-12-30): P0-P7 and PI are complete. P8 is complete on Linux; its Mac timings and CI are open. P9 and PL have not started.
+Status (2026-12-31): P0-P7 and PI are complete. P8 is complete on Linux; CI, the Mac and the merge are open. P9 has not started, but P8 did parts of it (below). PL has not started.
 
 | Phases | State | Branch |
 |---|---|---|
 | P0 (except the atlas subset profile), P1-P5 with P5.B and the P0-P5 audit | Complete, checked on Linux | `dev` (since 2026-12-26) |
 | P6, P7, D22 (no thread contention between the SVD and OpenBLAS) | Complete, checked on Linux | `dev-core-cleanup` |
 | P6-7 audit, vendored-code update, PI and its audit | Complete, checked on Linux | `dev-core-cleanup` |
-| P8 (without slice E, dense files) | Complete, checked on Linux ([linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md)). Open: Mac, CI, merge | `core-cleanup/p8-backed-ops` |
+| P8 (without slice E, dense files; with faster backed normalization) | Complete, checked on Linux with GCC, Clang, MKL and `actionet-r` ([linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md)). Open: CI, Mac, merge | `core-cleanup/p8-backed-ops` |
 | PL | Next | - |
-| P9 | Not started. The atlas subset profile is deferred to the end, so its priorities stay provisional | - |
+| P9 | Not started. For normalization P8 did parts of P9.6 and P9.8 ([P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md), "What P8 did"). The atlas subset profile is deferred to the end, so its priorities stay provisional | - |
 
 **Before P8 and PL:** the checks of [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md) ran on 2026-12-29 ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)).
 Open: the OpenBLAS ACTION workflow (check 7). Atlas-scale runs (check 10) are deferred until the end of the program, decided by the user. Merging `dev-core-cleanup` into `dev` is a separate step that needs approval.

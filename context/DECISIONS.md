@@ -362,8 +362,8 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
   | untransformed, 1 / 48 threads | 2.40 / 1.68 s | 2.42 / 1.68 s |
 
   The transform itself takes 0.57 s on one thread (was 0.43 s) and 0.08 s on 48 (was 0.32 s, serial).
-- Cost of the persisted transform, which runs on one thread: backed `normalize_anndata` takes about 10-14% longer (200k cells,
-  519M nonzeros: 26.5 -> 30.4 s). Running it on the team would not change the values; not done.
+- The persisted transform ran on one thread and made backed `normalize_anndata` 10-14% slower. It runs on the team since
+  2026-12-31 ("Backed normalization uses the thread team").
 - The threshold of 2^20 values is high because the products still run on teams of the block width. With GNU OpenMP,
   a whole-team transform between two such products ends and creates threads: a 3,000 x 2,000 fixture in 22 chunks
   took 280-820 ms per product at 48 threads with a threshold of 4,096 values, against 3-9 ms untransformed. Below
@@ -388,6 +388,40 @@ hardware threads, a correction of 1,000 cells took 4 s (now 0.06 s) and one of 2
 - `tests/backed/test_lazy_transform_exact.py`, `tests/backed/test_backed_parity.py` (annotation with a lazy
   transform).
 - `plans/core_cleanup/P8_backed_compute_operators.md` (P8.1, P8.2).
+
+### Backed normalization uses the thread team, reads each value once and reports failed writes (2026-12-31)
+
+**Decision:**
+
+- **Row sums.** `MatrixSource.row_sums` of a whole backed sparse matrix is one pass over the stored arrays: a CSR matrix
+  without its `indices`, a CSC matrix in stored order. It gives the bits of scipy's `sum(axis=1)`, because the stored
+  values depend on it. CSR therefore sums pairwise (`np.add.reduceat`), CSC in stored order; the C++ `rowStats` adds from left
+  to right and must not replace it. Views, column or row subsets and invalid structures keep the general path.
+- **Native transform** (`h5ad::transform_matrix`): the value loop runs on the team from 65,536 values on; buffers are reused,
+  64 MB for a batch; `indices` are copied without conversion; float32 output is narrowed on the team with HDF5's rule (beyond
+  `FLT_MAX` a value becomes infinite). Whole chunks bypass HDF5's chunk cache, for which the output has the fill time "never".
+- **Writeback.** On Linux it starts after every write (`sync_file_range`), and the call waits only for the output before the last
+  256 MB window. Elsewhere it stays an `fsync` every 512 MB. The final `fsync` and the atomic rename are unchanged.
+- **A failed `fsync` or writeback is an error** in the native normalization, subset and copy. It was ignored. Linux reports a failed write
+  once, so the `fsync` before the rename could succeed and a damaged file could replace the original.
+
+**Rationale:** the exact `log1p` had made backed normalization 10-14% slower, and most of the rest of the call was avoidable:
+conversions, new zeroed buffers, a second read, waiting for the disk. Seconds, medians, 48 threads (Xeon 8581C, NVMe):
+
+| | Before | After | Peak memory |
+|---|---:|---:|---|
+| 25k cells, CSR | 4.06 | 0.98 | 1.03 -> 0.31 GB |
+| 200k cells, CSR | 29.2 | 7.1 | 1.16 -> 0.38 GB |
+| 200k cells, CSC | 122 | 8.6 | 7.2 -> 0.33 GB |
+| 25k cells, CSR, gzip | 15.0 | 11.7 | 1.03 -> 0.32 GB |
+
+**Known edges:** gzip output is still compressed on one thread (P9.7). The other sums and counts of `MatrixSource` still load a whole CSC
+matrix for every chunk of rows (P9.6).
+
+**Effect:** T0. Only the fill time property of the output differs.
+
+**Related:** `plans/core_cleanup/P8_NORMALIZE_SPEEDUP_PLAN.md`; `tests/backed/test_normalize_native.py`,
+`tests/backed/test_backed_row_sums.py`; `tests/benchmark_backed_normalize.py`.
 
 ### Open errors, views and lifetime of backed operators (P8.3, P8.5, P8.6, 2026-12-29)
 
@@ -1820,6 +1854,13 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 - Default builds are portable: `-O3` with no `-march=native` and no
   `-ffp-contract=fast`. `install_optimized.sh --native` and
   `--fp-contract-fast` opt in to them.
+- On x86_64, `--native` also sets `-ffp-contract=off` (user, 2026-12-31). GCC
+  fuses multiplications and additions by default once the CPU has FMA, in some
+  loops and not in others, so last digits depended on the number of columns of
+  a product and tests that compare bits failed. Portable x86_64 builds have no
+  FMA. The price is 5-9% in SVD and correction at 4 threads
+  (`plans/core_cleanup/linux_mkl/P8_LINUX_RESULTS.md`, Finding 3). On arm64
+  portable builds fuse as well, so nothing is set there.
 - LTO applies to the `_core` extension by default (`ACTIONET_ENABLE_LTO=ON`).
   LTO of the static library is opt-in (`ACTIONET_ENABLE_LIBRARY_LTO=ON` or
   `--library-lto`) and requires `_core` LTO. The build defines

@@ -3,6 +3,7 @@
 Date: 2026-07-26
 Status (2026-12-30): core-cleanup P8 has addressed the items about the compute operators (4.2, 4.3 and those marked below).
 The items about `h5ad_matrix_io.cpp` and the Python writers are left for P9 (`plans/core_cleanup/P9_backed_subset_read_persist.md`), 4.10 included.
+Since 2026-12-31 the transform of `normalize_anndata` is rewritten, and every native writer raises a failed `fsync`.
 Baseline: parent `8c080c4` + submodule `714d5ed`, plus the local quick-win commit that
 landed the Section 1 items below
 

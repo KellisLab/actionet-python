@@ -2,7 +2,9 @@
 
 **Status (2026-12-30):** slices A, B, C, D (D1, D2, D3) and F (column takes) are done and committed; results in
 [RESULTS.md](RESULTS.md). Slice E is left out. G (solver defaults) is measured and decided: no default changes. The closing Linux checks ran:
-[linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Open: the Mac timings, CI, and the merge.
+[linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Afterwards: faster backed
+normalization ([P8_NORMALIZE_SPEEDUP_PLAN.md](P8_NORMALIZE_SPEEDUP_PLAN.md), slices 1 to 3), and tests with Clang, MKL, `-march=native` and
+`actionet-r`. Open (2026-12-31): CI, the Mac and the merge.
 **Spec:** [P8_backed_compute_operators.md](P8_backed_compute_operators.md), reviewed on 2026-12-29. This file gives the
 order of work, the commits, the gates and the points where the work stops for the user. The spec holds the evidence and
 the details of each item.
