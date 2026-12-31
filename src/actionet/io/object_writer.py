@@ -440,7 +440,7 @@ def write_object(
     fill = dict(fill or {})
     kept: dict[str, Any] = {}
     shared_datasets = _SharedDatasets()
-    native_copies: list[tuple[str, str, bool]] = []
+    native_copies: list[tuple[str, str, bool, str | None]] = []
     native_subsets: list[tuple[str, object]] = []
     linked: list[tuple[str, str, dict[str, str]]] = []
 
@@ -457,16 +457,17 @@ def write_object(
             return "h5copy"
         make_plain = plain is not None and plain(element.path) and is_filtered(node)
         shared = shared_datasets.register(element.path, node, make_plain)
-        if shared and not make_plain:
-            linked.append((element.path, element.stored, shared))
-            return "deferred"
-        if element.value is None or _stored_bytes(node) >= _NATIVE_COPY_BYTES:
+        if set(shared) <= {"indices"} and (element.value is None or _stored_bytes(node) >= _NATIVE_COPY_BYTES):
             location = BackedMatrixLocation(adapter.filename, f"/{element.stored}")
             if native(lambda: native_matrix_info(location, preserve_layout=not make_plain)) is not None:
-                native_copies.append((element.path, element.stored, not make_plain))
+                structure = shared["indices"].removesuffix("/indices") if shared else None
+                native_copies.append((element.path, element.stored, not make_plain, structure))
                 return "deferred"
             source = adapter.file_handle
             node = source[element.stored]
+        if shared and not make_plain:
+            linked.append((element.path, element.stored, shared))
+            return "deferred"
         if make_plain:
             copy_plain(node, parent, name)
         else:
@@ -521,11 +522,13 @@ def write_object(
         closing = perf_counter()
     close_s = perf_counter() - closing
 
-    for path, stored, preserve in native_copies:
+    for path, stored, preserve, structure in native_copies:
         _run_native(profile_callback, destination_path, path, chunk_size, lambda collect: native(
             lambda: native_copy_matrix(adapter.filename, f"/{stored}", destination_path, f"/{path}",
                                        max_rows_per_batch=chunk_size, preserve_layout=preserve,
-                                       collect_span_stats=collect)))
+                                       collect_span_stats=collect,
+                                       destination_structure_path=structure and f"/{structure}",
+                                       destination_structure_is_exact_copy=structure is not None)))
     for path, plan in native_subsets:
         _run_native(profile_callback, destination_path, path, chunk_size, lambda collect: native(
             lambda: execute_native_subset(plan, destination_path, path, max_rows_per_batch=chunk_size,

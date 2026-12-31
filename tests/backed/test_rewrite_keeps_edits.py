@@ -338,7 +338,10 @@ def test_compression_is_kept_by_a_persist_and_dropped_on_request(make):
     assert_is_stored(adata)
 
 
-def test_shared_indices_stay_shared(make):
+@pytest.mark.parametrize("native_copy", [False, True])
+def test_shared_indices_stay_shared(make, monkeypatch, native_copy):
+    if native_copy:  # for layers of any size
+        monkeypatch.setattr(object_writer, "_NATIVE_COPY_BYTES", 0)
     adata = make()
 
     def shared():
@@ -563,6 +566,19 @@ def events(monkeypatch):
 
 def _methods(events):
     return [event["method"] for event in events if event["event"] == "transaction_commit"]
+
+
+def test_a_full_copy_decodes_no_values(make, monkeypatch):
+    """X, raw.X and unchanged large elements are copied as they are stored."""
+    stats, original = [], object_writer.native_copy_matrix
+    monkeypatch.setenv("ACTIONET_BACKED_IO_ENGINE", "auto")
+    monkeypatch.setattr(object_writer, "native_copy_matrix", lambda *a, **k: stats.append(original(*a, **k)) or stats[-1])
+    monkeypatch.setattr(object_writer, "_NATIVE_COPY_BYTES", 0)
+    adata = make(compression="gzip")
+    persist_updates(adata, obs={"x": np.zeros(N)})
+    an.checkpoint_backed(adata, compact=True)
+    assert stats and all(s["bytes_decoded"] == 0 and s["bytes_copied_raw"] > 0 for s in stats)
+    assert_is_stored(adata)
 
 
 def test_which_rewrites_use_a_clone(make, tmp_path, events, method):
