@@ -4,8 +4,8 @@
 merged. Results: [RESULTS.md](RESULTS.md), "P9". The Linux check with the atlas passes ([linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md)). The filter keeps reading uncompressed files from disk (user decision). Cold files were read slowly; on Linux the native readers
 now ask the disk ahead (user decision). The user decided that the Python engine and layers in memory
 round once, as the native engine does ("Where the work stops", 4).
-**Open:** a build and test run on macOS for what came after the Linux check (read-ahead, which does nothing there, and the function that finds the type of a matrix, which does run there);
-the merge into `dev-core-cleanup`.
+What came after the Linux check was built and tested on macOS on 2026-12-31 ([RESULTS.md](RESULTS.md), "P9", "macOS after the Linux check").
+**Open:** the merge into `dev-core-cleanup`.
 **Deviations:** slice A is one commit, not three. The filter keeps a matrix in memory only if it is compressed. Normalization of CSC under the Python engine now keeps its orientation, so the
 two orientation tests need no exception (D13).
 **Spec:** [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md), reviewed on 2026-12-31. This file gives the order of work, the commits,

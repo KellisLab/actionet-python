@@ -2536,7 +2536,7 @@ atlas: "Linux check" below.
 | P9.8, P9.11, 4.10 | One transfer loop for every selector, packed on the team | T0 |
 | P9.9 | One rewrite for a view in place, dense rows in any order, objects without `X`, `ACTIONET_SCRATCH_DIR` | Fix |
 | P9.10 | `h5ad_matrix_io.cpp` split into six files | T0 |
-| After the Linux check | Read-ahead for files that are not in the page cache, Linux only; three of six rules for HDF5 versions removed ("Linux check", below). Not built on macOS yet | T0 |
+| After the Linux check | Read-ahead for files that are not in the page cache, Linux only; three of six rules for HDF5 versions removed ("Linux check", below). Tested on macOS ("macOS after the Linux check", below) | T0 |
 
 ### Times
 
@@ -2645,6 +2645,29 @@ It also raised an error at about 2,400 points and sent Ctrl-C at 70 more, and si
 - **Fewer rules for HDF5 versions** (user decision; the minimum stays 1.10.7, not 1.12.0). Three of six are gone from the library: one was always true, two chose between two forms of a call. Its replacement
   works in every version. With HDF5 1.10 it is also faster: opening a dense matrix of 200,000 chunks for a compute operator takes 13 instead of 29 ms.
 - **Uncompressed files stay streamed in the filter** (user decision). In memory it takes 3.6 instead of 10.8 s here, but 6.5 instead of 0.5 GB. On the Mac it saved 0-13%.
+
+### macOS after the Linux check
+
+2026-12-31, `b87bb62` / `e50a863` against the P9 build before these changes (`9f8a6c4` / `e51b511`), on the machine of this section (M4 Pro, Apple Clang 21, HDF5 2.3.1 and h5py's 2.0.0). No defect. Read-ahead does
+nothing on macOS; the function that finds the type of a matrix does run there.
+
+| Check | Result |
+|---|---|
+| Compiler warnings (extension, C++ tests) | 0; the linker notes that Homebrew's libraries target a newer macOS |
+| Python, default engine | 2,776 passed, 6 skipped, 0 xfailed |
+| `tests/backed` and `tests/test_subset_anndata.py`, native / python engine | 1,856 passed, 5 skipped, 0 xfailed on each |
+| The same tests, default engine, anndata 0.12.10 with pandas 2.3.3 / 0.13.5 with pandas 3.1.2 | 1,854 passed, 7 skipped / 1,856 passed, 5 skipped |
+| 30 s HDF5 stress test | passed |
+| C++ | 24/24; 17/17 without HDF5. `read_hints` only reports that it does not run on this platform |
+| `reference_rewrites.py`, small files and `scale_subset_25k`; native part with 1, 2 and all threads and three budgets | 17,992 hashes, 0 differ in values or layout |
+| `reference_products.py`, 1 and 8 threads | 2,112 hashes, 0 differ |
+| Profiler, 200k cells, all 16 warm cases, 2 runs per build | Times within noise, the same peak memory, 0 calls of `ad.read_h5ad` in the measured operations |
+| Profiler, 13 GB file, best of 2, before / after | 50% of the rows 2.81 / 2.34 s; save of one `obs` column 0.72 / 0.70 s with a clone, 3.43 / 3.35 s as a complete file |
+
+- The suites ran side by side with 3 to 5 OpenMP threads each.
+- **Filter:** at 200k cells one pass takes 0.53 s, so the time depends on the thresholds: 4 passes 2.1 s, the profiler's 6 passes 3.2-3.4 s, 10 passes 5.4 s, in both builds and with the same masks. The 2.1 s under
+  "Times" is for looser thresholds than the profiler's. At 50k cells: 0.44-0.89 s.
+- **Not run:** a cold page cache.
 
 ### Findings on the way
 

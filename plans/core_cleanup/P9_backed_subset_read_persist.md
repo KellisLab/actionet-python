@@ -1,7 +1,7 @@
 # P9 - Backed subset, read and persist (the "subsetting is extremely slow" fix)
 
 **Status (2026-12-31):** reviewed against the code after P8 ("Review", below); implemented and checked on macOS, results in [RESULTS.md](RESULTS.md), "P9". Checked on Linux
-with the atlas ([linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md)). Order of work, gates and decisions:
+with the atlas ([linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md)), and once more on macOS for the changes made after that. Order of work, gates and decisions:
 [P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). P1.11 is done. The atlas run of P0.4
 ([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 10) was part of the closing checks of P9.
 
