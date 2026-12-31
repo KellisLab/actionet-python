@@ -100,13 +100,6 @@ class BackedAnnDataAdapter:
         if manager is not None:
             manager.close()
 
-    def reopen(self, *, mode: str | None = None) -> None:
-        """Refresh the existing Python object while preserving its identity."""
-        reopen_mode = mode or ("r+" if self.writable else "r")
-        self.close()
-        reopened = ad.read_h5ad(self.filename, backed=reopen_mode)
-        init_from_reopened(self.adata, reopened)
-
     def real_layer_keys(self) -> list[str]:
         """Hide AnnData 0.13's ``layers[None]`` alias for ``X``."""
         return [key for key in self.adata.layers.keys() if key is not None]
@@ -197,46 +190,72 @@ def init_from_inmemory(adata: AnnData, source: AnnData) -> None:
     adata._init_as_actual(source)
 
 
-def init_from_reopened(adata: AnnData, reopened: AnnData) -> None:
-    """Reinitialize an existing AnnData across 0.12/0.13 backed differences."""
-    reopened_raw = getattr(reopened, "raw", None)
-    if reopened_raw is not None and getattr(reopened_raw, "_X", None) is None:
-        try:
-            reopened_raw._X = reopened_raw.X
-        except Exception:
-            pass
-    if reopened_raw is None:
-        raw_arg = None
+#: Containers whose values AnnData aligns with the axes.
+_ALIGNED = ("layers", "obsm", "varm", "obsp", "varp")
+
+
+def is_file_handle(value: Any) -> bool:
+    """Whether a value is a handle into an HDF5 file (a dataset, or AnnData's sparse wrapper), not an array."""
+    import h5py
+
+    return isinstance(value, (h5py.Dataset, h5py.Group)) or isinstance(getattr(value, "group", None), h5py.Group)
+
+
+def _open_element(node):
+    """The handle AnnData uses for a matrix that stays in the file."""
+    return ad.io.sparse_dataset(node) if hasattr(node, "keys") else node
+
+
+def reattach(adata: AnnData, mode: str, *, load: tuple[str, ...] = ()) -> None:
+    """Point a backed object at its file after a rewrite that kept the shape.
+
+    The object keeps its content. Only values that are handles into the file get new handles, and the
+    elements in ``load`` (``"layers/<name>"``), which the rewrite computed, are read into it.
+    """
+    adata.file.close()
+    adata.file.open(filemode=mode)
+    file = adata.file._file
+    for slot in _ALIGNED:
+        # The plain dict behind adata.layers and the others: those check every value when they are
+        # accessed (AnnData 0.12), which fails for a handle into the file that was closed.
+        store = getattr(adata, f"_{slot}")
+        for key, value in store.items():
+            if key is not None and is_file_handle(value):
+                store[key] = _open_element(file[slot][key])
+    for path in load:
+        slot, _, key = path.partition("/")
+        getattr(adata, slot)[key] = ad.io.read_elem(file[path])
+
+
+def _init_arguments(values: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+    """Arguments of ``AnnData`` for the content of an object by path, and the elements that stay in the file."""
+    slots: dict[str, Any] = {slot: {} for slot in (*_ALIGNED, "uns")}
+    in_file = []
+    for path, value in values.items():
+        slot, _, key = path.partition("/")
+        if slot in _ALIGNED and value is None:
+            in_file.append((slot, key))
+        elif slot in slots:
+            slots[slot][key] = value
+    if "raw/var" in values:
+        varm = {path.removeprefix("raw/varm/"): value for path, value in values.items() if path.startswith("raw/varm/")}
+        slots["raw"] = {"var": values["raw/var"], "varm": varm or None}
+    return {**slots, "obs": values["obs"], "var": values["var"]}, in_file
+
+
+def attach_values(adata: AnnData | None, path: str, values: dict[str, Any], *, mode: str = "r+") -> AnnData:
+    """Make an object, or a new one if it is ``None``, the backed object of a file that was just written.
+
+    ``values`` is the in-memory content by path, as ``write_object`` returns it. Nothing of it is read
+    from the file again.
+    """
+    arguments, in_file = _init_arguments(values)
+    if adata is None:
+        adata = AnnData(None, filename=path, filemode=mode, **arguments)
     else:
-        reopened_raw_varm = getattr(reopened_raw, "varm", None)
-        raw_arg = {
-            "var": reopened_raw.var,
-            "varm": dict(reopened_raw_varm) if reopened_raw_varm else None,
-        }
-    real_layers = {
-        key: value
-        for key, value in reopened.layers.items()
-        if key is not None
-    }
-    reopened_filemode = getattr(
-        getattr(reopened, "file", None), "_filemode", None
-    )
-    adata._init_as_actual(
-        None,
-        obs=reopened.obs,
-        var=reopened.var,
-        uns=reopened.uns,
-        obsm=reopened.obsm,
-        varm=reopened.varm,
-        obsp=reopened.obsp,
-        varp=reopened.varp,
-        layers=real_layers,
-        raw=raw_arg,
-        filename=reopened.filename,
-        filemode=reopened_filemode,
-    )
-    try:
-        adata.file.close()
-    except Exception:
-        pass
-    adata.file = reopened.file
+        if not adata.is_view:  # the file manager of a view is that of its parent
+            adata.file.close()
+        adata._init_as_actual(None, filename=path, filemode=mode, **arguments)
+    for slot, key in in_file:
+        getattr(adata, slot)[key] = _open_element(adata.file._file[slot][key])
+    return adata

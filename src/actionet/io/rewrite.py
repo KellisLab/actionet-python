@@ -1,12 +1,25 @@
-"""Shared crash-safe H5AD rewrite transaction."""
+"""The rewrite that all backed operations share: a complete new file, then an atomic replacement."""
 
 from __future__ import annotations
 
+import logging
 import os
 import stat
 import tempfile
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from time import perf_counter
+from typing import Any, Literal
+
+import numpy as np
+from anndata import AnnData
+
+from ._h5ad_validate import validate_h5ad_structure
+from .backed_adapter import BackedAnnDataAdapter, attach_values, reattach
+from .chunking import DEFAULT_BACKED_WRITE_CHUNK_SIZE
+from .object_writer import AUTO_PERSIST_UNS_KEY, FillCallback, ProfileCallback, _emit, write_object
+
+_logger = logging.getLogger("actionet.io.rewrite")
 
 
 @dataclass(frozen=True)
@@ -202,3 +215,96 @@ class RewriteTransaction:
     def __exit__(self, exc_type, exc, traceback) -> bool:
         self.cleanup()
         return False
+
+
+def _selection(indices: np.ndarray | None, size: int) -> np.ndarray | None:
+    """``None`` for a selector that keeps a whole axis in its order."""
+    if indices is None or (indices.size == size and np.array_equal(indices, np.arange(size))):
+        return None
+    return indices
+
+
+def run_rewrite(
+    adata: AnnData,
+    destination: str | os.PathLike | None = None,
+    *,
+    rows: np.ndarray | None = None,
+    cols: np.ndarray | None = None,
+    fill: Mapping[str, FillCallback] | None = None,
+    load: tuple[str, ...] = (),
+    plain: Callable[[str], bool] = lambda path: False,
+    chunk_size: int = DEFAULT_BACKED_WRITE_CHUNK_SIZE,
+    keep: Literal["share", "copy"] | None = None,
+    profile_callback: ProfileCallback | None = None,
+) -> dict[str, Any]:
+    """Write a backed object, as it is in memory, over its own file or to another one.
+
+    The new file replaces the old one only when it is complete, valid and on disk. If anything fails
+    before that, the file and the object are unchanged.
+
+    In place, the object keeps its content and gets a handle into the new file; ``rows`` and ``cols``
+    select its content too. See :func:`actionet.io.object_writer.write_object` for the other
+    arguments and the returned values, and :func:`actionet.io.backed_adapter.reattach` for ``load``.
+    """
+    if adata.is_view:
+        raise ValueError("The file of a backed view belongs to its parent. Use `actionet.materialize_backed` first.")
+    adapter = BackedAnnDataAdapter(adata)
+    source_path = adapter.filename
+    destination_path = source_path if destination is None else os.path.realpath(os.fspath(destination))
+    in_place = destination_path == source_path
+    mode = adapter.mode
+    if in_place and not adapter.writable:
+        raise ValueError(
+            "Backed AnnData was opened read-only (mode='r'). Re-open with backed='r+' to change its file."
+        )
+    rows, cols = _selection(rows, adata.n_obs), _selection(cols, adata.n_vars)
+    shape = (adata.n_obs if rows is None else rows.size, adata.n_vars if cols is None else cols.size)
+    reshaped = rows is not None or cols is not None
+    if in_place and reshaped and keep is None:
+        keep = "share"
+
+    adapter.flush(context="rewrite")
+    with RewriteTransaction(source_path, destination_path) as transaction:
+        values = write_object(
+            adata,
+            transaction.temp_path,
+            rows=rows,
+            cols=cols,
+            fill=fill,
+            plain=plain,
+            chunk_size=chunk_size,
+            keep=keep,
+            profile_callback=profile_callback,
+        )
+        validate_h5ad_structure(transaction.temp_path, shape)
+        stats = transaction.commit(
+            close_source=adapter.close if in_place else None,
+            restore_source=(lambda: adapter.restore_file_handle(mode)) if in_place else None,
+        )
+    _emit(
+        profile_callback,
+        "transaction_commit",
+        component=destination_path,
+        temp_fsync_s=stats.temp_fsync_seconds,
+        fingerprint_s=stats.fingerprint_seconds,
+        source_close_s=stats.source_close_seconds,
+        replace_s=stats.replace_seconds,
+        parent_fsync_s=stats.parent_fsync_seconds,
+        total_s=stats.total_seconds,
+    )
+    # The fsync of the temporary file is most of the wait after the last write of a large file.
+    _logger.debug(
+        "backed rewrite commit: temp_fsync=%.3fs replace=%.3fs parent_fsync=%.3fs total=%.3fs (%s)",
+        stats.temp_fsync_seconds,
+        stats.replace_seconds,
+        stats.parent_fsync_seconds,
+        stats.total_seconds,
+        destination_path,
+    )
+    if in_place:
+        if reshaped:
+            attach_values(adata, os.fspath(adata.filename), values, mode=mode)
+        else:
+            reattach(adata, mode, load=load)
+        adata.uns.pop(AUTO_PERSIST_UNS_KEY, None)
+    return values

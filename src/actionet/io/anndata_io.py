@@ -1,17 +1,13 @@
-"""
-AnnData I/O utilities for annotation results.
-
-Functions for collecting annotation results from an in-memory AnnData object
-and writing them back to backed H5AD files on disk.
-"""
-
-from typing import Any
+"""Collect the annotations of an AnnData object, and check them before they are written."""
 
 import numpy as np
 import pandas as pd
 import h5py
 from scipy import sparse
 import warnings
+
+from .backed_adapter import is_file_handle
+
 
 class ValidationError(Exception):
     """Raised when data validation fails."""
@@ -22,34 +18,6 @@ def copy_h5_attrs(src, dst) -> None:
     """Copy all HDF5 attributes from one h5py object to another."""
     for key, value in src.attrs.items():
         dst.attrs[key] = value
-
-
-def is_live_backed_wrapper(value: Any) -> bool:
-    """Return True for a live HDF5-backed matrix wrapper (never a snapshot).
-
-    AnnData exposes ``CSRDataset`` / ``CSCDataset`` (and, in some releases,
-    experimental variants) that hold an open ``h5py`` handle rather than an
-    in-memory array. Such a wrapper must never be captured into a results
-    dict destined for :func:`append_to_anndata`: the caller closes the source
-    file before the results are re-serialized, at which point the wrapper's
-    handle is orphaned. These matrices are already carried through the rewrite
-    by the full-file ``rewrite_h5ad_payload`` copy, so they need no
-    re-serialization here.
-    """
-    import anndata as ad
-
-    csr_type = getattr(getattr(ad, "abc", None), "CSRDataset", ())
-    csc_type = getattr(getattr(ad, "abc", None), "CSCDataset", ())
-    backed_sparse_types = tuple(
-        cls for cls in (csr_type, csc_type) if isinstance(cls, type)
-    )
-    if backed_sparse_types and isinstance(value, backed_sparse_types):
-        return True
-    # Experimental / unversioned backed wrappers: identify by a live HDF5
-    # group or dataset handle rather than a stable base class.
-    if hasattr(value, "group") and getattr(value, "group", None) is not None:
-        return True
-    return False
 
 
 def _validate_results(h5_path, results, verbose=False):
@@ -473,7 +441,7 @@ def collect_annotation_results(
         for key in obsm_keys:
             if key in adata.obsm.keys():
                 value = adata.obsm[key]
-                if is_live_backed_wrapper(value):
+                if is_file_handle(value):
                     continue
                 results['obsm_keys'][key] = value
                 if verbose:
@@ -484,7 +452,7 @@ def collect_annotation_results(
         for key in varm_keys:
             if key in adata.varm.keys():
                 value = adata.varm[key]
-                if is_live_backed_wrapper(value):
+                if is_file_handle(value):
                     continue
                 results['varm_keys'][key] = value
                 if verbose:
@@ -495,7 +463,7 @@ def collect_annotation_results(
         for key in obsp_keys:
             if key in adata.obsp.keys():
                 value = adata.obsp[key]
-                if is_live_backed_wrapper(value):
+                if is_file_handle(value):
                     continue
                 results['obsp_keys'][key] = value
                 if verbose:
@@ -506,7 +474,7 @@ def collect_annotation_results(
         for key in varp_keys:
             if key in adata.varp.keys():
                 value = adata.varp[key]
-                if is_live_backed_wrapper(value):
+                if is_file_handle(value):
                     continue
                 results['varp_keys'][key] = value
                 if verbose:
@@ -522,7 +490,7 @@ def collect_annotation_results(
                 continue
             if key in adata.layers.keys():
                 value = adata.layers[key]
-                if is_live_backed_wrapper(value):
+                if is_file_handle(value):
                     continue
                 results['layers_keys'][key] = value
                 if verbose:
@@ -537,142 +505,3 @@ def collect_annotation_results(
                     print(f"[INFO]   Collected uns['{key}']")
     
     return results
-
-
-def append_to_anndata(
-    h5_path,
-    results,
-    verbose=False,
-    validate=True,
-    chunk_size=None,
-):
-    """
-    Append annotation results through the shared atomic H5AD rewrite.
-
-    Numeric matrices are copied by the native data plane. Updated values use
-    AnnData's public codec, then the completed temporary file is validated,
-    synced, and atomically replaces the original.
-
-    Parameters
-    ----------
-    h5_path : str
-        Path to H5AD file to update
-    results : dict
-        Dictionary of results from collect_annotation_results()
-    verbose : bool, optional
-        Print progress messages
-    validate : bool, optional
-        Validate data before writing (default: True)
-    chunk_size : int or None, optional
-        Row/element chunk size for the full-file payload copy. When ``None``
-        the shared default (:data:`DEFAULT_BACKED_WRITE_CHUNK_SIZE`) is used.
-
-    Returns
-    -------
-    None
-
-    Raises
-    ------
-    ValidationError
-        If validation fails and validate=True
-    FileNotFoundError
-        If h5_path does not exist
-    IOError
-        If file cannot be opened for writing
-    """
-    import os
-    import anndata as ad
-
-    from .checkpoint import rewrite_h5ad_payload
-    from .chunking import DEFAULT_BACKED_WRITE_CHUNK_SIZE
-    from .rewrite import RewriteTransaction
-
-    if not os.path.exists(h5_path):
-        raise FileNotFoundError(f"H5AD file not found: {h5_path}")
-
-    if chunk_size is None:
-        chunk_size = DEFAULT_BACKED_WRITE_CHUNK_SIZE
-
-    if validate:
-        _validate_results(h5_path, results, verbose)
-
-    if verbose:
-        print(f"[INFO] Writing results to {h5_path}")
-
-    obs_columns = results.get('obs_columns', {})
-    var_columns = results.get('var_columns', {})
-    obsm_keys = results.get('obsm_keys', {})
-    varm_keys = results.get('varm_keys', {})
-    obsp_keys = results.get('obsp_keys', {})
-    varp_keys = results.get('varp_keys', {})
-    layers_keys = results.get('layers_keys', {})
-    uns_keys = results.get('uns_keys', {})
-
-    matrix_mappings = {
-        'obsm': obsm_keys,
-        'varm': varm_keys,
-        'obsp': obsp_keys,
-        'varp': varp_keys,
-        'layers': layers_keys,
-    }
-
-    source_path = os.path.realpath(os.fspath(h5_path))
-    with RewriteTransaction(source_path, source_path) as transaction:
-        rewrite_h5ad_payload(
-            source_path,
-            transaction.temp_path,
-            chunk_size=chunk_size,
-        )
-        with h5py.File(transaction.temp_path, 'r+') as destination:
-            from .persist import coerce_nullable_strings_for_write
-
-            for frame_name, updated_columns in (
-                ('obs', obs_columns),
-                ('var', var_columns),
-            ):
-                if not updated_columns:
-                    continue
-                frame = ad.io.read_elem(destination[frame_name])
-                for column, values in updated_columns.items():
-                    frame[column] = values
-                del destination[frame_name]
-                ad.io.write_elem(
-                    destination,
-                    frame_name,
-                    coerce_nullable_strings_for_write(frame),
-                )
-
-            for container_name, updated_mapping in matrix_mappings.items():
-                if not updated_mapping:
-                    continue
-                if container_name not in destination:
-                    ad.io.write_elem(destination, container_name, {})
-                group = destination[container_name]
-                for key, value in updated_mapping.items():
-                    if key in group:
-                        del group[key]
-                    ad.io.write_elem(group, key, value)
-                    if verbose:
-                        print(f"[INFO]   Added {container_name}['{key}']")
-
-            if uns_keys:
-                if 'uns' not in destination:
-                    ad.io.write_elem(destination, 'uns', {})
-                uns_group = destination['uns']
-                for key, value in uns_keys.items():
-                    if key in uns_group:
-                        del uns_group[key]
-                    ad.io.write_elem(uns_group, key, value)
-                    if verbose:
-                        print(f"[INFO]   Added uns['{key}']")
-
-            destination.flush()
-
-        validated = ad.read_h5ad(transaction.temp_path, backed='r')
-        file_handle = getattr(validated, "file", None)
-        if file_handle is not None:
-            try:
-                file_handle.close()
-            except Exception:
-                pass
-        transaction.commit()

@@ -146,10 +146,6 @@ def test_annotation_uses_the_edited_layer(make, method):
     np.testing.assert_allclose(got["enrichment"], want["enrichment"], rtol=1e-12)
 
 
-@pytest.mark.native_gap(
-    "backed normalization of a layer (AnnData loads layers into memory, so /layers/<key> is not file-backed; "
-    "P9.3 lazy non-X open)"
-)
 @pytest.mark.parametrize("edit", EDITS)
 @pytest.mark.parametrize("added", [None, "N"])
 def test_normalize_uses_the_edited_layer(make, edit, added):
@@ -164,10 +160,6 @@ def test_normalize_uses_the_edited_layer(make, edit, added):
     np.testing.assert_allclose(_stored(backed, name), want, rtol=1e-12)
 
 
-@pytest.mark.native_gap(
-    "backed normalization of a layer (AnnData loads layers into memory, so /layers/<key> is not file-backed; "
-    "P9.3 lazy non-X open)"
-)
 def test_normalize_writes_a_restructured_layer_with_auto_persist_off(make):
     backed, memory = make("columns")
     an.set_auto_persist(backed, False)

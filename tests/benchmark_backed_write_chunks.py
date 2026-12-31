@@ -21,7 +21,7 @@ import h5py
 import numpy as np
 
 import actionet as an
-from actionet.io.checkpoint import _repack_h5ad
+from actionet.io.rewrite import run_rewrite
 
 from benchmark_support import StageProfiler, _io_counters_mb
 
@@ -58,7 +58,7 @@ def _run_operation(
     if operation == "repack":
         adata = ad.read_h5ad(path, backed="r+")
         try:
-            _repack_h5ad(adata, chunk_size=chunk_size, verbose=False)
+            run_rewrite(adata, chunk_size=chunk_size)
         finally:
             if getattr(adata, "file", None) is not None:
                 adata.file.close()

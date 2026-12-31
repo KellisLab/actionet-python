@@ -27,17 +27,11 @@ Write-only APIs expose their transfer size directly under the write name:
 
 | Operation | Write control |
 | --- | --- |
-| `checkpoint_backed(..., compact=True)` | `backed_write_chunk_size` |
+| `checkpoint_backed(...)` | `backed_write_chunk_size` |
 | `decompress_backed_storage(...)` | `backed_write_chunk_size` |
 | `subset_anndata(...)`, `apply_filter(...)` | `backed_write_chunk_size` |
 | `filter_anndata(...)`, `normalize_anndata(...)` | `backed_write_chunk_size` |
 | `materialize_backed(...)`, `subset_backed_inplace(...)` | `backed_write_chunk_size` |
-
-`checkpoint_backed(..., compact=False)` does not compact the file, but it
-still performs a same-directory atomic rewrite whenever there are pending
-annotation updates. The user-supplied `backed_write_chunk_size` governs the
-row batch of that annotation-append rewrite on every checkpoint, and
-additionally governs the repack when `compact=True`.
 
 Hybrid compute/write APIs expose an independent `backed_write_chunk_size`
 alongside `backed_chunk_size`. Leaving `backed_write_chunk_size` as `None`
@@ -70,6 +64,45 @@ read/compute operator. For filtering it applies to the structural rewrite,
 and for normalization it applies to the transform/write pass. The C++ backed
 operators remain read/compute components and keep their independently tuned
 `4096` default.
+
+## What a backed file contains after a rewrite
+
+Everything that writes a backed file (a result that is stored,
+`checkpoint_backed`, `normalize_anndata`, `decompress_backed_storage`, subsets
+and filters) stores the object **as it is in memory**:
+
+- `X` and `raw.X` come from the file, where AnnData keeps them.
+- `obs`, `var`, `obsm`, `varm`, `obsp`, `varp`, `layers` and `uns` come from the
+  object. Your own edits are saved with the next rewrite, whatever starts it.
+- What you deleted from the object is deleted from the file.
+- Objects at the top level of the file that AnnData does not know are kept.
+
+```python
+adata = ad.read_h5ad("counts.h5ad", backed="r+")
+adata.obs["sample"] = labels                      # changes the object only
+del adata.obsm["X_old"]
+an.normalize_anndata(adata)                       # saves both edits too
+```
+
+- The object keeps its content and its arrays. It is not loaded from the file
+  again; values that the format stores in another type (a tuple in `uns`, for
+  example, becomes an array) change type only in a new session.
+- Arrays that did not change keep their compression, chunks and shared
+  datasets. A changed one keeps the compression that it had; a new one is
+  stored uncompressed.
+- A value that cannot be stored (an arbitrary Python object in `uns`) raises an
+  error. The file is then unchanged, and so is the object.
+- Content that something else added to the open file is lost with the next
+  rewrite, because the object does not know it. Open a file for writing once.
+- `set_auto_persist(adata, False)` keeps results in memory until
+  `checkpoint_backed` or another rewrite. The setting belongs to the object in
+  this session and is not stored in the file.
+- In place, a subset of a view (`an.subset_anndata(adata[mask])`) rewrites the
+  file of its parent once. The parent becomes the same selection.
+
+Before a new file replaces the old one, its structure is checked: attributes,
+lengths, shapes and the offsets of sparse matrices. Set
+`ACTIONET_H5AD_DEEP_VALIDATE=1` to load it with AnnData as well, for debugging.
 
 ## Native backed rewrite engine
 
@@ -157,8 +190,8 @@ an.reduce_kernel(adata, layer="counts")           # uses the changed values
   `"lanczos"` for more exact singular values.
 - `adata.uns["<key>_reduction_params"]["operator_mode"]` is `False` for a
   reduction of a layer.
-- `normalize_anndata(adata, layer=...)` writes a layer to the file first if its
-  nonzero positions differ from those in the file.
+- `normalize_anndata(adata, layer=...)` computes in memory, and then writes the
+  file.
 - `lazy_transform` works on `X` only.
 - A layer that you replaced by an open handle into the same file, at the
   layer's own path (`anndata.io.sparse_dataset`), is streamed like `X`. A handle

@@ -11,7 +11,7 @@ rather than materialised wholesale.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Iterator, Optional, Sequence
+from typing import TYPE_CHECKING, Iterator, Optional, Sequence
 
 import numpy as np
 import scipy.sparse as sp
@@ -350,51 +350,7 @@ class MatrixSource:
             yield rows, block
 
     # ------------------------------------------------------------------
-    # Row write
-    # ------------------------------------------------------------------
-
-    def set_rows(self, start: int, end: int, values) -> None:
-        """Write a contiguous row block back to the source matrix.
-
-        For backed sparse matrices this writes directly to the underlying
-        h5py ``data`` array, bypassing anndata's deprecated ``__setitem__``
-        entirely.  If the on-disk dtype differs from *values* (e.g. int64
-        counts vs. float64 after normalisation), the ``data`` dataset is
-        re-cast in constant-memory chunks before writing.
-
-        For in-memory sparse matrices, the matrix is promoted to float64
-        when the incoming values have a wider dtype (e.g. int64 -> float64)
-        to avoid silent truncation by scipy's ``__setitem__``.
-        """
-        if not (0 <= start <= end <= self.n_obs):
-            raise IndexError(f"Invalid row bounds [{start}, {end}) for n_obs={self.n_obs}")
-
-        if self.is_backed and self.is_sparse:
-            self._h5py_set_sparse_rows(start, end, values)
-            return
-
-        target = self.matrix
-
-        # Promote in-memory sparse matrix dtype if needed to avoid
-        # silent truncation (e.g. float64 values -> int64 matrix).
-        new_dtype = values.dtype if hasattr(values, "dtype") else None
-        if (
-            not self.is_backed
-            and sp.issparse(target)
-            and new_dtype is not None
-            and not np.can_cast(new_dtype, target.dtype, casting="same_kind")
-        ):
-            promoted = target.astype(new_dtype, copy=False)
-            if self.layer is None:
-                self.adata.X = promoted
-            else:
-                self.adata.layers[self.layer] = promoted
-            target = promoted
-
-        target[start:end, :] = values
-
-    # ------------------------------------------------------------------
-    # Direct h5py write helpers (backed sparse)
+    # Storage
     # ------------------------------------------------------------------
 
     def _resolve_h5_group(self):
@@ -423,81 +379,6 @@ class MatrixSource:
                 return fmt
 
         return sparse_group_format(self._resolve_h5_group())
-
-    @staticmethod
-    def _h5py_cast_data_dataset(
-        grp,
-        target_dtype: np.dtype,
-        copy_chunk: int = 10_000_000,
-    ) -> None:
-        """Re-cast the ``data`` dataset inside *grp* to *target_dtype*.
-
-        Operates in constant memory by copying in chunks of *copy_chunk*
-        elements to a temporary dataset, then swapping.  Peak RAM is
-        ``copy_chunk * itemsize`` (80 MB at the default 10 M elements for
-        float64).
-        """
-        old_ds = grp["data"]
-        total = old_ds.shape[0]
-        compression = old_ds.compression
-        compression_opts = old_ds.compression_opts
-
-        tmp_name = "__data_cast_tmp"
-        if tmp_name in grp:
-            del grp[tmp_name]
-        new_ds = grp.create_dataset(
-            tmp_name,
-            shape=(total,),
-            dtype=target_dtype,
-            compression=compression,
-            compression_opts=compression_opts,
-        )
-
-        for pos in range(0, total, copy_chunk):
-            end = min(pos + copy_chunk, total)
-            new_ds[pos:end] = old_ds[pos:end].astype(target_dtype)
-
-        del grp["data"]
-        grp.move(tmp_name, "data")
-
-    def _h5py_set_sparse_rows(self, start: int, end: int, values) -> None:
-        """Write rows ``[start, end)`` directly to the h5py sparse group.
-
-        Validates that the incoming block preserves the sparsity structure
-        (same nnz per row) and handles dtype promotion when needed.
-        """
-        sparse_format = self.backed_sparse_format()
-        if sparse_format == "csc":
-            raise ValueError(
-                "Direct row-wise writes to CSC-backed sparse matrices are not "
-                "supported. Rewrite the destination through CSR-backed storage."
-            )
-
-        values_csr = sp.csr_matrix(values) if not sp.issparse(values) else values.tocsr()
-
-        grp = self._resolve_h5_group()
-        indptr_ds = grp["indptr"]
-        data_ds = grp["data"]
-
-        ip_start = int(indptr_ds[start])
-        ip_end = int(indptr_ds[end])
-        expected_nnz = ip_end - ip_start
-
-        actual_nnz = values_csr.nnz
-        if actual_nnz != expected_nnz:
-            raise ValueError(
-                f"Sparsity structure changed: on-disk rows [{start}, {end}) "
-                f"have {expected_nnz} stored elements but the new block has "
-                f"{actual_nnz}.  In-place backed writes require identical "
-                f"sparsity patterns."
-            )
-
-        on_disk_dtype = data_ds.dtype
-        new_dtype = values_csr.data.dtype
-        if on_disk_dtype != new_dtype:
-            self._h5py_cast_data_dataset(grp, new_dtype)
-
-        grp["data"][ip_start:ip_end] = values_csr.data
 
     # ------------------------------------------------------------------
     # Aggregations
@@ -746,54 +627,3 @@ class MatrixSource:
             else:
                 out += np.count_nonzero(np.asarray(block), axis=0)
         return out
-
-    # ------------------------------------------------------------------
-    # Row-wise in-place transform
-    # ------------------------------------------------------------------
-
-    def apply_rowwise(
-        self,
-        fn: Callable[[object, int, int], object],
-        chunk_size: int = 8192,
-    ) -> None:
-        """Apply *fn* to each row chunk and write the result back in-place.
-
-        Parameters
-        ----------
-        fn : callable ``(block, start, end) -> block``
-            Receives the sub-matrix and its row range, returns a
-            replacement of the same shape.
-        chunk_size : int
-            Rows per chunk.
-        """
-        for chunk in self.iter_row_chunks(chunk_size=chunk_size):
-            updated = fn(chunk.block, chunk.start, chunk.end)
-            self.set_rows(chunk.start, chunk.end, updated)
-        if self.is_backed and self.layer is not None:
-            self._sync_layer_copies()
-
-    def _sync_layer_copies(self) -> None:
-        """Make the file and in-memory copies of a rewritten layer agree.
-
-        A backed AnnData normally holds its layers in memory, and
-        :meth:`set_rows` writes only one copy: the file for sparse layers, the
-        array for dense ones. Left different, functions that stream the file
-        and functions that use ``adata.layers`` would see different data, and
-        the next ``persist_updates`` would write the in-memory copy over the
-        file.
-        """
-        from anndata.io import read_elem
-
-        from .anndata_io import is_live_backed_wrapper
-        from .backed_adapter import BackedAnnDataAdapter
-
-        layer = self.adata.layers[self.layer]
-        if is_live_backed_wrapper(layer):
-            return
-        h5file = BackedAnnDataAdapter(self.adata).file_handle
-        node = h5file["layers"][self.layer]
-        if self.is_sparse:
-            self.adata.layers[self.layer] = read_elem(node)
-        else:
-            node[...] = np.asarray(layer)
-            h5file.flush()

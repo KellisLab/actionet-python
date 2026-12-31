@@ -277,7 +277,7 @@ def correct_batch_effect(
         settings as ``"grouped_design"`` in
         ``adata.uns[f"{reduction_key}_{corrected_suffix}_reduction_params"]``.
         Other corrections have no ``"grouped_design"`` and remove the labels of
-        an earlier run, except from a backed file, where the column stays.
+        an earlier run.
 
     Raises
     ------
@@ -405,6 +405,8 @@ def correct_batch_effect(
             est_key, est_labels = design_info["_deferred_group_key"]
             obs_updates[est_key] = est_labels
         obs_updates[f"{corrected_key}_groups"] = pd.Categorical(design_info["groups"])
+    elif f"{corrected_key}_groups" in adata.obs:  # left by an earlier grouped run
+        del adata.obs[f"{corrected_key}_groups"]
 
     persist_updates(
         adata,
@@ -419,9 +421,6 @@ def correct_batch_effect(
         },
         uns={reduction_params_key(corrected_key): corrected_params},
     )
-    if design_info is None and f"{corrected_key}_groups" in adata.obs:
-        # Left by an earlier grouped run. On a backed file only the object in memory loses it.
-        del adata.obs[f"{corrected_key}_groups"]
     if not inplace:
         return adata
     return None

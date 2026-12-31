@@ -226,10 +226,6 @@ def _file_layer(adata, name):
     return np.asarray(layer.toarray() if hasattr(layer, "toarray") else layer)
 
 
-@pytest.mark.native_gap(
-    "backed layer normalization (AnnData backed mode loads layers into memory, "
-    "so /layers/<key> is not file-backed; P9.3 lazy non-X open)"
-)
 @pytest.mark.parametrize("storage", ["csr", "csc", "dense"])
 def test_normalized_layer_survives_persist(tmp_path, storage):
     """The in-memory copy of a layer must not undo its normalization in the file."""

@@ -51,6 +51,39 @@ def backed_io_engine() -> NativeEngine:
     return value  # type: ignore[return-value]
 
 
+def native_matrix_info(
+    source: BackedMatrixLocation | None,
+    *,
+    preserve_layout: bool,
+) -> dict[str, object] | None:
+    """Inspect a matrix for a native transfer, without touching a destination file.
+
+    ``None`` leaves it to the Python engine. Under ``ACTIONET_BACKED_IO_ENGINE=native``
+    a matrix that the native engine does not support raises :class:`NativeCapabilityError`.
+    """
+    engine = backed_io_engine()
+    if engine == "python" or source is None:
+        return None
+
+    check_hdf5_runtime()
+    try:
+        info = dict(_core.h5ad_inspect_matrix(source.filename, source.h5_path))
+        supported, reason = native_layout_capability(info, preserve_layout=preserve_layout)
+    except Exception as exc:
+        if engine == "native":
+            raise NativeCapabilityError(
+                f"native H5AD inspection rejected {source.h5_path}: {exc}"
+            ) from exc
+        return None
+    if not supported:
+        if engine == "native":
+            raise NativeCapabilityError(
+                f"native H5AD transfer rejected {source.h5_path}: {reason}"
+            )
+        return None
+    return info
+
+
 @dataclass(frozen=True)
 class NativeSubsetPlan:
     source: BackedMatrixLocation
@@ -65,34 +98,12 @@ def plan_native_subset(
     columns: np.ndarray,
 ) -> NativeSubsetPlan | None:
     """Preflight native support without touching a destination file."""
-    engine = backed_io_engine()
-    if engine == "python" or source is None:
+    info = native_matrix_info(source, preserve_layout=True)
+    if info is None:
         return None
-
-    check_hdf5_runtime()
-    try:
-        info = _core.h5ad_inspect_matrix(source.filename, source.h5_path)
-    except Exception as exc:
-        if engine == "native":
-            raise NativeCapabilityError(
-                f"native H5AD inspection rejected {source.h5_path}: {exc}"
-            ) from exc
-        return None
-
-    supported, reason = native_layout_capability(
-        dict(info),
-        preserve_layout=True,
-    )
-    if not supported:
-        if engine == "native":
-            raise NativeCapabilityError(
-                f"native H5AD transfer rejected {source.h5_path}: {reason}"
-            )
-        return None
-
     return NativeSubsetPlan(
         source=source,
-        source_info=dict(info),
+        source_info=info,
         rows=np.asarray(rows, dtype=np.int64),
         columns=np.asarray(columns, dtype=np.int64),
     )

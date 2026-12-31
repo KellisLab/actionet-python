@@ -1,0 +1,426 @@
+"""A rewrite of a backed file stores the object as it is in memory, and the object keeps its content (P9.0).
+
+Until P9, normalization, decompression and subsets with unsaved results took everything except
+``X`` from the file, and then replaced the content of the object by it: direct edits were lost.
+"""
+
+from __future__ import annotations
+
+import anndata as ad
+import h5py
+import numpy as np
+import pandas as pd
+import pytest
+import scipy.sparse as sp
+
+import actionet as an
+from actionet.io import object_writer, rewrite
+from actionet.io.object_writer import stored_equals
+from actionet.io.persist import persist_updates
+
+N, M = 60, 40
+
+
+@pytest.fixture
+def make(tmp_path):
+    """``make(**write)``: a writable backed object with something in every slot."""
+    opened = []
+
+    def build(mode="r+", change=None, **write):
+        rng = np.random.default_rng(1)
+        counts = sp.random(N, M, density=0.4, format="csr", random_state=1, data_rvs=lambda k: rng.integers(1, 9, k)).astype(np.float64)
+        a = ad.AnnData(
+            counts,
+            obs=pd.DataFrame({"kind": pd.Categorical(np.where(np.arange(N) % 2 == 0, "a", "b")), "score": rng.random(N)},
+                             index=[f"c{i}" for i in range(N)]),
+            var=pd.DataFrame({"gc": rng.random(M)}, index=[f"g{i}" for i in range(M)]),
+        )
+        a.obsm["pca"], a.varm["load"] = rng.random((N, 4)), rng.random((M, 4)).astype(np.float32)
+        a.obsp["net"], a.varp["genes"] = sp.identity(N, format="csr") * 2.0, sp.identity(M, format="csc") * 3.0
+        a.layers["other"] = counts * 0.5
+        a.uns["params"] = {"k": 3, "w": np.arange(5.0)}
+        a.uns["note"] = "text"
+        a.raw = a[:, : M - 5].copy()
+        if change is not None:
+            change(a)
+        path = tmp_path / f"f{len(opened)}.h5ad"
+        a.write_h5ad(path, **write)
+        opened.append(ad.read_h5ad(path, backed=mode))
+        return opened[-1]
+
+    yield build
+    for a in opened:
+        a.file.close()
+
+
+def _dense(value):
+    if hasattr(value, "to_memory"):
+        value = value.to_memory()
+    return value.toarray() if sp.issparse(value) else np.asarray(value)
+
+
+def _assert_equal(a, b, where):
+    if isinstance(a, pd.DataFrame):
+        pd.testing.assert_frame_equal(a, b, check_dtype=False, check_index_type=False, check_column_type=False)
+    elif isinstance(a, dict):
+        assert a.keys() == b.keys(), where
+        for key in a:
+            _assert_equal(a[key], b[key], f"{where}/{key}")
+    else:
+        np.testing.assert_array_equal(_dense(a), _dense(b), err_msg=where)
+
+
+def assert_is_stored(adata):
+    """The object equals what a new session reads from its file."""
+    stored = ad.read_h5ad(adata.filename, backed="r")
+    try:
+        assert adata.shape == stored.shape
+        for slot in ("obs", "var"):
+            _assert_equal(getattr(adata, slot), getattr(stored, slot), slot)
+        for slot in ("obsm", "varm", "obsp", "varp", "layers", "uns"):
+            held, found = (dict((k, v) for k, v in getattr(x, slot).items() if k is not None) for x in (adata, stored))
+            _assert_equal(held, found, slot)
+        _assert_equal(adata.X[...], stored.X[...], "X")
+        assert (adata.raw is None) == (stored.raw is None)
+        if adata.raw is not None:
+            _assert_equal(adata.raw.X[...], stored.raw.X[...], "raw/X")
+            _assert_equal(adata.raw.var, stored.raw.var, "raw/var")
+    finally:
+        stored.file.close()
+
+
+# --------------------------------------------------------------------------- every edit, every rewrite
+
+
+def _new_column(a):
+    a.obs["user"] = np.arange(a.n_obs) * 1.5
+
+
+def _changed_values(a):
+    a.obs["score"] = -a.obs["score"].to_numpy()
+    a.var["gc"] = -a.var["gc"].to_numpy()
+
+
+def _new_keys(a):
+    a.obsm["user"], a.varm["user"] = np.ones((a.n_obs, 2)), np.ones((a.n_vars, 3))
+    a.uns["user"] = {"alpha": 0.5}
+    a.layers["user"] = sp.csr_matrix(np.eye(a.n_obs, a.n_vars))
+
+
+def _changed_in_place(a):
+    a.obsm["pca"][3, 1] = np.nan  # no trace on the object
+    a.obsp["net"].data[5] = 77.0
+    a.layers["other"].data[:] += 1.0
+    a.uns["params"]["w"][2] = -4.0
+
+
+def _deleted(a):
+    del a.obs["score"], a.var["gc"]
+    del a.obsm["pca"], a.varm["load"], a.obsp["net"], a.varp["genes"], a.layers["other"]
+    a.uns.pop("params")
+
+
+def _emptied_uns(a):
+    a.uns.clear()
+
+
+def _dropped_raw(a):
+    del a.raw
+
+
+EDITS = [_new_column, _changed_values, _new_keys, _changed_in_place, _deleted, _emptied_uns, _dropped_raw]
+
+
+def _subset(a):
+    an.subset_anndata(a, np.arange(0, a.n_obs, 2), np.arange(a.n_vars)[::-1])
+
+
+REWRITES = {
+    "persist": lambda a: persist_updates(a, obs={"result": np.zeros(a.n_obs)}),
+    "checkpoint": an.checkpoint_backed,
+    "compact": lambda a: an.checkpoint_backed(a, compact=True),
+    "normalize": an.normalize_anndata,
+    "normalize_to_layer": lambda a: an.normalize_anndata(a, layer_added="norm"),
+    "normalize_layer": lambda a: an.normalize_anndata(a, layer="user" if "user" in a.layers else None),
+    "decompress": lambda a: an.decompress_backed_storage(a, verbose=False),
+    "decompress_file": lambda a: an.decompress_backed_storage(a, scope="file", verbose=False),
+    "subset": _subset,
+    "subset_rows": lambda a: an.subset_anndata(a, np.arange(5, 25), None),
+}
+
+
+@pytest.mark.parametrize("auto_persist", [True, False])
+@pytest.mark.parametrize("name", REWRITES)
+@pytest.mark.parametrize("edit", EDITS, ids=lambda f: f.__name__.strip("_"))
+def test_edit_survives(make, edit, name, auto_persist):
+    adata = make(compression="gzip")
+    an.set_auto_persist(adata, auto_persist)
+    if not auto_persist:
+        persist_updates(adata, obsm={"pending": np.full((N, 2), 4.0)})
+    edit(adata)
+    # What the object must have afterwards, apart from what the operation itself computes.
+    expected = adata.to_memory()
+    if name == "persist" and not auto_persist:
+        REWRITES[name](adata)
+        an.checkpoint_backed(adata)
+    else:
+        REWRITES[name](adata)
+
+    assert_is_stored(adata)
+    if name == "subset":
+        expected = expected[::2, ::-1].copy()
+    elif name == "subset_rows":
+        expected = expected[5:25].copy()
+    held = adata.obs.drop(columns="result", errors="ignore")
+    pd.testing.assert_frame_equal(held, expected.obs, check_dtype=False, check_index_type=False, check_categorical=False)
+    pd.testing.assert_frame_equal(adata.var, expected.var, check_dtype=False, check_index_type=False)
+    for slot in ("obsm", "varm", "obsp", "varp", "uns"):
+        _assert_equal(dict(getattr(adata, slot).items()), dict(getattr(expected, slot).items()), slot)
+    if name != "normalize_layer":
+        layers = {k: v for k, v in adata.layers.items() if k not in (None, "norm")}
+        _assert_equal(layers, {k: v for k, v in expected.layers.items() if k is not None}, "layers")
+    assert (adata.raw is None) == (expected.raw is None)
+
+
+@pytest.mark.parametrize("edit", EDITS, ids=lambda f: f.__name__.strip("_"))
+def test_edit_reaches_a_new_file(make, tmp_path, edit):
+    """A subset written to another file has the edits; the source file and object stay as they are."""
+    adata = make()
+    before = open(adata.filename, "rb").read()
+    edit(adata)
+    new = an.subset_anndata(adata, np.arange(10), None, inplace=False, output_file=str(tmp_path / "new.h5ad"))
+    assert_is_stored(new)
+    _assert_equal(dict(new.obsm.items()), {k: v[:10] for k, v in adata.obsm.items()}, "obsm")
+    assert new.uns.keys() == adata.uns.keys()
+    new.obsm["added"] = np.ones((10, 1))
+    for key in new.varm:  # not selected, so it could be the same array
+        assert not np.shares_memory(new.varm[key], adata.varm[key])
+    new.file.close()
+    assert open(adata.filename, "rb").read() == before
+
+
+def test_read_only_source_with_edits(make, tmp_path):
+    adata = make(mode="r")
+    _new_column(adata)
+    new = an.subset_anndata(adata, np.arange(10), None, inplace=False, output_file=str(tmp_path / "new.h5ad"))
+    np.testing.assert_array_equal(new.obs["user"], np.arange(10) * 1.5)
+    new.file.close()
+    for operation in (an.normalize_anndata, an.checkpoint_backed, _subset):
+        with pytest.raises(ValueError, match="read-only|writable"):
+            operation(adata)
+
+
+# --------------------------------------------------------------------------- the object
+
+
+@pytest.mark.parametrize("name", REWRITES)
+def test_nothing_is_read_again(make, name, monkeypatch):
+    """No rewrite loads the file again, and arrays that it does not change stay the same objects."""
+    adata = make(compression="gzip")
+    pca = adata.obsm["pca"]
+    monkeypatch.setattr(ad, "read_h5ad", lambda *args, **kwargs: pytest.fail("read_h5ad was called"))
+    REWRITES[name](adata)
+    if not name.startswith("subset"):
+        assert adata.obsm["pca"] is pca
+
+
+def test_the_object_keeps_working_after_a_rewrite(make):
+    adata = make()
+    for _ in range(3):
+        persist_updates(adata, obsm={"x": np.random.default_rng().random((N, 2))})
+        assert adata.file.is_open and adata.isbacked
+        assert adata.X[:5].shape == (5, M) and adata.raw.X[:5].shape == (5, M - 5)
+    view = adata[:7]
+    an.normalize_anndata(adata)
+    np.testing.assert_array_equal(_dense(view.X), _dense(adata.X[:7]))
+
+
+def test_layer_that_is_a_handle_gets_a_new_one(make):
+    adata = make()
+    adata.layers["other"] = ad.io.sparse_dataset(adata.file["layers/other"])
+    before = _dense(adata.layers["other"])
+    persist_updates(adata, obs={"x": np.zeros(N)})
+    assert hasattr(adata.layers["other"], "group")
+    np.testing.assert_array_equal(_dense(adata.layers["other"]), before)
+    _subset(adata)
+    np.testing.assert_array_equal(_dense(adata.layers["other"]), before[::2, ::-1])
+    assert_is_stored(adata)
+
+
+@pytest.mark.parametrize("extra", [None, np.array([4, 0, 2])])
+def test_view_in_place_is_one_rewrite_and_its_parent_follows(make, extra, monkeypatch):
+    adata = make()
+    calls = []
+    original = rewrite.write_object
+    monkeypatch.setattr(rewrite, "write_object", lambda *a, **k: calls.append(1) or original(*a, **k))
+    view = adata[10:30, 5:]
+    names = view.obs_names if extra is None else view.obs_names[extra]
+    an.subset_anndata(view, extra, None)
+    assert calls == [1]
+    for obj in (view, adata):
+        assert not obj.is_view and list(obj.obs_names) == list(names) and obj.n_vars == M - 5
+        assert_is_stored(obj)
+    view.obsm["pca"][0, 0] = 123.0
+    assert adata.obsm["pca"][0, 0] != 123.0
+
+
+# --------------------------------------------------------------------------- the file
+
+
+@pytest.mark.parametrize("fail", ["element", "native", "validation", "replace"])
+def test_a_failed_rewrite_changes_nothing(make, tmp_path, monkeypatch, fail):
+    adata = make()
+    path = adata.filename
+    before = open(path, "rb").read()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("synthetic failure")
+
+    target = {"element": (object_writer, "stored_equals"), "native": (object_writer, "native_matrix_info"),
+              "validation": (rewrite, "validate_h5ad_structure"), "replace": (rewrite.os, "replace")}[fail]
+    _new_column(adata)
+    with monkeypatch.context() as patch:
+        patch.setattr(*target, boom)
+        with pytest.raises(RuntimeError, match="synthetic"):
+            an.checkpoint_backed(adata)
+    assert open(path, "rb").read() == before
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".actionet")] == []
+    np.testing.assert_array_equal(adata.obs["user"], np.arange(N) * 1.5)
+    assert adata.X[:3].shape == (3, M)
+    an.checkpoint_backed(adata)
+    assert_is_stored(adata)
+
+
+def test_a_value_that_cannot_be_stored_raises_and_keeps_the_file(make):
+    adata = make()
+    before = open(adata.filename, "rb").read()
+    adata.uns["bad"] = object()
+    with pytest.raises(Exception):
+        an.normalize_anndata(adata)
+    assert open(adata.filename, "rb").read() == before
+    del adata.uns["bad"]
+    an.normalize_anndata(adata)
+    assert_is_stored(adata)
+
+
+def _filters(path):
+    out = {}
+    with h5py.File(path, "r") as f:
+        f.visititems(lambda name, node: out.__setitem__(name, node.compression) if isinstance(node, h5py.Dataset) and node.shape else None)
+    return out
+
+
+def test_compression_is_kept_by_a_persist_and_dropped_on_request(make):
+    adata = make(compression="gzip")
+    adata.obsm["pca"][0, 0] = 9.0  # an element that is written again, not copied
+    persist_updates(adata, obsm={"new": np.ones((N, 3))})
+    filters = _filters(adata.filename)
+    for name in ("X/data", "obsm/pca", "obsp/net/data", "obs/score", "uns/params/w", "layers/other/data", "raw/X/data"):
+        assert filters[name] == "gzip", name
+    assert filters["obsm/new"] is None
+    an.decompress_backed_storage(adata, verbose=False)
+    filters = _filters(adata.filename)
+    assert filters["X/data"] is None and filters["obsm/pca"] == "gzip"
+    an.decompress_backed_storage(adata, scope="file", verbose=False)
+    assert set(_filters(adata.filename).values()) == {None}
+    assert_is_stored(adata)
+
+
+def test_shared_indices_stay_shared(make):
+    adata = make()
+
+    def shared():
+        with h5py.File(adata.filename, "r") as f:
+            return f["X/indices"] == f["layers/norm/indices"]
+
+    an.normalize_anndata(adata, layer_added="norm")
+    assert shared()
+    persist_updates(adata, obs={"x": np.zeros(N)})
+    an.checkpoint_backed(adata, compact=True)
+    assert shared()
+    assert_is_stored(adata)
+    adata.layers["norm"].data[0] = -1.0  # another matrix now, stored on its own
+    an.checkpoint_backed(adata)
+    assert_is_stored(adata)
+
+
+def test_unknown_top_level_objects_are_copied(make):
+    adata = make()
+    with h5py.File(adata.filename, "r+") as f:
+        f.create_dataset("extra/data", data=np.arange(4))
+    for operation in (an.checkpoint_backed, an.normalize_anndata, _subset):
+        operation(adata)
+        np.testing.assert_array_equal(adata.file["extra/data"][...], np.arange(4))
+
+
+def test_strings_with_missing_values(make):
+    adata = make()
+    values = np.array(["q", None] * (N // 2), dtype=object)
+    adata.obs["objects"] = values
+    adata.obs["strings"] = pd.Series(values, index=adata.obs.index, dtype="string")
+    adata.uns["frame"] = pd.DataFrame({"s": pd.array(["a", None], dtype="string")})
+    an.normalize_anndata(adata)
+    stored = ad.read_h5ad(adata.filename, backed="r")
+    for column in ("objects", "strings"):
+        assert stored.obs[column].isna().sum() == N // 2 and set(stored.obs[column].dropna()) == {"q"}
+    assert list(stored.uns["frame"]["s"].isna()) == [False, True]
+    stored.file.close()
+
+
+# --------------------------------------------------------------------------- the auto-persist setting
+
+
+def test_auto_persist_belongs_to_the_object(make):
+    adata = make()
+    an.set_auto_persist(adata, False)
+    assert not an.get_auto_persist(adata) and not an.get_auto_persist(adata[:5])
+    persist_updates(adata, obsm={"late": np.ones((N, 1))})
+    an.checkpoint_backed(adata)
+    assert not an.get_auto_persist(adata)
+    again = ad.read_h5ad(adata.filename, backed="r+")
+    assert object_writer.AUTO_PERSIST_UNS_KEY not in again.uns and an.get_auto_persist(again)
+    again.file.close()
+    _subset(adata)
+    assert not an.get_auto_persist(adata)
+    an.set_auto_persist(adata, True)
+    assert an.get_auto_persist(adata)
+
+
+def test_a_setting_stored_by_an_earlier_version_is_ignored_and_dropped(make):
+    adata = make(change=lambda a: a.uns.__setitem__(object_writer.AUTO_PERSIST_UNS_KEY, False))
+    assert an.get_auto_persist(adata)
+    persist_updates(adata, obsm={"x": np.ones((N, 1))})
+    assert object_writer.AUTO_PERSIST_UNS_KEY not in adata.uns
+    assert_is_stored(adata)
+
+
+# --------------------------------------------------------------------------- comparison with the file
+
+
+@pytest.mark.parametrize("value, other", [
+    (np.array([1.0, np.nan]), np.array([1.0, 2.0])),
+    (np.array([0.0, 1.0]), np.array([-0.0, 1.0])),
+    (np.array([1, 2], dtype=np.int32), np.array([1, 2], dtype=np.int64)),
+    (np.array([True, False]), np.array([True, True])),
+    (np.array([1 + 2j]), np.array([1 + 3j])),
+    (np.zeros((2, 3)), np.zeros((3, 2))),
+    (np.zeros((0, 3)), np.zeros((0, 2))),
+    (np.asfortranarray(np.arange(6.0).reshape(2, 3)), np.arange(6.0).reshape(2, 3) + 1),
+    (sp.csr_matrix(np.eye(3)), sp.csc_matrix(np.eye(3))),
+    (sp.csr_matrix(np.eye(3)), np.eye(3)),
+    (sp.csr_matrix(np.eye(3)), sp.csr_matrix(np.eye(3)[:, ::-1])),
+    (sp.csr_matrix(np.eye(3)), sp.csr_matrix(np.eye(3, 4))),
+])
+def test_stored_equals(tmp_path, value, other):
+    with h5py.File(tmp_path / "x.h5", "w") as f:
+        ad.io.write_elem(f, "x", value)
+        assert stored_equals(f["x"], value.copy())
+        assert not stored_equals(f["x"], other)
+
+
+def test_stored_equals_ignores_the_index_width(tmp_path):
+    matrix = sp.csr_matrix(np.eye(3))
+    with h5py.File(tmp_path / "x.h5", "w") as f:
+        ad.io.write_elem(f, "x", matrix)
+        matrix.indices, matrix.indptr = matrix.indices.astype(np.int64), matrix.indptr.astype(np.int64)
+        assert stored_equals(f["x"], matrix)

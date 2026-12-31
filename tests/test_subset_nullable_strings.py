@@ -2,9 +2,9 @@
 
 anndata >= 0.12 reads string obs/var columns as :class:`pd.StringArray`
 by default, and ``anndata.io.write_elem`` refuses to write them unless
-``anndata.settings.allow_write_nullable_strings`` is enabled. The
-``_write_filtered_backed`` path in :mod:`actionet.io.subset` coerces
-nullable string columns/indices to numpy object dtype before writing so
+``anndata.settings.allow_write_nullable_strings`` is enabled.
+:func:`actionet.io.object_writer.write_object` coerces nullable string
+columns/indices without missing values to numpy object dtype before writing so
 the on-disk contract stays compatible with anndata < 0.11 and anndataR.
 
 Reproduces the traceback from calling
@@ -109,6 +109,7 @@ def test_coerce_helper_preserves_non_string_dtypes():
     df = pd.DataFrame(
         {
             "s": pd.array(["a", pd.NA, "b"], dtype="string"),
+            "t": pd.array(["a", "", "b"], dtype="string"),
             "n": np.array([1, 2, 3], dtype=np.int64),
             "f": np.array([0.5, 1.5, 2.5], dtype=np.float32),
             "b": np.array([True, False, True]),
@@ -120,8 +121,8 @@ def test_coerce_helper_preserves_non_string_dtypes():
 
     out = coerce_nullable_strings_for_write(df)
 
-    assert out["s"].dtype == object
-    assert list(out["s"]) == ["a", None, "b"] or list(out["s"]) == ["a", pd.NA, "b"]
+    assert isinstance(out["s"].dtype, pd.StringDtype)  # only this dtype can store the missing value
+    assert out["t"].dtype == object
     assert out["n"].dtype == np.int64
     assert out["f"].dtype == np.float32
     assert out["b"].dtype == bool

@@ -14,7 +14,9 @@ import h5py
 import os
 
 import actionet
+import actionet.io.python_writers as python_writers
 import actionet.io.subset as subset_mod
+from actionet.io import object_writer, rewrite
 
 
 # ---------------------------------------------------------------------------
@@ -513,7 +515,7 @@ class TestMaterializeBacked:
         def _boom(*args, **kwargs):
             raise RuntimeError("synthetic write failure")
 
-        monkeypatch.setattr(subset_mod, "_write_filtered_backed", _boom)
+        monkeypatch.setattr(rewrite, "write_object", _boom)
 
         with pytest.raises(RuntimeError, match="synthetic"):
             actionet.materialize_backed(view, filename=dest)
@@ -612,7 +614,7 @@ class TestBackedRewriteRegressions:
         assert source.indices.dtype == np.int32
         assert source.indptr.dtype == np.int64
 
-        normalized = subset_mod._normalize_scipy_sparse_for_row_slicing(source)
+        normalized = python_writers._normalize_scipy_sparse_for_row_slicing(source)
 
         assert sp.isspmatrix_csr(normalized)
         assert normalized.indices.dtype == np.int32
@@ -624,12 +626,12 @@ class TestBackedRewriteRegressions:
         np.testing.assert_array_equal(normalized.toarray(), source.toarray())
 
     def test_sparse_index_dtype_uses_int64_only_when_required(self):
-        assert subset_mod._sparse_index_dtype((100, 200), 1_000) == np.dtype(np.int32)
-        assert subset_mod._sparse_index_dtype(
-            (100, subset_mod._INT32_MAX + 1), 1_000
+        assert python_writers._sparse_index_dtype((100, 200), 1_000) == np.dtype(np.int32)
+        assert python_writers._sparse_index_dtype(
+            (100, python_writers._INT32_MAX + 1), 1_000
         ) == np.dtype(np.int64)
-        assert subset_mod._sparse_index_dtype(
-            (100, 200), subset_mod._INT32_MAX + 1
+        assert python_writers._sparse_index_dtype(
+            (100, 200), python_writers._INT32_MAX + 1
         ) == np.dtype(np.int64)
 
     def test_csc_nnz_estimation_is_orientation_safe(self):
@@ -646,11 +648,11 @@ class TestBackedRewriteRegressions:
         csc = csr.tocsc()
         rows = np.array([3, 0, 2], dtype=np.int64)
 
-        assert subset_mod._estimate_total_nnz(csc, rows, None) is None
+        assert python_writers._estimate_total_nnz(csc, rows, None) is None
 
-        normalized = subset_mod._normalize_scipy_sparse_for_row_slicing(csc)
+        normalized = python_writers._normalize_scipy_sparse_for_row_slicing(csc)
         assert sp.isspmatrix_csr(normalized)
-        assert subset_mod._estimate_total_nnz(normalized, rows, None) == int(
+        assert python_writers._estimate_total_nnz(normalized, rows, None) == int(
             normalized[rows, :].nnz
         )
 
@@ -675,7 +677,7 @@ class TestBackedRewriteRegressions:
         output = tmp_path / "mixed_indices.h5ad"
 
         with h5py.File(output, "w") as handle:
-            subset_mod._write_sparse_subsetted(
+            python_writers._write_sparse_subsetted(
                 handle,
                 "graph",
                 source,
@@ -714,7 +716,7 @@ class TestBackedRewriteRegressions:
         events = []
 
         with h5py.File(tmp_path / "identity_vars.h5ad", "w") as handle:
-            subset_mod._write_sparse_subsetted(
+            python_writers._write_sparse_subsetted(
                 handle,
                 "X",
                 source,
@@ -741,12 +743,12 @@ class TestBackedRewriteRegressions:
         events = []
 
         try:
-            subset_mod._write_filtered_backed(
+            object_writer.write_object(
                 backed,
-                np.arange(20, dtype=np.int64),
-                np.arange(10, dtype=np.int64),
                 dest_path,
-                7,
+                rows=np.arange(20, dtype=np.int64),
+                cols=np.arange(10, dtype=np.int64),
+                chunk_size=7,
                 profile_callback=events.append,
             )
         finally:

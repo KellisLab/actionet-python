@@ -123,7 +123,7 @@ class TestCheckpointBacked:
         the orphaned-handle class fixed for persist_updates (Q7): any live
         backed matrix wrapper captured into the results dict would be handed to
         ad.io.write_elem after the source file is closed. The filter now lives
-        in collect_annotation_results (via is_live_backed_wrapper). This test
+        in collect_annotation_results (via is_file_handle). This test
         also pins the user-facing guarantee that aux matrices survive a no-op
         (nothing-dirty) checkpoint.
         """
@@ -162,13 +162,14 @@ class TestCheckpointBacked:
         wrapper in obsm to lock the filter in place across AnnData versions.
         """
         import actionet.io.anndata_io as anndata_io
+        from actionet.io.backed_adapter import is_file_handle
 
         mem = make_test_adata(n_cells=20, n_genes=12, seed=3)
         backed = open_backed(tmp_path, mem)
         try:
             # .X is a genuine live backed wrapper on AnnData >= 0.13.
             live_wrapper = backed.X
-            assert anndata_io.is_live_backed_wrapper(live_wrapper)
+            assert is_file_handle(live_wrapper)
             backed.obsm["backed_like"] = live_wrapper
 
             results = anndata_io.collect_annotation_results(
@@ -194,19 +195,11 @@ class TestCheckpointBacked:
         assert keys_before == keys_after
         backed.file.close()
 
-    def test_chunk_size_only_reaches_compaction(self, backed_adata, monkeypatch):
-        """The transfer chunk is irrelevant unless compact=True."""
+    @pytest.mark.parametrize("compact", [False, True])
+    def test_chunk_size_reaches_the_rewrite(self, backed_adata, monkeypatch, compact):
         observed = []
-
-        def fake_repack(adata, *, chunk_size, verbose):
-            observed.append(chunk_size)
-
-        monkeypatch.setattr(checkpoint_module, "_repack_h5ad", fake_repack)
-
-        checkpoint_backed(backed_adata, compact=False, backed_write_chunk_size=123)
-        assert observed == []
-
-        checkpoint_backed(backed_adata, compact=True, backed_write_chunk_size=123)
+        monkeypatch.setattr(checkpoint_module, "run_rewrite", lambda adata, **kwargs: observed.append(kwargs["chunk_size"]))
+        checkpoint_backed(backed_adata, compact=compact, backed_write_chunk_size=123)
         assert observed == [123]
 
 

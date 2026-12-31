@@ -6,7 +6,7 @@ from anndata import AnnData
 
 from .. import _core
 from .._reduction_params import migrated_reduction_params
-from ..io.persist import is_backed_adata, persist_updates
+from ..io.persist import persist_updates
 from ..tools.anndata import require_copyable
 from .archetypes import _check_aa_settings, _check_k_range, _warn_if_k_max_lowered
 
@@ -63,7 +63,7 @@ def run_action(
     return_c_matrices
         If True, store ``C_stacked`` and ``C_merged`` in ``adata.obsm``.
         If False, store only the ``H`` matrices and assignments, and remove the
-        ``C`` matrices of an earlier run (see Notes for backed objects).
+        ``C`` matrices of an earlier run.
     inplace
         If True, modifies the AnnData object in place. If False, returns a new
         AnnData object with the results. ``False`` is not supported for backed
@@ -114,10 +114,6 @@ def run_action(
 
     ``collect_archetypes`` also defaults to ``min_observations=3``.
 
-    For backed objects, ``return_c_matrices=False`` does not remove the ``C``
-    matrices of an earlier run, because the backed writer cannot delete keys yet.
-    They then no longer match ``H_stacked`` and ``H_merged``.
-
     Raises
     ------
     ValueError
@@ -166,9 +162,7 @@ def run_action(
     if return_c_matrices:
         obsm_updates["C_stacked"] = result["C_stacked"]
         obsm_updates["C_merged"] = result["C_merged"]
-    elif not is_backed_adata(adata):
-        # On backed objects the file keeps the keys, and the next refresh would
-        # load them back.
+    else:  # those of an earlier run do not belong to these results
         for key in ("C_stacked", "C_merged"):
             adata.obsm.pop(key, None)
 

@@ -1,12 +1,13 @@
 """run_actionet on writable backed AnnData writes the file once, after the last step."""
 
 import anndata as ad
+import h5py
 import numpy as np
 import pytest
 
 import actionet as an
-import actionet.io.anndata_io as anndata_io
 import actionet.pipeline as pipeline
+from actionet.io import checkpoint, persist, rewrite
 from actionet.io.persist import get_auto_persist, set_auto_persist
 
 from .conftest import make_test_adata, open_backed
@@ -34,13 +35,14 @@ def reduced():
 @pytest.fixture()
 def rewrites(monkeypatch):
     calls = []
-    original = anndata_io.append_to_anndata
+    original = rewrite.run_rewrite
 
-    def counting(*args, **kwargs):
-        calls.append(args[0] if args else kwargs.get("filepath"))
-        return original(*args, **kwargs)
+    def counting(adata, *args, **kwargs):
+        calls.append(adata.filename)
+        return original(adata, *args, **kwargs)
 
-    monkeypatch.setattr(anndata_io, "append_to_anndata", counting)
+    for module in (persist, checkpoint):
+        monkeypatch.setattr(module, "run_rewrite", counting)
     return calls
 
 
@@ -141,3 +143,24 @@ def test_backed_run_rejects_inplace_false(tmp_path, reduced, rewrites):
     finally:
         backed.file.close()
     assert rewrites == []
+
+
+def test_results_of_an_earlier_run_leave_the_file(tmp_path, reduced):
+    """Keys that the new results do not have are deleted in the same rewrite (P5.8, P7.4)."""
+    reduced.obs["batch"] = np.where(np.arange(reduced.n_obs) % 2 == 0, "a", "b")
+    reduced.obs["cluster"] = np.where(np.arange(reduced.n_obs) % 4 < 2, "x", "y")
+    backed = open_backed(tmp_path, reduced)
+    path = backed.filename
+    try:
+        an.run_action(backed, k_min=2, k_max=4, return_c_matrices=True, n_threads=1)
+        an.correct_batch_effect(backed, batch_key="batch", groups="cluster")
+        with h5py.File(path, "r") as f:
+            assert "C_stacked" in f["obsm"] and "action_corrected_groups" in f["obs"]
+        an.run_action(backed, k_min=2, k_max=4, return_c_matrices=False, n_threads=1)
+        an.correct_batch_effect(backed, batch_key="batch")
+    finally:
+        backed.file.close()
+    with h5py.File(path, "r") as f:
+        assert not {"C_stacked", "C_merged"} & set(f["obsm"])
+        assert "action_corrected_groups" not in f["obs"]
+        assert "H_stacked" in f["obsm"] and "action_corrected" in f["obsm"]

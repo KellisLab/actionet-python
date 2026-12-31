@@ -244,7 +244,7 @@ class TestBackedPersist:
         """Passing a DataFrame to obsp should fail public validation."""
         from actionet.io.anndata_io import (
             ValidationError,
-            append_to_anndata,
+            _validate_results,
         )
 
         n = 6
@@ -252,7 +252,7 @@ class TestBackedPersist:
         tmp_h5 = tmp_path / "reject.h5ad"
         ad.AnnData(np.eye(n)).write_h5ad(tmp_h5)
         with pytest.raises(ValidationError, match="Must be numpy array"):
-            append_to_anndata(
+            _validate_results(
                 tmp_h5,
                 {"obsp_keys": {"conn": df}},
             )

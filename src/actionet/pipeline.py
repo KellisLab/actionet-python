@@ -21,7 +21,6 @@ from .tools import scale
 from .tools.anndata import require_copyable
 from .io.checkpoint import checkpoint_backed
 from .io.persist import (
-    AUTO_PERSIST_UNS_KEY,
     get_auto_persist,
     is_backed_adata,
     is_writable_backed,
@@ -233,7 +232,6 @@ def run_actionet(
     defer_persist = is_backed_adata(adata) and is_writable_backed(adata)
     if defer_persist:
         auto_persist = get_auto_persist(adata)
-        had_auto_persist_flag = AUTO_PERSIST_UNS_KEY in adata.uns
         set_auto_persist(adata, False)
 
     try:
@@ -362,8 +360,6 @@ def run_actionet(
     finally:
         if defer_persist:
             set_auto_persist(adata, auto_persist)
-            if not had_auto_persist_flag:
-                adata.uns.pop(AUTO_PERSIST_UNS_KEY, None)
 
     if defer_persist and auto_persist:
         checkpoint_backed(adata)

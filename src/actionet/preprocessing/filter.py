@@ -10,22 +10,19 @@ import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
 
-from ..io.persist import (
-    _ensure_backed_writable,
-    is_backed_adata,
-    _refresh_backed_handle,
-)
+from ..io.persist import is_backed_adata
+from ..io.python_writers import _adaptive_sparse_chunk_size
 from ..io.subset import (
-    _adaptive_sparse_chunk_size,
-    _atomic_filtered_rewrite,
-    _write_filtered_backed,
     _normalize_index_array,
     _warn_if_duplicates,
-    materialize_backed,
+    resolve_view,
+    rewrite_selection,
     subset_backed_inplace,
 )
 from ..io.matrix_source import MatrixSource
-from ..io.backed_adapter import backed_view_selection, init_from_inmemory
+from ..io.backed_adapter import attach_values, init_from_inmemory
+from ..io.object_writer import write_object
+from ..io.rewrite import run_rewrite
 from ..io.chunking import (
     DEFAULT_BACKED_READ_CHUNK_SIZE,
     DEFAULT_BACKED_WRITE_CHUNK_SIZE,
@@ -232,6 +229,29 @@ def _coerce_to_int_idx(
     return idx
 
 
+def _new_backed_subset(
+    adata: AnnData,
+    obs_idx: np.ndarray,
+    var_idx: np.ndarray,
+    output_file: str | None,
+    chunk_size: int,
+) -> AnnData:
+    """The selected part of a backed object as a new object: backed by ``output_file``, or in memory."""
+    owner, obs_idx, var_idx = resolve_view(adata, obs_idx, var_idx)
+    if output_file is None:
+        descriptor, path = tempfile.mkstemp(dir=os.path.dirname(owner.filename) or ".", suffix=".h5ad")
+        os.close(descriptor)
+        try:
+            write_object(owner, path, rows=obs_idx, cols=var_idx, chunk_size=chunk_size)
+            return ad.read_h5ad(path)
+        finally:
+            os.unlink(path)
+    if os.path.realpath(output_file) == os.path.realpath(owner.filename):
+        raise ValueError("output_file must differ from the source when inplace=False")
+    values = run_rewrite(owner, output_file, rows=obs_idx, cols=var_idx, keep="copy", chunk_size=chunk_size)
+    return attach_values(None, os.fspath(output_file), values)
+
+
 def subset_anndata(
     adata: AnnData,
     obs_idx: np.ndarray | None = None,
@@ -302,79 +322,11 @@ def subset_anndata(
             "Subset selects zero observations or variables; empty AnnData is not supported"
         )
 
-    backed = is_backed_adata(adata)
-
-    if backed:
-        is_view = getattr(adata, "is_view", False)
-
-        if is_view:
-            parent, view_obs, view_var = backed_view_selection(adata)
-            combined_obs = view_obs[obs_int]
-            combined_var = view_var[var_int]
-            source = parent
-        else:
-            combined_obs = obs_int
-            combined_var = var_int
-            source = adata
-
+    if is_backed_adata(adata):
         if inplace:
-            if is_view:
-                materialize_backed(adata, backed_write_chunk_size=backed_write_chunk_size)
-                no_extra_obs = obs_idx is None
-                no_extra_var = var_idx is None
-                if not (no_extra_obs and no_extra_var):
-                    subset_backed_inplace(
-                        adata,
-                        obs_int,
-                        var_int,
-                        backed_write_chunk_size=backed_write_chunk_size,
-                    )
-            else:
-                subset_backed_inplace(
-                    adata,
-                    obs_int,
-                    var_int,
-                    backed_write_chunk_size=backed_write_chunk_size,
-                )
+            subset_backed_inplace(adata, obs_int, var_int, backed_write_chunk_size=backed_write_chunk_size)
             return None
-
-        filepath = str(source.filename)
-
-        if output_file is None:
-            # No destination given: load subset into memory and clean up temp.
-            tmp_fd, tmp_path = tempfile.mkstemp(
-                dir=os.path.dirname(filepath) or ".",
-                suffix=".h5ad",
-            )
-            os.close(tmp_fd)
-            try:
-                _write_filtered_backed(
-                    source,
-                    combined_obs,
-                    combined_var,
-                    tmp_path,
-                    backed_write_chunk_size,
-                )
-                return ad.read_h5ad(tmp_path)
-            finally:
-                if os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
-
-        # output_file given: write to that path and return a backed handle.
-        dest = str(output_file)
-        if os.path.realpath(dest) == os.path.realpath(filepath):
-            raise ValueError(
-                "output_file must differ from the source when inplace=False"
-            )
-        _atomic_filtered_rewrite(
-            source,
-            combined_obs,
-            combined_var,
-            dest,
-            backed_write_chunk_size,
-            refresh_source=False,
-        )
-        return ad.read_h5ad(dest, backed="r+")
+        return _new_backed_subset(adata, obs_int, var_int, output_file, backed_write_chunk_size)
 
     # In-memory path.
     if inplace:
@@ -432,53 +384,14 @@ def apply_filter(
     )
     obs_idx = np.where(obs_mask)[0].astype(np.int64)
     var_idx = np.where(var_mask)[0].astype(np.int64)
-    backed = is_backed_adata(adata)
-
-    if backed:
-        if inplace and output_file is None:
+    if is_backed_adata(adata):
+        if not inplace:
+            return _new_backed_subset(adata, obs_idx, var_idx, output_file, backed_write_chunk_size)
+        if output_file is None:
             subset_backed_inplace(adata, obs_idx, var_idx, backed_write_chunk_size=backed_write_chunk_size)
-            return None
-
-        if not inplace and output_file is None:
-            filepath = str(adata.filename)
-            tmp_fd, tmp_path = tempfile.mkstemp(
-                dir=os.path.dirname(filepath) or ".",
-                suffix=".h5ad",
-            )
-            os.close(tmp_fd)
-            try:
-                _write_filtered_backed(adata, obs_idx, var_idx, tmp_path, backed_write_chunk_size)
-                return ad.read_h5ad(tmp_path)
-            finally:
-                if os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
-
-        dest = str(output_file)
-        source_path = str(adata.filename)
-        same_path = os.path.realpath(dest) == os.path.realpath(source_path)
-        if not inplace and same_path:
-            raise ValueError(
-                "output_file must differ from the source when inplace=False"
-            )
-        # An in-place rewrite (either implicit or via same-path
-        # ``output_file``) atomically replaces the backing store, so require
-        # a writable handle up front instead of failing mid-transaction.
-        if inplace and same_path:
-            _ensure_backed_writable(adata)
-        _atomic_filtered_rewrite(
-            adata,
-            obs_idx,
-            var_idx,
-            dest,
-            backed_write_chunk_size,
-            refresh_source=False,
-        )
-
-        if inplace:
-            _refresh_backed_handle(adata, dest, mode="r+")
-            return None
-
-        return ad.read_h5ad(dest, backed="r+")
+        else:
+            rewrite_selection(adata, obs_idx, var_idx, output_file, chunk_size=backed_write_chunk_size)
+        return None
 
     # In-memory path.
     if inplace:

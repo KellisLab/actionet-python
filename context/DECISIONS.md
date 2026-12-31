@@ -2119,6 +2119,47 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 - `src/actionet/io/backed_adapter.py`
 - `src/actionet/io/rewrite.py`
 
+### A rewrite stores the object as it is in memory
+
+**Decision (user, 2026-12-31; P9.0):**
+
+- Every rewrite of a backed file goes through `actionet.io.rewrite.run_rewrite`: persist,
+  checkpoint, compaction, normalization, decompression, subset, materialization.
+- Matrices that are handles into the file (`X`, `raw.X`) come from the file. Everything else is
+  written from the object. What the object does not have is not in the new file. Exception:
+  top-level objects that AnnData does not know are copied.
+- The object keeps its content. After a rewrite with the same shape it gets a new file handle;
+  after a subset it gets the selected values that were written. Nothing is loaded again.
+- An array that equals its stored copy bit for bit keeps its stored form (compression, chunks,
+  hard links). A value that replaces a stored one keeps its compression.
+- The new file is checked by metadata (`_h5ad_validate.py`), not by loading it.
+  `ACTIONET_H5AD_DEEP_VALIDATE=1` adds the check with AnnData.
+- The auto-persist setting belongs to the Python object. It is not written, and the key
+  `uns["_actionet_auto_persist"]` of older files is ignored and dropped.
+- String columns with missing values are stored as nullable strings, the only encoding that can
+  hold them. Without missing values they stay plain strings, readable by AnnData < 0.11.
+
+**Rationale:**
+
+- Normalization, decompression and subsets with unsaved results took the annotations from the
+  file and then replaced those of the object by them: direct edits (`adata.obs["x"] = ...`) were
+  lost without a message. Deleted keys came back with every persist.
+- Loading everything except `X` twice per rewrite (validation, reopen) was most of the overhead on
+  files with large `obsm` and `obsp`.
+
+**Consequences:**
+
+- Content that another process adds to an open file is dropped by the next rewrite, where a persist
+  used to merge it. It cannot be told from a key that the user deleted.
+- A value in `uns` that cannot be stored now stops every rewrite, not only a persist.
+- `normalize_anndata` raises on a read-only backed object; it used to replace the file.
+- The object keeps the types of the user until the file is opened again (a tuple in `uns` is
+  an array then).
+- Layers in memory are normalized in memory, under every engine.
+
+**Related:** `src/actionet/io/object_writer.py`, `src/actionet/io/rewrite.py`,
+`tests/backed/test_rewrite_keeps_edits.py`, `docs/api/io.md`.
+
 ### Backward compatibility
 
 **Decision:**

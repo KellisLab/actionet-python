@@ -3,39 +3,25 @@
 import warnings
 from typing import Optional
 
+import h5py
 import numpy as np
-import scipy.sparse as sp
 from anndata import AnnData
 from scipy.sparse import issparse
 
-from ..io.compression import sparse_group_format
+from ..io.anndata_io import copy_h5_attrs
+from ..io.backed_adapter import BackedAnnDataAdapter
 from ..io.chunking import (
     DEFAULT_BACKED_READ_CHUNK_SIZE,
     resolve_backed_write_chunk_size,
 )
-from ..io.persist import (
-    _flush_pending,
-    is_writable_backed,
-    persist_updates,
-    _refresh_backed_handle,
-)
-from ..io._hdf5_runtime import check_hdf5_runtime
-from ..io.backed_adapter import BackedAnnDataAdapter
-from ..io.checkpoint import rewrite_h5ad_payload
+from ..io.matrix_source import MatrixSource
 from ..io.native_h5ad import (
     NativeCapabilityError,
     backed_io_engine,
-    native_layout_capability,
+    native_matrix_info,
     native_transform_matrix,
 )
-from ..io.rewrite import RewriteTransaction
-from ..io.matrix_source import MatrixSource
-from ..io import anndata_io
-
-
-def _copy_h5_attrs(src, dst) -> None:
-    """Copy all attributes from one h5py object to another (shared helper)."""
-    anndata_io.copy_h5_attrs(src, dst)
+from ..io.rewrite import run_rewrite
 
 
 def _safe_row_scale(target_sum: float, row_sums: np.ndarray) -> np.ndarray:
@@ -71,10 +57,13 @@ def normalize_anndata(
 
     Mimics the R ``normalize.ace`` function: each cell's counts are scaled
     to *target_sum*, then (by default) a ``log(x + pseudocount)`` transform
-    is applied.  The default normalization path works for both in-memory and
-    HDF5-backed AnnData objects.  When ``layer_added`` is provided in backed
-    mode, the normalized values are streamed directly into a new on-disk layer
-    without copying the full source matrix.
+    is applied.  Works for both in-memory and HDF5-backed AnnData objects.
+
+    A backed object is written to its file again with the normalized matrix,
+    atomically and as it is in memory: edits made since the last write are
+    saved too, also with :func:`actionet.set_auto_persist` off.  ``X`` is
+    streamed from the file.  With ``layer_added``, the new layer shares the
+    ``indices`` of ``X`` in the file.
 
     Parameters
     ----------
@@ -124,8 +113,7 @@ def normalize_anndata(
     ValueError
         If ``target_sum`` or ``log_base`` is not positive, if ``pseudocount``
         is not positive when *log_transform* is ``True``, if ``layer_added``
-        equals ``layer``, or if ``layer_added`` is requested on a read-only
-        backed AnnData object.
+        equals ``layer``, or if a backed AnnData object is read-only.
     """
     backed_chunk_size, backed_write_chunk_size = resolve_backed_write_chunk_size(
         backed_chunk_size,
@@ -150,102 +138,23 @@ def normalize_anndata(
             adata = adata.copy()
 
     source = MatrixSource(adata, layer=layer)
-    if source.is_backed and not source.reads_file:
-        _save_restructured_layer(source)
-
-    if layer_added is not None:
-        if source.is_backed:
-            if not is_writable_backed(adata):
-                raise ValueError(
-                    "`layer_added` with backed AnnData requires writable mode 'r+'. "
-                    'Re-open with `ad.read_h5ad(path, backed="r+")`.'
-                )
-            if _normalize_backed_native_transaction(
-                source,
-                target_sum=target_sum,
-                log_transform=log_transform,
-                log_base=log_base,
-                pseudocount=pseudocount,
-                read_chunk_size=backed_chunk_size,
-                write_chunk_size=backed_write_chunk_size,
-                dtype_out=out_dtype,
-                layer_added=layer_added,
-            ):
-                pass
-            elif source.is_sparse and source.backed_sparse_format() == "csc":
-                _normalize_backed_csc_via_csr_rewrite(
-                    source,
-                    target_sum=target_sum,
-                    log_transform=log_transform,
-                    log_base=log_base,
-                    pseudocount=pseudocount,
-                    read_chunk_size=backed_chunk_size,
-                    write_chunk_size=backed_write_chunk_size,
-                    dtype_out=out_dtype,
-                    layer_added=layer_added,
-                )
-            else:
-                _create_backed_normalized_layer(
-                    adata,
-                    source=source,
-                    layer_added=layer_added,
-                    dtype_out=out_dtype,
-                )
-                _normalize_backed_streamed(
-                    source,
-                    adata,
-                    layer_added=layer_added,
-                    target_sum=target_sum,
-                    log_transform=log_transform,
-                    log_base=log_base,
-                    pseudocount=pseudocount,
-                    read_chunk_size=backed_chunk_size,
-                    write_chunk_size=backed_write_chunk_size,
-                    dtype_out=out_dtype,
-                )
-                _refresh_backed_handle(adata, str(adata.filename), mode="r+")
-        else:
-            adata.layers[layer_added] = _normalize_matrix_in_memory(
-                source.matrix,
-                target_sum=target_sum,
-                log_transform=log_transform,
-                log_base=log_base,
-                pseudocount=pseudocount,
-            )
-    elif not source.is_backed:
-        normalized = _normalize_matrix_in_memory(
-            source.matrix,
-            target_sum=target_sum,
-            log_transform=log_transform,
-            log_base=log_base,
-            pseudocount=pseudocount,
-        )
-        if layer is None:
-            adata.X = normalized
-        else:
-            adata.layers[layer] = normalized
-    else:
-        if not _normalize_backed_native_transaction(
+    parameters = dict(target_sum=target_sum, log_transform=log_transform, log_base=log_base, pseudocount=pseudocount)
+    if source.is_backed:
+        _normalize_backed(
             source,
-            target_sum=target_sum,
-            log_transform=log_transform,
-            log_base=log_base,
-            pseudocount=pseudocount,
+            layer_added=layer_added,
             read_chunk_size=backed_chunk_size,
             write_chunk_size=backed_write_chunk_size,
             dtype_out=out_dtype,
-            layer_added=None,
-        ):
-            _normalize_backed(
-                source,
-                target_sum=target_sum,
-                log_transform=log_transform,
-                log_base=log_base,
-                pseudocount=pseudocount,
-                read_chunk_size=backed_chunk_size,
-                write_chunk_size=backed_write_chunk_size,
-                dtype_out=out_dtype,
-            )
+            **parameters,
+        )
+    else:
+        normalized = _normalize_matrix_in_memory(source.matrix, **parameters)
+        target = layer if layer_added is None else layer_added
+        if target is None:
+            adata.X = normalized
+        else:
+            adata.layers[target] = normalized
 
     if inplace:
         return None
@@ -312,433 +221,110 @@ def _normalize_matrix_in_memory(
     return arr
 
 
-def _normalize_sparse_block(
+def _normalize_block(
     block,
     scale: np.ndarray,
     *,
     log_transform: bool,
-    log_scale: Optional[float],
-    pseudocount: float = 1.0,
+    log_scale: float,
+    pseudocount: float,
     dtype_out: np.dtype,
-) -> sp.csr_matrix:
-    """Normalize one sparse row block and return CSR output."""
-    block = block.tocsr(copy=True)
-    block = block.astype(dtype_out, copy=False)
-    if block.nnz > 0:
-        row_nnz = np.diff(block.indptr)
-        block.data *= np.repeat(scale, row_nnz)
-        if log_transform:
-            _apply_log_transform(block.data, pseudocount, log_scale)
+):
+    """A normalized copy of a block of rows: CSR for sparse input, else dense."""
+    if issparse(block):
+        block = block.tocsr(copy=True).astype(dtype_out, copy=False)
+        if block.nnz > 0:
+            block.data *= np.repeat(scale, np.diff(block.indptr))
+            if log_transform:
+                _apply_log_transform(block.data, pseudocount, log_scale)
+        return block
+    block = np.array(block, dtype=dtype_out)
+    block *= scale[:, np.newaxis]
+    if log_transform:
+        _apply_log_transform(block, pseudocount, log_scale)
     return block
 
 
-def _normalize_dense_block(
-    block,
-    scale: np.ndarray,
-    *,
-    log_transform: bool,
-    log_scale: Optional[float],
-    pseudocount: float = 1.0,
-    dtype_out: np.dtype,
-) -> np.ndarray:
-    """Normalize one dense row block and return dense output."""
-    arr = np.asarray(block, dtype=dtype_out)
-    arr *= scale[:, np.newaxis]
-    if log_transform:
-        _apply_log_transform(arr, pseudocount, log_scale)
-    return arr
-
-
 # ---------------------------------------------------------------------------
-# Backed (disk-backed) chunked path
+# Backed objects
 # ---------------------------------------------------------------------------
-
-
-def _normalize_backed_native_transaction(
-    source: MatrixSource,
-    *,
-    target_sum: float,
-    log_transform: bool,
-    log_base: Optional[float],
-    pseudocount: float,
-    read_chunk_size: int,
-    write_chunk_size: int,
-    dtype_out: np.dtype,
-    layer_added: str | None,
-) -> bool:
-    """Persist a backed normalization through the native atomic rewrite."""
-    engine = backed_io_engine()
-    if engine == "python":
-        return False
-    if not hasattr(source, "adata") or not bool(
-        getattr(source.adata, "isbacked", False)
-    ):
-        return False
-    if np.dtype(dtype_out) not in {np.dtype(np.float32), np.dtype(np.float64)}:
-        if engine == "native":
-            raise NativeCapabilityError(
-                "The native backed normalization engine supports float32 "
-                "or float64 output"
-            )
-        return False
-
-    adata = source.adata
-    _flush_pending(adata)
-    adapter = BackedAnnDataAdapter(adata)
-    source_h5_path = (
-        "/X" if source.layer is None else f"/layers/{source.layer}"
-    )
-    location = adapter.matrix_location(source.matrix, source_h5_path)
-    if location is None:
-        if engine == "native":
-            raise NativeCapabilityError(
-                f"{source_h5_path} is not a genuinely file-backed matrix"
-            )
-        return False
-
-    from .. import _core
-
-    check_hdf5_runtime()
-    try:
-        info = dict(
-            _core.h5ad_inspect_matrix(location.filename, location.h5_path)
-        )
-    except Exception:
-        if engine == "native":
-            raise
-        return False
-    supported, reason = native_layout_capability(
-        info,
-        preserve_layout=True,
-    )
-    if not supported:
-        if engine == "native":
-            raise NativeCapabilityError(
-                f"Native backed normalization rejected {source_h5_path}: "
-                f"{reason}"
-            )
-        return False
-
-    row_sums = source.row_sums(chunk_size=read_chunk_size)
-    scaling = _safe_row_scale(target_sum, row_sums)
-    log_scale = (
-        1.0
-        if log_base is None
-        else 1.0 / np.log(log_base)
-    )
-    destination_h5_path = (
-        source_h5_path
-        if layer_added is None
-        else f"/layers/{layer_added}"
-    )
-    omit_paths = {destination_h5_path}
-    structure_path = (
-        source_h5_path
-        if layer_added is not None and info["encoding"] in {"csr", "csc"}
-        else None
-    )
-    original_mode = adapter.mode
-
-    with RewriteTransaction(adapter.filename, adapter.filename) as transaction:
-        rewrite_h5ad_payload(
-            adapter.filename,
-            transaction.temp_path,
-            chunk_size=write_chunk_size,
-            omit_paths=omit_paths,
-        )
-        native_transform_matrix(
-            adapter.filename,
-            source_h5_path,
-            transaction.temp_path,
-            destination_h5_path,
-            row_scale=scaling,
-            apply_log=log_transform,
-            pseudocount=pseudocount,
-            log_scale=log_scale,
-            output_dtype=dtype_out,
-            max_rows_per_batch=write_chunk_size,
-            destination_structure_path=structure_path,
-        )
-        import anndata as ad
-
-        validated = ad.read_h5ad(transaction.temp_path, backed="r")
-        file_handle = getattr(validated, "file", None)
-        if file_handle is not None:
-            try:
-                file_handle.close()
-            except Exception:
-                pass
-        transaction.commit(
-            close_source=adapter.close,
-            restore_source=lambda: adapter.reopen(mode=original_mode),
-        )
-    adapter.reopen(mode=original_mode)
-    return True
 
 
 def _normalize_backed(
     source: MatrixSource,
+    *,
     target_sum: float,
     log_transform: bool,
     log_base: Optional[float],
     pseudocount: float,
+    layer_added: str | None,
     read_chunk_size: int,
     write_chunk_size: int,
     dtype_out: np.dtype,
 ) -> None:
-    """Normalize a backed AnnData matrix using chunked streaming I/O."""
-    if source.is_sparse and source.backed_sparse_format() == "csc":
-        _normalize_backed_csc_via_csr_rewrite(
-            source,
-            target_sum=target_sum,
-            log_transform=log_transform,
-            log_base=log_base,
-            pseudocount=pseudocount,
-            read_chunk_size=read_chunk_size,
-            write_chunk_size=write_chunk_size,
-            dtype_out=dtype_out,
-            layer_added=None,
+    """Normalize ``X`` or a layer of a backed object, and write the object with the result."""
+    adata = source.adata
+    adapter = BackedAnnDataAdapter(adata)
+    if adata.is_view or not adapter.writable:
+        raise ValueError(
+            "Normalizing a backed AnnData rewrites its file, so it needs a writable object that is not a view. "
+            'Re-open with `ad.read_h5ad(path, backed="r+")`, or load it with `adata.to_memory()`.'
         )
+    target = layer_added or source.layer
+    scaling = _safe_row_scale(target_sum, source.row_sums(chunk_size=read_chunk_size))
+    block_parameters = dict(
+        log_transform=log_transform,
+        log_scale=1.0 if log_base is None else 1.0 / np.log(log_base),
+        pseudocount=pseudocount,
+        dtype_out=dtype_out,
+    )
+
+    if not source.reads_file:  # AnnData keeps layers in memory
+        adata.layers[target] = _normalize_block(source.matrix, scaling, **block_parameters)
+        run_rewrite(adata, chunk_size=write_chunk_size)
         return
 
-    row_sums = source.row_sums(chunk_size=read_chunk_size)
-    scaling = _safe_row_scale(target_sum, row_sums)
-    log_scale = None if not log_transform else (1.0 if log_base is None else 1.0 / np.log(log_base))
+    source_path = "X" if source.layer is None else f"layers/{source.layer}"
+    target_path = "X" if target is None else f"layers/{target}"
+    # The matrix whose indices the new layer can share.
+    structure_path = source_path if source.is_sparse and target_path != source_path else None
 
-    def _normalize_block(block, start: int, end: int):
-        scale = scaling[start:end]
-        if issparse(block):
-            return _normalize_sparse_block(
-                block,
-                scale,
-                log_transform=log_transform,
-                log_scale=log_scale,
+    def fill(destination_path: str) -> None:
+        if native:
+            native_transform_matrix(
+                adapter.filename,
+                f"/{source_path}",
+                destination_path,
+                f"/{target_path}",
+                row_scale=scaling,
+                apply_log=log_transform,
                 pseudocount=pseudocount,
-                dtype_out=dtype_out,
+                log_scale=block_parameters["log_scale"],
+                output_dtype=dtype_out,
+                max_rows_per_batch=write_chunk_size,
+                destination_structure_path=structure_path and f"/{structure_path}",
             )
-        return _normalize_dense_block(
-            block,
-            scale,
-            log_transform=log_transform,
-            log_scale=log_scale,
-            pseudocount=pseudocount,
-            dtype_out=dtype_out,
-        )
+        else:
+            _write_normalized(
+                source, destination_path, target_path, scaling, structure_path, write_chunk_size, **block_parameters
+            )
 
-    source.apply_rowwise(_normalize_block, chunk_size=write_chunk_size)
-
-
-# ---------------------------------------------------------------------------
-# Streamed backed layer_added path
-# ---------------------------------------------------------------------------
-
-
-def _save_restructured_layer(source: MatrixSource) -> None:
-    """Write a layer of a backed AnnData to its file if their structures differ.
-
-    The layer in memory is the current one, but the writers below store new
-    values next to the ``indices`` and ``indptr`` of the file. That is right
-    only while both have the same structure. An edit that changes values alone
-    needs no write here.
-    """
-    if not _layer_structure_matches_file(source):
-        persist_updates(source.adata, layers={source.layer: source.matrix})
-        _flush_pending(source.adata)  # a write is deferred while auto-persist is off
-
-
-def _layer_structure_matches_file(source: MatrixSource, piece: int = 1 << 24) -> bool:
-    """Whether the file stores ``source``'s layer in memory with the same structure."""
-    layers = BackedAnnDataAdapter(source.adata).file_handle.get("layers")
-    if layers is None or source.layer not in layers:
-        return False
-    node, matrix = layers[source.layer], source.matrix
-    if not issparse(matrix):
-        return not hasattr(node, "keys") and tuple(node.shape) == tuple(matrix.shape)
-    if not hasattr(node, "keys") or sparse_group_format(node) != matrix.format:
-        return False
-    if node["indices"].shape[0] != matrix.indices.size or not np.array_equal(
-        node["indptr"][...], matrix.indptr
-    ):
-        return False
-    return all(
-        np.array_equal(node["indices"][start : start + piece], matrix.indices[start : start + piece])
-        for start in range(0, matrix.indices.size, piece)
+    native = _native_normalization(adapter, source, source_path, dtype_out)
+    run_rewrite(
+        adata,
+        fill={target_path: fill},
+        load=() if target is None else (target_path,),
+        chunk_size=write_chunk_size,
     )
 
 
-def _create_backed_normalized_layer(
-    adata: AnnData,
-    *,
-    source: MatrixSource,
-    layer_added: str,
-    dtype_out: np.dtype,
-) -> None:
-    """Create ``layers[layer_added]`` on disk ready for streamed writes.
-
-    For sparse CSR input the destination group shares the ``indices``
-    dataset with the source via HDF5 hard-link (zero-copy, ~21 GB saved
-    on production data) and copies ``indptr`` independently (~14 MB).
-    A fresh ``data`` dataset is created with *dtype_out*.
-
-    For dense input a new dataset of the correct shape and dtype is
-    created.
-    """
-    h5file = BackedAnnDataAdapter(adata).file_handle
-    layers_group = h5file["layers"] if "layers" in h5file else h5file.create_group("layers")
-
-    if layer_added in layers_group:
-        del layers_group[layer_added]
-
-    src_grp = source._resolve_h5_group() if source.is_sparse else None
-
-    if source.is_sparse and src_grp is not None:
-        dest_grp = layers_group.create_group(layer_added)
-
-        total_nnz = int(src_grp["data"].shape[0])
-        src_compression = src_grp["data"].compression
-        src_compression_opts = src_grp["data"].compression_opts
-        data_kwargs: dict = {}
-        if src_compression is not None:
-            data_kwargs["compression"] = src_compression
-            if src_compression_opts is not None:
-                data_kwargs["compression_opts"] = src_compression_opts
-
-        dest_grp.create_dataset(
-            "data",
-            shape=(total_nnz,),
-            dtype=dtype_out,
-            **data_kwargs,
-        )
-
-        dest_grp["indices"] = src_grp["indices"]
-
-        indptr_src = src_grp["indptr"]
-        indptr_kwargs: dict = {}
-        ipc = indptr_src.compression
-        if ipc is not None:
-            indptr_kwargs["compression"] = ipc
-            ipo = indptr_src.compression_opts
-            if ipo is not None:
-                indptr_kwargs["compression_opts"] = ipo
-        dest_grp.create_dataset(
-            "indptr",
-            data=indptr_src[...],
-            **indptr_kwargs,
-        )
-
-        for attr_name in ("shape", "encoding-type", "encoding-version"):
-            if attr_name in src_grp.attrs:
-                dest_grp.attrs[attr_name] = src_grp.attrs[attr_name]
-
-    else:
-        n_obs, n_vars = source.n_obs, source.n_vars
-        layers_group.create_dataset(
-            layer_added,
-            shape=(n_obs, n_vars),
-            dtype=dtype_out,
-        )
-        ds = layers_group[layer_added]
-        ds.attrs["encoding-type"] = "array"
-        ds.attrs["encoding-version"] = "0.2.0"
-
-    h5file.flush()
-
-
-def _normalize_backed_streamed(
-    source: MatrixSource,
-    adata: AnnData,
-    *,
-    layer_added: str,
-    target_sum: float,
-    log_transform: bool,
-    log_base: Optional[float],
-    pseudocount: float = 1.0,
-    read_chunk_size: int,
-    write_chunk_size: int,
-    dtype_out: np.dtype,
-) -> None:
-    """Streamed normalize: read from *source*, write to ``layers[layer_added]``.
-
-    Two passes over the source matrix:
-      1. Compute per-row sums.
-      2. Read each chunk, normalize in-memory, write the ``data`` slice
-         (sparse) or row slice (dense) directly to the destination.
-
-    This avoids the full-file copy and dtype recast of the legacy path.
-    """
-    row_sums = source.row_sums(chunk_size=read_chunk_size)
-    scaling = _safe_row_scale(target_sum, row_sums)
-
-    log_scale = None
-    if log_transform:
-        log_scale = 1.0 if log_base is None else 1.0 / np.log(log_base)
-
-    h5file = BackedAnnDataAdapter(adata).file_handle
-    dest_node = h5file["layers"][layer_added]
-
-    is_sparse_dest = hasattr(dest_node, "keys") and "data" in dest_node
-
-    if is_sparse_dest:
-        dest_encoding = sparse_group_format(dest_node)
-        if dest_encoding != "csr":
-            raise ValueError(
-                "Streamed sparse normalization destinations must use CSR-backed storage."
-            )
-
-        dest_data_ds = dest_node["data"]
-        dest_indptr_ds = dest_node["indptr"]
-
-        for chunk in source.iter_row_chunks(chunk_size=write_chunk_size):
-            block = chunk.block
-            scale = scaling[chunk.start : chunk.end]
-
-            if issparse(block):
-                block = _normalize_sparse_block(
-                    block,
-                    scale,
-                    log_transform=log_transform,
-                    log_scale=log_scale,
-                    pseudocount=pseudocount,
-                    dtype_out=dtype_out,
-                )
-            else:
-                block = sp.csr_matrix(
-                    _normalize_dense_block(
-                        block,
-                        scale,
-                        log_transform=log_transform,
-                        log_scale=log_scale,
-                        pseudocount=pseudocount,
-                        dtype_out=dtype_out,
-                    )
-                )
-
-            ip_start = int(dest_indptr_ds[chunk.start])
-            ip_end = int(dest_indptr_ds[chunk.end])
-            if ip_end > ip_start:
-                dest_data_ds[ip_start:ip_end] = block.data.astype(
-                    dtype_out,
-                    copy=False,
-                )
-    else:
-        for chunk in source.iter_row_chunks(chunk_size=write_chunk_size):
-            block = chunk.block
-            scale = scaling[chunk.start : chunk.end]
-
-            if issparse(block):
-                block = block.toarray()
-            arr = _normalize_dense_block(
-                block,
-                scale,
-                log_transform=log_transform,
-                log_scale=log_scale,
-                pseudocount=pseudocount,
-                dtype_out=dtype_out,
-            )
-
-            dest_node[chunk.start : chunk.end, :] = arr
-
-    h5file.flush()
+def _native_normalization(adapter: BackedAnnDataAdapter, source: MatrixSource, path: str, dtype_out: np.dtype) -> bool:
+    """Whether the native engine normalizes this matrix."""
+    if dtype_out not in (np.dtype(np.float32), np.dtype(np.float64)):
+        if backed_io_engine() == "native":
+            raise NativeCapabilityError("The native backed normalization engine supports float32 or float64 output")
+        return False
+    return native_matrix_info(adapter.matrix_location(source.matrix, path), preserve_layout=True) is not None
 
 
 def _dataset_create_kwargs_like(
@@ -765,192 +351,60 @@ def _dataset_create_kwargs_like(
     return kwargs
 
 
-def _compute_backed_sparse_row_stats(
+def _write_normalized(
     source: MatrixSource,
-    *,
-    chunk_size: int,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return row sums and row nnz counts for one backed sparse source."""
-    row_sums = np.zeros(source.n_obs, dtype=np.float64)
-    row_nnz = np.zeros(source.n_obs, dtype=np.int64)
-
-    for chunk in source.iter_row_chunks(chunk_size=chunk_size):
-        block = chunk.block
-        if issparse(block):
-            block_csr = block.tocsr(copy=False)
-            row_sums[chunk.start : chunk.end] = np.asarray(block_csr.sum(axis=1)).ravel()
-            row_nnz[chunk.start : chunk.end] = np.diff(block_csr.indptr).astype(
-                np.int64, copy=False
-            )
-        else:
-            arr = np.asarray(block, dtype=np.float64)
-            row_sums[chunk.start : chunk.end] = arr.sum(axis=1)
-            row_nnz[chunk.start : chunk.end] = np.count_nonzero(arr, axis=1)
-
-    return row_sums, row_nnz
-
-
-def _create_backed_csr_group_from_row_nnz(
-    parent,
-    *,
-    name: str,
-    source: MatrixSource,
-    source_grp,
-    row_nnz: np.ndarray,
-    dtype_out: np.dtype,
-):
-    """Create one CSR sparse HDF5 group sized from row nnz counts."""
-    total_nnz = int(row_nnz.sum())
-    indptr_dtype = np.dtype(source_grp["indptr"].dtype)
-    indices_dtype = np.dtype(source_grp["indices"].dtype)
-
-    if np.issubdtype(indptr_dtype, np.integer):
-        max_value = np.iinfo(indptr_dtype).max
-        if total_nnz > max_value:
-            raise OverflowError(
-                f"Normalized sparse output needs {total_nnz} entries, which exceeds {indptr_dtype}."
-            )
-
-    if name in parent:
-        del parent[name]
-    dest_grp = parent.create_group(name)
-
-    indptr = np.empty(source.n_obs + 1, dtype=indptr_dtype)
-    indptr[0] = 0
-    np.cumsum(row_nnz, dtype=indptr_dtype, out=indptr[1:])
-
-    data_kwargs = _dataset_create_kwargs_like(
-        source_grp["data"],
-        shape=(total_nnz,),
-        dtype=dtype_out,
-    )
-    indices_kwargs = _dataset_create_kwargs_like(
-        source_grp["indices"],
-        shape=(total_nnz,),
-        dtype=indices_dtype,
-    )
-    indptr_kwargs = _dataset_create_kwargs_like(
-        source_grp["indptr"],
-        shape=(source.n_obs + 1,),
-        dtype=indptr_dtype,
-    )
-
-    dest_grp.create_dataset("data", **data_kwargs)
-    dest_grp.create_dataset("indices", **indices_kwargs)
-    dest_grp.create_dataset("indptr", data=indptr, **indptr_kwargs)
-
-    _copy_h5_attrs(source_grp, dest_grp)
-    dest_grp.attrs["encoding-type"] = "csr_matrix"
-    dest_grp.attrs["shape"] = np.asarray([source.n_obs, source.n_vars], dtype=np.int64)
-    return dest_grp
-
-
-def _write_normalized_chunks_to_csr_group(
-    source: MatrixSource,
-    *,
-    dest_grp,
+    destination_path: str,
+    path: str,
     scaling: np.ndarray,
-    log_transform: bool,
-    log_scale: Optional[float],
-    pseudocount: float = 1.0,
+    structure_path: str | None,
     chunk_size: int,
-    dtype_out: np.dtype,
-) -> None:
-    """Stream normalized row chunks into one CSR sparse destination group."""
-    dest_indptr_ds = dest_grp["indptr"]
-    dest_indices_ds = dest_grp["indices"]
-    dest_data_ds = dest_grp["data"]
-
-    for chunk in source.iter_row_chunks(chunk_size=chunk_size):
-        scale = scaling[chunk.start : chunk.end]
-        block_csr = _normalize_sparse_block(
-            chunk.block,
-            scale,
-            log_transform=log_transform,
-            log_scale=log_scale,
-            pseudocount=pseudocount,
-            dtype_out=dtype_out,
-        )
-
-        ip_start = int(dest_indptr_ds[chunk.start])
-        ip_end = int(dest_indptr_ds[chunk.end])
-        expected_nnz = ip_end - ip_start
-        if block_csr.nnz != expected_nnz:
-            raise ValueError(
-                f"CSR destination nnz mismatch for rows [{chunk.start}, {chunk.end}): "
-                f"expected {expected_nnz}, observed {block_csr.nnz}."
-            )
-
-        if expected_nnz == 0:
-            continue
-
-        dest_indices_ds[ip_start:ip_end] = block_csr.indices.astype(
-            dest_indices_ds.dtype, copy=False
-        )
-        dest_data_ds[ip_start:ip_end] = block_csr.data.astype(dtype_out, copy=False)
-
-
-def _normalize_backed_csc_via_csr_rewrite(
-    source: MatrixSource,
     *,
-    target_sum: float,
-    log_transform: bool,
-    log_base: Optional[float],
-    pseudocount: float = 1.0,
-    read_chunk_size: int,
-    write_chunk_size: int,
     dtype_out: np.dtype,
-    layer_added: str | None,
+    **block_parameters,
 ) -> None:
-    """Normalize one backed CSC source by rewriting the destination as CSR."""
-    adata = source.adata
-    h5file = BackedAnnDataAdapter(adata).file_handle
-    source_grp = source._resolve_h5_group()
+    """Stream a normalized matrix into the new file with h5py, for the Python engine.
 
-    if layer_added is None:
-        parent = h5file if source.layer is None else h5file["layers"]
-        target_name = "X" if source.layer is None else source.layer
-    else:
-        parent = h5file["layers"] if "layers" in h5file else h5file.create_group("layers")
-        target_name = layer_added
+    A CSC source is stored as CSR: rows are what can be read and scaled in blocks.
+    """
+    stored = BackedAnnDataAdapter(source.adata).file_handle["X" if source.layer is None else f"layers/{source.layer}"]
+    with h5py.File(destination_path, "r+") as file:
+        if not source.is_sparse:
+            data = file.create_dataset(path, **_dataset_create_kwargs_like(stored, shape=source.shape, dtype=dtype_out))
+            copy_h5_attrs(stored, data)
+        else:
+            group = file.create_group(path)
+            copy_h5_attrs(stored, group)
+            group.attrs["encoding-type"] = "csr_matrix"
+            same_structure = source.backed_sparse_format() == "csr"
+            if same_structure:
+                indptr = stored["indptr"][...]
+                stored.copy("indptr", group, name="indptr")
+                if structure_path is not None:
+                    group["indices"] = file[structure_path]["indices"]
+                else:
+                    stored.copy("indices", group, name="indices")
+            else:
+                counts = source.nnz_row_counts(chunk_size=chunk_size)
+                indptr = np.concatenate([[0], np.cumsum(counts)]).astype(stored["indptr"].dtype)
+                group.create_dataset(
+                    "indptr", data=indptr,
+                    **_dataset_create_kwargs_like(stored["indptr"], shape=indptr.shape, dtype=indptr.dtype),
+                )
+                group.create_dataset("indices", **_dataset_create_kwargs_like(
+                    stored["indices"], shape=stored["indices"].shape, dtype=stored["indices"].dtype))
+            data = group.create_dataset("data", **_dataset_create_kwargs_like(
+                stored["data"], shape=stored["data"].shape, dtype=dtype_out))
 
-    temp_name = f"__actionet_normalize_tmp_{target_name}"
-    row_sums, row_nnz = _compute_backed_sparse_row_stats(
-        source,
-        chunk_size=read_chunk_size,
-    )
-    scaling = _safe_row_scale(target_sum, row_sums)
-    log_scale = None if not log_transform else (1.0 if log_base is None else 1.0 / np.log(log_base))
-
-    try:
-        dest_grp = _create_backed_csr_group_from_row_nnz(
-            parent,
-            name=temp_name,
-            source=source,
-            source_grp=source_grp,
-            row_nnz=row_nnz,
-            dtype_out=dtype_out,
-        )
-        _write_normalized_chunks_to_csr_group(
-            source,
-            dest_grp=dest_grp,
-            scaling=scaling,
-            log_transform=log_transform,
-            log_scale=log_scale,
-            pseudocount=pseudocount,
-            chunk_size=write_chunk_size,
-            dtype_out=dtype_out,
-        )
-        h5file.flush()
-
-        if target_name in parent:
-            del parent[target_name]
-        parent.move(temp_name, target_name)
-        h5file.flush()
-    except Exception:
-        if temp_name in parent:
-            del parent[temp_name]
-            h5file.flush()
-        raise
-
-    _refresh_backed_handle(adata, str(adata.filename), mode="r+")
+        for chunk in source.iter_row_chunks(chunk_size=chunk_size):
+            block = _normalize_block(chunk.block, scaling[chunk.start : chunk.end], dtype_out=dtype_out, **block_parameters)
+            if not source.is_sparse:
+                data[chunk.start : chunk.end] = block
+                continue
+            entries = slice(int(indptr[chunk.start]), int(indptr[chunk.end]))
+            if block.nnz != entries.stop - entries.start:
+                raise ValueError(f"Rows [{chunk.start}, {chunk.end}) store {entries.stop - entries.start} entries but "
+                                 f"{block.nnz} values: the matrix has duplicate indices, which only the native engine "
+                                 "can normalize.")
+            data[entries] = block.data
+            if not same_structure:
+                group["indices"][entries] = block.indices

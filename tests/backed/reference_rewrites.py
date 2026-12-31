@@ -302,15 +302,31 @@ def run_object(files, results, workdir, *, names=None):
             if sel == "identity":
                 continue
             a = ad.read_h5ad(path, backed="r")
-            b = an.subset_anndata(a, rows, cols, inplace=False, output_file=target)
-            a.file.close()
-            b.file.close()
+            try:
+                an.subset_anndata(a, rows, cols, inplace=False, output_file=target).file.close()
+            except Exception as error:
+                results.add(f"subset_file|{name}|{sel}", {"error": type(error).__name__})
+                continue
+            finally:
+                a.file.close()
             results.add(f"subset_file|{name}|{sel}", digest_file(target))
             if sel in ("rows", "both", "both_shuffled"):
                 a = fresh()
                 an.subset_anndata(a, rows, cols, inplace=True)
                 a.file.close()
                 results.add(f"subset_inplace|{name}|{sel}", digest_file(work))
+        def in_place(key, operation, *args, **kwargs):
+            a = fresh()
+            try:
+                operation(a, *args, **kwargs)
+            except Exception as error:  # an operation that an engine does not support is a result too
+                results.add(key, {"error": type(error).__name__})
+            else:
+                a.file.close()
+                results.add(key, digest_file(work))
+            finally:
+                a.file.close()
+
         a = fresh()
         view = a[np.arange(0, n, 2), :]
         an.materialize_backed(view, target)
@@ -318,24 +334,15 @@ def run_object(files, results, workdir, *, names=None):
         a.file.close()
         results.add(f"materialize|{name}|every_second", digest_file(target))
 
-        a = fresh()
-        an.checkpoint_backed(a, compact=True)
-        a.file.close()
-        results.add(f"checkpoint|{name}|compact", digest_file(work))
+        in_place(f"checkpoint|{name}|compact", an.checkpoint_backed, compact=True)
         for scope in ("matrix", "file"):
-            a = fresh()
-            an.decompress_backed_storage(a, scope=scope, verbose=False)
-            a.file.close()
-            results.add(f"decompress|{name}|{scope}", digest_file(work))
+            in_place(f"decompress|{name}|{scope}", an.decompress_backed_storage, scope=scope, verbose=False)
         for label, kwargs in {
             "X": {}, "layer_added": {"layer_added": "norm"},
             "X_f64_base2": {"dtype_out": "float64", "log_base": 2.0},
             **({"of_layer": {"layer": "scaled", "layer_added": "norm"}} if name in ("csr_f64", "csc_f64") else {}),
         }.items():
-            a = fresh()
-            an.normalize_anndata(a, **kwargs)
-            a.file.close()
-            results.add(f"normalize|{name}|{label}", digest_file(work))
+            in_place(f"normalize|{name}|{label}", an.normalize_anndata, **kwargs)
     for leftover in (work, target):
         if os.path.exists(leftover):
             os.unlink(leftover)
@@ -352,7 +359,7 @@ def compare(new, ref, *, strict) -> bool:
     groups = defaultdict(list)
     for how, keys in (("differ", different), ("missing", missing), ("new", added)):
         for key in keys:
-            operation, _, _, obj, kind = key.split("|")
+            operation, _, _, obj, kind = (key + "|").split("|")[:5]
             top = obj.split("/")[0] or "/"
             part = "X" if top == "X" or obj.startswith("raw/X") else top
             groups[(part, kind, how, operation)].append(key)

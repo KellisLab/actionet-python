@@ -30,12 +30,10 @@ def anndata_to_matrix(
     """
     X = adata.X if layer is None else adata.layers[layer]
     if layer is not None:
-        from ..io.anndata_io import is_live_backed_wrapper
+        from ..io.backed_adapter import is_file_handle
 
-        if isinstance(X, h5py.Dataset):
-            X = X[()]
-        elif is_live_backed_wrapper(X):
-            X = X.to_memory()
+        if is_file_handle(X):
+            X = X[()] if isinstance(X, h5py.Dataset) else X.to_memory()
 
     if transpose:
         warnings.warn(

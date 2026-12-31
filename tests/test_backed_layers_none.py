@@ -9,11 +9,10 @@ attempt to write ``X`` a second time under ``layers/None``.
 
 This module locks in that behavior for the io-layer filter sites:
 
-- :func:`actionet.io.subset.subset_backed_inplace` (via helper
-  ``_real_layer_keys``).
-- :func:`actionet.io.persist._real_layer_keys` (the primary shared
-  abstraction; also drives ``_include_all_inmemory_annotations`` and
-  the ``checkpoint_backed`` layer enumeration).
+- :func:`actionet.io.object_writer.object_elements`, through
+  :func:`actionet.io.subset.subset_backed_inplace`.
+- :func:`actionet.io.persist._real_layer_keys` (the validation of
+  ``checkpoint_backed``).
 - :func:`actionet.io.anndata_io.collect_annotation_results` (inline
   ``if key is None: continue`` filter).
 """
@@ -84,10 +83,8 @@ def test_real_layer_keys_filters_none_alias_on_backed_and_inmemory():
     """`_real_layer_keys` filters the ``layers[None]`` alias for both
     in-memory and backed AnnData objects.
 
-    ``_real_layer_keys`` is the primary shared abstraction used by
-    :mod:`actionet.io.subset`, :mod:`actionet.io.checkpoint`, and
-    :func:`actionet.io.persist._include_all_inmemory_annotations`; its
-    behavior is the invariant every backed HDF5 rewrite path relies on.
+    :func:`actionet.io.object_writer.object_elements` skips the alias the same
+    way; the subset and materialize tests below cover it.
     """
     adata = _make_adata_with_empty_layers()
 
