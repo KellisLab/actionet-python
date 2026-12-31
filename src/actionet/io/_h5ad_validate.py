@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 
+import h5py
 import numpy as np
 
 _DEEP_ENV = "ACTIONET_H5AD_DEEP_VALIDATE"
@@ -123,8 +124,6 @@ def validate_h5ad_structure(path: str, shape: tuple[int, int], *, deep: bool | N
     ``deep=True``, or the environment variable ``ACTIONET_H5AD_DEEP_VALIDATE=1``, also opens the file
     with AnnData, which loads everything except ``X``.
     """
-    import h5py
-
     n_obs, n_vars = (int(size) for size in shape)
     with h5py.File(path, "r") as handle:
         check = _Checker(handle)

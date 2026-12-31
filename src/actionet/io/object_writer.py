@@ -27,6 +27,7 @@ from time import perf_counter
 from typing import Any, Literal
 
 import anndata as ad
+import h5py
 import numpy as np
 import pandas as pd
 import scipy.sparse as sp
@@ -210,11 +211,11 @@ def stored_equals(node, value: Any) -> bool:
                 and _dataset_equals(node, value))
 
 
-def _datasets(node) -> Iterator[Any]:
-    if hasattr(node, "keys"):
+def _datasets(node) -> Iterator[h5py.Dataset]:
+    if isinstance(node, h5py.Group):
         for name in node:
             yield from _datasets(node[name])
-    else:
+    elif isinstance(node, h5py.Dataset):  # not a stored type
         yield node
 
 
@@ -231,8 +232,6 @@ def stored_compression(node) -> dict[str, Any]:
 
 def _storage_key(node) -> tuple[int, int]:
     """Identity of a stored object: the same for all hard links to it."""
-    import h5py
-
     info = h5py.h5o.get_info(node.id)
     return info.fileno, info.addr
 
@@ -261,8 +260,8 @@ def object_elements(
 ) -> Iterator[Element]:
     """Yield the elements of the new file, in file order; values are selected when they are asked for.
 
-    ``rows`` and ``cols`` are ``None`` for a whole axis in its order. ``plain(path)`` tells whether an element will be stored without filters. The paths in
-    ``skip`` are written by the caller.
+    ``rows`` and ``cols`` are ``None`` for a whole axis in its order. ``plain(path)`` tells whether an
+    element will be stored without filters. The paths in ``skip`` are written by the caller.
     """
     adapter = BackedAnnDataAdapter(adata)
     axes = {"obs": rows, "var": cols, None: None}
@@ -435,8 +434,6 @@ def write_object(
     transaction
         The :class:`~actionet.io.rewrite.RewriteTransaction` around this call, if there is one.
     """
-    import h5py
-
     started = perf_counter()
     adapter = BackedAnnDataAdapter(adata)
     adapter.flush(context="rewrite")
@@ -558,8 +555,6 @@ def write_object(
 
 def write_plain_matrix(adata: AnnData, layer: str | None, destination_path: str, *, chunk_size: int) -> None:
     """Write one matrix of the backing file to an existing empty file, at the same path and without filters."""
-    import h5py
-
     adapter = BackedAnnDataAdapter(adata)
     path = "X" if layer is None else f"layers/{layer}"
     location = BackedMatrixLocation(adapter.filename, f"/{path}")
@@ -621,8 +616,6 @@ def update_clone(
     profile_callback: ProfileCallback | None = None,
 ) -> None:
     """Make a clone of the backing file what :func:`write_object` would write, by changing only what differs."""
-    import h5py
-
     fill = dict(fill or {})
     started = perf_counter()
     unchanged = {element.path for element in elements if element.stored is not None}

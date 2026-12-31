@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import anndata as ad
+import h5py
 import numpy as np
 from anndata import AnnData
 
@@ -115,8 +116,6 @@ class BackedAnnDataAdapter:
         when an object with the same logical path remains in the source file;
         the in-memory value is authoritative and must use AnnData's codec.
         """
-        import h5py
-
         expected = _normalized_h5_path(expected_h5_path)
 
         if isinstance(matrix, h5py.Dataset):
@@ -196,8 +195,6 @@ _ALIGNED = ("layers", "obsm", "varm", "obsp", "varp")
 
 def is_file_handle(value: Any) -> bool:
     """Whether a value is a handle into an HDF5 file (a dataset, or AnnData's sparse wrapper), not an array."""
-    import h5py
-
     return isinstance(value, (h5py.Dataset, h5py.Group)) or isinstance(getattr(value, "group", None), h5py.Group)
 
 
