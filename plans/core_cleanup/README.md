@@ -1,7 +1,7 @@
 # Core cleanup and optimization program
 
 Date: 2026-11-30
-Status (2026-12-31): P0-P7 and PI are complete. P8 and P9 are complete on Linux and macOS, audited and merged into `dev-core-cleanup`. PL is the only phase left; it has not started.
+Status (2026-12-31): P0-P7 and PI are complete. P8 and P9 are complete on Linux and macOS, audited and merged into `dev-core-cleanup`. PL, the only phase left, is built as a feature on its own branch (2026-12-31).
 
 | Phases | State | Branch |
 |---|---|---|
@@ -10,7 +10,7 @@ Status (2026-12-31): P0-P7 and PI are complete. P8 and P9 are complete on Linux 
 | P6-7 audit, vendored-code update, PI and its audit | Complete, checked on Linux | `dev-core-cleanup` |
 | P8 (without slice E, dense files; with faster backed normalization) | Complete, checked on Linux with GCC, Clang, MKL and `actionet-r` ([linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md)). Audited on 2026-12-31 ([RESULTS.md](RESULTS.md), "Audit after P8"). Checked on macOS ([P8_MACOS_RESULTS.md](P8_MACOS_RESULTS.md)). CI passes | `dev-core-cleanup` (since 2026-12-31) |
 | P9 (without lazy opening, P9.3) | Complete, checked on macOS and on Linux with the atlas ([linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md)): backed rewrites keep the user's edits; subsets, saves and filters are faster ([RESULTS.md](RESULTS.md), "P9"). Plan and decisions: [P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). Files that are not in the page cache are read ahead on Linux since the check (Finding 1). Those changes were tested on macOS too ("macOS after the Linux check"). Audited on 2026-12-31, with the fixes and support for anndata 0.14 ([RESULTS.md](RESULTS.md), "Audit after P9"). CI passes | `dev-core-cleanup` (since 2026-12-31) |
-| PL | **Next.** Nothing blocks it. The open decisions D9, D15 and D17 are taken there, each with a recommendation ([PL_umap_layout.md](PL_umap_layout.md), "Open decisions") | - |
+| PL | **Stage 1 in progress (2026-12-31), as a feature.** The new engine is built beside uwot and is opt-in (`engine="actionet"`); uwot stays the default until the maintainer signs off on its removal. D9 is approved for the new engine only; D15 and D17 land on their own branches ([PL_umap_layout.md](PL_umap_layout.md), ledger D24) | `feature/umap-layout` (both repos) |
 
 **Before P8 and PL:** the checks of [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md) ran on 2026-12-29 ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)).
 The last two are done too: the OpenBLAS ACTION workflow (check 7) passed on GitHub on 2026-12-29 and 2026-12-31 with both builds of OpenBLAS, and the atlas subset profile (check 10) ran on 2026-12-31 with P9. Merging `dev-core-cleanup` into `dev` is a separate step that needs approval.

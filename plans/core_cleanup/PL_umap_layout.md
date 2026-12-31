@@ -1,105 +1,136 @@
-# PL - UMAP layout rewrite (remove all uwot-derived code; independent implementation)
+# PL - An independent UMAP layout beside uwot (feature branch; uwot removed later)
 
-**Status (2026-12-31):** not started; the only phase left. Nothing blocks it: P3 is done, P6 has handed over its layout items, and the checks before PL
-passed ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)). With IRLB gone (PI), uwot is the last GPL-3 code. Three decisions are taken during this phase
-("Open decisions"). Capture the PL.1 reference at the tip of `dev-core-cleanup`: `build_network` feeds it, and its graphs changed in P6. The code of the graph and the layout has
-not changed since `cebc305` / `eed8a96` (the end of P8).
+**Status (2026-12-31):** Stage 1 started. On 2026-12-31 the user restructured PL from a replacement
+into a feature. The new engine is built on its own branch and runs beside uwot. uwot stays intact, is
+the default, and is removed only after the new engine has been used in real work. The branch is for
+internal testing and does not ship until uwot is gone. The plan below replaces the PL plan of
+2026-12-13. Its design of the new engine is kept ("Design"); what changed is how the engine gets into
+the code base and when uwot leaves ("What changed on 2026-12-31").
 
-**Repos:** both, plus the `actionet-r` glue in PL.4.
+**Repos:** both. `actionet-r` is untouched until Stage 3.
+**Branches:** `feature/umap-layout` in both repos, from the `dev-core-cleanup` tips (parent `2c7c20d`,
+libactionet `ccd4325`). It merges `dev-core-cleanup` in from time to time and merges back only after
+Stage 3. The clean-room work happens on `feature/umap-layout-impl` ("Working setup").
 **Depends on:** P3 only:
 - `ExecutionPolicy`, `parallel_for_safe` / `ParallelGuard`, cancellation (`core/parallel.hpp`);
 - `SparseView` / `DenseView` (`core/views.hpp`);
 - `held_sparse`, `held_dense` and `interruptible()` (`wp_utils.h`).
 
-**Absorbs P6 slice D:** P6.1 items 3-5, the layout consumer in P6.2, all of P6.8, the layout part
-of P6.9, and P6.12 (see "Work taken over from P6").
-**Unblocks:** nothing structurally. It removes the GPL-3 exposure, cuts layout memory, and leaves a
-kernel seam for a later GPU layout.
-**Runs:** now. Every other phase is complete.
-**Suggested topic branch:** `core-cleanup/pl-umap-layout`, in both repos (and in `actionet-r` for PL.4).
-**Added:** 2026-12-13, from maintainer decisions on 2026-12-10.
+**Absorbs P6 slice D:** P6.1 items 3-5, the layout consumer in P6.2, all of P6.8, the layout part of
+P6.9 ("Work taken over from P6"). P6.12, the color orientation (D17), now lands on its own
+on `dev-core-cleanup`.
 
-Line numbers below were taken at parent `a84c2d0`, libactionet `4aab3ee` and actionet-r `bfaf1e8`.
-Re-check them before editing.
+Line numbers below were taken at parent `2c7c20d` and libactionet `ccd4325`. Re-check them before editing.
+
+## Stages
+
+| Stage | What | Where | Ends with |
+|---|---|---|---|
+| 0 | D17 (oriented color SVD) and D15 (pip-h5py CI leg) | own topic branches into `dev-core-cleanup` | merged there; the feature branch picks them up |
+| 1 | The new engine, opt-in: PL.1-PL.6 | `feature/umap-layout` | the PL.5 gate and your sign-off for internal use |
+| 2 | Field testing | `feature/umap-layout`, installs for internal users | your sign-off to remove uwot |
+| 3 | Removal of uwot, licensing, R adoption: PL.7 | `feature/umap-layout` | merge into `dev-core-cleanup` |
 
 ## Goal
 
-1. Remove every uwot-derived file from libactionet.
-2. Replace it with an independent UMAP layout, written only from public or permissively licensed
-   sources and built on the P3 seams.
+1. Add an independent UMAP layout, written only from public or permissively licensed sources and built
+   on the P3 seams, as `layout_network(..., engine="actionet")`.
+2. Keep uwot intact and the default (`engine="uwot"`) until Stage 3.
 3. Keep `layout_network` working for current callers. The Perturb-seq pipeline passes `batch`,
    `grain_size`, `rng_type` and `opt_method`
    (`PerturbseqPipeline/src/pertpipeline/stages/secondary_analysis.py:389-408`).
-4. Make the batch-mode layout bitwise identical across thread counts, with a random stream that is
-   the same on every platform. Make the layout cancellable, and read the graph without copying it.
+4. Make the new engine's batch-mode layout bitwise identical across thread counts, with a random stream
+   that is the same on every platform. Make it cancellable, and read the graph without copying it.
+5. In Stage 3, remove every uwot-derived file, so the package is MIT/BSD-only.
 
-## Decisions taken (maintainer, 2026-12-10)
+## Decisions
+
+### Maintainer, 2026-12-10 (still in force)
 
 - The whole uwot repository is GPL-3. Every file derived from uwot is treated as GPL-3, whatever its
-  header says, and is removed rather than re-vendored. Until PL lands, treat builds as containing
-  GPL-3 code.
-- The replacement is an independent rewrite. It is an intentional output change (T3) for `layout` and
-  `colors`, approved in principle; the final sign-off is at the PL.5 gate.
-- PL replaces P6 slice D and runs after P3, alongside P4 and P5.
-- `leopold`, `leopold2`, `ai` and `aj` are removed with no deprecation period. They were never used
-  outside tests, and a request for them gets the normal invalid-method error.
+  header says. Such files are removed rather than re-vendored (Stage 3). Until then, treat builds as
+  containing GPL-3 code.
+- The replacement is an independent rewrite under the provenance protocol below.
+- `leopold`, `leopold2`, `ai` and `aj` are removed with no deprecation period. That now happens in
+  Stage 3, and until then they work with `engine="uwot"`.
 
-## Open decisions (deferred to PL by the user, 2026-12-31)
+### User, 2026-12-31
 
-None of these is approved yet. Ask the user before the step in the last column. Without an approval, use the fallback.
+- **Feature, not replacement:** a branch of its own, with the new engine beside uwot.
+- **Rollout:** opt-in, then removal. uwot is the default until it is deleted, with no default flip in
+  between. Removal starts on the maintainer's sign-off. A field-test log is kept
+  ([PL_FIELD_TESTS.md](PL_FIELD_TESTS.md), from PL.6), with no fixed checklist.
+- **Shipping:** internal testing only, and no release until uwot is stripped. The licensing work (PL.0's
+  notices, `license-files`) moves to Stage 3.
+- **Names:** `engine="uwot"` (the default) and `engine="actionet"`, plus a private environment switch,
+  `ACTIONET_LAYOUT_ENGINE`.
+- **D9** (z-jitter): approved, for the new engine only. uwot output does not change.
+- **D15** (pip-h5py CI leg) and **D17** (oriented color SVD): approved. Each lands on its own on
+  `dev-core-cleanup`, not on the feature branch.
+- **D24:** this restructuring, in [X_decisions_docs_r_coordination.md](X_decisions_docs_r_coordination.md), X.1.4.
 
-| ID | Question | Recommendation | Fallback | Decide before |
-|---|---|---|---|---|
-| D15 | Add a CI leg with h5py from pip? The process then loads two HDF5 libraries, as most local installs do | **Yes:** one leg next to the conda-forge matrix, which has one shared library. It waited for P2.8 and P8.4, and both are done. So far this setup is tested only by hand | conda-forge only | PL.0 |
-| D9 | Add a z-jitter to a 3D layout whose start has fewer than 3 columns? Today z starts at 0 for every cell | **Yes:** seeded, 1e-4. The output changes only in that case (T3) | Leave it, and document the flat z | PL.4 |
-| D17 | Orient the SVD in `compute_node_colors`? Its signs are arbitrary, so colors differ between Linux and macOS | **Yes:** `orient_svd`. T3 for colors where the sign differs, in R too. PL.6 regenerates the `colors` goldens anyway, and they can then be checked at T2 | Keep `colors` at `report` in `tolerances.yaml` | PL.6 |
+## What changed on 2026-12-31
 
-Record each answer here and in [X_decisions_docs_r_coordination.md](X_decisions_docs_r_coordination.md), X.1.4.
+| Plan of 2026-12-13 | Now |
+|---|---|
+| PL.2 deletes uwot before the implementer starts. That deletion is what keeps the implementer from seeing uwot | uwot stays. A clean-room clone keeps the implementer away from it instead: a sparse checkout without the uwot files, built with `LIBACTIONET_WITH_UWOT=OFF` |
+| `layoutNetwork(G, init, UmapLayoutParams, ExecutionPolicy)` replaces both overloads | New code goes only in new files (`layoutUmap`). The uwot overloads and binding stay until Stage 3 |
+| Remove `leopold`, `leopold2`, `ai` and `aj`; deprecate `pcg_rand`, `rng_type` and `grain_size` | All stay for `engine="uwot"`. With `engine="actionet"`, the uwot-only arguments warn that they are ignored, and the leopold methods raise. Removal and deprecation happen in Stage 3 |
+| Regenerate the `layout` and `colors` goldens (T3) | The uwot goldens stay (T0 on the default path). The new engine gets its own goldens |
+| PL.4 forces `actionet-r` to move its pin | R is untouched until Stage 3 |
+| PL.0 notices first | Moved to Stage 3 |
+| D9 z-jitter in the pipeline for every layout | New engine only |
+| D15 and D17 inside PL | Own changes on `dev-core-cleanup`, now |
+| The spec author may have read uwot | The spec author is clean too |
+| Datasets `toy`, `scale_25k`, `scale_200k`, `atlas` | Harness names: `small_full`, `scale_subset_25k`, `scale_subset_200k`, and the atlas through `ACTIONET_ATLAS_H5AD` |
 
 ## Constraints (from `context/DECISIONS.md`; do not re-litigate)
 
-- "Execution policy and parallel safety": no exception escapes an OpenMP region; cancellation goes
+- "Execution policy and parallel safety": no exception escapes an OpenMP region. Cancellation goes
   through the policy token or the binding's scope.
 - "Boundary views alias only into const consumers": the layout reads the graph and the initial
   coordinates through views and never writes to them.
-- "OpenMP as hard requirement", and the HPC build guardrails: no new build or runtime dependencies.
-- R parity rule (README): the `actionet-r` glue switches in the same logical change as the submodule
-  bump, and the change is logged in `src/libactionet/TODO.md`.
+- "OpenMP as hard requirement" and the HPC build guardrails: no new build or runtime dependencies.
+- "Third-party code is changed only through patch files": the uwot files stay byte-for-byte as they are.
+- R parity rule (README): `actionet-r` switches its glue in the same logical change as its submodule
+  bump (Stage 3). The change is logged in `src/libactionet/TODO.md`.
 - The provenance protocol below is mandatory.
 
-## Licensing scope (Verified 2026-12-10)
+## Licensing scope (verified 2026-12-10; extended 2026-12-31)
 
-Files to remove, all under `src/libactionet/`:
-- `include/extern/uwot/` (all 10 headers). Only `coords.h`, `epoch.h`, `gradient.h`, `optimize.h`,
-  `sampler.h`, `tauprng.h` and `update.h` are compiled in; `perplexity.h`, `supervised.h` and
+Files removed in Stage 3, all under `src/libactionet/`:
+- `include/extern/uwot/`, all 10 headers. Only `coords.h`, `epoch.h`, `gradient.h`, `optimize.h`,
+  `sampler.h`, `tauprng.h` and `update.h` are compiled in. `perplexity.h`, `supervised.h` and
   `transform.h` are dead.
-- `src/visualization/_UmapFactory.hpp`: its header calls it a modified copy of the `UmapFactory` in
+- `src/visualization/_UmapFactory.hpp`. Its header calls it a modified copy of the `UmapFactory` in
   uwot's Rcpp interface.
-- `src/visualization/_uwot_rng.hpp` and `_uwot_parallel.hpp`: added in `880be74` ("License cleanup")
-  as MIT replacements for the GPL `rng.h` and `rparallel.h`. They reproduce those files' public names
-  and seed layout, so they are treated as derived.
-- `src/visualization/uwot_actionet.cpp`, `include/visualization/uwot_actionet.hpp`,
-  `include/visualization/UwotArgs.hpp` and `include/visualization/OptimizerArgs.hpp`: ACTIONet glue
-  modeled on uwot's interface.
-- `src/visualization/find_ab.cpp` and `include/visualization/find_ab.hpp`: from umappp, which is
+- `src/visualization/_uwot_rng.hpp` and `_uwot_parallel.hpp`. These were added in `880be74` ("License
+  cleanup") as MIT replacements for the GPL `rng.h` and `rparallel.h`. They reproduce those files'
+  public names and seed layout, so they are treated as derived.
+- ACTIONet glue modeled on uwot's interface: `src/visualization/uwot_actionet.cpp`,
+  `include/visualization/uwot_actionet.hpp`, `include/visualization/UwotArgs.hpp` and
+  `include/visualization/OptimizerArgs.hpp`.
+- `src/visualization/find_ab.cpp` and `include/visualization/find_ab.hpp`, from umappp, which is
   itself a port of uwot.
+- **Added 2026-12-31:** `_EXCLUDE/extra/visualization_ext.cc`. It uses `uwot::Coords`. It is tracked
+  but not built.
+- `include/extern/pcg/`. Only `_uwot_rng.hpp` uses it. Its `vendor/vendored.toml` entry goes with the
+  files, and so does the entry of `uwot`.
 
-Also remove `include/extern/pcg/`: only `_uwot_rng.hpp` uses it. Delete the `pcg` and `uwot` entries of
-`vendor/vendored.toml` with the files; `vendor/vendor.py check` then covers everything that is left.
+ACTIONet glue that calls the scope and goes with it in Stage 3:
+- `src/visualization/layout_network.cpp` and `include/visualization/layout_network.hpp`. Both are pure
+  glue: the two `layoutNetwork` overloads, and the default constants `LR_OPT_ALPHA` and `ADAM_*`, which
+  come from `UwotArgs.hpp` / `OptimizerArgs.hpp`.
+- The `layout_network` binding (moved to `src/actionet/bindings/wp_layout_uwot.cpp` in PL.2).
 
 Out of scope:
-- The other vendored libraries: Armadillo, hnswlib, aarand and colorspace. PL.0 adds their notices, and the one of
-  fastapprox: P8 removed its files, but the `jsd` distance still uses its `fasterlog2` formula. StatsLib and gcem were unused and are gone (2026-12-28).
-- IRLB, which was derived from the GPL-3 R package irlba. PI replaced it on 2026-12-28
-  ([PI_irlb_cleanroom.md](PI_irlb_cleanroom.md)), so removing uwot is the last step to an MIT/BSD-only package.
-- `actionet-r`: it has no uwot code of its own and gets the cleanup through its `src/libactionet`
-  submodule.
-- Git history: earlier commits and tags still contain the uwot files. PL keeps them out of every
-  future release and does not rewrite history. Whether that matters is the maintainer's call.
+- The other vendored libraries: Armadillo, hnswlib, aarand and colorspace, plus fastapprox's
+  `fasterlog2` formula, which the `jsd` distance uses. Stage 3 adds their notices.
+- Git history. Earlier commits and tags still contain the uwot files.
 
-## Provenance protocol
+## Provenance protocol (adapted 2026-12-31)
 
-**Sources the spec may cite** (and the only ones the implementer may consult):
+**Sources** the spec may cite and the implementer may consult:
 - the UMAP paper (McInnes, Healy and Melville, 2018, arXiv:1802.03426);
 - umap-learn (BSD-3), for the edge pruning, the epochs-per-sample schedule, the negative-sample
   schedule, the gradient clamp, the linear learning-rate decay, the default `n_epochs` and the a/b
@@ -108,36 +139,65 @@ Out of scope:
 - LargeVis (Tang et al., 2016) and its reference implementation (Apache-2.0);
 - SplitMix64 (Vigna, public domain), and Lemire's multiply-shift bounded random draw (2019).
 
-**Roles:**
-- **Spec author.** Writes `PL_umap_layout_spec.md` in PL.1: behavior, formulas, constants and
-  contracts, each with its citation, and no code. The agent that planned PL has read uwot, so it may
-  write the spec but must not implement it.
-- **Spec reviewer.** A separate agent or person checks the spec for anything specific to uwot (type
-  or function names, internal structure, comments) and signs it off in the spec file.
-- **Implementer.** A fresh agent session that has never seen uwot or umappp does PL.3 and PL.4 from the
-  spec, this file's "Design" section and the cited sources. It starts after PL.2 has deleted the
-  files. It must not inspect the history of the removed paths (`git log -p`, `git show <old>:<path>`)
-  and must not fetch uwot or umappp. It records every source it consulted in the Results section.
-- **Independence reviewer.** In PL.5, a separate agent compares the new files with the removed files at
-  the pre-removal commit and records the result. Only this reviewer reads both.
+**Off limits** for the spec author, the implementer and the code reviewer:
+- the licensing-scope files and the glue that goes with them;
+- their git history (`git log -p`, `git show <rev>:<path>`, `git cat-file` on those paths);
+- uwot and umappp in any form, including web copies.
 
-**Attribution.** If the implementer consults umap-learn source, it is credited (BSD-3) in
-`THIRD_PARTY_NOTICES.md` in PL.6.
+**Roles:**
+
+| Role | Reads uwot? | Steps |
+|---|---|---|
+| Orchestrator (the planning session) | Only the ACTIONet glue that PL.2 moves or guards. Never the licensing-scope files | setup, PL.2, PL.5 runs, PL.6, merges |
+| Spec author (fresh agent) | No. It reads the cited sources, the public parameters of `layout.py`, and this file | PL.1 spec |
+| Spec reviewer (fresh agent) | Yes. It compares the spec with uwot and the glue | PL.1 sign-off |
+| Reference and benchmark agent | No. It runs uwot as a black box | PL.1 capture, PL.5 runs |
+| Implementer (fresh agent, clean-room clone) | No | PL.3, PL.4, and later fixes |
+| Code reviewer (fresh agent) | No. Its findings go back to the implementer | PL.5 |
+| Independence reviewer (fresh agent) | Yes. It compares the new files with the scope files in the same tree | PL.5 |
+
+The implementer records every source it consulted in "Results". If it used umap-learn source, Stage 3
+credits it (BSD-3) in `THIRD_PARTY_NOTICES.md`.
+
+## Working setup
+
+The main checkout stays on whatever branch the user works on. All PL work happens in siblings of it,
+each with its own `.venv` (Python 3.14, the main venv's packages, `pip install --no-deps -e .`).
+
+| Directory | Kind | Branch (parent / libactionet) | Used by |
+|---|---|---|---|
+| `../actionet-python-umap` | linked worktrees (parent and submodule) | `feature/umap-layout` / `feature/umap-layout` | orchestrator |
+| `../actionet-python-umap-ref` | linked worktrees | `feature/umap-layout-ref` / detached at the base | reference agent. A stable uwot build for long runs while PL.2 changes the build. Its commits merge into `feature/umap-layout` |
+| `../actionet-python-umap-cleanroom` | **separate clones** (parent and libactionet), cut after PL.2 | `feature/umap-layout-impl` / `feature/umap-layout-impl` | implementer only |
+
+The clean room uses clones rather than linked worktrees. `git sparse-checkout` turns on
+`extensions.worktreeConfig` in the repository it runs in, and a clone keeps that out of the main
+repositories' configuration.
+- Sparse patterns: everything except the licensing scope, `layout_network.{hpp,cpp}`,
+  `_EXCLUDE/extra/visualization_ext.cc` and the parent's `wp_layout_uwot.cpp`.
+- It is built with `CMAKE_ARGS=-DLIBACTIONET_WITH_UWOT=OFF`.
+- A commit in a sparse checkout keeps the excluded files in the tree. This was checked in a scratch
+  repository on 2026-12-31, and is checked again with `git ls-tree` when the clean room is cut.
+- Its branches reach the worktrees by `git fetch` from the clones.
+
+**CI:** `tests.yml` runs on pushes to `dev`, `main`, `dev-core-cleanup` and `core-cleanup/**`. PL.2
+adds `feature/**`. Every push to `origin` needs the user's approval.
 
 ## File ownership
 
-| Slice | Files |
+| Step | Files |
 |---|---|
-| PL.0 (notices) | new `THIRD_PARTY_NOTICES.md` (parent and submodule), `pyproject.toml` (`license-files` only), `MANIFEST.in`; `.github/workflows/tests.yml` if D15 is approved |
-| PL.1 (reference, spec) | new `tests/benchmark_layout_quality.py`, new `tests/benchmark_results/core_cleanup/PL_reference/` (small artifacts only), new `plans/core_cleanup/PL_umap_layout_spec.md` |
-| PL.2 (removal) | the licensing-scope files (deleted), `src/libactionet/src/visualization/layout_network.cpp`, `src/libactionet/include/visualization/layout_network.hpp`, `src/libactionet/include/libactionet.hpp` (includes only), `src/actionet/bindings/wp_visualization.cpp` (`layout_network` only), `src/actionet/visualization/layout.py` (`layout_network` only) |
-| PL.3 (core) | new `src/libactionet/include/visualization/umap_layout.hpp`, new `src/libactionet/src/visualization/umap_layout.cpp`, `_umap_gradients.hpp`, `_umap_optimizers.hpp`, `_umap_rng.hpp`, `umap_curve_fit.{hpp,cpp}`, `layout_network.{hpp,cpp}`, new `src/libactionet/tests/test_umap_layout.cpp`, `src/libactionet/tests/CMakeLists.txt` |
-| PL.4 (surface) | `src/actionet/bindings/wp_visualization.cpp` (`layout_network` only), `src/actionet/visualization/layout.py` (`layout_network` only), `src/actionet/pipeline.py` (the layout steps 5-6 only), new `tests/test_layout_network.py` (replaces `tests/test_layout_network_uwot_options.py`), `tests/test_binding_strides.py`, `tests/test_const_inputs.py`; `actionet-r`: `src/wr_visualization.cpp`, `R/r_visualization.R`, `R/RcppExports.R`, `src/RcppExports.cpp` |
-| PL.5 (gate) | `tests/benchmark_layout_quality.py`, `plans/core_cleanup/RESULTS.md`, this file's Results |
-| PL.6 (finish) | `tests/core_cleanup/` (layout and colors goldens, `tolerances.yaml`, harness), `context/DECISIONS.md`, `src/libactionet/context/DECISIONS.md`, `src/libactionet/TODO.md`, `THIRD_PARTY_NOTICES.md` |
+| PL.1 reference | new `tests/benchmark_layout_quality.py`, new `tests/benchmark_results/core_cleanup/PL_reference/` (small artifacts only) |
+| PL.1 spec | new `plans/core_cleanup/PL_umap_layout_spec.md` |
+| PL.2 seam | `src/libactionet/CMakeLists.txt`, `src/libactionet/include/libactionet.hpp`, `src/libactionet/tests/CMakeLists.txt`; parent `CMakeLists.txt`, `src/actionet/bindings/{_core.cpp, wp_visualization.cpp, wp_build_info.cpp}`, new `wp_layout_uwot.cpp`; `src/actionet/visualization/layout.py`, new `src/actionet/visualization/_layout_actionet.py` (stub); `src/actionet/pipeline.py` (the layout steps 5-6 only); `tests/conftest.py` (the `requires_uwot` marker), the four uwot test files; `tests/core_cleanup/{harness.py, perf_baseline.py}` (engine fingerprint and cache key); `.github/workflows/tests.yml`; `pyproject.toml` (marker only) |
+| PL.3 core | new `src/libactionet/include/visualization/umap_layout.hpp`, new `src/libactionet/src/visualization/{umap_layout.cpp, _umap_gradients.hpp, _umap_optimizers.hpp, _umap_rng.hpp, umap_curve_fit.hpp, umap_curve_fit.cpp}`, new `src/libactionet/tests/test_umap_layout.cpp`, `src/libactionet/tests/CMakeLists.txt`, `src/libactionet/include/libactionet.hpp` (one include) |
+| PL.4 surface | new `src/actionet/bindings/wp_layout_umap.cpp`, parent `CMakeLists.txt` and `_core.cpp` (one line each), `src/actionet/visualization/_layout_actionet.py`, `src/actionet/pipeline.py` (D9 only), new `tests/test_layout_network.py` |
+| PL.5 gate | `tests/benchmark_layout_quality.py`, `plans/core_cleanup/RESULTS.md`, new `plans/core_cleanup/linux_mkl/PL_LINUX_CHECK.md`, this file's Results |
+| PL.6 finish | `tests/core_cleanup/` (new `layout_actionet` and `colors_actionet` steps and goldens, `tolerances.yaml`), `context/DECISIONS.md` and `src/libactionet/context/DECISIONS.md` (draft entry), `src/libactionet/TODO.md`, new `plans/core_cleanup/PL_FIELD_TESTS.md` |
+| PL.7 removal | the licensing scope and its glue (deleted), `vendor/vendored.toml`, the build option, the uwot tests, `layout.py`, the goldens, `THIRD_PARTY_NOTICES.md` (new, both repos), `pyproject.toml`; `actionet-r` glue |
 
-In `pipeline.py`, PL touches only the two layout steps.
-`compute_node_colors` in `wp_visualization.cpp` and `color_map.cpp` are PL.6's (moved from P6.12 on 2026-12-26).
+In `pipeline.py`, PL touches only the two layout steps. `compute_node_colors` and `color_map.cpp`
+belong to D17.
 
 ---
 
@@ -146,67 +206,60 @@ In `pipeline.py`, PL touches only the two layout steps.
 - `layout` 2D, wall time in seconds at threads 1 / 4 / 14: 15.2 / 5.2 / 2.8 at 25k cells (dRSS
   0.75 GB); 261 / 101 / 41 at 200k cells (dRSS 12.0 GB).
 - (Reported, P6.8) layout peak RSS is 69-91 GB at 1.15M cells.
-- The harness compares layouts loosely (shape, finiteness, Procrustes error reported only), and
-  `colors` is at `report` in `tests/core_cleanup/tolerances.yaml`.
+- The harness compares layouts loosely (shape and finiteness; Procrustes error reported only), and
+  `colors` is at `report` in `tests/core_cleanup/tolerances.yaml` until D17 lands.
 
-## Evidence about the current integration (Verified)
+## Evidence about the current integration (verified; re-checked 2026-12-31)
 
-1. **Graph and coordinate copies.**
-   - The binding converts the scipy graph with `scipy_to_arma_sparse` and the init with
-     `numpy_to_arma_mat` (`wp_visualization.cpp:50-51`).
-   - The glue copies the graph, prunes the copy, and builds a transposed second copy even in non-batch
-     mode, where it is unused (`uwot_actionet.cpp:133-138`).
-   - `getCoords` makes three copies of the init (`uwot_actionet.cpp:121-131`).
-2. **32-bit counters.** Edge heads, tails, offsets and the loop index are 32-bit
-   (`uwot_actionet.cpp:140-167`). The index overflows at 2^31 edges.
-3. **Dangling references.** `UwotArgs` holds `float& alpha` and `float& gamma`, which point at the
-   source object after a copy (`UwotArgs.hpp:48-49`).
-4. **Seeds aren't portable.** Seeds are drawn through `std::uniform_int_distribution`
-   (`_uwot_rng.hpp:66-77`), whose algorithm the C++ standard doesn't fix. The same seed can therefore
-   give different layouts under libstdc++ and libc++.
-5. **Non-batch results depend on the thread count,** because each chunk of edges gets its own random
-   stream and the chunks depend on the thread count and `grain_size`.
-6. **No cancellation.** The layout runs with the GIL released and never checks for Ctrl-C
-   (`wp_visualization.cpp:73-76`).
+1. **Graph and coordinate copies.** The binding converts the scipy graph with `scipy_to_arma_sparse`
+   and the init with `numpy_to_arma_mat` (`wp_visualization.cpp:50-51`). The glue makes further copies
+   of the graph and the init.
+2. **32-bit counters** in the glue: the edge index overflows at 2^31 edges.
+3. **Dangling references.** `UwotArgs` holds references to `alpha` and `gamma`, which dangle after a
+   copy.
+4. **Seeds aren't portable.** Seeds are drawn through `std::uniform_int_distribution`, whose algorithm
+   the C++ standard doesn't fix.
+5. **Non-batch results depend on the thread count and `grain_size`.**
+6. **No cancellation.** The binding releases the GIL with a plain `gil_scoped_release`
+   (`wp_visualization.cpp:73-76`), not `interruptible()`.
 7. **Current defaults** (`layout.py:13-45`): `method="umap"`, `batch=True`, `opt_method="adam"`,
-   `approx_pow=True`, `negative_sample_rate=3.0`, `beta1=0.5`, `beta2=0.9`, `eps=1e-7`,
-   `n_epochs=0` (auto).
+   `approx_pow=True`, `negative_sample_rate=3.0`, `beta1=0.5`, `beta2=0.9`, `eps=1e-7`, `n_epochs=0`
+   (auto), `alpha=-1` (meaning `learning_rate`). The C++ header's own defaults differ
+   (`negative_sample_rate=5`, `approx_pow=false`); the binding passes all of them.
 8. **Unused methods.** `leopold` and `leopold2` appear only in tests
-   (`test_layout_network_uwot_options.py`, `test_binding_strides.py:120`) and in the wrappers.
+   (`test_layout_network_uwot_options.py`, `test_binding_strides.py:102-127`) and in the wrappers.
+9. **No padding in the binding.** `layout.py:200-204` rejects an init with fewer than `n_components`
+   columns. The only zero z is in `pipeline.py:327-331`, when the init has fewer than 3 columns.
+10. **No parameter record.** `layout_network` writes only `obsm[key_added]`.
 
 ## Work taken over from P6
 
-- P6.1 item 3 (32-bit edge-count guard): no longer needed, because offsets are 64-bit.
-- P6.1 item 4 (`UwotArgs` accessors): dropped. `UwotArgs` is deleted, so the R glue changes only
-  once.
-- P6.1 item 5 (3D z-init, decision D9): done in PL.4, only if D9 is approved.
-- P6.2, the layout consumer: the new layout reads CSR rows directly, so it needs neither a transpose
-  nor the symmetric flag.
-- P6.8 (layout without graph copies): PL.3 and PL.4, including init columns sliced before `scale` in
-  `pipeline.py`.
-- P6.9, the layout part: C++ progress honors `verbose` and writes to stderr.
-- P6.12 (color orientation) moved to PL.6 on 2026-12-26; its evidence is in P6. If D17 is approved, regenerate the `colors`
-  goldens once, in PL.6.
+- P6.1 item 3 (32-bit edge-count guard): not needed in the new engine, whose offsets are 64-bit.
+- P6.1 item 4 (`UwotArgs` accessors): dropped. `UwotArgs` is deleted in Stage 3.
+- P6.1 item 5 (3D z-init, D9): approved for the new engine only, and done in PL.4.
+- P6.2, the layout consumer: the new engine reads CSR rows directly.
+- P6.8 (layout without graph copies): PL.3 and PL.4 for the new engine. The init columns are sliced
+  before `scale` in `pipeline.py` (PL.2, for both engines if it is T0 for uwot).
+- P6.9, the layout part: the new engine's progress honors `verbose` and writes to stderr.
+- P6.12 (color orientation): D17, on its own branch.
 
 ---
 
-## Design
+## Design (of the new engine; unchanged except where marked)
 
-The full functional spec is written in PL.1 (`PL_umap_layout_spec.md`). This section fixes the
-structure, contracts and parameter surface.
+The functional spec is `PL_umap_layout_spec.md` (PL.1). This section fixes the structure, contracts
+and parameter surface.
 
-**Public C++ surface** (`include/visualization/umap_layout.hpp`):
-- `UmapLayoutParams`, a value type with no reference members:
+**Public C++ surface** (`include/visualization/umap_layout.hpp`, new):
+- `UmapLayoutParams`, a value type with no reference members and with its own defaults:
   - method `{umap, tumap, largevis}`, `n_components`, `spread`, `min_dist`, `a`, `b` (0 means fit from
     `spread` and `min_dist`);
   - `n_epochs` (0 means auto), `learning_rate`, `repulsion_strength`, `negative_sample_rate`,
     `approx_pow`, `batch`;
   - optimizer `{adam, sgd}` with `alpha`, `beta1`, `beta2`, `eps`; and `verbose`.
-- `void layoutUmap(const SparseView& G, const DenseView& init, DenseView out, const UmapLayoutParams&,
-  const ExecutionPolicy&)`.
-- `layout_network.hpp`: `layoutNetwork(G, init, UmapLayoutParams, ExecutionPolicy)` replaces both
-  current overloads. Neither front end uses the flat-argument overload, and the `UwotArgs` overload goes
-  with `UwotArgs`.
+- `void layoutUmap(const SparseView& G, const DenseView& init, DenseView out, const UmapLayoutParams&, const ExecutionPolicy&)`.
+- An `arma` overload of `layoutUmap`, for the R glue in Stage 3. **(2026-12-31)** `layoutNetwork`
+  keeps its uwot overloads until Stage 3, when it becomes a thin forwarder to `layoutUmap`.
 
 **Methods.**
 - `umap`: exact pow, or a fast pow when `approx_pow` is set.
@@ -214,20 +267,20 @@ structure, contracts and parameter surface.
 - `largevis`.
 
 **Semantics** (from the cited sources; constants and formulas go in the spec, with citations):
-- Edges with `w < w_max / n_epochs` are pruned; `epochs_per_sample = w_max / w`.
+- Edges with `w < w_max / n_epochs` are pruned, and `epochs_per_sample = w_max / w`.
 - Negative samples come from the epoch-accumulator schedule at `negative_sample_rate`.
 - The learning rate decays linearly.
 - Gradient components are clamped to ±4.
 - The UMAP and LargeVis gradients use their sources' constants.
 - Adam uses bias correction. The current public defaults (`beta1=0.5, beta2=0.9, eps=1e-7`) are kept.
 - `n_epochs = 0` means 500 epochs when n ≤ 10k, otherwise 200.
-- a/b come from a two-parameter Levenberg-Marquardt fit of `1/(1+a x^(2b))` to the target curve on 300
-  points in `(0, 3*spread]`.
+- a and b come from a two-parameter Levenberg-Marquardt fit of `1/(1+a x^(2b))` to the target curve, on
+  300 points in `(0, 3*spread]`.
 - `approx_pow=True` uses float `exp2f(b * log2f(d2))`. If PL.5 shows no speed difference over
-  `std::pow`, the flag becomes a deprecated no-op.
+  `std::pow`, the flag is kept as accepted but has no effect in the new engine.
 
 **Update modes.**
-- `batch=true` (the default, used by the pipelines):
+- `batch=true` (the default, which the pipelines use):
   - the loop runs in parallel over head vertices, one CSR row each, through `parallel_for_safe` with a
     dynamic schedule;
   - every gradient is computed from the coordinates at the start of the epoch and accumulated per head
@@ -245,7 +298,7 @@ structure, contracts and parameter surface.
   as-is in a future CUDA kernel.
 
 **Memory.**
-- The graph is read through a `SparseView` (CSR, f32 or f64 values, i32 or i64 indices); CSC input is
+- The graph is read through a `SparseView` (CSR, f32 or f64 values, i32 or i64 indices). CSC input is
   converted once. No `arma::sp_mat` copy is made.
 - Per-edge state is 16 bytes: tail (u32), `epochs_per_sample`, next sample and next negative sample
   (f32 each). Row offsets are u64.
@@ -253,224 +306,262 @@ structure, contracts and parameter surface.
 - `init` is read straight into the float buffer, and the result is written straight into the caller's
   f64 output.
 
-**Python, R and pipeline.**
-- `layout.py`:
-  - remove `leopold`, `leopold2`, `ai` and `aj`;
-  - `pcg_rand`, `rng_type` and `grain_size` stay accepted for the existing callers. They raise a
-    `DeprecationWarning` when set to non-defaults and are otherwise ignored;
-  - remove "uwot" from the docstrings (`docs/api/visualization.md` renders them).
-- `wp_visualization.cpp`: use `held_sparse`, then `held_dense` sliced to `n_components`, then
-  `interruptible()`, and return a numpy array the result is written into directly.
-- `pipeline.py`: slice the init columns before `scale`. Apply the D9 z-jitter only if D9 is approved.
-- `actionet-r`:
-  - `wr_visualization.cpp` switches to `UmapLayoutParams`;
-  - `r_visualization.R` drops `leopold`, `leopold2`, `ai` and `aj`, and deprecates `rng_type`,
-    `pcg_rand` and `grain_size`;
-  - regenerate `RcppExports`.
+**Python and pipeline (2026-12-31).**
+- `layout_network(..., engine=None)` picks the engine in this order: the argument, then
+  `ACTIONET_LAYOUT_ENGINE`, then `"uwot"`. In a build without uwot, the last fallback is `"actionet"`.
+  `engine="uwot"` raises `ValueError` in such a build.
+- With `engine="actionet"`:
+  - `pcg_rand`, `rng_type`, `grain_size`, `ai` and `aj` warn when set to non-defaults, and are ignored;
+  - `method="leopold"` and `"leopold2"` raise `ValueError`.
+- `uns[f"{key_added}_params"]` records the engine and the resolved parameters, for both engines.
+- `run_actionet(..., layout_engine=None)` passes the engine to both layout steps.
+- D9: when the pipeline's 3D init has fewer than 3 columns and the engine is `"actionet"`, the z column
+  is a seeded N(0, 1e-4) draw added after `scale`, so it stays at 1e-4. With uwot, z stays flat.
 
 ---
 
-## PL.0 Notices (independent; can land now)
+## Stage 0: own changes on `dev-core-cleanup`
 
-**Change:**
-- Add `THIRD_PARTY_NOTICES.md` in both repos:
-  - one section per vendored library (Armadillo, hnswlib, pcg until it is removed, aarand, colorspace), for
-    fastapprox's formula, and for pybind11, each with its upstream URL, version, license name and license text. All of
-    these except pybind11's are in `src/libactionet/vendor/vendored.toml` and next to the vendored files; fastapprox's
-    is `src/libactionet/vendor/notices/fastapprox.txt`;
-  - Armadillo's `NOTICE.txt`, as Apache-2.0 requires;
-  - no entries for uwot or umappp; they are removed before the next release.
-- Ship the file in the sdist and in the wheel's `.dist-info/licenses/`: list it in
-  `project.license-files` and in `MANIFEST.in`.
-- If D15 is approved: one leg in `.github/workflows/tests.yml` that installs h5py from pip.
-- Done already (2026-12-26): the stale GPL item at the top of `src/libactionet/TODO.md` points to PL.
+**D17, oriented SVD in `compute_node_colors`** (`core-cleanup/d17-color-orientation`, both repos).
+- `color_map.cpp:21` takes `svd_econ(U, s, V, coords, "left", "std")`. With an empty `V`, `orient_svd`
+  (`utils_internal/utils_decomp.cpp:470`) does nothing. Take both factors (V is 3 x 3), then call
+  `orient_svd(U, V)`.
+- T3 for colors wherever the sign differs. The `colors` golden is regenerated, `steps.colors.portable`
+  moves from `report` to T2, and a test checks that colors don't change when the signs of the SVD flip.
+- `DECISIONS.md` in both repos, the ledger row, and the R follow-up in `src/libactionet/TODO.md`.
 
-**Test:** `python -m build`, then list the sdist and wheel contents and confirm the file is present.
+**D15, pip-h5py CI leg** (`core-cleanup/d15-pip-h5py`, parent only). One `include` leg in the `python`
+job of `tests.yml`, with h5py from pip. The leg asserts that `_core` and h5py load two libraries.
 
-## PL.1 Reference capture and spec
+## Stage 1: the new engine, opt-in
 
-**Change:**
-- New `tests/benchmark_layout_quality.py`, reusing `tests/benchmark_support.py` and the harness
-  datasets (toy, `scale_25k`, `scale_200k`, and the atlas if available). On the current code:
-  - run the `run_actionet` layout recipe (2D, then 3D from the 2D result) with seeds 0, 1 and 2, at
-    1, 4 and 14 threads;
-  - record wall time and peak RSS;
-  - record the metrics below for each seed, which gives uwot's own seed-to-seed spread.
-- **Metrics.** scipy only; scikit-learn is not a dependency.
-  - Neighborhood preservation at k = 15: for each cell in a fixed 10k sample, the overlap between its
+### PL.1 Reference capture and spec (in parallel)
+
+**Reference** (reference agent, in `../actionet-python-umap-ref`):
+- New `tests/benchmark_layout_quality.py` on `tests/benchmark_support.py`, with
+  `--engines uwot,actionet`. Engines missing from the build are skipped.
+- It runs the pipeline's layout recipe: 2D, then 3D from the 2D result, as `op_layout` in
+  `tests/core_cleanup/harness.py:1715` does. Seeds 0, 1 and 2; threads 1, 4 and 14; datasets
+  `small_full`, `scale_subset_25k`, `scale_subset_200k`, and the atlas if `ACTIONET_ATLAS_H5AD` is set.
+- **Metrics**, with scipy only (scikit-learn is not a dependency):
+  - neighborhood preservation at k = 15: on a fixed sample of 10k cells, the overlap between a cell's
     15 highest-weight graph neighbors (all of them if it has fewer) and its 15 nearest neighbors in the
-    embedding (`scipy.spatial.cKDTree`).
-  - Label neighbor purity at k = 15: the fraction of a cell's 15 nearest embedding neighbors that share
-    its label (`label_key` from `benchmark_support.py`: `CellLabel` or `CellType`).
-  - Trustworthiness at k = 15 (Venna and Kaski, 2001), on the 10k sample, against the reduction
-    `S_r`.
-  - Procrustes error against the seed-0 reference (reported only).
-- **a/b grid.** Record the current `a` and `b` for `spread` in {0.5, 1, 2} crossed with `min_dist` in
-  {0.001, 0.01, 0.1, 0.5, 1}, plus the pairs the pipelines use.
-- **Artifacts.** Commit only the small ones (metrics JSON, the a/b grid, toy coordinates) under
-  `tests/benchmark_results/core_cleanup/PL_reference/`. Keep the large coordinates locally under
-  `data/` (not synced) and commit their SHA-256 checksums.
-- **Spec.** Write `plans/core_cleanup/PL_umap_layout_spec.md` under the provenance protocol. It
-  contains:
-  - the objective;
-  - each method's attractive and repulsive gradients, with constants and citations;
-  - the pruning rule, the epochs-per-sample and negative-sample schedules, and the learning-rate decay;
-  - the SGD and Adam updates;
-  - the batch and in-place modes, and the gradient scaling derived from the objective;
-  - the random-number definition, with test vectors;
-  - the curve fit, and the `n_epochs` default;
-  - the input and output contracts, and the threading, determinism and cancellation contracts;
-  - the parameter table, with defaults and deprecations;
-  - the reviewer's sign-off.
+    embedding (`scipy.spatial.cKDTree`);
+  - label neighbor purity at k = 15 (`CellLabel` or `CellType`);
+  - trustworthiness at k = 15 (Venna and Kaski, 2001) against the reduction;
+  - Procrustes error against seed 0 (reported only);
+  - wall time and peak RSS.
+- **a/b reference grid:** `spread` in {0.5, 1, 2} x `min_dist` in {0.001, 0.01, 0.1, 0.5, 1}, plus the
+  pairs the pipelines use. It is fitted with `scipy.optimize.curve_fit` on the target curve that
+  umap-learn fits. The C++ test of the curve fit checks against this grid and umap-learn's published
+  value for `spread=1, min_dist=0.1`.
+- **Artifacts:** small ones go to `tests/benchmark_results/core_cleanup/PL_reference/`. Large
+  coordinates stay under `data/`, and their SHA-256 sums are committed. These are the uwot baseline
+  after Stage 3.
 
-**Acceptance:** the artifacts are committed or checksummed, and the spec is signed off by its
-reviewer.
+**Spec** (spec author, then spec reviewer). `plans/core_cleanup/PL_umap_layout_spec.md`, modeled on
+`PI_lanczos_spec.md`:
+- provenance;
+- the objective, and each method's attractive and repulsive gradients, with constants;
+- pruning, the epochs-per-sample and negative-sample schedules, the learning-rate decay, the clamp;
+- SGD and Adam, with `alpha=-1` meaning `learning_rate`;
+- the batch and in-place modes, and the gradient scaling derived from the objective;
+- the random-number definition, with test vectors;
+- the curve fit and the `n_epochs` default;
+- the contracts:
+  - input validation;
+  - threading, determinism and cancellation;
+  - `verbose=False` prints nothing;
+- the parameter table, with the uwot-only arguments marked "ignored with a warning";
+- D9;
+- the reviewer's sign-off.
 
-## PL.2 Removal
+PL.3 starts only after the sign-off.
 
-**Change:**
-- Delete every file in the licensing scope, and their includes in `layout_network.cpp`,
-  `layout_network.hpp` and `libactionet.hpp`.
-- Remove the `layoutNetwork` overloads and the `layout_network` binding. The Python `layout_network`
-  raises `NotImplementedError` on the topic branch.
-- The build stays green. Tests that call `layout_network`, or `run_actionet` with a layout step, are
-  expected to fail until PL.4. Record that list here, and check at PL.4 that it is empty again.
-- `actionet-r` pins its submodule, so it is unaffected until PL.4 bumps it.
+### PL.2 Coexistence seam (orchestrator; T0 for uwot)
 
-## PL.3 Core (fresh agent, spec only)
+All of it lands before the clean room is cut.
+- **Build option.** `option(LIBACTIONET_WITH_UWOT "Build the uwot-based layout (GPL-3; removed in PL Stage 3)" ON)`.
+  - When OFF, a `list(FILTER SOURCES_VISUALIZATION EXCLUDE ...)` drops `uwot_actionet.cpp`,
+    `find_ab.cpp` and `layout_network.cpp`. This follows the HDF5 filter at `CMakeLists.txt:93-100`.
+  - When ON, `target_compile_definitions(actionet PUBLIC LIBACTIONET_WITH_UWOT)`.
+  - `libactionet.hpp:43` includes `layout_network.hpp` only under that definition.
+- **Binding split (a move, T0).**
+  - The `layout_network` binding moves from `wp_visualization.cpp:37-79,94-106` to
+    `wp_layout_uwot.cpp` (`init_layout_uwot`). The parent `CMakeLists.txt` adds the file only with
+    uwot, and `_core.cpp` calls it under the definition.
+  - `build_info()` reports `layout_engines`.
+- **Python dispatch** in `layout.py`, as in "Design". The new engine is a stub in `_layout_actionet.py`
+  that raises `NotImplementedError` until PL.4. The engine name is resolved and validated on every
+  call, as `backed_io_engine()` does in `io/native_h5ad.py:56-62`.
+- **Parameter record** `uns[f"{key_added}_params"]`: the one change on the uwot path. It adds a key and
+  leaves the coordinates as they are.
+- **Pipeline.** Add `layout_engine`. Slice the init before `scale`. A before/after `run_actionet` on
+  `small_full` must give bitwise-equal `obsm`; if it doesn't, the slicing applies to the new engine only.
+- **Tests and harness.**
+  - A `requires_uwot` marker covers `test_layout_network_uwot_options.py`, the layout cases of
+    `test_binding_strides.py` and `test_const_inputs.py`, the stderr check of
+    `test_network_robustness.py:389`, and the uwot `layout` and `colors` goldens.
+  - `ACTIONET_LAYOUT_ENGINE` goes into the harness fingerprint and env record, and into
+    `perf_baseline`'s cache key.
+- **CI.** Add `feature/**` to the triggers. Add a C++ job and a Python leg with
+  `-DLIBACTIONET_WITH_UWOT=OFF`.
+- **Docs.** The `engine` and `layout_engine` docstrings. The environment switch is recorded here and in
+  the draft decision. It moves to `context/MAINTAINER_NOTES.md` ("Private switches") once that file
+  exists on this branch; it is new on `docs-cleanup`.
+- **Acceptance.**
+  - Full build: all suites pass, and the `layout` and `colors` goldens are unchanged.
+  - The OFF build: all suites pass, except the `requires_uwot` skips and the stub.
 
-**Change:** implement the Design above from the spec.
-- `umap_layout.cpp`:
-  - edge preparation from the CSR view: prune, compute `epochs_per_sample`, and build per-edge state
-    with u64 offsets;
-  - the epoch driver for both modes, on `parallel_for_safe` and the policy's thread count;
-  - progress messages through `stderr_printf` when `verbose`, at most about once per 10% of epochs.
-- `_umap_gradients.hpp`, `_umap_optimizers.hpp`, `_umap_rng.hpp`, and `umap_curve_fit.{hpp,cpp}`.
-- `layoutNetwork(G, init, UmapLayoutParams, ExecutionPolicy)`: an `arma` adapter over `layoutUmap`,
-  for the R glue.
-- Validate inputs up front, with `std::invalid_argument`:
-  - G square, and `init` rows equal to `n`;
-  - `n_components` at least 1, and `init` columns at least `n_components`;
-  - finite weights and coordinates;
-  - positive `spread`, `negative_sample_rate` and `learning_rate`;
-  - `min_dist` at least 0.
+### PL.3 Core (implementer, clean room, from the signed-off spec only)
 
-**Tests (`src/libactionet/tests/test_umap_layout.cpp`, registered in `tests/CMakeLists.txt`):**
-- the curve-fit `a, b` match the PL.1 grid (`rtol=1e-3`) and umap-learn's published value for
+New files only (see "File ownership"). The engine is built on `core/parallel.hpp` and `core/views.hpp`,
+and prints with `stderr_printf`. The pattern is `network/network_measures.cpp`: a view overload plus an
+arma convenience overload, with `with_indices`, `cancellation_point` and `parallel_for_safe`.
+
+Validate inputs up front, with `std::invalid_argument`:
+- G square, and `init` rows equal to `n`;
+- `n_components` at least 1, and `init` columns at least `n_components`;
+- finite weights and coordinates;
+- positive `spread`, `negative_sample_rate` and `learning_rate`;
+- `min_dist` at least 0.
+
+**Tests** (`src/libactionet/tests/test_umap_layout.cpp`, registered as in `tests/CMakeLists.txt:58-60`
+with `test_common.hpp`):
+- the curve fit matches the PL.1 grid (`rtol=1e-3`) and umap-learn's published value for
   `spread=1, min_dist=0.1`;
 - each method's gradient matches a finite difference of its objective;
 - over a full schedule, each edge is sampled the expected number of times and gets the expected number
   of negative samples;
 - fixed random-number test vectors (the same on every platform), and a uniformity check on the bounded
   draw;
-- edge preparation matches a reference built by brute force on random graphs, including empty rows,
-  pruned rows, f32 and f64 values, and i32 and i64 indices;
+- edge preparation matches a brute-force reference on random graphs, including empty rows, pruned rows,
+  f32 and f64 values, and i32 and i64 indices;
 - batch output is bitwise equal at 1, 2, 4 and 8 threads;
 - a cancellation request stops the run within one epoch, and an exception thrown in the parallel body
   surfaces after the region;
-- the edge-offset arithmetic stays correct above 2^32 (test the helper directly; don't allocate a
-  graph that big).
+- the edge-offset arithmetic stays correct above 2^32 (test the helper directly).
 
-## PL.4 Python, R and pipeline surface
+### PL.4 Surface for the new engine (implementer, clean room)
 
-**Change:** as in the Design: the binding, `layout.py`, the two layout steps of `pipeline.py`, and the
-`actionet-r` glue. The R change lands in the same logical change as the submodule bump that `actionet-r`
-picks up.
-
-**Tests:**
-- `tests/test_layout_network.py` (new; replaces `tests/test_layout_network_uwot_options.py`):
-  - the three methods run, and an invalid method (including `leopold`) raises `ValueError`;
-  - `pcg_rand`, `rng_type` and `grain_size` warn when set to non-defaults;
+- **Binding.** `wp_layout_umap.cpp` (always compiled): `held_sparse(G)`, then `held_dense` of `init`
+  sliced to `n_components`, then `interruptible(thread_no, ...)`. It writes into the numpy array it
+  returns. The pattern is `wp_network.cpp:65-76`.
+- **Python.** `_layout_actionet.py` implements the rules in "Design".
+- **Pipeline.** D9.
+- **Tests:** a new `tests/test_layout_network.py`, parametrized by engine where it applies:
+  - the three methods;
+  - an invalid method (including `leopold` with the new engine) raises `ValueError`;
+  - the uwot-only arguments warn;
   - batch output is identical at 1 and 4 threads;
-  - f32 graph weights, i64 indices, and strided or C-order init all work;
-  - Ctrl-C interrupts a long layout (reuse the `tests/test_parallel_safety.py` pattern).
-- `tests/test_binding_strides.py`: switch the layout case from `leopold2` to `umap`.
-- `tests/test_const_inputs.py`: the layout inputs are unchanged after the call.
-- The test list recorded in PL.2 passes again.
+  - f32 weights, i64 indices, and strided or C-order init all work;
+  - Ctrl-C interrupts a long layout (`tests/test_parallel_safety.py`'s `_interrupt_latency`);
+  - the inputs are unchanged after the call (`test_const_inputs._call_and_check`);
+  - `verbose=False` prints nothing;
+  - `tests/backed/test_run_actionet_persist.py` passes with `ACTIONET_LAYOUT_ENGINE=actionet`: backed
+    and in-memory runs are equal at one thread.
+- **Acceptance.** All suites pass in the clean room's OFF build, where the new engine is the default.
 
-## PL.5 Gate
+### PL.5 Gate
 
-Compare against the PL.1 artifacts. The margins are provisional; adjust them after the first run.
-- **Neighborhood preservation, label purity and trustworthiness:** for each dataset and dimension,
-  each new mean is at least uwot's mean minus `max(0.01, 2 x uwot's seed-to-seed standard
-  deviation)`.
-- **Wall time:** no slower than uwot at 1, 4 and 14 threads on `scale_25k` and `scale_200k`.
-- **Memory:** 200k dRSS well below the P0 value of 12.0 GB, and at or below the P6.8 target of about
-  13 GB at 1.15M cells (measured on the atlas, or extrapolated from 200k).
+Merge `feature/umap-layout-impl` into `feature/umap-layout`, and run everything in the full build:
+both engines, and the uwot goldens unchanged. The margins are provisional; adjust them after the
+first run.
+- **Quality:** for each dataset and dimension, the new mean is at least uwot's mean minus
+  `max(0.01, 2 x uwot's seed-to-seed standard deviation)`, for neighborhood preservation, label purity
+  and trustworthiness.
+- **Wall time:** no slower than uwot at 1, 4 and 14 threads, on `scale_subset_25k` and
+  `scale_subset_200k`.
+- **Memory:** 200k dRSS well below the P0 value of 12.0 GB.
 - **Determinism:** batch output bitwise equal across thread counts on every dataset.
-- **Independence:** the independence reviewer runs an identifier and token-shingle similarity scan
-  (normalized tokens, 5-grams, Jaccard per file pair) between each new file and each removed file at
-  the pre-removal commit. Every shared run of 50 tokens or more is reviewed, and the result is
-  recorded.
-- **Visual review:** side-by-side 2D and 3D PNGs per dataset. The maintainer signs off on the output
-  change.
+- **Independence:** an identifier and token-shingle scan (normalized tokens, 5-grams, Jaccard per file
+  pair) of each new file against each scope file. Every shared run of 50 tokens or more is reviewed.
+  The result is recorded, as in PI (`PI_lanczos_spec.md` §10.2).
+- **Code review:** by a clean reviewer. Its findings go back to the implementer.
+- **Linux:** `linux_mkl/PL_LINUX_CHECK.md`, run by the user on the server. It covers GCC and Clang,
+  OpenBLAS and MKL, 48 threads, and the atlas's memory.
+- **Visual review:** side-by-side 2D and 3D PNGs per dataset. The maintainer signs off on internal use.
 
-## PL.6 Finish
+### PL.6 Ready for internal testing
 
-**Change:**
-- Regenerate the `layout` and `colors` goldens (T3), together with the color orientation (`orient_svd` in `color_map.cpp`, from P6.12) if D17
-  is approved by then.
-- `tests/core_cleanup/tolerances.yaml` and the harness: add a check that batch layout output is equal
-  at 1 and 4 threads on the capture machine. Keep cross-platform layout comparisons at T2.
-- Add umap-learn to `THIRD_PARTY_NOTICES.md` if the implementer consulted its source.
-- Make the doc and decision updates below.
+- **Goldens.** New `layout_actionet` and `colors_actionet` steps in the harness:
+  - in `STEPS`, `IN_MEMORY_STEPS`, `STEP_FUNCS` and `perf_baseline.STEP_VARIANTS` (`perf_baseline.py:77`
+    asserts that the last two agree);
+  - with their own obsm keys;
+  - a golden for `synthetic_small`, at T2 across platforms;
+  - a check that batch output is equal at 1 and 4 threads.
+- **Records:** a draft entry in both `DECISIONS.md` files, `RESULTS.md`, and the R notes in
+  `src/libactionet/TODO.md`.
+- **Field-test log.** New `PL_FIELD_TESTS.md`. Internal users opt in with
+  `ACTIONET_LAYOUT_ENGINE=actionet`. The Perturb-seq pipeline needs no code change: its defaults
+  `rng_type=""` and `grain_size=1` don't warn.
+
+## Stage 2: field testing
+
+Runs are logged in `PL_FIELD_TESTS.md`. Fixes come from a clean agent, on `feature/umap-layout-impl`.
+The branch merges `dev-core-cleanup` in from time to time. The maintainer's sign-off starts Stage 3.
+
+## Stage 3: PL.7, removal, licensing and R
+
+- Delete the licensing scope and its glue, the `uwot` and `pcg` entries of `vendor/vendored.toml`, the
+  build option, `wp_layout_uwot.cpp` and the `requires_uwot` tests.
+- `engine` defaults to `"actionet"`, and `"uwot"` raises a message that names the removal.
+- `pcg_rand`, `rng_type` and `grain_size` become no-ops that raise a `DeprecationWarning`. `leopold`,
+  `leopold2`, `ai` and `aj` are removed.
+- `layoutNetwork(G, init, UmapLayoutParams, ExecutionPolicy)` forwards to `layoutUmap`, for R.
+- Regenerate the `layout` and `colors` goldens from the new engine (T3), and fold in the `*_actionet`
+  steps.
+- **Licensing:** `THIRD_PARTY_NOTICES.md` in both repos, for Armadillo (with its `NOTICE.txt`),
+  hnswlib, aarand, colorspace, fastapprox's formula, pybind11, and umap-learn if it was used. List it
+  in `project.license-files`, after checking the scikit-build-core version that supports it.
+- **`actionet-r`:** the pin move (item `r-adoption` of the program plan), the glue switch in
+  `wr_visualization.cpp` and `r_visualization.R`, and regenerated `RcppExports`.
+- The final `DECISIONS.md` entry, "UMAP layout implemented in libactionet". Then merge into
+  `dev-core-cleanup`.
 
 ---
 
 ## Validation
 
 ```bash
-pip install -e ".[dev]" -v
+pip install --no-deps -e . -v
 pytest tests -q -m "not benchmark"
-pytest tests/test_layout_network.py tests/test_binding_strides.py tests/test_const_inputs.py tests/test_parallel_safety.py -q
-pytest tests/core_cleanup -q -k "layout or colors"
+ACTIONET_LAYOUT_ENGINE=actionet pytest tests -q -m "not benchmark"
+pytest tests/core_cleanup -q
+CMAKE_ARGS="-DLIBACTIONET_WITH_UWOT=OFF" pip install --no-deps -e . -v && pytest tests -q -m "not benchmark"
 (cd src/libactionet && cmake -B build -DLIBACTIONET_BUILD_TESTS=ON && cmake --build build -j && ctest --test-dir build --output-on-failure)
-python tests/benchmark_layout_quality.py --datasets toy,scale_25k,scale_200k --threads 1,4,14 --seeds 0,1,2
+(cd src/libactionet && cmake -B build-nouwot -DLIBACTIONET_BUILD_TESTS=ON -DLIBACTIONET_WITH_UWOT=OFF && cmake --build build-nouwot -j && ctest --test-dir build-nouwot --output-on-failure)
+python tests/benchmark_layout_quality.py --engines uwot,actionet --datasets small_full,scale_subset_25k,scale_subset_200k --threads 1,4,14 --seeds 0,1,2
 python tests/core_cleanup/perf_baseline.py --steps layout --datasets scale_25k,scale_200k --threads 1,4,14
 ```
 
-`actionet-r`: `R CMD INSTALL .`, then the layout examples, against the bumped submodule.
-
 ## Acceptance
 
+**Stage 1:**
+- The signed-off spec, the implementer's list of sources, and the independence scan are recorded.
+- The PL.5 gate passes, and the maintainer signs off on internal use.
+- The uwot path is unchanged: the goldens are T0, and the `uns` params record is the only addition.
+- The new engine's batch layouts are bitwise equal across thread counts. It is cancellable, and it has
+  no 32-bit edge limits.
+
+**Stage 3:**
 - No file from the licensing scope remains in either repo's working tree, and no source file includes
   one.
-- The provenance record is complete: the signed-off spec, the implementer's list of sources, and the
-  independence scan result.
-- The PL.5 gate passes, and the maintainer has signed off.
-- Batch layouts are bitwise equal across thread counts; the layout is cancellable; there are no 32-bit
-  edge limits.
-- The P6 items taken over are each done (or, for D9, waiting on its decision).
-
-## Docs and `DECISIONS.md`
-
-- A new `context/DECISIONS.md` entry, "UMAP layout implemented in libactionet", mirrored in
-  `src/libactionet/context/DECISIONS.md`. It covers:
-  - the GPL-3 treatment of uwot-derived code, and the provenance protocol;
-  - the intentional output change for `layout` and `colors`, with the PL.5 evidence;
-  - the methods kept, and the removal of `leopold`, `leopold2`, `ai` and `aj`;
-  - the random-number contract: the same seed gives the same random stream on every platform, while
-    floating-point results may still differ across compilers and CPUs;
-  - batch mode is bitwise identical across thread counts, and non-batch mode is not;
-  - the deprecated parameters (`pcg_rand`, `rng_type`, `grain_size`; `approx_pow` if PL.5 makes it a
-    no-op).
-- `src/libactionet/TODO.md`, R follow-ups: the new `layoutNetwork` overload and `UmapLayoutParams`, the
-  removed methods and parameters, the deprecations, and the new layout outputs in R.
-- `docs/api/visualization.md` renders the `layout_network` docstring; check that it renders cleanly.
-- `plans/core_cleanup/RESULTS.md`: PL's gate numbers, tiers and perf deltas.
+- `THIRD_PARTY_NOTICES.md` ships.
+- `actionet-r` has moved.
 
 ## Risks
 
-- **Changed layouts.** Users will see different embeddings. That's why there is a quantitative gate
-  plus maintainer sign-off, and the change is announced in the changelog and `DECISIONS.md`.
-- **Spec leakage.** The spec author has read uwot. The mitigations are a functional-only spec that
-  cites its sources, a reviewer for the spec, a separate implementer, and the PL.5 similarity scan.
-- **Layout missing between PL.2 and PL.4.** The topic branch merges into `dev-core-cleanup` only after
-  PL.6.
-- **R coordination.** The R glue edit, the `RcppExports` regeneration and the submodule bump land
-  together.
+- **Spec leakage.** The spec author and the implementer are both clean, and the spec reviewer and the
+  PL.5 scan check for leakage. The uwot files stay in the tree, so the clean room is a sparse clone,
+  and the off-limits rules forbid git history and web copies.
+- **Long-lived branch.** It merges `dev-core-cleanup` in regularly. Expect conflicts with the
+  `docs-cleanup` work in the docstrings of `pipeline.py` and `layout.py`.
+- **Two engines drift apart in parameters.** One parameter surface, with the engine-specific rules in
+  one place (`_layout_actionet.py`).
+- **Changed layouts** reach users only in Stage 3, after field testing and the maintainer's sign-off.
 
 ## Results
 
-To be filled in as the slices land: decisions taken, the sources the implementer consulted, the
-independence scan result, the gate numbers, deviations and follow-ups.
+To be filled in as the steps land: the sources the implementer consulted, the independence scan
+result, the gate numbers, deviations and follow-ups.
