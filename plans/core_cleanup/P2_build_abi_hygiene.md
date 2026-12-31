@@ -351,7 +351,8 @@ binding if none exists.
 
 **Change:**
 - Default flags: `-O3`.
-- `--native` opts in to `-march=native -mtune=native`, and only those two flags.
+- `--native` opts in to `-march=native -mtune=native`, and only those two flags. (Changed on 2026-12-31: on x86_64 also
+  `-ffp-contract=off`, because GCC fuses by default; `linux_mkl/P8_LINUX_RESULTS.md`, Finding 3.)
 - `--fp-contract-fast` opts in to the contraction flag.
 - Drop `-funroll-loops`, `-fomit-frame-pointer` and `-fno-strict-aliasing`, unless a per-flag bisection
   on the P0 harness shows a gain. Keep `-fno-strict-aliasing` if removing it causes a test failure,

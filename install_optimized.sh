@@ -15,6 +15,10 @@ set -euo pipefail
 #                       ACTIONET_NATIVE=1. The binary is machine-specific: one
 #                       built on a newer node can crash with SIGILL (illegal
 #                       instruction) on older nodes that share the filesystem.
+#                       On x86_64 it also adds -ffp-contract=off, so that the
+#                       compiled loops round as in a portable build. (The l2 and ip
+#                       distances of build_network differ anyway: hnswlib picks other
+#                       SIMD kernels.)
 #   --fp-contract-fast  Add -ffp-contract=fast. Results then differ between builds.
 #   --library-lto       Also apply link-time optimization (LTO) to the static
 #                       libactionet library (-DACTIONET_ENABLE_LIBRARY_LTO=ON).
@@ -87,8 +91,17 @@ cxx_flags="${cxx_flags:+$cxx_flags }-O3"
 if [[ "$native" == 1 ]]; then
     arch="$(uname -m)"
     case "$arch" in
-        x86_64 | amd64) cxx_flags+=" -march=native -mtune=native" ;;
-        # Apple clang rejects -march=native on arm64.
+        x86_64 | amd64)
+            # A CPU flag that brings FMA lets GCC (by default) and Clang fuse a*b+c into one
+            # rounding, in some loops and not in others. Portable x86_64 builds have no FMA.
+            # An -ffp-contract that is already in the flags is kept.
+            if [[ "$fp_contract_fast" == 0 && "$cxx_flags" != *-ffp-contract=* ]]; then
+                cxx_flags+=" -ffp-contract=off"
+            fi
+            cxx_flags+=" -march=native -mtune=native"
+            ;;
+        # Apple clang rejects -march=native on arm64. Portable arm64 builds have FMA and
+        # fuse as well, so nothing is turned off here.
         arm64 | aarch64) cxx_flags+=" -mcpu=native" ;;
         *) echo "[WARN] No native tuning flags known for $arch; building without them." ;;
     esac

@@ -528,13 +528,13 @@ Source builds embed the directories of linked libraries outside the system direc
 ```
 
 - `--native` adds `-march=native -mtune=native` (x86_64) or `-mcpu=native` (arm64). It mostly affects the `l2` and `ip` distances of `build_network`, whose SIMD instructions are chosen at compile time. The default `jsd` distance does not need it: every x86_64 build uses AVX2 or AVX-512 for it when the CPU has them. **The build is machine-specific:** a binary built on a newer node can crash with `SIGILL` (illegal instruction) on older nodes of a heterogeneous cluster that share the install. Build on the oldest node type, or keep one install per node type.
-- `--fp-contract-fast` lets the compiler fuse multiply-adds, so results differ slightly between builds.
+- `--fp-contract-fast` lets the compiler fuse multiply-adds, so results differ slightly between builds. Without it, `--native` turns that off on x86_64 (`-ffp-contract=off`), because GCC would otherwise fuse by default on CPUs with FMA instructions. Fusing makes SVD and batch correction about 5-10% faster.
 - The script honors `ACTIONET_OPENMP_RUNTIME=GNU|INTEL|LLVM` and appends its settings to any `CXXFLAGS` and `CMAKE_ARGS` already set.
 
 The manual equivalent of `--native` on x86_64 (on arm64, use `-mcpu=native`):
 
 ```bash
-CMAKE_ARGS="-DCMAKE_CXX_FLAGS='-O3 -march=native'" pip install .
+CMAKE_ARGS="-DCMAKE_CXX_FLAGS='-O3 -ffp-contract=off -march=native'" pip install .
 ```
 
 ### Platform-Specific Notes
