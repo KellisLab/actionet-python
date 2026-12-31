@@ -1,14 +1,14 @@
 # Core cleanup and optimization program
 
 Date: 2026-11-30
-Status (2026-12-31): P0-P7 and PI are complete. P8 is complete on Linux and audited; CI, the Mac and the merge are open. P9 has not started, but P8 did parts of it (below). PL has not started.
+Status (2026-12-31): P0-P7 and PI are complete. P8 is complete on Linux and macOS, audited and merged into `dev-core-cleanup`; CI is open. P9 has not started, but P8 did parts of it (below). PL has not started.
 
 | Phases | State | Branch |
 |---|---|---|
 | P0 (except the atlas subset profile), P1-P5 with P5.B and the P0-P5 audit | Complete, checked on Linux | `dev` (since 2026-12-26) |
 | P6, P7, D22 (no thread contention between the SVD and OpenBLAS) | Complete, checked on Linux | `dev-core-cleanup` |
 | P6-7 audit, vendored-code update, PI and its audit | Complete, checked on Linux | `dev-core-cleanup` |
-| P8 (without slice E, dense files; with faster backed normalization) | Complete, checked on Linux with GCC, Clang, MKL and `actionet-r` ([linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md)). Audited on 2026-12-31 ([RESULTS.md](RESULTS.md), "Audit after P8"). Open: CI, Mac, merge | `core-cleanup/p8-backed-ops` |
+| P8 (without slice E, dense files; with faster backed normalization) | Complete, checked on Linux with GCC, Clang, MKL and `actionet-r` ([linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md)). Audited on 2026-12-31 ([RESULTS.md](RESULTS.md), "Audit after P8"). Checked on macOS ([P8_MACOS_RESULTS.md](P8_MACOS_RESULTS.md)). Merged into `dev-core-cleanup` on 2026-12-31. Open: CI | `core-cleanup/p8-backed-ops` |
 | PL | Next | - |
 | P9 | Not started. For normalization P8 did parts of P9.6 and P9.8 ([P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md), "What P8 did"). The atlas subset profile is deferred to the end, so its priorities stay provisional | - |
 

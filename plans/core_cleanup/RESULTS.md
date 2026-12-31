@@ -1177,7 +1177,8 @@ Changelog:
 Spec: [P8_backed_compute_operators.md](P8_backed_compute_operators.md); steps: [P8_IMPLEMENTATION_PLAN.md](P8_IMPLEMENTATION_PLAN.md).
 Branch `core-cleanup/p8-backed-ops` in both repos, base `113020e` / `d4a30cf`. Machine: Xeon 8581C, 48 threads; GCC 13.3, OpenBLAS
 (pthreads), libgomp. Builds, scripts and raw results: `/data/actionet_p8_check/`. Everything here is Verified on that machine unless
-marked Reported. Not yet run: macOS and CI (MKL and Clang ran on 2026-12-31, "Other builds").
+marked Reported. Not yet run: CI (MKL and Clang ran on 2026-12-31, "Other builds";
+macOS on 2026-12-31, [P8_MACOS_RESULTS.md](P8_MACOS_RESULTS.md)).
 
 ### Setup
 

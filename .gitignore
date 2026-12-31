@@ -30,6 +30,7 @@ venv_*/
 
 # IDEs
 .vscode/
+.cursor/
 .idea/
 *.swp
 *.swo

@@ -191,8 +191,8 @@ place (at most 3.4e-16 relative in a 600 x 400 example; products of 8 and 40 col
 |---|---|---|
 | CI: `Tests` (Python 3.12 and 3.14, three engines, vendored code, C++ with and without HDF5) | GitHub, on a push | Not run with P8 |
 | OpenBLAS ACTION workflow (check 7 of the pre-P8 list) | GitHub, on a pull request or by hand | Its OpenMP half has never run |
-| Suites, C++ tests and timings on the Mac (M4 Pro) | The user's machine | Not run with P8 |
-| Merge into `dev-core-cleanup` and `dev` | - | Needs approval |
+| Suites, C++ tests and timings on the Mac (M4 Pro) | The user's machine | **Done** on 2026-12-31: [../P8_MACOS_RESULTS.md](../P8_MACOS_RESULTS.md) |
+| Merge into `dev-core-cleanup` and `dev` | - | `dev-core-cleanup`: **done** on 2026-12-31. `dev`: needs approval |
 
 **CI.** Push libactionet first, because the workflows check out the submodule. Pushing `core-cleanup/p8-backed-ops` in the parent starts `Tests`. The
 other workflow by hand:

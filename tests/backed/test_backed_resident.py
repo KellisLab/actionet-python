@@ -716,6 +716,10 @@ def test_default_path_has_no_new_warnings(tmp_path):
     a = backed_adata(tmp_path)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        # anndata 0.13 reads a pandas option that pandas 3.1 deprecates (Pandas4Warning).
+        warnings.filterwarnings("ignore", message="The 'future.infer_string' option is deprecated")
+        # Shown once per process; pyproject.toml ignores it too, but "error" above overrides that.
+        warnings.filterwarnings("ignore", category=an.io.HDF5RuntimeWarning)
         an.run_svd(a, n_components=K, verbose=False)
         an.reduce_kernel(a, n_components=K, verbose=False)
         an.correct_batch_effect(a, batch_key="batch")
