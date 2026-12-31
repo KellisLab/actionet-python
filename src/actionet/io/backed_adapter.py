@@ -33,6 +33,10 @@ class BackedMatrixLocation:
 #: The file that each backed object describes, by id of the object: (path, (device, inode)).
 _described_files: dict[int, tuple[str, tuple[int, int]]] = {}
 
+#: Values that were handles into the file of an object when this module closed it, by id of the object:
+#: (the object, {(slot, key): path of the handle}). Closing the file makes the handles invalid.
+_closed_handles: dict[int, tuple[weakref.ref, dict[tuple[str, str], str]]] = {}
+
 
 def _identity(target: str | int) -> tuple[int, int]:
     """Device and inode of a path or of an open file."""
@@ -41,7 +45,7 @@ def _identity(target: str | int) -> tuple[int, int]:
 
 
 class BackedAnnDataAdapter:
-    """Small compatibility boundary for AnnData 0.12/0.13 backed objects."""
+    """Small compatibility boundary for backed objects of AnnData 0.12.10 to 0.14."""
 
     def __init__(self, adata: AnnData):
         if not bool(getattr(adata, "isbacked", False)):
@@ -61,8 +65,7 @@ class BackedAnnDataAdapter:
         if manager is None:
             raise RuntimeError("AnnData does not expose a backed file manager")
         if not getattr(manager, "is_open", False):
-            mode = getattr(manager, "_filemode", None) or "r+"
-            manager.open(filemode=mode)
+            self.restore_file_handle(getattr(manager, "_filemode", None) or "r+")
         handle = getattr(manager, "_file", None)
         if handle is None:
             raise RuntimeError("AnnData did not provide an open HDF5 file handle")
@@ -117,15 +120,20 @@ class BackedAnnDataAdapter:
             return None
 
         mode = str(getattr(manager, "_filemode", None) or "r+")
-        manager.close()
+        self.close()
         return mode
 
     def restore_file_handle(self, mode: str) -> None:
-        """Reopen a handle previously released by :meth:`release_file_handle`."""
+        """Reopen a handle previously released by :meth:`release_file_handle`.
+
+        Values of ``layers``, ``obsm`` and the others that were handles into the file get new handles at
+        their own paths. Handles into other files stay as they are.
+        """
         manager = getattr(self.adata, "file", None)
         if manager is None:
             raise RuntimeError("AnnData does not expose a backed file manager")
         manager.open(filemode=mode)
+        _reopen_handles(self.adata, _take_closed_handles(self.adata))
 
     @property
     def mode(self) -> str:
@@ -141,8 +149,10 @@ class BackedAnnDataAdapter:
         return "+" in self.mode or self.mode in {"a", "w", "w-", "x"}
 
     def close(self) -> None:
+        """Close the backing file; :meth:`restore_file_handle` gives the handles into it new ones."""
         manager = getattr(self.adata, "file", None)
         if manager is not None:
+            _note_handles(self.adata)
             manager.close()
 
     def real_layer_keys(self) -> list[str]:
@@ -247,22 +257,61 @@ def open_element(node) -> Any:
     return ad.io.sparse_dataset(node) if hasattr(node, "keys") else node
 
 
+def _owner(adata: AnnData) -> AnnData:
+    """The object that holds the values: the file of a view, and its handles, belong to its parent."""
+    return adata._adata_ref if getattr(adata, "is_view", False) else adata
+
+
+def _note_handles(adata: AnnData) -> None:
+    """Note the values that are handles into the open file of an object, before the file is closed."""
+    manager = adata.file
+    if not manager.is_open or getattr(manager, "_file", None) is None:
+        return
+    adata, filename = _owner(adata), os.path.realpath(manager._file.filename)
+    paths = {}
+    for slot in _ALIGNED:
+        # The plain dict behind adata.layers and the others: those check every value when they are
+        # accessed (AnnData 0.12), which fails for a handle into a file that was closed.
+        for key, value in (getattr(adata, f"_{slot}", None) or {}).items():
+            if key is None or not is_file_handle(value):
+                continue
+            node = value if isinstance(value, (h5py.Dataset, h5py.Group)) else value.group
+            if node.id.valid and os.path.realpath(node.file.filename) == filename:
+                paths[slot, key] = node.name
+    for key in [key for key, (ref, _) in _closed_handles.items() if ref() is None]:
+        del _closed_handles[key]
+    _closed_handles[id(adata)] = (weakref.ref(adata), paths)
+
+
+def _take_closed_handles(adata: AnnData) -> dict[tuple[str, str], str]:
+    """The paths that :func:`_note_handles` noted for an object, once."""
+    adata = _owner(adata)
+    ref, paths = _closed_handles.pop(id(adata), (None, {}))
+    return paths if ref is not None and ref() is adata else {}
+
+
+def _reopen_handles(adata: AnnData, paths: dict[tuple[str, str], str]) -> None:
+    """Give values that were handles into the closed file new handles into the open one, at these paths."""
+    if not paths:
+        return
+    adata, file = _owner(adata), adata.file._file
+    for (slot, key), path in paths.items():
+        store = getattr(adata, f"_{slot}")
+        if is_file_handle(store.get(key)) and path in file:
+            store[key] = open_element(file[path])
+
+
 def reattach(adata: AnnData, mode: str, *, load: tuple[str, ...] = ()) -> None:
     """Point a backed object at its file after a rewrite that kept the shape.
 
-    The object keeps its content. Only values that are handles into the file get new handles, and the
-    elements in ``load`` (``"layers/<name>"``), which the rewrite computed, are read into it.
+    The object keeps its content. Only values that were handles into the file get new handles, at their
+    own keys: the rewrite stored them there. The elements in ``load`` (``"layers/<name>"``), which the
+    rewrite computed, are read into it.
     """
-    adata.file.close()
+    BackedAnnDataAdapter(adata).close()
     adata.file.open(filemode=mode)
+    _reopen_handles(adata, {(slot, key): f"{slot}/{key}" for slot, key in _take_closed_handles(adata)})
     file = adata.file._file
-    for slot in _ALIGNED:
-        # The plain dict behind adata.layers and the others: those check every value when they are
-        # accessed (AnnData 0.12), which fails for a handle into the file that was closed.
-        store = getattr(adata, f"_{slot}")
-        for key, value in store.items():
-            if key is not None and is_file_handle(value):
-                store[key] = open_element(file[slot][key])
     from .native_h5ad import matrix_read_ahead  # imports this module
 
     for path in load:
@@ -304,6 +353,7 @@ def attach_values(adata: AnnData | None, path: str, values: dict[str, Any], *, m
     else:
         if not adata.is_view:  # the file manager of a view is that of its parent
             adata.file.close()
+            _take_closed_handles(adata)  # the object gets new values, and handles at their keys
         adata._init_as_actual(None, filename=path, filemode=mode, **arguments)
     for slot, key in in_file:
         getattr(adata, slot)[key] = open_element(adata.file._file[slot][key])

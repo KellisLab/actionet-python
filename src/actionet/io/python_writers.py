@@ -79,6 +79,27 @@ def _sparse_storage_format(matrix) -> str | None:
     return None
 
 
+def _sparse_group(matrix):
+    """The HDF5 group of a sparse matrix in a file, or ``None`` for one in memory."""
+    import h5py
+
+    group = matrix if isinstance(matrix, h5py.Group) else getattr(matrix, "group", None)
+    return group if isinstance(group, h5py.Group) else None
+
+
+def _extendable_datasets(matrix) -> dict[str, bool]:
+    """Which datasets of a sparse output get an unlimited first dimension: at least those whose source has one.
+
+    AnnData writes ``data``, ``indices`` and ``indptr`` so. A matrix in memory is written like that. An output
+    whose number of values is known only once it is written grows, and is unlimited too.
+    """
+    group = _sparse_group(matrix)
+    names = ("data", "indices", "indptr")
+    if group is None:
+        return dict.fromkeys(names, True)
+    return {name: group[name].maxshape[0] is None for name in names}
+
+
 def _sparse_index_dtype(shape: tuple[int, int], nnz: int) -> np.dtype:
     """Choose one coherent scipy index dtype for a sparse matrix."""
     max_required = max(int(shape[0]), int(shape[1]), int(nnz))
@@ -296,6 +317,11 @@ def _write_sparse_subsetted(
         data_dtype = first_block.data.dtype
         indices_dtype = np.promote_types(indices_dtype, first_block.indices.dtype)
 
+    # An output dataset is extendable when its source is, and when it grows while it is written.
+    use_fixed = estimated_nnz is not None and var_idx is None
+    extendable = _extendable_datasets(source_mat)
+    extendable.update(data=extendable["data"] or not use_fixed, indices=extendable["indices"] or not use_fixed)
+
     if estimated_nnz is not None:
         alloc_size = estimated_nnz
     elif first_block is not None and first_block.nnz > 0:
@@ -304,38 +330,22 @@ def _write_sparse_subsetted(
     else:
         alloc_size = 1024
 
-    use_fixed = estimated_nnz is not None and var_idx is None
-
     dataset_setup_started = perf_counter()
     grp = f.create_group(h5_key)
-    if use_fixed:
-        data_ds = grp.create_dataset(
-            "data",
-            shape=(alloc_size,),
-            dtype=data_dtype,
-            **policy.sparse_kwargs("data"),
-        )
-        indices_ds = grp.create_dataset(
-            "indices",
-            shape=(alloc_size,),
-            dtype=indices_dtype,
-            **policy.sparse_kwargs("indices"),
-        )
-    else:
-        data_ds = grp.create_dataset(
-            "data",
-            shape=(alloc_size,),
-            maxshape=(None,),
-            dtype=data_dtype,
-            **policy.sparse_kwargs("data"),
-        )
-        indices_ds = grp.create_dataset(
-            "indices",
-            shape=(alloc_size,),
-            maxshape=(None,),
-            dtype=indices_dtype,
-            **policy.sparse_kwargs("indices"),
-        )
+    data_ds = grp.create_dataset(
+        "data",
+        shape=(alloc_size,),
+        maxshape=(None,) if extendable["data"] else None,
+        dtype=data_dtype,
+        **policy.sparse_kwargs("data"),
+    )
+    indices_ds = grp.create_dataset(
+        "indices",
+        shape=(alloc_size,),
+        maxshape=(None,) if extendable["indices"] else None,
+        dtype=indices_dtype,
+        **policy.sparse_kwargs("indices"),
+    )
     dataset_setup_s = perf_counter() - dataset_setup_started
 
     indptr = np.zeros(n_out + 1, dtype=np.int64)
@@ -411,6 +421,8 @@ def _write_sparse_subsetted(
     if not use_fixed:
         data_ds.resize((nnz_pos,))
         indices_ds.resize((nnz_pos,))
+    elif nnz_pos != alloc_size:
+        raise RuntimeError(f"{h5_key}: {nnz_pos} stored entries were written, {alloc_size} were expected")
     if totals is not None:
         totals["resize_s"] = perf_counter() - resize_started
 
@@ -429,6 +441,7 @@ def _write_sparse_subsetted(
     grp.create_dataset(
         "indptr",
         data=stored_indptr,
+        maxshape=(None,) if extendable["indptr"] else None,
         **policy.sparse_kwargs("indptr"),
     )
     write_sparse_csr_group_attrs(grp, shape=(n_out, n_vars_out), encoding=encoding)
@@ -466,6 +479,8 @@ def _write_dense_subsetted(
     profile_callback: _WriteProfileCallback | None = None,
 ):
     """Write a row/col-subsetted dense matrix to *f[h5_key]* in chunks."""
+    import h5py
+
     component_started = perf_counter()
     policy = _as_compression_policy(compression_policy)
     if hasattr(matrix, "to_numpy"):
@@ -473,10 +488,13 @@ def _write_dense_subsetted(
     n_out = obs_idx.size
     n_vars_out = var_idx.size if var_idx is not None else matrix.shape[1]
     out_dtype = np.dtype(getattr(matrix, "dtype", np.float64))
+    # Extendable when the source is a dataset of a file that is; a matrix in memory gives a fixed one, like AnnData.
+    extendable = isinstance(matrix, h5py.Dataset) and matrix.maxshape is not None and matrix.maxshape[0] is None
 
     ds = f.create_dataset(
         h5_key,
         shape=(n_out, n_vars_out),
+        maxshape=(None, n_vars_out) if extendable else None,
         dtype=out_dtype,
         **policy.dense_kwargs(),
     )

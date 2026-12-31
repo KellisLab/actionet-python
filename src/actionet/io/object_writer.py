@@ -221,14 +221,23 @@ def _datasets(node) -> Iterator[h5py.Dataset]:
         yield node
 
 
-def stored_compression(node) -> dict[str, Any]:
-    """``dataset_kwargs`` for a value that replaces ``node``: the filters of its first compressed dataset."""
+def _is_array(value: Any) -> bool:
+    """Whether AnnData stores the value only in datasets with at least one dimension."""
+    return isinstance(value, np.ndarray) and value.ndim > 0 or sp.issparse(value) or isinstance(value, pd.DataFrame)
+
+
+def stored_compression(node, value: Any = None) -> dict[str, Any]:
+    """``dataset_kwargs`` for a value that replaces ``node``: the filters of its first compressed dataset.
+
+    The shuffle filter is kept only for arrays, sparse matrices and data frames. A mapping can hold a
+    string, and AnnData passes ``shuffle`` on to the scalar dataset of a string, which HDF5 refuses.
+    """
     for dataset in _datasets(node):
         if dataset.compression is not None:
             kwargs = {"compression": dataset.compression, "compression_opts": dataset.compression_opts}
-            if dataset.shuffle:
+            if dataset.shuffle and _is_array(value):
                 kwargs["shuffle"] = True
-            return {key: value for key, value in kwargs.items() if value is not None}
+            return {key: option for key, option in kwargs.items() if option is not None}
     return {}
 
 
@@ -250,6 +259,16 @@ def _stored_bytes(node) -> int:
 # ---------------------------------------------------------------------------
 # What to write
 # ---------------------------------------------------------------------------
+
+
+def _path_in_file(adapter: BackedAnnDataAdapter, value: Any) -> str | None:
+    """The path of a matrix that is a handle into the backing file, or ``None``."""
+    node = value if isinstance(value, (h5py.Dataset, h5py.Group)) else getattr(value, "group", None)
+    try:
+        name = node.name.strip("/")
+    except Exception:  # not a handle, or one into a closed file
+        return None
+    return name if name and adapter.matrix_location(value, name) is not None else None
 
 
 def _check_aligned(container: str, key: Any, value: Any, names: pd.Index) -> None:
@@ -284,7 +303,11 @@ def object_elements(
 
     def in_file(path: str, value: Any, row_sel, col_sel, stored: str | None = None) -> Element:
         stored = stored or path
-        if adapter.matrix_location(value, stored) is not None:
+        if adapter.matrix_location(value, stored) is None:
+            # A handle into this file at another path is read by its path, like the others: a handle
+            # would be stale after the file was closed for a native read (a locked file).
+            stored = _path_in_file(adapter, value)
+        if stored is not None:
             return Element(path, stored=stored, rows=row_sel, cols=col_sel)
         return Element(path, matrix=value, rows=row_sel, cols=col_sel)
 
@@ -305,7 +328,7 @@ def object_elements(
         ):
             return Element(path, value=value, stored=path)
         return Element(path, value=value, rows=row_sel, cols=col_sel,
-                       kwargs={} if make_plain else stored_compression(node))
+                       kwargs={} if make_plain else stored_compression(node, value))
 
     if "X" not in skip and "X" in adapter.file_handle:  # AnnData without X stores none
         yield in_file("X", adata.X, rows, cols)

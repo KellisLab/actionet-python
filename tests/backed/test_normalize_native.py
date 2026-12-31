@@ -192,6 +192,33 @@ def test_layout_is_kept(tmp_path, fmt, layout):
                 assert getattr(after[name], prop) == getattr(before[name], prop), (name, prop)
 
 
+@pytest.mark.parametrize("engine", ["python", "native"])
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_backed_normalization_keeps_the_filters(tmp_path, monkeypatch, fmt, engine):
+    """Also the Python engine, which dropped the shuffle filter and the checksum."""
+    monkeypatch.setenv("ACTIONET_BACKED_IO_ENGINE", engine)
+    counts = np.random.default_rng(5).poisson(0.7, (60, 40)).astype(np.float64)
+    counts[:, 0] += 1
+    path = tmp_path / "a.h5ad"
+    ad.AnnData(counts).write_h5ad(path)
+    with h5py.File(path, "r+") as f:
+        del f["X"]
+        ad.io.write_elem(f, "X", counts if fmt == "dense" else sp.csr_matrix(counts).asformat(fmt),
+                         dataset_kwargs={"compression": "gzip", "shuffle": True, "fletcher32": True})
+    adata = ad.read_h5ad(path, backed="r+")
+    an.normalize_anndata(adata, layer_added="norm")
+    an.normalize_anndata(adata)
+    adata.file.close()
+    expected = np.log1p(counts / counts.sum(axis=1, keepdims=True) * 1e4)
+    stored = ad.read_h5ad(path)
+    for matrix in (stored.X, stored.layers["norm"]):
+        np.testing.assert_allclose(matrix if fmt == "dense" else matrix.toarray(), expected, rtol=1e-6)
+    with h5py.File(path) as f:
+        for name in ("X", "layers/norm"):
+            dataset = f[name] if fmt == "dense" else f[name]["data"]
+            assert (dataset.compression, dataset.shuffle, dataset.fletcher32) == ("gzip", True, True), name
+
+
 def test_large_compressed_chunks_are_read_once(tmp_path):
     """A chunk larger than a batch: every batch that touches a part of it would decompress all of it."""
     chunk, nnz = 6_000_000, 12_000_000

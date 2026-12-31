@@ -237,6 +237,29 @@ class TestSubsetAnndataInMemory:
         actionet.subset_anndata(inmemory_adata, obs_idx=mask, inplace=True)
         assert inmemory_adata.n_obs == 50
 
+    def test_inplace_keeps_the_object(self, inmemory_adata):
+        """raw and the file manager belong to the object itself, not to the copy that was selected."""
+        adata = inmemory_adata
+        adata.obsm["m"] = np.arange(adata.n_obs * 2, dtype=float).reshape(-1, 2)
+        adata.layers["l"] = adata.X * 2
+        adata.uns["u"] = {"k": 1}
+        adata.raw = adata.copy()
+        rows, cols = np.arange(0, 200, 3)[::-1], np.arange(0, 100, 2)
+        expected = adata[rows, cols].copy()
+
+        actionet.subset_anndata(adata, obs_idx=rows, var_idx=cols, inplace=True)
+
+        assert adata.raw._adata is adata and adata.file._adata_ref() is adata
+        assert adata.shape == (rows.size, cols.size) and adata.raw.shape == (rows.size, 100)
+        pd.testing.assert_frame_equal(adata.obs, expected.obs)
+        pd.testing.assert_frame_equal(adata.var, expected.var)
+        np.testing.assert_array_equal(adata.X.toarray(), expected.X.toarray())
+        np.testing.assert_array_equal(adata.obsm["m"], expected.obsm["m"])
+        np.testing.assert_array_equal(adata.layers["l"].toarray(), expected.layers["l"].toarray())
+        np.testing.assert_array_equal(adata.raw.X.toarray(), expected.raw.X.toarray())
+        pd.testing.assert_frame_equal(adata.raw.var, expected.raw.var)
+        assert adata.uns == expected.uns
+
     def test_both_axes_not_inplace(self, inmemory_adata):
         obs_sel = np.arange(0, 100, dtype=np.int64)
         var_sel = np.arange(0, 50, dtype=np.int64)

@@ -345,3 +345,42 @@ class TestCheckpointCompact:
             assert dataset.fletcher32
             assert dataset.chunks == (10,)
             np.testing.assert_array_equal(dataset[:], expected)
+
+
+# ---------------------------------------------------------------------------
+# copy_h5_group
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("preserve_compression", [True, False])
+def test_copy_h5_group(tmp_path, preserve_compression):
+    """The values, attributes and chunks are copied; the filters only when they are preserved."""
+    from actionet.io import copy_h5_group
+
+    values = np.arange(1000, dtype=np.float64).reshape(100, 10)
+    with h5py.File(tmp_path / "a.h5", "w") as f:
+        source = f.create_group("source")
+        source.attrs["encoding-type"] = "dict"
+        nested = source.create_group("nested")
+        nested.create_dataset("m", data=values, chunks=(10, 10), compression="gzip", shuffle=True)
+        nested["m"].attrs["unit"] = "counts"
+        source["scalar"] = 3.5
+        copy_h5_group(source, f.create_group("copy"), preserve_compression=preserve_compression)
+        copied = f["copy/nested/m"]
+        assert f["copy"].attrs["encoding-type"] == "dict" and copied.attrs["unit"] == "counts"
+        np.testing.assert_array_equal(copied[...], values)
+        assert f["copy/scalar"][()] == 3.5 and copied.chunks == (10, 10)
+        if preserve_compression:
+            assert (copied.compression, copied.shuffle) == ("gzip", True)
+        else:
+            assert (copied.compression, copied.shuffle) == (None, False)
+
+
+def test_copy_h5_group_chunk_size_is_deprecated(tmp_path):
+    from actionet.io import copy_h5_group
+
+    with h5py.File(tmp_path / "a.h5", "w") as f:
+        f.create_group("source")["v"] = np.arange(4)
+        with pytest.warns(DeprecationWarning, match="chunk_size"):
+            copy_h5_group(f["source"], f.create_group("copy"), chunk_size=8, preserve_compression=False)
+        np.testing.assert_array_equal(f["copy/v"][...], np.arange(4))

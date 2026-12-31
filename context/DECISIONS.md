@@ -549,10 +549,12 @@ Tested with anndata 0.12.10 and 0.13.5.
   waits. Waiting for the mutex with the GIL held is allowed.
 - **A guarded section holds HDF5 calls only:** no cancellation point, no Python call, no OpenMP region that calls
   HDF5, and no decode, transform or product. A transfer loop takes one guard per read and per write, never one
-  around the loop. A failed `H5Fopen` and the reading of its error stack are one section.
+  around the loop. One exception: a copy of stored chunks takes one guard for at most 64 chunks of at most 32 MB in
+  all, or for one larger chunk, and allocates nothing inside it (2026-12-31). A failed `H5Fopen` and the reading of
+  its error stack are one section.
 - **Bindings.** Every binding that reaches HDF5 releases the GIL around the native call (`close_backed_operator`
-  did not). HDF5 runs with the GIL held in two places: the destruction of an operator by reference counting or by
-  the garbage collector, and the first query of the HDF5 version (`_core.hdf5_version`, `build_info`), which also
+  did not; `MatrixReadAhead.close()` since 2026-12-31). HDF5 runs with the GIL held in two places: the destruction of
+  an operator, or of a `MatrixReadAhead` that was not closed, by reference counting or by the garbage collector, and the first query of the HDF5 version (`_core.hdf5_version`, `build_info`), which also
   holds `phil` when h5py is imported and is cached afterwards.
 - **One file open per operator, owned by a reader.** `create_backed_operator` called `H5Fopen` three times (a probe,
   `inspect_matrix`, the constructor); it now opens once. The HDF5 identifiers belong to a private reader class, so a
@@ -2105,12 +2107,20 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 - `backed_write_chunk_size` remains public as a maximum rows-per-batch. Native
   byte limits may lower the effective batch size.
 - A matrix that is copied whole is copied as it is stored, without decompression, if its
-  dtype, chunks and filters stay (P9.7). A layer that shares `indices` with `X` keeps sharing them.
+  dtype, chunks and filters stay (P9.7). Scale-offset data is converted. A layer that shares `indices` with `X` keeps
+  sharing them.
+- **Outputs can grow where their sources can** (2026-12-31). Every output dataset, native or Python engine, is
+  unlimited on the axes on which its source dataset is, as AnnData writes the arrays of sparse matrices
+  (`maxshape=(None,)`), so `ad.io.sparse_dataset(...).append(...)` works on rewritten files. A sparse matrix in memory
+  counts as unlimited. A subset whose number of values is known only once it is written (native: a selection of columns of
+  CSR or of rows of CSC; Python engine: also any CSC source) has unlimited `data` and `indices` in any case. Unsigned indices that the output type cannot
+  hold are an error, not clamped.
 - Subsets use one native loop for every selector (P9.8, P9.11; `src/libactionet/context/DECISIONS.md`,
   "Transfers of H5AD matrices"). Writeback is paced as in normalization; the final `fsync` stays.
 - **Files that are not in the page cache (user, 2026-12-31).** On Linux the native readers ask the disk for the bytes of the next
   batch or block ahead of HDF5 (`src/libactionet/context/DECISIONS.md`, "Readers tell the disk what they will read next"). A layer
-  that a normalization has written and loads is read ahead too (`native_h5ad.matrix_read_ahead`), if twice its size is
+  that a normalization has written and loads is read ahead too (`native_h5ad.matrix_read_ahead`, which closes its reader
+  with the GIL released), if twice its size is
   available as memory. No option; no value depends on it.
 - LZF is not vendored (D4): no real file at hand is compressed. h5py reads such files, more slowly.
 - `ACTIONET_BACKED_IO_ENGINE=auto|native|python` is a private one-release
@@ -2160,7 +2170,13 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 - The object keeps its content. After a rewrite with the same shape it gets a new file handle;
   after a subset it gets the selected values that were written. Nothing is loaded again.
 - An array that equals its stored copy bit for bit keeps its stored form (compression, chunks,
-  hard links). A value that replaces a stored one keeps its compression.
+  hard links). A value that replaces a stored one keeps its compression. The shuffle filter is kept only for arrays,
+  sparse matrices and data frames: AnnData passes it on to the scalar dataset of a string, which HDF5 refuses, and
+  every later rewrite failed (audit after P9).
+- Values of `layers`, `obsm` and the others that are handles into the file get new handles whenever the file is
+  opened again: after a rewrite at their keys, after a released handle (a locked file) at their own paths. Handles
+  into other files stay as they are. A rewrite reads a handle into the file at another path by that path, as it
+  reads `X`.
 - **Clones (P9.5).** A rewrite in place that keeps the shape starts from a clone of the file where the
   file system has them (`clonefile`, `FICLONE`), and writes only what changed. It is as atomic as a copy.
   Unless `compact=True`, or more than 10% of the file would be unused afterwards
@@ -2203,6 +2219,28 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 
 **Related:** `src/actionet/io/object_writer.py`, `src/actionet/io/rewrite.py`,
 `tests/backed/test_rewrite_keeps_edits.py`, `docs/api/io.md`.
+
+### Supported AnnData versions (user, 2026-12-31)
+
+**Decision:**
+
+- actionet works with every AnnData release from 0.12.10 to 0.14 (`anndata>=0.12.10,<0.15` in `pyproject.toml`). A change
+  must not break any of them.
+- CI runs the newest release on Python 3.14, the newest 0.13 on Python 3.12 (0.14 needs Python 3.13), and 0.12.10 with
+  pandas 2 on Python 3.12 (`.github/workflows/tests.yml`).
+- AnnData's private attributes (`_init_as_actual`, the file manager, `_layers` and the other plain dicts, `_adata_ref`) are
+  used in `src/actionet/io/backed_adapter.py`, the version boundary of backed objects.
+
+**Differences between the versions that the code handles:**
+
+- 0.13 and 0.14 keep `X` as `layers[None]`; actionet skips that key.
+- 0.13 stores the index of `obs` and `var` as a nullable string array, 0.12 and 0.14 as a plain string array. actionet's
+  rewrites store the plain one under every version (`coerce_nullable_strings_for_write`).
+- anndata drops `compression` for scalar datasets but not `shuffle`: only arrays, sparse matrices and data frames get
+  it (see "A rewrite stores the object as it is in memory").
+
+**Related:** `tests/backed/test_h5ad_validate.py`, `tests/backed/test_rewrite_keeps_edits.py`; `plans/core_cleanup/RESULTS.md`,
+"Audit after P9".
 
 ### Backward compatibility
 

@@ -445,7 +445,7 @@ def subset_anndata(
     # In-memory path.
     if inplace:
         subset = adata[obs_int, var_int].copy()
-        adata.__dict__.update(subset.__dict__)
+        init_from_inmemory(adata, subset)  # raw and the file manager point at adata, not at the copy
         return None
 
     return adata[obs_int, var_int].copy()

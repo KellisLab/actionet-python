@@ -28,6 +28,8 @@ This package wraps the C++ backend `libactionet` without modifications, providin
 
 A C++17 compiler, CMake (≥ 3.19), BLAS/LAPACK, HDF5 (C library), and **OpenMP** are required. OpenMP is a hard build requirement — the build will fail without it.
 
+Python 3.12 or newer. pip installs the Python dependencies; AnnData can be any release from 0.12.10 to 0.14 (0.14 needs Python 3.13).
+
 **macOS:**
 ```bash
 # Install Xcode Command Line Tools

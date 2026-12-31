@@ -5,6 +5,7 @@ merged. Results: [RESULTS.md](RESULTS.md), "P9". The Linux check with the atlas 
 now ask the disk ahead (user decision). The user decided that the Python engine and layers in memory
 round once, as the native engine does ("Where the work stops", 4).
 What came after the Linux check was built and tested on macOS on 2026-12-31 ([RESULTS.md](RESULTS.md), "P9", "macOS after the Linux check").
+An audit after completion found one more defect (saves stopped by a shuffle filter in `uns`) and smaller ones; they are fixed, and anndata 0.14 is supported (user decision; [RESULTS.md](RESULTS.md), "Audit after P9").
 **Open:** the merge into `dev-core-cleanup`.
 **Deviations:** slice A is one commit, not three. The filter keeps a matrix in memory only if it is compressed. Normalization of CSC under the Python engine now keeps its orientation, so the
 two orientation tests need no exception (D13).

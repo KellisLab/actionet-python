@@ -368,7 +368,11 @@ def _dataset_create_kwargs_like(
     shape: tuple[int, ...],
     dtype: np.dtype,
 ) -> dict:
-    """Build create_dataset kwargs that preserve codec settings best-effort."""
+    """``create_dataset`` arguments for a dataset like ``src_ds``, as the native engine writes it.
+
+    It keeps the filters (compression, shuffle, checksum) and the chunks, and its first dimension is
+    unlimited when that of ``src_ds`` is.
+    """
     kwargs = {
         "shape": shape,
         "dtype": dtype,
@@ -377,6 +381,12 @@ def _dataset_create_kwargs_like(
         kwargs["compression"] = src_ds.compression
         if src_ds.compression_opts is not None:
             kwargs["compression_opts"] = src_ds.compression_opts
+    if getattr(src_ds, "shuffle", False):
+        kwargs["shuffle"] = True
+    if getattr(src_ds, "fletcher32", False):
+        kwargs["fletcher32"] = True
+    if getattr(src_ds, "maxshape", None) and src_ds.maxshape[0] is None:
+        kwargs["maxshape"] = (None, *shape[1:])
     if getattr(src_ds, "chunks", None) is not None and all(dim > 0 for dim in shape):
         chunks = tuple(
             min(int(src_chunk), int(dim)) for src_chunk, dim in zip(src_ds.chunks, shape)

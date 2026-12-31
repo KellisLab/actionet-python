@@ -90,6 +90,8 @@ an.normalize_anndata(adata)                       # saves both edits too
 - Arrays that did not change keep their compression, chunks and shared
   datasets. A changed one keeps the compression that it had; a new one is
   stored uncompressed.
+- A matrix that AnnData can append to (`ad.io.sparse_dataset(...).append`, which
+  needs `maxshape=(None,)`) can still be appended to after a rewrite or a subset.
 - Content that cannot be stored or read back raises an error, and the file is
   unchanged: an arbitrary Python object in `uns`, a key with `/` in `obsm` and
   the like, or a data frame in `obsm` whose index is not `obs_names` (rename
@@ -531,6 +533,7 @@ iterations:
     options:
       members:
         - checkpoint_backed
+        - copy_h5_group
 
 ## Subset
 

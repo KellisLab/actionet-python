@@ -5,9 +5,12 @@ name: Tests
 #
 # The `native` leg pins ACTIONET_BACKED_IO_ENGINE=native, so a backed path that
 # would silently fall back to the Python engine in `auto` mode fails instead.
-# Known native capability gaps are strict xfails through the `native_gap`
-# marker (tests/conftest.py). The `default` leg leaves the variable unset:
-# backed_io_engine() rejects an empty value.
+# The `default` leg leaves the variable unset: backed_io_engine() rejects an
+# empty value.
+#
+# AnnData: Python 3.14 resolves the newest supported release (0.14) and Python
+# 3.12 the newest 0.13 (0.14 needs Python 3.13). One more leg runs the oldest
+# supported release, 0.12.10, with pandas 2.
 
 on:
   push:
@@ -30,7 +33,7 @@ defaults:
 
 jobs:
   python:
-    name: Python ${{ matrix.python-version }} / engine ${{ matrix.engine }}
+    name: Python ${{ matrix.python-version }} / engine ${{ matrix.engine }} / anndata ${{ matrix.anndata }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -38,6 +41,11 @@ jobs:
       matrix:
         python-version: ["3.12", "3.14"]
         engine: [default, native, python]
+        anndata: [newest]
+        include:
+          - python-version: "3.12"
+            engine: default
+            anndata: "0.12.10"
 
     steps:
       - uses: actions/checkout@v4
@@ -78,6 +86,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -v -e ".[dev]"
 
+      # AnnData 0.12 is tested with pandas 2: with pandas 3 it fails on the dtype of string indices.
+      - name: Install the oldest supported AnnData
+        if: matrix.anndata != 'newest'
+        run: python -m pip install "anndata==${{ matrix.anndata }}" "pandas<3"
+
       - name: Verify resolved HDF5, BLAS and OpenMP linkage
         run: |
           extension=$(python -c 'from actionet import _core; print(_core.__file__)')
@@ -87,6 +100,7 @@ jobs:
           readlink -f "$resolved_blas" | grep -q openblas
           ldd "$extension" | grep -q libgomp
           python -c 'import h5py; print(h5py.version.info)'
+          python -c 'from importlib.metadata import version as v; print("anndata", v("anndata"), "pandas", v("pandas"))'
           echo "ACTIONET_BACKED_IO_ENGINE=${ACTIONET_BACKED_IO_ENGINE:-<unset>}"
 
       - name: Run test suite

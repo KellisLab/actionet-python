@@ -131,6 +131,10 @@ def matrix_read_ahead(source: BackedMatrixLocation, stored_bytes: int) -> Iterat
     try:
         yield
     finally:
+        # Joins the thread and closes the file without the GIL; `del` alone would hold it.
+        if reader is not None:
+            with contextlib.suppress(Exception):
+                reader.close()
         del reader
 
 

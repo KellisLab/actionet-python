@@ -2690,3 +2690,46 @@ Changelog:
 - `set_auto_persist` is no longer stored in `adata.uns` or the file.
 - New environment variables: `ACTIONET_SCRATCH_DIR`, `ACTIONET_H5AD_DEEP_VALIDATE`.
 - Removed: `MatrixSource.set_rows` and `MatrixSource.apply_rowwise`, which wrote into the open file.
+
+### Audit after P9 (2026-12-31)
+
+An audit of P9 (`de1f1f1` / `e50a863`) with attention to HDF5 operations and to AnnData up to 0.14.0, and the fixes the user asked for. The user decided
+to support anndata 0.14 (`context/DECISIONS.md`, "Supported AnnData versions"). macOS, M4 Pro, HDF5 2.3.1 and h5py's 2.0.0. All rows are Verified by a
+test that fails without the fix, unless marked.
+
+| Finding | Fix | Evidence |
+|---|---|---|
+| **anndata 0.14.0 could not be installed** (`anndata<0.14`). It worked otherwise: 2,780 tests passed, and every hash of `X`, `raw/X` and the layers equalled 0.13.4. 3 tests failed: `test_h5ad_validate.py` chose the path of the index by a string comparison of versions, and 0.14 stores the index as a plain string array again | `anndata>=0.12.10,<0.15`. The test reads the layout from the file. CI: the newest release on Python 3.14, the newest 0.13 on 3.12, and 0.12.10 with pandas 2 on 3.12 | The suites below |
+| **A shuffle filter in `uns` stopped every save.** A value that replaces a stored one got its filters, `shuffle` included. AnnData drops `compression` for scalars but not `shuffle`, so a string (also inside a dict) raised `TypeError` in `checkpoint_backed` and in every `persist_updates`. New in P9 | `shuffle` only for arrays, sparse matrices and data frames | `test_rewrite_keeps_edits.py`, copy and clone; 0.13.4 and 0.14.0 |
+| **Handles after a locked file.** After `BackedFileLockError` the handle is closed and opened again, but values of `layers` and the others that were handles into the file still pointed at the closed one | Closing notes them; opening again gives them new handles at their paths. After a rewrite they get them at their keys. Handles into other files stay as they are (before, a rewrite turned them into handles into the new file). A rewrite reads a handle into the file at another path by that path, as it reads `X`, so a lock during the rewrite cannot leave it stale; such a matrix is now copied natively | `test_handles_into_the_file_work_after_a_lock`, `test_a_lock_during_a_rewrite`, `test_a_handle_to_another_path_survives_a_lock` |
+| **Outputs could not be appended to** (older than P9). Native writers made fixed-size datasets; AnnData writes `maxshape=(None,)` and appends with `sparse_dataset(...).append` | Native and Python engine: an output is unlimited where its source is. A subset whose number of values is known only at the end has unlimited `data` and `indices` in any case | `test_extendable_outputs.py` (88 cases, all engines); `check_extendable` |
+| **One HDF5 guard for 32 MB of chunks** in the raw copy, against the rule of the guarded sections; with 8 KB chunks about 8,000 calls, during which h5py and Ctrl-C wait | At most 64 chunks per section, no allocation inside; the rule text says so in all four places | `check_copy_sections`; copy times unchanged (median of 7, 32M values: 8 KB chunks 0.264 / 0.262 s, 64 KB 0.071 / 0.071 s, gzip 0.180 / 0.180 s) |
+| **The size that `H5Dread_chunk2` returns was not checked** (HDF5 2.x) | Checked | From the code |
+| **Unsigned indices were clamped without an error** where the width stayed (uint32 to int32), in copies, subsets and transforms | Every converted index is checked | `check_unsigned_indices`, `check_bad_index` |
+| **Scale-offset with a fill value** was copied as stored and decoded with the fill value of the copy: 108 of 515 values wrong | Scale-offset data is converted | `check_scale_offset` |
+| **`MatrixReadAhead` was destroyed with the GIL held**, while it joined its thread and closed HDF5 handles | `close()`, bound without the GIL, called by `matrix_read_ahead` | `check_read_ahead_close`; `test_read_hints.cpp` (Linux only) |
+| **Python-engine normalization dropped shuffle**, unlike the native engine | Shuffle and Fletcher-32 are kept | `test_backed_normalization_keeps_the_filters` |
+| **An in-place subset in memory** used `adata.__dict__.update`, which left `adata.raw` and `adata.file` pointing at a temporary copy (older than P9) | `init_from_inmemory`, as `apply_filter` does | `test_inplace_keeps_the_object` |
+| **`copy_h5_group`** is public, and its required `chunk_size` did nothing | Optional; a `DeprecationWarning` when given. Tested now | `test_checkpoint.py` |
+| **Dead code and docs** | Removed `read_indices_slice`, `indices_are_unsigned`. Corrected: file names after the split of `h5ad_matrix_io.cpp`, the sharing of `indptr` in libactionet's `TODO.md`, the documentation of `MatrixReadAhead`, the stale `native_gap` note of the CI workflow, the supported AnnData versions | - |
+
+**Suites after the fixes** (Verified):
+
+| Check | Result |
+|---|---|
+| Python, default engine, anndata 0.13.4 | 2,892 passed, 6 skipped |
+| `tests/backed` and the subset tests, native / python engine | 1,979 passed, 5 skipped on each |
+| The same tests, anndata 0.12.10 with pandas 2.3.3 / 0.13.5 / 0.14.0 | 1,977 passed, 7 skipped / 1,979 passed, 5 skipped / 1,979 passed, 5 skipped |
+| The rest of the suite, anndata 0.14.0 | 920 passed, 1 skipped |
+| 30 s HDF5 stress test | passed |
+| C++ with HDF5 2.3.1 / 1.14.6 / without HDF5 | 24/24, 24/24, 17/17; no new warnings |
+| `reference_rewrites.py` against the build before the fixes, default engine, small files and `scale_subset_25k`, 1, 2 and all threads, three budgets | 17,992 hashes, 0 differ in values. 787 differ in layout, all in `maxshape` alone (checked by recomputing each layout with the old `maxshape`) |
+| `reference_products.py` | 3,168 cases, 0 differ |
+
+Changelog:
+
+- **Fixed:** saving a backed object no longer fails when an element of `uns` was stored with the shuffle filter.
+- anndata 0.14 is supported.
+- Sparse matrices of rewritten and subset files can be appended to where their source could (`maxshape`).
+- Unsigned indices that do not fit the output are an error.
+- `copy_h5_group(chunk_size=...)` is deprecated.

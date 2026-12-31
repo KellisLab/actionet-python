@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 from anndata import AnnData
 
 from .anndata_io import _validate_results, collect_annotation_results, copy_h5_attrs
@@ -18,15 +20,30 @@ def copy_h5_group(
     src_group,
     dst_group,
     *,
-    chunk_size: int,
+    chunk_size: int | None = None,
     preserve_compression: bool,
 ) -> None:
-    """Copy a generic HDF5 group recursively.
+    """Copy the attributes and the members of an HDF5 group into another group.
 
     ACTIONet's own rewrites use :func:`actionet.io.object_writer.write_object`; this
-    helper remains available for callers of the public name. ``chunk_size`` is
-    not used any more.
+    function stays for callers of the public name.
+
+    Parameters
+    ----------
+    src_group, dst_group : h5py.Group
+        The group to copy, and the group that receives its attributes and members.
+    chunk_size : int, optional
+        Deprecated and not used. A copy without filters writes large datasets in pieces of 64 MiB.
+    preserve_compression : bool
+        ``True`` copies the members as they are stored, with their filters. ``False``
+        writes them without filters (compression, shuffle), with the same chunks.
     """
+    if chunk_size is not None:
+        warnings.warn(
+            "copy_h5_group: chunk_size is not used and will be removed.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
     copy_h5_attrs(src_group, dst_group)
     for name in src_group:
         if preserve_compression:

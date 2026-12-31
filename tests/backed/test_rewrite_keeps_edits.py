@@ -480,6 +480,33 @@ def test_compression_is_kept_by_a_persist_and_dropped_on_request(make):
     assert_is_stored(adata)
 
 
+@pytest.mark.parametrize("name", ["persist", "checkpoint"])
+def test_a_string_replaces_an_element_with_the_shuffle_filter(make, name):
+    """The shuffle filter is kept for arrays. A string cannot have it, also inside a mapping."""
+    written = make()
+    path = written.filename
+    written.file.close()
+    with h5py.File(path, "r+") as f:
+        for key, value in (("uns/params", {"w": np.arange(100.0)}), ("uns/note", np.arange(100.0)),
+                           ("obsm/pca", ad.io.read_elem(f["obsm/pca"]))):
+            parent, _, child = key.rpartition("/")
+            del f[key]
+            ad.io.write_elem(f[parent], child, value, dataset_kwargs={"compression": "gzip", "shuffle": True})
+    adata = ad.read_h5ad(path, backed="r+")
+    try:
+        adata.uns["params"] = {"method": "halko", "w": np.arange(100.0)}
+        adata.uns["note"] = "text"
+        adata.obsm["pca"] = adata.obsm["pca"] * 2.0
+        REWRITES[name](adata)
+        assert_is_stored(adata)
+        with h5py.File(path, "r") as f:
+            pca, weights = f["obsm/pca"], f["uns/params/w"]
+            assert (pca.compression, pca.shuffle) == ("gzip", True)
+            assert weights.compression == "gzip" and f["uns/params/method"][()] == b"halko"
+    finally:
+        adata.file.close()
+
+
 @pytest.mark.parametrize("native_copy", [False, True])
 def test_shared_indices_stay_shared(make, monkeypatch, native_copy):
     if native_copy:  # for layers of any size
@@ -582,6 +609,95 @@ def test_a_locked_file_is_read_without_the_handle_of_anndata(make, tmp_path, mon
     assert all(refused) and adata.file.is_open
     assert_is_stored(adata)
     np.testing.assert_array_equal(_dense(adata.X), _dense(counts))
+
+
+def _lock_once(monkeypatch, name):
+    """Make a native call fail once, like on a network file system."""
+    from actionet import _core
+
+    original, refused = getattr(_core, name), []
+
+    def call(*args, **kwargs):
+        if not refused:
+            refused.append(name)
+            raise an.io.BackedFileLockError("unable to lock file")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(_core, name, call)
+    return refused
+
+
+def test_handles_into_the_file_work_after_a_lock(make):
+    """The read without AnnData's handle closes the file; handles into it get new ones, others stay."""
+    from actionet.io.backed_adapter import BackedAnnDataAdapter
+    from actionet.io.native_h5ad import read_natively
+
+    adata, other = make(), make()
+    adata._layers["other"] = ad.io.sparse_dataset(adata.file._file["layers/other"])
+    adata._obsm["pca"] = adata.file._file["obsm/pca"]
+    foreign = adata._layers["foreign"] = ad.io.sparse_dataset(other.file._file["layers/other"])
+    calls = []
+
+    def read():
+        calls.append(adata.file.is_open)
+        if len(calls) == 1:
+            raise an.io.BackedFileLockError("unable to lock file")
+        return "read"
+
+    assert read_natively(BackedAnnDataAdapter(adata), read, backoff_seconds=0) == "read"
+    assert calls == [True, False] and adata.file.is_open
+    np.testing.assert_array_equal(_dense(adata.layers["other"][0:2]), _dense(foreign[0:2]))
+    np.testing.assert_array_equal(adata.obsm["pca"][0:2], other.obsm["pca"][0:2])
+    assert adata._layers["foreign"] is foreign
+    an.checkpoint_backed(adata)
+    assert_is_stored(adata)
+
+
+@pytest.mark.parametrize("operation", ["subset", "subset_to_file", "compact"])
+def test_a_lock_during_a_rewrite(make, tmp_path, monkeypatch, operation):
+    monkeypatch.setenv("ACTIONET_BACKED_IO_ENGINE", "auto")
+    adata = make()
+    adata._layers["other"] = ad.io.sparse_dataset(adata.file._file["layers/other"])
+    expected = _dense(adata.layers["other"][...])
+    refused = _lock_once(monkeypatch, "h5ad_inspect_matrix")
+    if operation == "subset":
+        _subset(adata)
+        expected = expected[::2, ::-1]
+    elif operation == "subset_to_file":
+        new = an.subset_anndata(adata, np.arange(10), None, inplace=False, output_file=str(tmp_path / "n.h5ad"))
+        np.testing.assert_array_equal(_dense(new.layers["other"]), expected[:10])
+        new.file.close()
+    else:
+        an.checkpoint_backed(adata, compact=True)
+    assert refused and adata.file.is_open
+    np.testing.assert_array_equal(_dense(adata.layers["other"][...]), expected)
+    assert_is_stored(adata)
+
+
+@pytest.mark.parametrize("operation", ["subset", "subset_to_file", "compact"])
+def test_a_handle_to_another_path_survives_a_lock(make, tmp_path, monkeypatch, operation):
+    """A layer that is a handle into the file at another path is read by its path, also after a lock."""
+    monkeypatch.setenv("ACTIONET_BACKED_IO_ENGINE", "auto")
+    adata = make()
+    adata._layers["alias"] = ad.io.sparse_dataset(adata.file._file["layers/other"])
+    expected = _dense(adata.layers["alias"][...])
+    refused = _lock_once(monkeypatch, "h5ad_inspect_matrix")
+    if operation == "subset":
+        _subset(adata)
+        expected = expected[::2, ::-1]
+    elif operation == "subset_to_file":
+        new = an.subset_anndata(adata, np.arange(10), None, inplace=False, output_file=str(tmp_path / "n.h5ad"))
+        with h5py.File(new.filename, "r") as f:
+            np.testing.assert_array_equal(_dense(ad.io.read_elem(f["layers/alias"])), expected[:10])
+        new.file.close()
+    else:
+        an.checkpoint_backed(adata, compact=True)
+    assert refused and adata.file.is_open
+    np.testing.assert_array_equal(_dense(adata.layers["alias"][...]), expected)
+    if operation != "subset_to_file":  # that one leaves the file of adata as it was
+        with h5py.File(adata.filename, "r") as f:
+            np.testing.assert_array_equal(_dense(ad.io.read_elem(f["layers/alias"])), expected)
+        assert_is_stored(adata)
 
 
 def test_a_file_that_stays_locked_raises(make, monkeypatch):

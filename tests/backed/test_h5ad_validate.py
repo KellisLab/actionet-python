@@ -70,8 +70,13 @@ def _delete(name):
     return lambda f: f.__delitem__(name)
 
 
+def _shorten_index(f):
+    """AnnData 0.13 stores the index as a nullable string array (a group), 0.12 and 0.14 as one dataset."""
+    _shorten("var/_index/values" if isinstance(f["var/_index"], h5py.Group) else "var/_index")(f)
+
+
 CASES = {
-    "short index": (_shorten("var/_index/values" if ad.__version__ >= "0.13" else "var/_index"), "var/_index has 7"),
+    "short index": (_shorten_index, "var/_index has 7"),
     "missing column": (_delete("obs/s"), "obs/s is missing"),
     "short categorical": (_shorten("obs/c/codes"), "obs/c has 11"),
     "short nullable": (_shorten("obs/n/values"), "obs/n has 11"),
