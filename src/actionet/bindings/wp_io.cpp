@@ -517,6 +517,17 @@ void init_io(py::module_ &m) {
           "Inspect a version-checked H5AD dense/CSR/CSC matrix",
           py::arg("file_path"), py::arg("group_path"));
 
+    py::class_<actionet::h5ad::MatrixReadAhead, std::unique_ptr<actionet::h5ad::MatrixReadAhead>>(
+        m, "MatrixReadAhead",
+        "Lets the disk read a whole H5AD matrix ahead while other code loads it. Keep the object during the read; "
+        "no value depends on it.")
+        .def(py::init([](const std::string& file_path, const std::string& group_path) {
+                 py::gil_scoped_release release;
+                 return std::make_unique<actionet::h5ad::MatrixReadAhead>(file_path, group_path);
+             }),
+             py::arg("file_path"), py::arg("group_path"))
+        .def_property_readonly("bytes_asked", &actionet::h5ad::MatrixReadAhead::bytes_asked);
+
     m.def("h5ad_validate_matrix",
           [](const std::string& file_path,
              const std::string& group_path,

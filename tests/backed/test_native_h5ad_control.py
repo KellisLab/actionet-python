@@ -128,3 +128,17 @@ def test_fallback_is_reported_once_per_matrix_and_reason(tmp_path, monkeypatch, 
         with pytest.raises(NativeCapabilityError, match="(?i)lzf"):
             operation()
     adata.file.close()
+
+
+def test_matrix_that_this_hdf5_cannot_open_is_not_reported_as_missing(tmp_path):
+    """A datatype of HDF5 2.0 in a file that an older HDF5 reads: the matrix is there but does not open."""
+    path = str(tmp_path / "new_type.h5")
+    if not hasattr(h5py.h5t, "COMPLEX_IEEE_F32LE"):
+        pytest.skip("this h5py cannot write a datatype of HDF5 2.0")
+    with h5py.File(path, "w") as f:
+        h5py.h5d.create(f.id, b"X", h5py.h5t.COMPLEX_IEEE_F32LE, h5py.h5s.create_simple((3, 2)))
+    # HDF5 2.0 and later open it, and the matrix is refused for its type.
+    message = "Failed to open the HDF5 object at '/X'|must have an integer or floating dtype"
+    for call in (_core.h5ad_inspect_matrix, _core.create_backed_operator):
+        with pytest.raises(RuntimeError, match=message):
+            call(path, "/X")

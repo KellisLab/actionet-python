@@ -190,7 +190,7 @@ place (at most 3.4e-16 relative in a 600 x 400 example; products of 8 and 40 col
 | What | Where | State |
 |---|---|---|
 | CI: `Tests` (Python 3.12 and 3.14, three engines, vendored code, C++ with and without HDF5) | GitHub, on a push | Passed on `f088834`. On `94010db` (the audit) one of 9 jobs failed: `test_persist_blocks.cpp` did not compile with `_FILE_OFFSET_BITS=64`, which conda-forge's HDF5 sets. Fixed in libactionet `54087ac`; see the later runs on GitHub |
-| OpenBLAS ACTION workflow (check 7 of the pre-P8 list) | GitHub, on a pull request or by hand | Its OpenMP half has never run |
+| OpenBLAS ACTION workflow (check 7 of the pre-P8 list) | GitHub, on a pull request or by hand | **Done:** both halves (pthreads, OpenMP) passed on `dev-core-cleanup` at `113020e` (2026-12-29) and `bfbd54d` (2026-12-31) |
 | Suites, C++ tests and timings on the Mac (M4 Pro) | The user's machine | **Done** on 2026-12-31: [../P8_MACOS_RESULTS.md](../P8_MACOS_RESULTS.md) |
 | Merge into `dev-core-cleanup` and `dev` | - | `dev-core-cleanup`: **done** on 2026-12-31. `dev`: needs approval |
 

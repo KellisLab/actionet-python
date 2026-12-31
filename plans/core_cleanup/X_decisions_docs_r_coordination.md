@@ -91,6 +91,9 @@ decision stability". Evidence: noise past the rank at most 1.6e-15 against a tol
 | Layers of a backed AnnData are read from memory (user, 2026-12-31) | P8, audit | "Backed compute operators" |
 | Backed solver (Halko), Lanczos block size (8) and Halko iterations (5) kept (user, 2026-12-30) | P8.15 | "Backed operator path: Halko as default" |
 | Metadata-only validation; replace-not-merge persist; visible fallback; identity copies; fsync pacing | P9 | "Native H5AD backed-I/O boundary" |
+| Files that are not in the page cache are read ahead on Linux (user, 2026-12-31) | P9, after the Linux check | "Native H5AD backed-I/O boundary"; libactionet: "Readers tell the disk what they will read next" |
+| The HDF5 floor stays at 1.10.7 (not 1.12.0); library code depends on the version in three places (user, 2026-12-31) | P9, after the Linux check | "HDF5 version floor and file-locking policy" |
+| The filter keeps reading uncompressed files from disk (user, 2026-12-31) | P9.6 | "Backed compute operators" |
 | uwot-derived code treated as GPL-3 and removed; provenance protocol; `THIRD_PARTY_NOTICES.md`; `leopold`/`leopold2`/`ai`/`aj` removed; `pcg_rand`/`rng_type`/`grain_size` deprecated | PL.0, PL.2, PL.4 | New: "UMAP layout implemented in libactionet" (with item 10) |
 
 ### X.1.3 Output-changing bug fixes (changelog note only; no decision entry)
@@ -200,6 +203,8 @@ commit.
 | P8.10, P8.11 | `createBackedOperator` gains `resident_budget_bytes`, `fuse_normal` and `prefetch`, all with defaults. Halko on CSR files with rows >= columns is fused | Compatible; Behavior (T3, rounding level) |
 | P8.14 | The public backed headers no longer include `<hdf5.h>` | Note |
 | P9.7, P9.8 | `copy_matrix` gains `structure_path`; `TransferStats` gains `bytes_copied_raw` and `bytes_decoded`; transfers can be cancelled. `filterStats` of the sparse operator is new. `h5ad_matrix_io.cpp` is six files now: a build that lists sources by name must add them | Compatible; Opportunity |
+| P9, after the Linux check | `h5ad::MatrixReadAhead` is new, and so is the source `read_hints.cpp`. Matrices whose datatype this HDF5 cannot open are reported as that, with a new text | Compatible |
+| P9 | `actionet-r` (`bfaf1e8`) builds against the P9 core without changes: no warnings, 94 of 94 (Linux, 2026-12-31). It builds without HDF5 | Checked |
 | P8 | `actionet-r` (`bfaf1e8`) builds against the P8 core without changes: no warnings, 94 of 94 expectations (Linux, 2026-12-31). It builds without HDF5, so the rows above concern a future R binding | Checked |
 
 Also carry forward the existing open R items (Feng/PRIMME binding removal, per `DECISIONS.md` "Public

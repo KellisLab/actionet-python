@@ -1,15 +1,14 @@
 # P9 - Backed subset, read and persist (the "subsetting is extremely slow" fix)
 
-**Status (2026-12-31):** reviewed against the code after P8 ("Review", below); implemented and checked on macOS, results in [RESULTS.md](RESULTS.md), "P9". Open: the Linux check
-with the atlas ([linux_mkl/P9_LINUX_CHECK.md](linux_mkl/P9_LINUX_CHECK.md)). Order of work, gates and decisions:
-[P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). P1.11 is done. The atlas run of P0.4 is still missing
-([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 10), deferred by the user until the end of the program (2026-12-29); it is
-part of the closing checks of P9.
+**Status (2026-12-31):** reviewed against the code after P8 ("Review", below); implemented and checked on macOS, results in [RESULTS.md](RESULTS.md), "P9". Checked on Linux
+with the atlas ([linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md)). Order of work, gates and decisions:
+[P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). P1.11 is done. The atlas run of P0.4
+([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 10) was part of the closing checks of P9.
 
 **Repos:** mostly the parent (Python I/O layer). The submodule gets the native H5AD transfer and
 HDF5 tuning.
 **Depends on:**
-- P0.4: the subset profiling protocol (run locally; the atlas run is part of the closing checks);
+- P0.4: the subset profiling protocol (run locally; the atlas ran in the closing checks, 2026-12-31);
 - P1.11: deferred persist in `run_actionet`.
 - P2.8 (single libhdf5) helps P9.4, but is not required.
 
@@ -112,7 +111,7 @@ The time goes to everything around it:
 6. **Single-threaded compression, no raw-chunk or object copies.** The transfers do not use the chunk cache and
    fill time settings that P8 added for normalization.
 
-## P0.4 findings (local, 2026-11-30; atlas run still pending)
+## P0.4 findings (local, 2026-11-30; atlas: 2026-12-31, linux_mkl/P9_LINUX_RESULTS.md)
 
 Source: `tests/benchmark_results/core_cleanup/subset_profile_2026-11-30.md`. The inputs were
 `scale_subset_200k.h5ad` (6.2 GB, X-only, uncompressed CSR), the same file with an atlas-ratio `obsp`
@@ -511,7 +510,10 @@ python tests/benchmark_native_h5ad_subsets.py
 python tests/benchmark_backed_write_chunks.py
 ```
 
-## Acceptance (revised in the review; confirm at atlas scale in the closing checks)
+## Acceptance (revised in the review; confirmed at atlas scale)
+
+**Linux, 2026-12-31:** met, except that the times of the X transfer and of a copying save are those of the review's disk. On the server they are limited by its disk (1.3 GB/s). At atlas scale almost half of a subset is
+work besides X. State of each point: [linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md), "Acceptance".
 
 The review replaced the targets that depended on a slow transfer or on premises that do not hold. Times: the machine and files of the review.
 

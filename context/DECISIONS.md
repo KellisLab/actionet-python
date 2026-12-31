@@ -771,7 +771,8 @@ reference).
   defaults to off: column reads, specificity, `annotate_cells`, guide calling and row statistics make one or two
   passes and keep nothing. `compute_filter_masks` makes one pass per iteration and keeps the matrix (`"auto"`)
   only if it is compressed (P9.6): 0.9 instead of 3.5 s for a gzip file. For an uncompressed one, 200k cells, it saved
-  0-13% and took 6.6 instead of 0.6 GB. `run_actionet` does not read the expression matrix and has no such option.
+  0-13% on macOS and took 6.6 instead of 0.6 GB. On the Linux server it saves two thirds (10.8 -> 3.6 s, 48 threads);
+  it stays as it is (user, 2026-12-31; `plans/core_cleanup/linux_mkl/P9_LINUX_RESULTS.md`, Finding 2). `run_actionet` does not read the expression matrix and has no such option.
 - **The C++ core has no policy.** `_core.create_backed_operator(..., resident_budget_bytes=0)` passes bytes, and
   the operator keeps its blocks when all of them fit (`src/libactionet/context/DECISIONS.md`, "Resident store of
   decoded blocks"). If an allocation for the store fails, the operator frees it and streams.
@@ -1745,6 +1746,10 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
   (`README.md`). With one shared libhdf5, the same check makes h5py's lock
   the outer lock of the native HDF5 sections ("HDF5 calls are serialized").
 - Approved by the maintainer on 2026-12-07.
+- **The floor stays, and library code depends on the HDF5 version in three places only** (user, 2026-12-31): the list of the
+  chunks for read-ahead (`H5Dchunk_iter`: 1.10.10, 1.12.3, 1.14.0; older versions build without it and do not read chunked
+  data ahead), what HDF5 reads at once (2.1), and `H5Dread_chunk2` (2.0). Where a call exists in every version, use that
+  one: `probe_object_type` opens an object instead of `H5Oget_info_by_name`, whose arguments changed in 1.12.
 
 **Rationale:**
 
@@ -1761,6 +1766,9 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
   support.
 - No h5py handle is open on a native write destination during native writes,
   so writers can stay strict.
+- The floor is h5py's own (since h5py 3.15). AnnData asks for an h5py version only. A floor of 1.14 would exclude the
+  system HDF5 of Ubuntu 22.04 and 24.04 (two CI workflows), Debian 12 and EPEL 9, and would remove one of the three
+  rules; 2.0 and 2.1 would exclude conda environments with HDF5 1.14, the default of conda-forge.
 
 **Known edges:**
 
@@ -2100,6 +2108,10 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
   dtype, chunks and filters stay (P9.7). A layer that shares `indices` with `X` keeps sharing them.
 - Subsets use one native loop for every selector (P9.8, P9.11; `src/libactionet/context/DECISIONS.md`,
   "Transfers of H5AD matrices"). Writeback is paced as in normalization; the final `fsync` stays.
+- **Files that are not in the page cache (user, 2026-12-31).** On Linux the native readers ask the disk for the bytes of the next
+  batch or block ahead of HDF5 (`src/libactionet/context/DECISIONS.md`, "Readers tell the disk what they will read next"). A layer
+  that a normalization has written and loads is read ahead too (`native_h5ad.matrix_read_ahead`), if twice its size is
+  available as memory. No option; no value depends on it.
 - LZF is not vendored (D4): no real file at hand is compressed. h5py reads such files, more slowly.
 - `ACTIONET_BACKED_IO_ENGINE=auto|native|python` is a private one-release
   rollback switch. Only pre-transfer capability rejection can fall back;

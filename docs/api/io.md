@@ -114,7 +114,7 @@ replaces it.
   Btrfs on Linux), the new file starts as a clone, and only what changed is
   written. Storing one `obs` column takes 0.2 s for a file of 6 GB.
 - On other file systems (ext4, most network file systems), `X` is copied at the
-  speed of the disk. With several results to store, use
+  speed of the disk: 6 s for a file of 6 GB on a disk with 1.3 GB/s. With several results to store, use
   `set_auto_persist(adata, False)` and one `checkpoint_backed(adata)` at the end.
 - What a clone replaces leaves unused space in the file. A full copy removes it
   before a tenth of the file is unused, and `checkpoint_backed(adata,
@@ -401,6 +401,36 @@ happens by itself, and results are bitwise the same.
 - Code that opens an operator itself can turn it off with
   `open_backed_operator_for(..., prefetch=False)`. The public functions have no
   such option.
+
+## The first read of a file
+
+A file that was not used for a while, or was just written, is not in the memory
+of the operating system, and the first pass over it runs at the speed of the
+disk. HDF5 asks for one small piece after the other. A network disk needs about
+a millisecond for each, so it delivers only a tenth to a quarter of what it can.
+
+On Linux, functions that read a backed matrix therefore ask the disk for the
+next part ahead of time, by themselves. Results are the same, and the process
+needs no more memory; the operating system holds up to about 200 MB that were
+not used yet. A matrix that is loaded whole after it was written
+(`normalize_anndata(layer_added=...)`) is read ahead only if twice its size is
+free.
+
+On the same machine as above, with a network disk of 1.3 GB/s and a file that is
+not in memory:
+
+| | before | now | file in memory |
+| --- | ---: | ---: | ---: |
+| `subset_anndata`, half of 200,000 cells (6 GB) | 41 s | 7 s | 3 s |
+| `subset_anndata`, half of 1.5 million cells (88 GB) | 438 s | 97 s | 53 s |
+| `compute_filter_masks`, 200,000 cells | 33 s | 17 s | 11 s |
+
+- Files that are in memory already are read as fast as before.
+- Chunked files, the normal case, need HDF5 1.10.10, 1.12.3, 1.14 or later.
+  `actionet.build_info()` shows the version.
+- What AnnData reads itself, for example when it opens a file with large `obsm`
+  and `obsp`, is not covered. Neither are macOS and the values of a few single
+  genes.
 
 ## Reading single genes
 

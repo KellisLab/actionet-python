@@ -1,7 +1,7 @@
 # P0 - Baselines, golden harness, and CI
 
-**Status (2026-12-28):** complete, except the atlas run of the subset profile (P0.4). It needs the Linux server and blocks only P9
-([linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md), check 10). Deferred by the user until the end of the program (2026-12-29). Results: [RESULTS.md](RESULTS.md) ("P0").
+**Status (2026-12-28):** complete. The atlas run of the subset profile (P0.4) was deferred to P9 and ran on 2026-12-31
+([linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md)). Results: [RESULTS.md](RESULTS.md) ("P0").
 
 **Repos:** parent only (test and CI code). No library behavior changes.
 **Depends on:** nothing.

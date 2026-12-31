@@ -5,7 +5,7 @@
 [linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Reviewed on 2026-12-29 against the code at `113020e` / libactionet `d4a30cf` (see "Review" below).
 Steps, commits and gates: [P8_IMPLEMENTATION_PLAN.md](P8_IMPLEMENTATION_PLAN.md). All dependencies are merged into
 `dev-core-cleanup`. The Linux checks ran on 2026-12-29
-([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)), except check 7. They include this phase's "before" timings.
+([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)), except check 7, which passed on GitHub. They include this phase's "before" timings.
 **Take over from Finding 1 there:** with libgomp, a region must use one thread or the whole team. The in-memory code follows this; the backed operators still choose
 teams of their own size.
 

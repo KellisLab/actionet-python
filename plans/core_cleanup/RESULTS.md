@@ -27,7 +27,7 @@ Deferred: ...
 
 ---
 
-## P0 - Baselines (complete except the atlas subset profile, which needs the Linux server)
+## P0 - Baselines
 
 - Parent: `873008f` + `b27dc23` on `core-cleanup/p0-baselines` (base `0024f6d`, `dev`); libactionet:
   `bcd3bfd` (`dev-core-cleanup`, unchanged in P0)
@@ -100,7 +100,7 @@ Deferred: ...
     unordered selectors (1 test). These are D13 in P9.9.
 - Both C++ tests build and pass locally.
 
-### P0.4 Backed-subset profile (local; atlas run pending)
+### P0.4 Backed-subset profile (local; the atlas ran with P9)
 
 - Report: `tests/benchmark_results/core_cleanup/subset_profile_2026-11-30.md`.
 - Locally, on the 200k file, the native X transfer plus its fsync is about 91% of subset time, which
@@ -108,7 +108,7 @@ Deferred: ...
 - Persist is a full rewrite (3.10 s for one `obs` column), and a pending flush makes a subset 3.0x
   slower.
 - Unordered selectors are 2-3.7x slower natively (new P9.11).
-- P9's priorities were re-ranked provisionally, until the atlas run.
+- P9's priorities were re-ranked provisionally. The atlas ran on 2026-12-31 ("P9", below).
 
 ### Findings that changed the plan
 
@@ -1166,7 +1166,7 @@ Changelog:
 - **Fixed, small sparse input (T0):** with libgomp at 48 threads, Lanczos was up to about 15x slower than IRLB. A tiled copy with a small team made libgomp end and create threads
   around every product. Now it uses one thread or the whole team: a correction of 600 x 300 takes 50 instead of about 460 ms, and 48 threads are no longer much slower than 8.
 - **Backed baseline for P8** recorded: 200k cells at 48 threads, Lanczos 352 s, Halko 159 s.
-- **Not run:** the OpenBLAS ACTION workflow (no GitHub access on the server), and the atlas profile (deferred until the end of the program, decided by the user).
+- **Not run then, done since:** the OpenBLAS ACTION workflow (passed on GitHub on 2026-12-29 and 2026-12-31), and the atlas profile (with P9, 2026-12-31).
 
 Changelog:
 
@@ -2517,12 +2517,12 @@ Changelog:
 - Feature specificity of sparse data with negative values is corrected; its scores change. Nonnegative data are unaffected.
 - Test-only functions of `actionet._core` moved to `actionet._core._debug`.
 
-## P9 - Backed subset, read and persist (2026-12-31, macOS)
+## P9 - Backed subset, read and persist (2026-12-31, macOS and Linux)
 
 Spec: [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md); steps: [P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). Branch
 `core-cleanup/p9-backed-subset` in both repos, base `bfbd54d` / `54087ac`. Machine: macOS arm64, 14 CPUs, 48 GB, APFS, two HDF5 libraries. Everything here is
-Verified on that machine unless marked otherwise. **Linux has not run it**: [linux_mkl/P9_LINUX_CHECK.md](linux_mkl/P9_LINUX_CHECK.md), which includes the
-atlas profile.
+Verified on that machine unless marked otherwise. Linux, with the
+atlas: "Linux check" below.
 
 | Item | Result | Tier |
 |---|---|---|
@@ -2536,6 +2536,7 @@ atlas profile.
 | P9.8, P9.11, 4.10 | One transfer loop for every selector, packed on the team | T0 |
 | P9.9 | One rewrite for a view in place, dense rows in any order, objects without `X`, `ACTIONET_SCRATCH_DIR` | Fix |
 | P9.10 | `h5ad_matrix_io.cpp` split into six files | T0 |
+| After the Linux check | Read-ahead for files that are not in the page cache, Linux only; three of six rules for HDF5 versions removed ("Linux check", below). Not built on macOS yet | T0 |
 
 ### Times
 
@@ -2611,6 +2612,40 @@ A review by an agent that had not seen the work found five defects in the new co
 
 It also raised an error at about 2,400 points and sent Ctrl-C at 70 more, and simulated a full disk 432 times: the file was always the complete old or the complete new one.
 
+### Linux check
+
+[linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md): Xeon 8581C, 48 threads, ext4 on a network disk (1.3 GB/s). No defect in P9.
+
+- **Tests** pass with GCC 13, Clang 18 and conda-forge (GCC 16, one HDF5 library) on all engines, and on XFS, where the `FICLONE` path ran for the first time. `actionet-r`: 94 of 94. One C++ test, `jsd_distance`, misses a
+  rounding bound with GCC 16, also before P9.
+- **Stored output** is unchanged; on the atlas too (99.9% of the rows, 5.4e9 nonzeros, 0 differences).
+- **Seconds, warm cache,** before -> after:
+
+  | Operation | 200k cells, 6.2 GB | Atlas, 1.48M cells, 88 GB |
+  |---|---:|---:|
+  | Subset, 50% of the rows | 6.4 -> 3.0 | 115 -> 53 |
+  | Subset, 99.9% of the rows | 11.6 -> 6.3 | 246 -> 108 |
+  | Subset, 50% of the columns | 19.6 -> 3.8 | 307 -> 71 |
+  | Subset, 50% of the rows, with an unsaved column | 37.6 -> 3.5 | - -> 52 |
+  | Save one `obs` column (no clones) | 12.8 -> 6.1 | 285 -> 143 |
+  | `compute_filter_masks` | 36.6 -> 10.9 | - -> 98 |
+
+- **Cold files** (older than P9, solved after the check; user decision). HDF5 waits for one small read after the other and got 0.1-0.3 GB/s from files that are not in the page cache. On Linux the native readers
+  now ask the disk for the next batch or block before HDF5 reads it (`ReadHints`). Files that were just written are cold too, because the writers drop them from the cache. Stored values, products and warm times are
+  unchanged. Seconds, cold cache, without -> with it:
+
+  | Operation | 200k cells | Atlas |
+  |---|---:|---:|
+  | Subset, 50% of the rows | 41 -> 7.1 | 438 -> 97 |
+  | The same, shuffled | 133 -> 10.7 | - -> 114 |
+  | Subset, 50% of the columns | 26 -> 8.7 | not run |
+  | `compute_filter_masks` | 33 -> 17 | 357 -> 167 |
+  | `normalize_anndata(layer_added=...)`, warm input, cold new layer | 22.5 -> 15.9 | 413 -> 352 |
+
+- **Fewer rules for HDF5 versions** (user decision; the minimum stays 1.10.7, not 1.12.0). Three of six are gone from the library: one was always true, two chose between two forms of a call. Its replacement
+  works in every version. With HDF5 1.10 it is also faster: opening a dense matrix of 200,000 chunks for a compute operator takes 13 instead of 29 ms.
+- **Uncompressed files stay streamed in the filter** (user decision). In memory it takes 3.6 instead of 10.8 s here, but 6.5 instead of 0.5 GB. On the Mac it saved 0-13%.
+
 ### Findings on the way
 
 - **Missing strings.** A persist of an object with a missing value in a string column raised `TypeError`. Such columns are now stored as nullable strings.
@@ -2620,12 +2655,13 @@ It also raised an error at about 2,400 points and sent Ctrl-C at 70 more, and si
   6.6 instead of 0.6 GB.
 - **A persist into a clone** adds about 7 MB to the 50k file and 20 MB to the 200k file (`obs`, `var` and `uns` are written again). The 10% limit bounds it.
 
-Decisions: `context/DECISIONS.md`, "A rewrite stores the object as it is in memory" and "Native H5AD backed-I/O boundary"; `src/libactionet/context/DECISIONS.md`, "Transfers of H5AD matrices".
+Decisions: `context/DECISIONS.md`, "A rewrite stores the object as it is in memory" and "Native H5AD backed-I/O boundary" and "HDF5 version floor and file-locking policy"; `src/libactionet/context/DECISIONS.md`, "Transfers of H5AD
+matrices" and "Readers tell the disk what they will read next".
 
 Changelog:
 
 - **Fixed:** `normalize_anndata`, `decompress_backed_storage`, and subsets after unsaved results no longer discard direct edits of a backed object. Keys and columns deleted from the object are deleted from its file.
-- Backed subsets, filters and saves are faster; see "Times".
+- Backed subsets, filters and saves are faster; see "Times". On Linux, backed files that are not in the page cache are read 2 to 12 times as fast.
 - `normalize_anndata` raises on a backed object opened read-only. It used to replace the file.
 - Normalized layers of backed objects change in the last digit of about 6% of their float32 values.
 - `set_auto_persist` is no longer stored in `adata.uns` or the file.

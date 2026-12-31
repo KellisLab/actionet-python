@@ -67,7 +67,7 @@ pip install .
 
 ### HDF5: use a single libhdf5
 
-The extension links the HDF5 C library found at build time (HDF5 >= 1.10.7, not 1.12.0), while h5py wheels bundle their own copy. Two copies in one process keep separate global state and locks: the native backed-I/O code and h5py can't share one lock, same-file opens interact only through OS file locks, and filter plugins visible to one copy may be missing in the other. ACTIONet emits an `HDF5RuntimeWarning` on the first backed operation when it detects this. Recommended setups:
+The extension links the HDF5 C library found at build time (HDF5 >= 1.10.7, not 1.12.0; with 1.10.10, 1.12.3, 1.14 or later, [files that are not in memory are read faster on Linux](docs/api/io.md#the-first-read-of-a-file)), while h5py wheels bundle their own copy. Two copies in one process keep separate global state and locks: the native backed-I/O code and h5py can't share one lock, same-file opens interact only through OS file locks, and filter plugins visible to one copy may be missing in the other. ACTIONet emits an `HDF5RuntimeWarning` on the first backed operation when it detects this. Recommended setups:
 
 - **conda-forge (recommended):** install `h5py` and `hdf5` from conda-forge and build ACTIONet in the same environment, so both use the environment's `libhdf5`:
   ```bash

@@ -1,5 +1,8 @@
 # P9 on Linux: ext4, network file systems and the atlas
 
+**Done on 2026-12-31:** [P9_LINUX_RESULTS.md](P9_LINUX_RESULTS.md). Corrections to the steps below: run `reference_products.py` with the same number of CPUs for both builds. On ext4 the atlas cases that change
+their file (saves, a view in place, normalization) need `--copy-method full`; the others read the atlas itself. The profiler of the base cannot read the atlas. Not run: network file systems.
+
 P9 was developed on arm64 macOS with APFS and two HDF5 libraries (h5py's own and Homebrew's). This check covers what could not be tested there:
 
 1. **File systems.** On APFS a save changes a clone of the file. The Linux server has ext4, which has no clones: every save writes a complete file. The

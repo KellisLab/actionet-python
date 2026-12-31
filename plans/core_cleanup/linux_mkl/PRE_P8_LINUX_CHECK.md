@@ -1,7 +1,7 @@
 # Checks still to run before P8 and PL
 
 **Status:** run on 2026-12-29 at `cc3b34e` / `db6f3d7`; results in [PRE_P8_LINUX_RESULTS.md](PRE_P8_LINUX_RESULTS.md). Check 4
-found that Lanczos was slow on small input with libgomp; fixed the same day. Check 7 is still open, and check 10 is deferred until the end of the program. Written 2026-12-28. Tip: parent `7881320`, libactionet `2d7cf51`, `dev-core-cleanup` in both repos, plus the SPA rank
+found that Lanczos was slow on small input with libgomp; fixed the same day. Check 7 passed on GitHub on 2026-12-29 and 2026-12-31. Check 10 ran on 2026-12-31 with P9. Written 2026-12-28. Tip: parent `7881320`, libactionet `2d7cf51`, `dev-core-cleanup` in both repos, plus the SPA rank
 tolerance (2026-12-28, [P5_action.md](../P5_action.md), "Rank tolerance"). Run the checks on the commits that contain it; it does not affect the other checks.
 
 P0-P7, D22, the vendored-code update and PI are implemented and merged into `dev-core-cleanup`. The last check on the Linux server

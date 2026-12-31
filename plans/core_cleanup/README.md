@@ -1,19 +1,19 @@
 # Core cleanup and optimization program
 
 Date: 2026-11-30
-Status (2026-12-31): P0-P7 and PI are complete. P8 is complete on Linux and macOS, audited and merged into `dev-core-cleanup`. P9 is implemented and checked on macOS, not merged (below). PL has not started.
+Status (2026-12-31): P0-P7 and PI are complete. P8 is complete on Linux and macOS, audited and merged into `dev-core-cleanup`. P9 is complete on macOS and Linux, not merged (below). PL has not started.
 
 | Phases | State | Branch |
 |---|---|---|
-| P0 (except the atlas subset profile), P1-P5 with P5.B and the P0-P5 audit | Complete, checked on Linux | `dev` (since 2026-12-26) |
+| P0-P5 with P5.B and the P0-P5 audit | Complete, checked on Linux | `dev` (since 2026-12-26) |
 | P6, P7, D22 (no thread contention between the SVD and OpenBLAS) | Complete, checked on Linux | `dev-core-cleanup` |
 | P6-7 audit, vendored-code update, PI and its audit | Complete, checked on Linux | `dev-core-cleanup` |
 | P8 (without slice E, dense files; with faster backed normalization) | Complete, checked on Linux with GCC, Clang, MKL and `actionet-r` ([linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md)). Audited on 2026-12-31 ([RESULTS.md](RESULTS.md), "Audit after P8"). Checked on macOS ([P8_MACOS_RESULTS.md](P8_MACOS_RESULTS.md)). Merged into `dev-core-cleanup` on 2026-12-31. CI: "Still open" in the Linux results | `core-cleanup/p8-backed-ops` |
 | PL | Next | - |
-| P9 (without lazy opening, P9.3) | Complete on macOS: backed rewrites keep the user's edits; subsets, saves and filters are faster ([RESULTS.md](RESULTS.md), "P9"). Plan and decisions: [P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). Not merged. Open: Linux with the atlas profile ([linux_mkl/P9_LINUX_CHECK.md](linux_mkl/P9_LINUX_CHECK.md)) | `core-cleanup/p9-backed-subset` |
+| P9 (without lazy opening, P9.3) | Complete, checked on macOS and on Linux with the atlas ([linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md)): backed rewrites keep the user's edits; subsets, saves and filters are faster ([RESULTS.md](RESULTS.md), "P9"). Plan and decisions: [P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). Files that are not in the page cache are read ahead on Linux since the check (Finding 1). Open: a build and test run on macOS for the changes made after the Linux check; the merge | `core-cleanup/p9-backed-subset` |
 
 **Before P8 and PL:** the checks of [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md) ran on 2026-12-29 ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)).
-Open: the OpenBLAS ACTION workflow (check 7). Atlas-scale runs (check 10) are deferred until the end of the program, decided by the user. Merging `dev-core-cleanup` into `dev` is a separate step that needs approval.
+The last two are done too: the OpenBLAS ACTION workflow (check 7) passed on GitHub on 2026-12-29 and 2026-12-31 with both builds of OpenBLAS, and the atlas subset profile (check 10) ran on 2026-12-31 with P9. Merging `dev-core-cleanup` into `dev` is a separate step that needs approval.
 
 The D13 gaps of the `python` engine and the gaps of the `native` one were closed in P9; no backed test is an expected failure any more. Results are in [RESULTS.md](RESULTS.md). PL (UMAP
 layout rewrite) was added on 2026-12-13 and took over P6's layout slice.
@@ -123,7 +123,7 @@ T3 items approved for this program, each landing in its own phase:
 2. Fused backed Halko and kernel terms, 14 to 7 passes (P8, driver in P4).
 3. Tolerance-level kernel changes: parallel sparse products, diffusion SpMM, JSD entropy precompute, block QR (P3, P4, P6, P7, P8).
 4. Exact zero-preserving `log1p` replacing `fastlog` in lazy transforms (P8).
-5. Lazy non-X elements for backed AnnData (P9).
+5. Lazy non-X elements for backed AnnData (P9). Left out (user, 2026-12-31).
 6. float32 `obsp` graph weights (P6).
 7. `max_batch_frac` validation and diagnostic semantics (P1).
 8. Smoothing and PCA imputation on corrected reductions undo only the centering columns (P7).

@@ -263,9 +263,16 @@ def reattach(adata: AnnData, mode: str, *, load: tuple[str, ...] = ()) -> None:
         for key, value in store.items():
             if key is not None and is_file_handle(value):
                 store[key] = open_element(file[slot][key])
+    from .native_h5ad import matrix_read_ahead  # imports this module
+
     for path in load:
         slot, _, key = path.partition("/")
-        getattr(adata, slot)[key] = ad.io.read_elem(file[path])
+        stored = file[path]
+        nodes = stored.values() if hasattr(stored, "keys") else [stored]
+        stored_bytes = sum(node.nbytes for node in nodes if isinstance(node, h5py.Dataset))
+        location = BackedMatrixLocation(os.path.realpath(os.fspath(file.filename)), _normalized_h5_path(path))
+        with matrix_read_ahead(location, stored_bytes):
+            getattr(adata, slot)[key] = ad.io.read_elem(stored)
     BackedAnnDataAdapter(adata).remember_file()
 
 

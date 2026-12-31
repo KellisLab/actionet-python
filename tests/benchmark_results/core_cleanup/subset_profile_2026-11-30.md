@@ -90,7 +90,7 @@ factors these runs cannot reproduce:
 - memory pressure: the in-memory obsp costs about 2x its size in RSS, so roughly 19 GB for 9.1 GB;
 - a pending flush.
 
-The atlas run of this script attributes each of these to a bucket. Until then the local evidence
+(The atlas ran on 2026-12-31: `plans/core_cleanup/linux_mkl/P9_LINUX_RESULTS.md`.) The atlas run of this script attributes each of these to a bucket. Until then the local evidence
 reorders the P9 slices:
 1. **C (P9.5): no flush before subsets, and no X copy on persist.**
 2. The **native selector path** for unordered or duplicate rows.

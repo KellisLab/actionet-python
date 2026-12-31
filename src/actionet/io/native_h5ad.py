@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Literal, TypeVar
 
@@ -15,6 +16,7 @@ from .. import _core
 from .._core import BackedFileLockError
 
 from ._hdf5_runtime import check_hdf5_runtime
+from ._resident import memory_state
 from .backed_adapter import BackedAnnDataAdapter, BackedMatrixLocation
 
 
@@ -23,6 +25,7 @@ NativeEngine = Literal["auto", "native", "python"]
 _ENGINE_ENV = "ACTIONET_BACKED_IO_ENGINE"
 _MAX_BUFFER_BYTES = 128 * 1024 * 1024
 _GAP_MERGE_BYTES = 64 * 1024
+_READ_AHEAD_MIN_BYTES = 8 * 1024 * 1024
 
 _logger = logging.getLogger("actionet.io.native_h5ad")
 _reported_fallbacks: set[tuple[str, str, str]] = set()
@@ -107,6 +110,28 @@ def native_matrix_info(
         report_fallback(source, reason)
         return None
     return info
+
+
+@contextlib.contextmanager
+def matrix_read_ahead(source: BackedMatrixLocation, stored_bytes: int) -> Iterator[None]:
+    """Let the disk read a matrix ahead while AnnData loads all of it, inside this context.
+
+    h5py waits for one chunk after the other, which is slow if the file is not in the page cache, and
+    a file that was just written is not. No value depends on this, so it is left out without a message
+    if it cannot be done, if the matrix is small, or if the memory has no room for the matrix and once
+    more for its bytes in the page cache.
+    """
+    reader = None
+    if stored_bytes >= _READ_AHEAD_MIN_BYTES and backed_io_engine() != "python":
+        available = memory_state().available
+        if available is not None and 2 * stored_bytes <= available:
+            with contextlib.suppress(Exception):
+                check_hdf5_runtime()
+                reader = _core.MatrixReadAhead(source.filename, source.h5_path)
+    try:
+        yield
+    finally:
+        del reader
 
 
 def read_natively(
