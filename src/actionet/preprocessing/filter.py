@@ -2,7 +2,6 @@
 
 import contextlib
 import os
-import tempfile
 from functools import partial
 from typing import Callable, Union
 
@@ -29,10 +28,10 @@ from ..io.backed_adapter import (
     backed_view_selection,
     init_from_inmemory,
 )
-from ..io.native_h5ad import backed_io_engine, native_matrix_info, report_fallback
+from ..io.native_h5ad import backed_io_engine, native_matrix_info, read_natively, report_fallback
 from ..io.object_writer import write_object
 from ..io.operator import _backed_group_path, open_backed_operator_for
-from ..io.rewrite import run_rewrite
+from ..io.rewrite import run_rewrite, scratch_file
 from ..io.chunking import (
     DEFAULT_BACKED_READ_CHUNK_SIZE,
     DEFAULT_BACKED_WRITE_CHUNK_SIZE,
@@ -201,8 +200,9 @@ def _iterate_filter_native(
     from .. import _core
 
     context = "compute_filter_masks"
-    location = BackedMatrixLocation(BackedAnnDataAdapter(adata).filename, _backed_group_path(layer))
-    if native_matrix_info(location, preserve_layout=False) is None:
+    adapter = BackedAnnDataAdapter(adata)
+    location = BackedMatrixLocation(adapter.filename, _backed_group_path(layer))
+    if read_natively(adapter, lambda: native_matrix_info(location, preserve_layout=False)) is None:
         return None
     with contextlib.ExitStack() as stack:
         try:
@@ -349,8 +349,7 @@ def _new_backed_subset(
     """The selected part of a backed object as a new object: backed by ``output_file``, or in memory."""
     owner, obs_idx, var_idx = resolve_view(adata, obs_idx, var_idx)
     if output_file is None:
-        descriptor, path = tempfile.mkstemp(dir=os.path.dirname(owner.filename) or ".", suffix=".h5ad")
-        os.close(descriptor)
+        path = scratch_file(owner.filename, prefix=".actionet-subset-")
         try:
             write_object(owner, path, rows=obs_idx, cols=var_idx, chunk_size=chunk_size)
             return ad.read_h5ad(path)

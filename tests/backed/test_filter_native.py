@@ -235,6 +235,8 @@ OTHER_VIEWS = {
 @pytest.mark.parametrize("name", [*VIEWS, *OTHER_VIEWS])
 def test_views(tmp_path, masks, calls, fmt, name):
     parent = ad.read_h5ad(write(tmp_path / "x.h5ad", as_format(matrix("int64"), fmt)), backed="r")
+    if name == "view of a view" and not hasattr(ad, "acc"):
+        pytest.skip("AnnData before 0.13 has no views of views of backed objects")
     view = {**VIEWS, **OTHER_VIEWS}[name](parent)
     assert view.is_view and view.isbacked
     thresholds = dict(min_cells_per_feat=0.06, min_feats_per_cell=8, min_umis_per_cell=40, max_umis_per_cell=150)

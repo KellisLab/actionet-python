@@ -495,7 +495,11 @@ def _write_dense_subsetted(
         rows = obs_idx[pos:end]
 
         started = perf_counter()
-        block = matrix[rows, :]
+        # h5py takes rows in ascending order only, each once.
+        unique, inverse = np.unique(rows, return_inverse=True)
+        block = matrix[unique, :]
+        if unique.size != rows.size or not np.array_equal(unique, rows):
+            block = block[inverse]
         source_read_s = perf_counter() - started
 
         selection_s = 0.0

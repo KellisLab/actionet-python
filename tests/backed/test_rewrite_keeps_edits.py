@@ -6,6 +6,8 @@ Until P9, normalization, decompression and subsets with unsaved results took eve
 
 from __future__ import annotations
 
+import importlib
+
 import anndata as ad
 import h5py
 import numpy as np
@@ -375,6 +377,109 @@ def test_strings_with_missing_values(make):
         assert stored.obs[column].isna().sum() == N // 2 and set(stored.obs[column].dropna()) == {"q"}
     assert list(stored.uns["frame"]["s"].isna()) == [False, True]
     stored.file.close()
+
+
+def test_object_without_x(tmp_path):
+    a = ad.AnnData(None, obs=pd.DataFrame({"v": np.arange(N)}, index=[f"c{i}" for i in range(N)]),
+                   var=pd.DataFrame(index=[f"g{i}" for i in range(M)]))
+    a.obsm["m"], a.layers["l"] = np.random.default_rng(0).random((N, 2)), sp.identity(N, format="csr")[:, :M]
+    a.write_h5ad(tmp_path / "a.h5ad")
+    adata = ad.read_h5ad(tmp_path / "a.h5ad", backed="r+")
+    persist_updates(adata, obs={"x": np.ones(N)})
+    an.checkpoint_backed(adata, compact=True)
+    an.normalize_anndata(adata, layer="l")
+    an.subset_anndata(adata, np.arange(9, -1, -1), None)
+    new = an.subset_anndata(adata, np.arange(3), None, inplace=False, output_file=str(tmp_path / "b.h5ad"))
+    memory = an.subset_anndata(adata, np.arange(3), None, inplace=False)
+    adata.file.close()
+    for path, rows in ((adata.filename, 10), (new.filename, 3)):
+        stored = ad.read_h5ad(path)
+        assert stored.X is None and stored.shape == (rows, M)
+        np.testing.assert_array_equal(stored.obs["v"], np.arange(9, 9 - rows, -1))
+        assert stored.layers["l"].shape == (rows, M) and stored.obsm["m"].shape == (rows, 2)
+    assert memory.X is None and memory.shape == (3, M)
+    new.file.close()
+
+
+# --------------------------------------------------------------------------- locks and scratch files
+
+
+def _lock_while_open(monkeypatch, module, name, handle_of):
+    """Make a native call fail like on a network file system: while AnnData has the file open."""
+    original, refused = getattr(module, name), []
+
+    def call(*args, **kwargs):
+        if handle_of().is_open:
+            refused.append(name)
+            raise an.io.BackedFileLockError("unable to lock file")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, call)
+    return refused
+
+
+@pytest.mark.parametrize("engine", ["auto", "native"])
+def test_a_locked_file_is_read_without_the_handle_of_anndata(make, tmp_path, monkeypatch, engine):
+    from actionet import _core
+
+    monkeypatch.setenv("ACTIONET_BACKED_IO_ENGINE", engine)
+    adata = make()
+    counts = adata.X[...]
+    refused = []
+    for name in ("h5ad_inspect_matrix", "h5ad_subset_matrix", "h5ad_copy_matrix", "h5ad_transform_matrix"):
+        refused.append(_lock_while_open(monkeypatch, _core, name, lambda: adata.file))
+    new = an.subset_anndata(adata, np.arange(10)[::-1], None, inplace=False, output_file=str(tmp_path / "n.h5ad"))
+    np.testing.assert_array_equal(_dense(new.X), _dense(counts)[9::-1])
+    new.file.close()
+    an.checkpoint_backed(adata, compact=True)
+    an.normalize_anndata(adata, layer_added="norm")
+    an.compute_filter_masks(adata, min_feats_per_cell=2)
+    assert all(refused) and adata.file.is_open
+    assert_is_stored(adata)
+    np.testing.assert_array_equal(_dense(adata.X), _dense(counts))
+
+
+def test_a_file_that_stays_locked_raises(make, monkeypatch):
+    from actionet import _core
+    from actionet.io import native_h5ad
+
+    monkeypatch.setenv("ACTIONET_BACKED_IO_ENGINE", "auto")
+    monkeypatch.setattr(native_h5ad.time, "sleep", lambda seconds: None)
+    adata = make()
+    before = open(adata.filename, "rb").read()
+
+    def locked(*args, **kwargs):
+        raise an.io.BackedFileLockError("unable to lock file")
+
+    monkeypatch.setattr(_core, "h5ad_inspect_matrix", locked)
+    with pytest.raises(an.io.BackedFileLockError):
+        _subset(adata)
+    assert adata.file.is_open and adata.shape == (N, M)
+    assert open(adata.filename, "rb").read() == before
+
+
+def test_scratch_directory(make, tmp_path, monkeypatch):
+    adata = make(compression="gzip")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("ACTIONET_SCRATCH_DIR", str(scratch))
+    seen, original = [], rewrite.scratch_file
+
+    def record(*args, **kwargs):
+        seen.append(original(*args, **kwargs))
+        return seen[-1]
+
+    for module in ("actionet.preprocessing.filter", "actionet.decomposition.svd"):
+        monkeypatch.setattr(importlib.import_module(module), "scratch_file", record)
+    from_file = an.run_svd(adata, n_components=3, verbose=False)
+    memory = an.subset_anndata(adata, np.arange(5), None, inplace=False)
+    assert memory.shape == (5, M) and len(from_file["d"]) == 3
+    assert len(seen) == 2 and all(p.startswith(str(scratch.resolve())) or p.startswith(str(scratch)) for p in seen)
+    assert list(scratch.iterdir()) == []
+    persist_updates(adata, obs={"x": np.zeros(N)})  # never in the scratch directory
+    monkeypatch.setenv("ACTIONET_SCRATCH_DIR", str(tmp_path / "missing"))
+    with pytest.raises(FileNotFoundError, match="ACTIONET_SCRATCH_DIR"):
+        an.subset_anndata(adata, np.arange(5), None, inplace=False)
 
 
 # --------------------------------------------------------------------------- the auto-persist setting

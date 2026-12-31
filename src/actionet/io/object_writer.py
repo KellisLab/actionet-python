@@ -33,9 +33,15 @@ import scipy.sparse as sp
 from anndata import AnnData
 
 from .anndata_io import copy_h5_attrs
-from .backed_adapter import BackedAnnDataAdapter, BackedMatrixLocation, is_file_handle
+from .backed_adapter import BackedAnnDataAdapter, BackedMatrixLocation, is_file_handle, open_element
 from .compression import get_matrix_compression_policy, sparse_group_format
-from .native_h5ad import execute_native_subset, native_copy_matrix, native_matrix_info, plan_native_subset
+from .native_h5ad import (
+    execute_native_subset,
+    native_copy_matrix,
+    native_matrix_info,
+    plan_native_subset,
+    read_natively,
+)
 from .python_writers import _write_subsetted_matrix
 
 #: Key of ``uns`` in which earlier versions kept the auto-persist setting. It is not written any more.
@@ -67,9 +73,9 @@ FillCallback = Callable[[str], None]
 class Element:
     """One object of the new file.
 
-    Exactly one source is set: ``group`` (an empty container), ``stored`` (a copy of that object of
-    the source file), ``matrix`` (the selected part of a matrix in the file) or ``value``.
-    ``value`` next to ``stored`` is the equal copy that the AnnData object keeps in memory.
+    Exactly one source is set: ``group`` (an empty container), ``stored`` (that object of the source
+    file, or the selected part of that matrix), ``matrix`` (a handle into another file or to another
+    path) or ``value``. ``value`` next to ``stored`` is the equal copy that the object keeps in memory.
     """
 
     path: str
@@ -80,6 +86,10 @@ class Element:
     rows: np.ndarray | None = None
     cols: np.ndarray | None = None
     kwargs: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def selected(self) -> bool:
+        return self.rows is not None or self.cols is not None
 
 
 # ---------------------------------------------------------------------------
@@ -243,7 +253,6 @@ def _stored_bytes(node) -> int:
 
 def object_elements(
     adata: AnnData,
-    source,
     *,
     rows: np.ndarray | None = None,
     cols: np.ndarray | None = None,
@@ -252,8 +261,7 @@ def object_elements(
 ) -> Iterator[Element]:
     """Yield the elements of the new file, in file order; values are selected when they are asked for.
 
-    ``source`` is the open backing file. ``rows`` and ``cols`` are ``None`` for a whole axis in its
-    order. ``plain(path)`` tells whether an element will be stored without filters. The paths in
+    ``rows`` and ``cols`` are ``None`` for a whole axis in its order. ``plain(path)`` tells whether an element will be stored without filters. The paths in
     ``skip`` are written by the caller.
     """
     adapter = BackedAnnDataAdapter(adata)
@@ -261,15 +269,15 @@ def object_elements(
 
     def in_file(path: str, value: Any, row_sel, col_sel, stored: str | None = None) -> Element:
         stored = stored or path
-        if row_sel is None and col_sel is None and adapter.matrix_location(value, stored) is not None:
-            return Element(path, stored=stored)
+        if adapter.matrix_location(value, stored) is not None:
+            return Element(path, stored=stored, rows=row_sel, cols=col_sel)
         return Element(path, matrix=value, rows=row_sel, cols=col_sel)
 
     def element(path: str, value: Any, row_sel=None, col_sel=None, *, compare: bool = True) -> Element:
         if is_file_handle(value):
             return in_file(path, value, row_sel, col_sel)
         value = _take(value, row_sel, col_sel)
-        node = source.get(path)
+        node = adapter.file_handle.get(path)
         if node is None:
             return Element(path, value=value, rows=row_sel, cols=col_sel)
         make_plain = plain is not None and plain(path)
@@ -284,7 +292,7 @@ def object_elements(
         return Element(path, value=value, rows=row_sel, cols=col_sel,
                        kwargs={} if make_plain else stored_compression(node))
 
-    if "X" not in skip and adata.X is not None:
+    if "X" not in skip and "X" in adapter.file_handle:  # AnnData without X stores none
         yield in_file("X", adata.X, rows, cols)
     yield element("obs", adata.obs, rows, compare=False)
     yield element("var", adata.var, cols, compare=False)
@@ -293,7 +301,7 @@ def object_elements(
         container = getattr(adata, name)
         keys = [key for key in container.keys() if key is not None]  # AnnData 0.13 lists X as layers[None]
         prefix = f"{name}/"
-        if not keys and name not in source and not any(path.startswith(prefix) for path in skip):
+        if not keys and name not in adapter.file_handle and not any(path.startswith(prefix) for path in skip):
             continue
         yield Element(name, group="dict")
         for key in keys:
@@ -308,14 +316,14 @@ def object_elements(
     raw = adata.raw
     if raw is not None:
         yield Element("raw", group="raw")
-        yield in_file("raw/X", raw.X, rows, None, "raw/X" if "raw/X" in source else "raw.X")
+        yield in_file("raw/X", raw.X, rows, None, "raw/X" if "raw/X" in adapter.file_handle else "raw.X")
         yield element("raw/var", raw.var, compare=False)
-        if raw.varm is not None and len(raw.varm) or "raw/varm" in source:
+        if raw.varm is not None and len(raw.varm) or "raw/varm" in adapter.file_handle:
             yield Element("raw/varm", group="dict")
             for key, value in raw.varm.items():
                 yield element(f"raw/varm/{key}", value)
 
-    for name in source:
+    for name in list(adapter.file_handle):
         if name not in _KNOWN_TOP_LEVEL | _LEGACY_RAW:
             yield Element(name, stored=name)
 
@@ -400,6 +408,7 @@ def write_object(
     chunk_size: int,
     elements: Iterable[Element] | None = None,
     keep: Literal["share", "copy"] | None = None,
+    transaction: Any = None,
     profile_callback: ProfileCallback | None = None,
 ) -> dict[str, Any]:
     """Write the object, or the selected cells and genes of it, to a new file.
@@ -423,13 +432,14 @@ def write_object(
         Return the in-memory content of the new object by path, for
         :func:`~actionet.io.backed_adapter.attach_values`. Elements that stay in the file get ``None``.
         With ``"copy"``, nothing in it is shared with ``adata``.
+    transaction
+        The :class:`~actionet.io.rewrite.RewriteTransaction` around this call, if there is one.
     """
     import h5py
 
     started = perf_counter()
     adapter = BackedAnnDataAdapter(adata)
     adapter.flush(context="rewrite")
-    source = adapter.file_handle
     fill = dict(fill or {})
     kept: dict[str, Any] = {}
     shared_datasets = _SharedDatasets()
@@ -437,8 +447,12 @@ def write_object(
     native_subsets: list[tuple[str, object]] = []
     linked: list[tuple[str, str, dict[str, str]]] = []
 
+    def native(call):
+        return read_natively(adapter, call, transaction=transaction)
+
     def copy_stored(destination, element: Element) -> str:
         """Copy an object of the file now, or leave it to the native engine or to the end."""
+        source = adapter.file_handle
         node = source[element.stored]
         parent, name = _parent(destination, element.path)
         if element.path.partition("/")[0] not in _KNOWN_TOP_LEVEL:
@@ -451,9 +465,11 @@ def write_object(
             return "deferred"
         if element.value is None or _stored_bytes(node) >= _NATIVE_COPY_BYTES:
             location = BackedMatrixLocation(adapter.filename, f"/{element.stored}")
-            if native_matrix_info(location, preserve_layout=not make_plain) is not None:
+            if native(lambda: native_matrix_info(location, preserve_layout=not make_plain)) is not None:
                 native_copies.append((element.path, element.stored, not make_plain))
                 return "deferred"
+            source = adapter.file_handle
+            node = source[element.stored]
         if make_plain:
             copy_plain(node, parent, name)
         else:
@@ -461,13 +477,16 @@ def write_object(
         return "h5copy"
 
     def transfer(destination, element: Element) -> str:
-        matrix = element.matrix
+        matrix = element.matrix if element.stored is None else open_element(adapter.file_handle[element.stored])
         rows = np.arange(matrix.shape[0], dtype=np.int64) if element.rows is None else element.rows
         cols = np.arange(matrix.shape[1], dtype=np.int64) if element.cols is None else element.cols
-        plan = plan_native_subset(adapter.matrix_location(matrix, element.path), rows, cols)
-        if plan is not None:
-            native_subsets.append((element.path, plan))
-            return "deferred"
+        if element.stored is not None:
+            location = BackedMatrixLocation(adapter.filename, f"/{element.stored}")
+            plan = native(lambda: plan_native_subset(location, rows, cols))
+            if plan is not None:
+                native_subsets.append((element.path, plan))
+                return "deferred"
+            matrix = open_element(adapter.file_handle[element.stored])
         _write_subsetted_matrix(destination, element.path, matrix, rows, element.cols, chunk_size,
                                 compression_policy=get_matrix_compression_policy(matrix),
                                 profile_callback=profile_callback)
@@ -478,18 +497,17 @@ def write_object(
             _make_group(destination, element)
             return "group"
         if keep is not None:
-            selected = element.rows is not None or element.cols is not None
-            kept[element.path] = copy_value(element.value) if keep == "copy" and not selected else element.value
-        if element.matrix is not None:
+            kept[element.path] = copy_value(element.value) if keep == "copy" and not element.selected else element.value
+        if element.matrix is not None or element.stored is not None and element.selected:
             return transfer(destination, element)
         if element.stored is not None:
             return copy_stored(destination, element)
         return _write_value(destination, element)
 
     with ad.settings.override(allow_write_nullable_strings=True), h5py.File(destination_path, "w") as destination:
-        copy_h5_attrs(source, destination)
+        copy_h5_attrs(adapter.file_handle, destination)
         if elements is None:
-            elements = object_elements(adata, source, rows=rows, cols=cols, plain=plain, skip=frozenset(fill))
+            elements = object_elements(adata, rows=rows, cols=cols, plain=plain, skip=frozenset(fill))
         for element in elements:
             if profile_callback is None:
                 write(destination, element)
@@ -507,12 +525,14 @@ def write_object(
     close_s = perf_counter() - closing
 
     for path, stored, preserve in native_copies:
-        _run_native(profile_callback, destination_path, path, chunk_size, lambda collect: native_copy_matrix(
-            adapter.filename, f"/{stored}", destination_path, f"/{path}", max_rows_per_batch=chunk_size,
-            preserve_layout=preserve, collect_span_stats=collect))
+        _run_native(profile_callback, destination_path, path, chunk_size, lambda collect: native(
+            lambda: native_copy_matrix(adapter.filename, f"/{stored}", destination_path, f"/{path}",
+                                       max_rows_per_batch=chunk_size, preserve_layout=preserve,
+                                       collect_span_stats=collect)))
     for path, plan in native_subsets:
-        _run_native(profile_callback, destination_path, path, chunk_size, lambda collect: execute_native_subset(
-            plan, destination_path, path, max_rows_per_batch=chunk_size, collect_span_stats=collect))
+        _run_native(profile_callback, destination_path, path, chunk_size, lambda collect: native(
+            lambda: execute_native_subset(plan, destination_path, path, max_rows_per_batch=chunk_size,
+                                          collect_span_stats=collect)))
 
     if linked:
         source = adapter.file_handle
@@ -527,13 +547,36 @@ def write_object(
                     else:
                         source.copy(source[stored][child], group, name=child)
     for write_matrix in fill.values():
-        write_matrix(destination_path)
+        native(lambda: write_matrix(destination_path))
 
     _emit(profile_callback, "close", component=destination_path, close_s=close_s,
           output_bytes=os.path.getsize(destination_path))
     _emit(profile_callback, "filtered_write", component=destination_path, total_s=perf_counter() - started,
           output_bytes=os.path.getsize(destination_path))
     return kept
+
+
+def write_plain_matrix(adata: AnnData, layer: str | None, destination_path: str, *, chunk_size: int) -> None:
+    """Write one matrix of the backing file to an existing empty file, at the same path and without filters."""
+    import h5py
+
+    adapter = BackedAnnDataAdapter(adata)
+    path = "X" if layer is None else f"layers/{layer}"
+    location = BackedMatrixLocation(adapter.filename, f"/{path}")
+
+    def copy_natively() -> bool:
+        if native_matrix_info(location, preserve_layout=False) is None:
+            return False
+        native_copy_matrix(adapter.filename, f"/{path}", destination_path, f"/{path}", max_rows_per_batch=chunk_size,
+                           preserve_layout=False)
+        return True
+
+    with h5py.File(destination_path, "w"):
+        pass
+    if not read_natively(adapter, copy_natively):
+        with h5py.File(destination_path, "w") as destination:
+            parent, _, name = path.rpartition("/")
+            copy_plain(adapter.file_handle[path], destination.create_group(parent) if parent else destination, name)
 
 
 def _write_value(destination, element: Element) -> str:
@@ -574,6 +617,7 @@ def update_clone(
     elements: list[Element],
     *,
     fill: Mapping[str, FillCallback] | None = None,
+    native: Callable[[Callable[[], Any]], Any] = lambda call: call(),
     profile_callback: ProfileCallback | None = None,
 ) -> None:
     """Make a clone of the backing file what :func:`write_object` would write, by changing only what differs."""
@@ -602,7 +646,7 @@ def update_clone(
                 _emit(profile_callback, "component", component=element.path, kind=kind, write_s=perf_counter() - begin,
                       hdf5_flush_s=0.0, total_s=perf_counter() - begin)
     for write_matrix in fill.values():
-        write_matrix(clone_path)
+        native(lambda: write_matrix(clone_path))
     _emit(profile_callback, "clone_update", component=clone_path, total_s=perf_counter() - started,
           output_bytes=os.path.getsize(clone_path))
 

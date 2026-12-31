@@ -20,8 +20,13 @@ from ..io.native_h5ad import (
     backed_io_engine,
     native_matrix_info,
     native_transform_matrix,
+    read_natively,
 )
 from ..io.rewrite import run_rewrite
+
+
+#: Stored entries that the Python engine normalizes at a time.
+_ENTRIES_PER_PIECE = 1 << 24
 
 
 def _safe_row_scale(target_sum: float, row_sums: np.ndarray) -> np.ndarray:
@@ -221,28 +226,21 @@ def _normalize_matrix_in_memory(
     return arr
 
 
-def _normalize_block(
-    block,
+def _normalize_values(
+    values: np.ndarray,
     scale: np.ndarray,
     *,
     log_transform: bool,
     log_scale: float,
     pseudocount: float,
     dtype_out: np.dtype,
-):
-    """A normalized copy of a block of rows: CSR for sparse input, else dense."""
-    if issparse(block):
-        block = block.tocsr(copy=True).astype(dtype_out, copy=False)
-        if block.nnz > 0:
-            block.data *= np.repeat(scale, np.diff(block.indptr))
-            if log_transform:
-                _apply_log_transform(block.data, pseudocount, log_scale)
-        return block
-    block = np.array(block, dtype=dtype_out)
-    block *= scale[:, np.newaxis]
+) -> np.ndarray:
+    """A scaled and log-transformed copy of ``values``; ``scale`` broadcasts to it."""
+    values = np.array(values, dtype=dtype_out)
+    values *= scale
     if log_transform:
-        _apply_log_transform(block, pseudocount, log_scale)
-    return block
+        _apply_log_transform(values, pseudocount, log_scale)
+    return values
 
 
 # ---------------------------------------------------------------------------
@@ -272,7 +270,7 @@ def _normalize_backed(
         )
     target = layer_added or source.layer
     scaling = _safe_row_scale(target_sum, source.row_sums(chunk_size=read_chunk_size))
-    block_parameters = dict(
+    value_parameters = dict(
         log_transform=log_transform,
         log_scale=1.0 if log_base is None else 1.0 / np.log(log_base),
         pseudocount=pseudocount,
@@ -280,7 +278,13 @@ def _normalize_backed(
     )
 
     if not source.reads_file:  # AnnData keeps layers in memory
-        adata.layers[target] = _normalize_block(source.matrix, scaling, **block_parameters)
+        if source.is_sparse:
+            normalized = source.matrix.tocsr(copy=True)
+            scale = np.repeat(scaling, np.diff(normalized.indptr))
+            normalized.data = _normalize_values(normalized.data, scale, **value_parameters)
+        else:
+            normalized = _normalize_values(source.matrix, scaling[:, np.newaxis], **value_parameters)
+        adata.layers[target] = normalized
         run_rewrite(adata, chunk_size=write_chunk_size)
         return
 
@@ -299,14 +303,14 @@ def _normalize_backed(
                 row_scale=scaling,
                 apply_log=log_transform,
                 pseudocount=pseudocount,
-                log_scale=block_parameters["log_scale"],
+                log_scale=value_parameters["log_scale"],
                 output_dtype=dtype_out,
                 max_rows_per_batch=write_chunk_size,
                 destination_structure_path=structure_path and f"/{structure_path}",
             )
         else:
             _write_normalized(
-                source, destination_path, target_path, scaling, structure_path, write_chunk_size, **block_parameters
+                source, destination_path, target_path, scaling, structure_path, write_chunk_size, **value_parameters
             )
 
     native = _native_normalization(adapter, source, source_path, dtype_out)
@@ -324,7 +328,8 @@ def _native_normalization(adapter: BackedAnnDataAdapter, source: MatrixSource, p
         if backed_io_engine() == "native":
             raise NativeCapabilityError("The native backed normalization engine supports float32 or float64 output")
         return False
-    return native_matrix_info(adapter.matrix_location(source.matrix, path), preserve_layout=True) is not None
+    location = adapter.matrix_location(source.matrix, path)
+    return read_natively(adapter, lambda: native_matrix_info(location, preserve_layout=True)) is not None
 
 
 def _dataset_create_kwargs_like(
@@ -358,53 +363,35 @@ def _write_normalized(
     scaling: np.ndarray,
     structure_path: str | None,
     chunk_size: int,
-    *,
-    dtype_out: np.dtype,
-    **block_parameters,
+    **value_parameters,
 ) -> None:
-    """Stream a normalized matrix into the new file with h5py, for the Python engine.
-
-    A CSC source is stored as CSR: rows are what can be read and scaled in blocks.
-    """
+    """Stream a normalized matrix into the new file with h5py, for the Python engine."""
     stored = BackedAnnDataAdapter(source.adata).file_handle["X" if source.layer is None else f"layers/{source.layer}"]
+    dtype_out = value_parameters["dtype_out"]
     with h5py.File(destination_path, "r+") as file:
         if not source.is_sparse:
             data = file.create_dataset(path, **_dataset_create_kwargs_like(stored, shape=source.shape, dtype=dtype_out))
             copy_h5_attrs(stored, data)
-        else:
-            group = file.create_group(path)
-            copy_h5_attrs(stored, group)
-            group.attrs["encoding-type"] = "csr_matrix"
-            same_structure = source.backed_sparse_format() == "csr"
-            if same_structure:
-                indptr = stored["indptr"][...]
-                stored.copy("indptr", group, name="indptr")
-                if structure_path is not None:
-                    group["indices"] = file[structure_path]["indices"]
-                else:
-                    stored.copy("indices", group, name="indices")
-            else:
-                counts = source.nnz_row_counts(chunk_size=chunk_size)
-                indptr = np.concatenate([[0], np.cumsum(counts)]).astype(stored["indptr"].dtype)
-                group.create_dataset(
-                    "indptr", data=indptr,
-                    **_dataset_create_kwargs_like(stored["indptr"], shape=indptr.shape, dtype=indptr.dtype),
-                )
-                group.create_dataset("indices", **_dataset_create_kwargs_like(
-                    stored["indices"], shape=stored["indices"].shape, dtype=stored["indices"].dtype))
-            data = group.create_dataset("data", **_dataset_create_kwargs_like(
-                stored["data"], shape=stored["data"].shape, dtype=dtype_out))
+            for start in range(0, source.n_obs, chunk_size):
+                rows = slice(start, start + chunk_size)
+                data[rows] = _normalize_values(stored[rows], scaling[rows, np.newaxis], **value_parameters)
+            return
 
-        for chunk in source.iter_row_chunks(chunk_size=chunk_size):
-            block = _normalize_block(chunk.block, scaling[chunk.start : chunk.end], dtype_out=dtype_out, **block_parameters)
-            if not source.is_sparse:
-                data[chunk.start : chunk.end] = block
-                continue
-            entries = slice(int(indptr[chunk.start]), int(indptr[chunk.end]))
-            if block.nnz != entries.stop - entries.start:
-                raise ValueError(f"Rows [{chunk.start}, {chunk.end}) store {entries.stop - entries.start} entries but "
-                                 f"{block.nnz} values: the matrix has duplicate indices, which only the native engine "
-                                 "can normalize.")
-            data[entries] = block.data
-            if not same_structure:
-                group["indices"][entries] = block.indices
+        group = file.create_group(path)
+        copy_h5_attrs(stored, group)
+        stored.copy("indptr", group, name="indptr")
+        if structure_path is None:
+            stored.copy("indices", group, name="indices")
+        else:
+            group["indices"] = file[structure_path]["indices"]
+        count = stored["data"].shape[0]
+        data = group.create_dataset("data", **_dataset_create_kwargs_like(stored["data"], shape=(count,), dtype=dtype_out))
+        by_row = source.backed_sparse_format() == "csr"
+        indptr = stored["indptr"][...]
+        for start in range(0, count, _ENTRIES_PER_PIECE):
+            stop = min(start + _ENTRIES_PER_PIECE, count)
+            if by_row:
+                scale = np.repeat(scaling, np.diff(np.clip(indptr, start, stop)))
+            else:
+                scale = scaling[stored["indices"][start:stop]]
+            data[start:stop] = _normalize_values(stored["data"][start:stop], scale, **value_parameters)

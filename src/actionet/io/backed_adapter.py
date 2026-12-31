@@ -201,7 +201,7 @@ def is_file_handle(value: Any) -> bool:
     return isinstance(value, (h5py.Dataset, h5py.Group)) or isinstance(getattr(value, "group", None), h5py.Group)
 
 
-def _open_element(node):
+def open_element(node) -> Any:
     """The handle AnnData uses for a matrix that stays in the file."""
     return ad.io.sparse_dataset(node) if hasattr(node, "keys") else node
 
@@ -221,7 +221,7 @@ def reattach(adata: AnnData, mode: str, *, load: tuple[str, ...] = ()) -> None:
         store = getattr(adata, f"_{slot}")
         for key, value in store.items():
             if key is not None and is_file_handle(value):
-                store[key] = _open_element(file[slot][key])
+                store[key] = open_element(file[slot][key])
     for path in load:
         slot, _, key = path.partition("/")
         getattr(adata, slot)[key] = ad.io.read_elem(file[path])
@@ -257,5 +257,5 @@ def attach_values(adata: AnnData | None, path: str, values: dict[str, Any], *, m
             adata.file.close()
         adata._init_as_actual(None, filename=path, filemode=mode, **arguments)
     for slot, key in in_file:
-        getattr(adata, slot)[key] = _open_element(adata.file._file[slot][key])
+        getattr(adata, slot)[key] = open_element(adata.file._file[slot][key])
     return adata

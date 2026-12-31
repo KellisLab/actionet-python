@@ -20,6 +20,7 @@ from anndata import AnnData
 from ._h5ad_validate import validate_h5ad_structure
 from .backed_adapter import BackedAnnDataAdapter, attach_values, reattach
 from .chunking import DEFAULT_BACKED_WRITE_CHUNK_SIZE
+from .native_h5ad import read_natively
 from .object_writer import (
     AUTO_PERSIST_UNS_KEY,
     Element,
@@ -34,6 +35,7 @@ from .object_writer import (
 
 _logger = logging.getLogger("actionet.io.rewrite")
 
+_SCRATCH_ENV = "ACTIONET_SCRATCH_DIR"
 #: ``ioctl`` request of Linux that makes one file a clone of another (``linux/fs.h``).
 _FICLONE = 0x40049409
 #: A rewrite changes a clone of the file only while less than this share of the file is unused afterwards.
@@ -180,6 +182,13 @@ class RewriteTransaction:
                 "Backing file changed during rewrite; refusing atomic replacement"
             )
 
+    def accept_source(self) -> None:
+        """Take the source as it is now for unchanged, after this process closed and opened its handle.
+
+        Opening a file in the newest HDF5 format for writing marks it, which changes its modification time.
+        """
+        self.source_fingerprint = FileFingerprint.capture(self.source_path)
+
     def commit(
         self,
         *,
@@ -266,6 +275,20 @@ class RewriteTransaction:
         return False
 
 
+def scratch_file(near: str | os.PathLike, *, prefix: str) -> str:
+    """Path of a new empty file for data that is not published, such as a decompressed copy for a solve.
+
+    In the directory of the environment variable ``ACTIONET_SCRATCH_DIR``, or next to ``near`` without it.
+    Files that replace another one are never here: they have to be on its file system.
+    """
+    directory = os.environ.get(_SCRATCH_ENV) or os.path.dirname(os.path.realpath(near))
+    if not os.path.isdir(directory):
+        raise FileNotFoundError(f"{_SCRATCH_ENV} is not a directory: {directory}")
+    descriptor, path = tempfile.mkstemp(prefix=prefix, suffix=".h5ad", dir=directory)
+    os.close(descriptor)
+    return path
+
+
 def _selection(indices: np.ndarray | None, size: int) -> np.ndarray | None:
     """``None`` for a selector that keeps a whole axis in its order."""
     if indices is None or (indices.size == size and np.array_equal(indices, np.arange(size))):
@@ -290,7 +313,9 @@ def _update_clone(
         # Files with the newest HDF5 format are marked while they are open for writing, and so is their clone.
         transaction.empty_temp()
         return False
-    update_clone(transaction.temp_path, elements, fill=fill, profile_callback=profile_callback)
+    adapter = BackedAnnDataAdapter(adata)
+    update_clone(transaction.temp_path, elements, fill=fill, profile_callback=profile_callback,
+                 native=lambda call: read_natively(adapter, call, transaction=transaction))
     return True
 
 
@@ -344,7 +369,7 @@ def run_rewrite(
         values: dict[str, Any] = {}
         method = "copy"
         if in_place and not reshaped:
-            elements = list(object_elements(adata, adapter.file_handle, plain=plain, skip=frozenset(fill or ())))
+            elements = list(object_elements(adata, plain=plain, skip=frozenset(fill or ())))
             if plain is None and not compact and _update_clone(adata, transaction, elements, fill, profile_callback):
                 method = "clone"
         if method == "copy":
@@ -358,6 +383,7 @@ def run_rewrite(
                 chunk_size=chunk_size,
                 elements=elements,
                 keep=keep,
+                transaction=transaction,
                 profile_callback=profile_callback,
             )
         validate_h5ad_structure(transaction.temp_path, shape)

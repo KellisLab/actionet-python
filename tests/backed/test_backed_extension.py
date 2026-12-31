@@ -314,16 +314,8 @@ def test_backed_chunked_write_preserves_layers(tmp_path):
     ("fmt", "target_layer", "seed"),
     [
         ("csr", None, 17),
-        pytest.param(
-            "csc",
-            None,
-            23,
-            marks=pytest.mark.python_engine_gap(
-                "Python engine writes normalized CSC X as CSR",
-                raises=AssertionError,
-            ),
-        ),
-        pytest.param("csc", "logcounts", 23),
+        ("csc", None, 23),
+        ("csc", "logcounts", 23),
     ],
 )
 def test_backed_preprocessing_csr_and_csc(tmp_path, fmt, target_layer, seed):
@@ -597,17 +589,7 @@ def test_normalize_layer_added_backed_hardlink_and_dtype(tmp_path):
 
 @pytest.mark.parametrize(
     ("source_layer", "seed"),
-    [
-        pytest.param(
-            None,
-            26,
-            marks=pytest.mark.python_engine_gap(
-                "Python engine writes layer_added from CSC X as CSR",
-                raises=AssertionError,
-            ),
-        ),
-        pytest.param("logcounts", 27),
-    ],
+    [(None, 26), ("logcounts", 27)],
 )
 def test_normalize_layer_added_backed_csc_preserves_destination_orientation(tmp_path, source_layer, seed):
     """Backed CSC sources preserve CSC orientation and the source matrix."""

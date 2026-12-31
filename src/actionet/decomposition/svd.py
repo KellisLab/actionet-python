@@ -9,7 +9,6 @@ import contextlib
 import logging
 import os
 import shutil
-import tempfile
 import warnings
 from typing import Any, Iterator, Optional, Union
 
@@ -34,8 +33,11 @@ from ..io.lazy_transform import (
     _validate_lazy_transform,
 )
 from ..io._resident import format_bytes, normalize_resident, resolve_resident_budget
+from ..io.backed_adapter import BackedAnnDataAdapter
 from ..io.matrix_source import MatrixSource
+from ..io.object_writer import write_plain_matrix
 from ..io.operator import open_backed_operator_for, reject_backed_view
+from ..io.rewrite import scratch_file
 
 _logger = logging.getLogger("actionet")
 
@@ -219,45 +221,38 @@ def _maybe_decompress_backed_path(
     if not is_compressed_storage(metadata):
         return None
 
-    src_path = str(adata.filename)
-    parent = os.path.dirname(src_path) or "."
-    free_bytes = shutil.disk_usage(parent).free
-    required_bytes = max(int(os.path.getsize(src_path) * 3), 1)
-    if free_bytes < required_bytes:
-        codecs = format_compression_summary(metadata)
-        warnings.warn(
-            (
-                f"{context}: insufficient disk for auto-decompression "
-                f"(need ~{required_bytes / 1e9:.1f} GB free, have {free_bytes / 1e9:.1f} GB). "
-                f"Continuing with compressed matrix ({codecs})."
-            ),
-            UserWarning,
-            stacklevel=5,  # the caller of the function that enters _open_solver_operator
-        )
-        return None
-
-    fd, tmp_path = tempfile.mkstemp(prefix="actionet_oom_", suffix=".h5ad", dir=parent)
-    os.close(fd)
-    os.unlink(tmp_path)
-
-    from ..preprocessing import decompress_backed_storage
-
+    temp_path = scratch_file(adata.filename, prefix="actionet_oom_")
     try:
-        decompressed = decompress_backed_storage(
-            adata,
-            layer=layer,
-            scope="matrix",
-            output_file=tmp_path,
-            backed_write_chunk_size=write_chunk_size,
-            verbose=verbose,
-        )
-        if decompressed is not None and getattr(decompressed, "file", None) is not None:
-            decompressed.file.close()
+        free_bytes = shutil.disk_usage(os.path.dirname(temp_path)).free
+        required_bytes = int(1.05 * _decoded_bytes(adata, layer)) + (1 << 20)
+        if free_bytes < required_bytes:
+            warnings.warn(
+                (
+                    f"{context}: insufficient disk for auto-decompression in {os.path.dirname(temp_path)} "
+                    f"(need ~{required_bytes / 1e9:.1f} GB free, have {free_bytes / 1e9:.1f} GB). "
+                    f"Continuing with compressed matrix ({format_compression_summary(metadata)}). "
+                    "The environment variable ACTIONET_SCRATCH_DIR chooses another directory."
+                ),
+                UserWarning,
+                stacklevel=5,  # the caller of the function that enters _open_solver_operator
+            )
+            os.remove(temp_path)
+            return None
+        write_plain_matrix(adata, layer, temp_path, chunk_size=write_chunk_size)
+        if verbose:
+            print(f"[{context}] decompressed the matrix to {temp_path}")
     except BaseException:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
         raise
-    return tmp_path
+    return temp_path
+
+
+def _decoded_bytes(adata: AnnData, layer: Optional[str]) -> int:
+    """Bytes of a backed matrix without compression."""
+    node = BackedAnnDataAdapter(adata).file_handle["X" if layer is None else f"layers/{layer}"]
+    datasets = [node[name] for name in node] if hasattr(node, "keys") else [node]
+    return sum(int(dataset.size) * dataset.dtype.itemsize for dataset in datasets)
 
 
 @contextlib.contextmanager

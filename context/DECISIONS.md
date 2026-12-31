@@ -2094,7 +2094,13 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
   byte limits may lower the effective batch size.
 - `ACTIONET_BACKED_IO_ENGINE=auto|native|python` is a private one-release
   rollback switch. Only pre-transfer capability rejection can fall back;
-  runtime transfer failures abort the rewrite.
+  runtime transfer failures abort the rewrite. In `auto`, the first fallback for a matrix is
+  logged as a warning (P9.4). `BackedFileLockError` is not a capability: the read is repeated with
+  AnnData's handle closed.
+- The Python engine preserves orientation when it normalizes, and takes dense rows in any order with
+  duplicates (P9.9, D13). Its subsets of CSC matrices are still stored as CSR.
+- Values that AnnData holds in memory (everything except `X` and `raw.X`) are written with AnnData's
+  codec under every engine, `native` included (D16). That is not a fallback.
 - Pre-transfer capability rejection raises a single canonical exception type,
   `actionet.io.native_h5ad.NativeCapabilityError` (a `RuntimeError` subclass),
   across the subset, normalization, and checkpoint/repack paths. Callers that

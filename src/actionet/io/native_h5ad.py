@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import logging
 import os
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, TypeVar
 
 import numpy as np
 
 from .. import _core
+from .._core import BackedFileLockError
 
 from ._hdf5_runtime import check_hdf5_runtime
-from .backed_adapter import BackedMatrixLocation
+from .backed_adapter import BackedAnnDataAdapter, BackedMatrixLocation
 
 
+_T = TypeVar("_T")
 NativeEngine = Literal["auto", "native", "python"]
 _ENGINE_ENV = "ACTIONET_BACKED_IO_ENGINE"
 _MAX_BUFFER_BYTES = 128 * 1024 * 1024
@@ -86,6 +90,8 @@ def native_matrix_info(
     try:
         info = dict(_core.h5ad_inspect_matrix(source.filename, source.h5_path))
         supported, reason = native_layout_capability(info, preserve_layout=preserve_layout)
+    except BackedFileLockError:
+        raise  # says nothing about the matrix; see read_natively()
     except Exception as exc:
         if engine == "native":
             raise NativeCapabilityError(
@@ -101,6 +107,42 @@ def native_matrix_info(
         report_fallback(source, reason)
         return None
     return info
+
+
+def read_natively(
+    adapter: BackedAnnDataAdapter,
+    call: Callable[[], _T],
+    *,
+    transaction: Any = None,
+    attempts: int = 3,
+    backoff_seconds: float = 0.25,
+) -> _T:
+    """Run a native read of the backing file, and again without AnnData's handle if the file is locked.
+
+    Network file systems can refuse a second handle to a file that the same process has open. The
+    operators release AnnData's handle for that reason (``open_backed_operator_for``); a rewrite needs it
+    between its native reads, so it is released only after :class:`BackedFileLockError`. ``transaction``
+    checks that nobody else changes the file in the meantime.
+    """
+    try:
+        return call()
+    except BackedFileLockError as error:
+        last = error
+    for attempt in range(attempts):
+        if transaction is not None:
+            transaction.assert_source_unchanged()
+        mode = adapter.release_file_handle()
+        try:
+            return call()
+        except BackedFileLockError as error:
+            last = error
+            time.sleep(backoff_seconds * (attempt + 1))
+        finally:
+            if mode is not None:
+                adapter.restore_file_handle(mode)
+            if transaction is not None:
+                transaction.accept_source()
+    raise last
 
 
 @dataclass(frozen=True)

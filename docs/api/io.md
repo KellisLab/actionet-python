@@ -144,7 +144,10 @@ During the compatibility rollout, the private environment variable
 `ACTIONET_BACKED_IO_ENGINE` accepts:
 
 - `auto` (default): use native transfer for supported file-backed matrices and
-  fall back before writing when capability inspection rejects a matrix;
+  fall back before writing when capability inspection rejects a matrix. The first
+  time this happens for a matrix, a warning of the logger
+  `actionet.io.native_h5ad` says why (an LZF-compressed matrix, for example,
+  when h5py and ACTIONet use different HDF5 libraries);
 - `native`: require native support for genuinely backed matrices;
 - `python`: use the previous Python/SciPy transfer path.
 
@@ -152,7 +155,14 @@ The variable also decides how `compute_filter_masks` and `filter_anndata` read a
 backed sparse matrix for their statistics.
 
 An error after a native transfer begins aborts the transaction and is never
-silently retried with the Python engine.
+silently retried with the Python engine. A file that is locked because AnnData
+has it open (some network file systems) is read again after that handle was
+closed; the handle is opened again afterwards.
+
+Files that are not published (the decompressed copy for a solve, the subset for
+`subset_anndata(..., inplace=False)` without `output_file`) are written next to
+the data, or in the directory of `ACTIONET_SCRATCH_DIR`. The temporary file of a
+rewrite is always next to the file that it replaces.
 
 The focused benchmark compares different chunk sizes on the same filesystem
 and records wall time, peak RSS, and process I/O for repacking, decompression,

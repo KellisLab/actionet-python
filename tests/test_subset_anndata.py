@@ -162,16 +162,7 @@ class TestSubsetAnndataBacked:
 
     @pytest.mark.parametrize(
         "storage",
-        [
-            pytest.param(
-                "dense",
-                marks=pytest.mark.python_engine_gap(
-                    "Python h5py fancy indexing rejects unsorted/duplicate row selectors",
-                    raises=TypeError,
-                ),
-            ),
-            "csr",
-        ],
+        ["dense", "csr"],
     )
     def test_native_backed_subset_preserves_duplicates_and_large_integers(
         self,
