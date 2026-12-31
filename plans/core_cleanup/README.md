@@ -1,7 +1,7 @@
 # Core cleanup and optimization program
 
 Date: 2026-11-30
-Status (2026-12-31): P0-P7 and PI are complete. P8 is complete on Linux and macOS, audited and merged into `dev-core-cleanup`. P9 has not started, but P8 did parts of it (below). PL has not started.
+Status (2026-12-31): P0-P7 and PI are complete. P8 is complete on Linux and macOS, audited and merged into `dev-core-cleanup`. P9 is in progress (below). PL has not started.
 
 | Phases | State | Branch |
 |---|---|---|
@@ -10,7 +10,7 @@ Status (2026-12-31): P0-P7 and PI are complete. P8 is complete on Linux and macO
 | P6-7 audit, vendored-code update, PI and its audit | Complete, checked on Linux | `dev-core-cleanup` |
 | P8 (without slice E, dense files; with faster backed normalization) | Complete, checked on Linux with GCC, Clang, MKL and `actionet-r` ([linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md)). Audited on 2026-12-31 ([RESULTS.md](RESULTS.md), "Audit after P8"). Checked on macOS ([P8_MACOS_RESULTS.md](P8_MACOS_RESULTS.md)). Merged into `dev-core-cleanup` on 2026-12-31. CI: "Still open" in the Linux results | `core-cleanup/p8-backed-ops` |
 | PL | Next | - |
-| P9 | Not started. For normalization P8 did parts of P9.6 and P9.8 ([P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md), "What P8 did"). The atlas subset profile is deferred to the end, so its priorities stay provisional | - |
+| P9 | In progress. Reviewed on 2026-12-31 ([P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md), "Review"): in-place rewrites lose edits of the user, and that comes first. The plan ([P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md)) and its 6 decisions were approved the same day. The atlas subset profile is part of its closing checks | `core-cleanup/p9-backed-subset` |
 
 **Before P8 and PL:** the checks of [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md) ran on 2026-12-29 ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)).
 Open: the OpenBLAS ACTION workflow (check 7). Atlas-scale runs (check 10) are deferred until the end of the program, decided by the user. Merging `dev-core-cleanup` into `dev` is a separate step that needs approval.
@@ -74,7 +74,7 @@ Both branches are pushed to `origin`. Rules:
 | PI | [PI_irlb_cleanroom.md](PI_irlb_cleanroom.md) | both | Complete (2026-12-28): clean-room Thick-Restart Block Lanczos SVD (`ALG_LANCZOS`, `"lanczos"`), shared `CpuOperatorBackend`, block-only `MatrixOperator`, `cache_transpose()` deleted, pybind consolidation. Audited the same day: C++ `tol`, cleanup, corrected benchmarks ([RESULTS.md](RESULTS.md), "PI audit") |
 | P7 | [P7_batch_correction_imputation.md](P7_batch_correction_imputation.md) | both | One orthogonalization core, designs without dense matrices, reproducible history columns, semantics fixes, batched imputation |
 | P8 | [P8_backed_compute_operators.md](P8_backed_compute_operators.md) | both | Exact log1p, decode rewrite, row-parallel kernels, fused Halko, prefetch, selective reads; then the backed solver default and Lanczos block size (from the PI audit) |
-| P9 | [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md) | parent (+ native I/O) | Fix slow subsetting: validation, lazy non-X, persist, filter reads, raw-chunk copies |
+| P9 | [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md) | parent (+ native I/O) | Rewrites that keep the user's edits; faster subset transfers, persist and filter; raw-chunk copies |
 | X | [X_decisions_docs_r_coordination.md](X_decisions_docs_r_coordination.md) | both | `DECISIONS.md` entries, doc updates, R front-end follow-ups |
 
 ```mermaid
