@@ -210,7 +210,15 @@ def native_copy_matrix(
     max_rows_per_batch: int,
     preserve_layout: bool,
     collect_span_stats: bool = False,
+    destination_structure_path: str | None = None,
+    destination_structure_is_exact_copy: bool = False,
 ) -> dict[str, object]:
+    """Copy one matrix; without decompression where its dtype, chunks and filters stay.
+
+    ``destination_structure_path`` names a sparse matrix that is already in the destination
+    file. The copy shares its ``indices`` through a hard link. That it has the same structure
+    is checked by reading both, unless ``destination_structure_is_exact_copy``.
+    """
     check_hdf5_runtime()
     return dict(
         _core.h5ad_copy_matrix(
@@ -222,6 +230,8 @@ def native_copy_matrix(
             max_rows_per_batch=max_rows_per_batch,
             preserve_layout=preserve_layout,
             collect_span_stats=collect_span_stats,
+            destination_structure_path=destination_structure_path,
+            destination_structure_is_exact_copy=destination_structure_is_exact_copy,
         )
     )
 

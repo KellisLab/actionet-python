@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -132,6 +133,8 @@ namespace {
         out["source_bytes_read"] = stats.source_bytes_read;
         out["gap_bytes_read"] = stats.gap_bytes_read;
         out["destination_bytes_written"] = stats.destination_bytes_written;
+        out["bytes_copied_raw"] = stats.bytes_copied_raw;
+        out["bytes_decoded"] = stats.bytes_decoded;
         out["hdf5_read_calls"] = stats.hdf5_read_calls;
         out["hdf5_write_calls"] = stats.hdf5_write_calls;
         out["span_count"] = stats.span_count;
@@ -591,7 +594,9 @@ void init_io(py::module_ &m) {
              std::size_t max_buffer_bytes,
              std::size_t max_rows_per_batch,
              bool preserve_layout,
-             bool collect_span_stats) {
+             bool collect_span_stats,
+             const std::optional<std::string>& destination_structure_path,
+             bool destination_structure_is_exact_copy) {
               const auto options = transfer_options_from_python(
                   max_buffer_bytes,
                   64ULL * 1024ULL,
@@ -605,11 +610,15 @@ void init_io(py::module_ &m) {
                       source_group_path,
                       destination_file_path,
                       destination_group_path,
-                      options);
+                      options,
+                      destination_structure_path,
+                      destination_structure_is_exact_copy);
               });
               return transfer_stats_to_dict(stats);
           },
-          "Copy a supported H5AD matrix with the native transfer engine",
+          "Copy a supported H5AD matrix with the native transfer engine. A dataset that keeps its dtype, chunks "
+          "and filters is copied without decompression. destination_structure_path: a sparse matrix in the "
+          "destination file whose indices the copy shares (hard link).",
           py::arg("source_file_path"),
           py::arg("source_group_path"),
           py::arg("destination_file_path"),
@@ -617,7 +626,9 @@ void init_io(py::module_ &m) {
           py::arg("max_buffer_bytes") = 128ULL * 1024ULL * 1024ULL,
           py::arg("max_rows_per_batch") = 16384,
           py::arg("preserve_layout") = true,
-          py::arg("collect_span_stats") = false);
+          py::arg("collect_span_stats") = false,
+          py::arg("destination_structure_path") = py::none(),
+          py::arg("destination_structure_is_exact_copy") = false);
 
     m.def("h5ad_transform_matrix",
           [](const std::string& source_file_path,
@@ -659,16 +670,15 @@ void init_io(py::module_ &m) {
               }
               options.destination_structure_is_exact_copy =
                   destination_structure_is_exact_copy;
-              actionet::h5ad::TransferStats stats;
-              {
-                  py::gil_scoped_release release;
-                  stats = actionet::h5ad::transform_matrix(
+              // interruptible: a transfer checks for Ctrl-C before every read.
+              const auto stats = interruptible([&] {
+                  return actionet::h5ad::transform_matrix(
                       source_file_path,
                       source_group_path,
                       destination_file_path,
                       destination_group_path,
                       options);
-              }
+              });
               return transfer_stats_to_dict(stats);
           },
           "Persist a row-scaled/log-transformed H5AD matrix natively",
