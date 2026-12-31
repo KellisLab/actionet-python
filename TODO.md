@@ -17,15 +17,10 @@
 * Make archetype specificity and network centrality optional in `run_actionet()`
 * Split _backed_persist.py 
 * [Deferred] Simplify anndata 0.13 backed compatibility patch once `anndata>=0.13` is the floor
-  * Currently `src/actionet/io/persist.py`, `src/actionet/io/subset.py`, and `src/actionet/io/checkpoint.py`
-    filter out the `None` key from `adata.layers.keys()` via a `_real_layer_keys` helper to avoid writing
-    spurious `layers/None` HDF5 groups (anndata 0.13 aliases `.X` as `layers[None]`).
-  * `init_from_reopened` in `src/actionet/io/backed_adapter.py` also unpacks the reopened AnnData into explicit
-    kwargs (and drives the "init from file" branch via `filename=`) to sidestep the `X is layers[None]`
-    identity check that fails when backed `_CSRDataset` wrappers are recreated per attribute access.
-  * When we drop `anndata<0.13` support, revisit both workarounds: the `_real_layer_keys` helper can
-    likely be inlined or removed entirely, and `init_from_reopened` can be simplified now that
-    `layers[None]` is a stable, documented alias for `.X`.
+  * `src/actionet/io/object_writer.py` and the `_real_layer_keys` helper skip the `None` key of
+    `adata.layers.keys()` (anndata 0.13 aliases `.X` as `layers[None]`).
+  * `reattach` in `src/actionet/io/backed_adapter.py` uses `adata._layers` and the other private dicts, because
+    anndata 0.12 checks every value on access, which fails for a handle into a closed file.
 ## Secondary
 * Consolidate normalization code-paths
 * Add network centrality to run_actionet?
