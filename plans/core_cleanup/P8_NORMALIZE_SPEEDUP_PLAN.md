@@ -3,7 +3,7 @@
 **Status (2026-12-31):** slices 1 to 3 are done; results in [RESULTS.md](RESULTS.md), "Faster backed normalization". Decided by the user:
 slices 1 to 3 now, on the P8 branch. Slice 4 (gzip) is open and moved to P9.7. Sections 1 to 5 are the plan as it was approved.
 **Follows:** Finding 1 of [linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md).
-**Base:** `core-cleanup/p8-backed-ops`, parent `9cfa73a`, libactionet `f64f46b`.
+**Base:** `core-cleanup/p8-backed-ops`, parent `bc78403`, libactionet `621ccfd`.
 
 **In short:**
 

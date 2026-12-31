@@ -1,7 +1,7 @@
 # P9 Linux check: results (2026-12-31)
 
-Instructions: [P9_LINUX_CHECK.md](P9_LINUX_CHECK.md). P9 at `9f8a6c4` / `e51b511`, base at `bfbd54d` / `54087ac`, both built from clean clones. The read-ahead of Finding 1 and the
-removal of three rules for HDF5 versions came after the check (libactionet `e50a863` and the commit that adds this file), and their tests are listed in Finding 1.
+Instructions: [P9_LINUX_CHECK.md](P9_LINUX_CHECK.md). P9 at `296f4c3` / `150e4ab`, base at `cebc305` / `eed8a96`, both built from clean clones. The read-ahead of Finding 1 and the
+removal of three rules for HDF5 versions came after the check (libactionet `38b9d99` and the commit that adds this file), and their tests are listed in Finding 1.
 Machine: Xeon 8581C, 24 cores / 48 threads, 203 GB; `/data` is ext4 on a Google Hyperdisk Balanced volume (1.3 GB/s for large direct reads and writes). Everything here is Verified on it.
 Raw results, logs and scripts: `/data/actionet_p9_check/` (`results/`, `work/`).
 

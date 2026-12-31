@@ -15,7 +15,7 @@ on small sparse input, Lanczos was up to about 15x slower than IRLB at 48 thread
 | 4 | Lanczos at 48 threads | Pass after a fix. Before it, small corrections were too slow with OpenBLAS/libgomp |
 | 5 | Backed SVD baseline | Recorded |
 | 6 | `actionet-r` `bfaf1e8` | Pass: no warnings, 94/94 |
-| 7 | OpenBLAS ACTION workflow | Not run here; its pthread half passes locally (11 passed). **Done** on GitHub on 2026-12-29 (`113020e`) and 2026-12-31 (`bfbd54d`): both halves pass |
+| 7 | OpenBLAS ACTION workflow | Not run here; its pthread half passes locally (11 passed). **Done** on GitHub on 2026-12-29 (`113020e`) and 2026-12-31 (`cebc305`; the run shows its earlier hash, `bfbd54d`): both halves pass |
 | 8 | SPA rank test, `-march=native` | Pass, 6 of 6, `[8]` included |
 | 9 | MKL after an MKL-linked numpy | Layers correct. 5 bitwise tests fail intermittently (Finding 2) |
 | 10 | Atlas subset profile | Not run here. **Done** with P9 on 2026-12-31 ([P9_LINUX_RESULTS.md](P9_LINUX_RESULTS.md)) |
@@ -160,7 +160,7 @@ threads, the sparse kernel and basal correction are bitwise equal, and the spars
 
 ## Still open
 
-- **Check 7: done** on GitHub, on 2026-12-29 at `113020e` and on 2026-12-31 at `bfbd54d`. Both halves pass, OpenBLAS with pthreads and with OpenMP.
+- **Check 7: done** on GitHub, on 2026-12-29 at `113020e` and on 2026-12-31 at `cebc305` (the run shows its earlier hash, `bfbd54d`). Both halves pass, OpenBLAS with pthreads and with OpenMP.
 - **Check 10: done** on 2026-12-31 ([P9_LINUX_RESULTS.md](P9_LINUX_RESULTS.md)). It had been deferred by the user (2026-12-29). The profiler's default atlas, `adata_agg_ALL_pass132_post.h5ad`, is no longer on the server. The closest file is
   `/data/tau_project/tmp/adata_agg_ALL_fil.h5ad` (1.484M x 28.9k, 5.44e9 nonzeros, with `obsp`); set `ACTIONET_ATLAS_H5AD` to it. Pass 2 needs about 180 GB, and `/data` has 248 GB free.
   `py-spy` is not installed.

@@ -4,7 +4,7 @@ The Mac part of [linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md), 
 
 - **Machine:** M4 Pro (10 performance and 4 efficiency cores), 48 GB, macOS 27.3.1; Apple Clang 21, Accelerate, libomp 23.1.8, Python 3.14.5,
   anndata 0.13.4, pandas 3.1.0. `_core` uses Homebrew's HDF5 2.3.1, h5py its own 2.0.0 (two copies).
-- **P8:** `94010db` / libactionet `f40a35e`. **Pre-P8:** `113020e` / `d4a30cf`, built in a clone and environment of its own.
+- **P8:** `a374e7f` / libactionet `fddeb4f`. **Pre-P8:** `113020e` / `d4a30cf`, built in a clone and environment of its own.
 - **Scope, reduced for this machine:** solver grid and comparisons at 25k cells with 3 runs; at 200k one or two runs, 14 threads only. CSR files only.
   Timings ran alone, with a warm page cache.
 - Raw results, logs and scripts: `data/_p8_macos/` (local).

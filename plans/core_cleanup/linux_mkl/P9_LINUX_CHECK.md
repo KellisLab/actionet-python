@@ -11,7 +11,7 @@ P9 was developed on arm64 macOS with APFS and two HDF5 libraries (h5py's own and
 3. **One shared HDF5 library** (conda-forge), where h5py's lock and the native guard interact.
 4. **The atlas.** Check 10 of [PRE_P8_LINUX_CHECK.md](PRE_P8_LINUX_CHECK.md), deferred to here. It confirms or corrects the targets in the spec's "Acceptance".
 
-Branch `core-cleanup/p9-backed-subset` in both repos. Base for comparisons: `bfbd54d` / `54087ac`. The machine of the P8 check (Xeon 8581C, 24 cores / 48 threads).
+Branch `core-cleanup/p9-backed-subset` in both repos. Base for comparisons: `cebc305` / `eed8a96`. The machine of the P8 check (Xeon 8581C, 24 cores / 48 threads).
 
 ## 1. Builds and suites
 

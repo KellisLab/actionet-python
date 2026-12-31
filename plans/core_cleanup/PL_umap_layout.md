@@ -1,8 +1,9 @@
 # PL - UMAP layout rewrite (remove all uwot-derived code; independent implementation)
 
-**Status (2026-12-28):** not started. P3 is done, and P6 has handed over its layout items. With IRLB gone (PI), uwot is the last GPL-3 code. Checks
-1-3 and 6 passed on 2026-12-29 at `cc3b34e` / `db6f3d7` ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)); check 7 passed on GitHub on 2026-12-31 at `bfbd54d`. Capture the PL.1
-reference at that tip: `build_network` feeds it, and its graphs changed in P6.
+**Status (2026-12-31):** not started; the only phase left. Nothing blocks it: P3 is done, P6 has handed over its layout items, and the checks before PL
+passed ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)). With IRLB gone (PI), uwot is the last GPL-3 code. Three decisions are taken during this phase
+("Open decisions"). Capture the PL.1 reference at the tip of `dev-core-cleanup`: `build_network` feeds it, and its graphs changed in P6. The code of the graph and the layout has
+not changed since `cebc305` / `eed8a96` (the end of P8).
 
 **Repos:** both, plus the `actionet-r` glue in PL.4.
 **Depends on:** P3 only:
@@ -14,7 +15,7 @@ reference at that tip: `build_network` feeds it, and its graphs changed in P6.
 of P6.9, and P6.12 (see "Work taken over from P6").
 **Unblocks:** nothing structurally. It removes the GPL-3 exposure, cuts layout memory, and leaves a
 kernel seam for a later GPU layout.
-**Runs:** after P3, alongside P4 and P5, and independently of P6's slices A, B, C and E.
+**Runs:** now. Every other phase is complete.
 **Suggested topic branch:** `core-cleanup/pl-umap-layout`, in both repos (and in `actionet-r` for PL.4).
 **Added:** 2026-12-13, from maintainer decisions on 2026-12-10.
 
@@ -42,6 +43,18 @@ Re-check them before editing.
 - PL replaces P6 slice D and runs after P3, alongside P4 and P5.
 - `leopold`, `leopold2`, `ai` and `aj` are removed with no deprecation period. They were never used
   outside tests, and a request for them gets the normal invalid-method error.
+
+## Open decisions (deferred to PL by the user, 2026-12-31)
+
+None of these is approved yet. Ask the user before the step in the last column. Without an approval, use the fallback.
+
+| ID | Question | Recommendation | Fallback | Decide before |
+|---|---|---|---|---|
+| D15 | Add a CI leg with h5py from pip? The process then loads two HDF5 libraries, as most local installs do | **Yes:** one leg next to the conda-forge matrix, which has one shared library. It waited for P2.8 and P8.4, and both are done. So far this setup is tested only by hand | conda-forge only | PL.0 |
+| D9 | Add a z-jitter to a 3D layout whose start has fewer than 3 columns? Today z starts at 0 for every cell | **Yes:** seeded, 1e-4. The output changes only in that case (T3) | Leave it, and document the flat z | PL.4 |
+| D17 | Orient the SVD in `compute_node_colors`? Its signs are arbitrary, so colors differ between Linux and macOS | **Yes:** `orient_svd`. T3 for colors where the sign differs, in R too. PL.6 regenerates the `colors` goldens anyway, and they can then be checked at T2 | Keep `colors` at `report` in `tolerances.yaml` | PL.6 |
+
+Record each answer here and in [X_decisions_docs_r_coordination.md](X_decisions_docs_r_coordination.md), X.1.4.
 
 ## Constraints (from `context/DECISIONS.md`; do not re-litigate)
 
@@ -75,8 +88,8 @@ Also remove `include/extern/pcg/`: only `_uwot_rng.hpp` uses it. Delete the `pcg
 `vendor/vendored.toml` with the files; `vendor/vendor.py check` then covers everything that is left.
 
 Out of scope:
-- The other vendored libraries: Armadillo, hnswlib, fastapprox, aarand and colorspace. PL.0 adds their
-  notices. StatsLib and gcem were unused and are gone (2026-12-28).
+- The other vendored libraries: Armadillo, hnswlib, aarand and colorspace. PL.0 adds their notices, and the one of
+  fastapprox: P8 removed its files, but the `jsd` distance still uses its `fasterlog2` formula. StatsLib and gcem were unused and are gone (2026-12-28).
 - IRLB, which was derived from the GPL-3 R package irlba. PI replaced it on 2026-12-28
   ([PI_irlb_cleanroom.md](PI_irlb_cleanroom.md)), so removing uwot is the last step to an MIT/BSD-only package.
 - `actionet-r`: it has no uwot code of its own and gets the cleanup through its `src/libactionet`
@@ -115,7 +128,7 @@ Out of scope:
 
 | Slice | Files |
 |---|---|
-| PL.0 (notices) | new `THIRD_PARTY_NOTICES.md` (parent and submodule), `pyproject.toml` (`license-files` only), `MANIFEST.in`, `src/libactionet/TODO.md` (the stale GPL item) |
+| PL.0 (notices) | new `THIRD_PARTY_NOTICES.md` (parent and submodule), `pyproject.toml` (`license-files` only), `MANIFEST.in`; `.github/workflows/tests.yml` if D15 is approved |
 | PL.1 (reference, spec) | new `tests/benchmark_layout_quality.py`, new `tests/benchmark_results/core_cleanup/PL_reference/` (small artifacts only), new `plans/core_cleanup/PL_umap_layout_spec.md` |
 | PL.2 (removal) | the licensing-scope files (deleted), `src/libactionet/src/visualization/layout_network.cpp`, `src/libactionet/include/visualization/layout_network.hpp`, `src/libactionet/include/libactionet.hpp` (includes only), `src/actionet/bindings/wp_visualization.cpp` (`layout_network` only), `src/actionet/visualization/layout.py` (`layout_network` only) |
 | PL.3 (core) | new `src/libactionet/include/visualization/umap_layout.hpp`, new `src/libactionet/src/visualization/umap_layout.cpp`, `_umap_gradients.hpp`, `_umap_optimizers.hpp`, `_umap_rng.hpp`, `umap_curve_fit.{hpp,cpp}`, `layout_network.{hpp,cpp}`, new `src/libactionet/tests/test_umap_layout.cpp`, `src/libactionet/tests/CMakeLists.txt` |
@@ -123,7 +136,7 @@ Out of scope:
 | PL.5 (gate) | `tests/benchmark_layout_quality.py`, `plans/core_cleanup/RESULTS.md`, this file's Results |
 | PL.6 (finish) | `tests/core_cleanup/` (layout and colors goldens, `tolerances.yaml`, harness), `context/DECISIONS.md`, `src/libactionet/context/DECISIONS.md`, `src/libactionet/TODO.md`, `THIRD_PARTY_NOTICES.md` |
 
-P6 slice E also edits `pipeline.py`. PL touches only the two layout steps there; P6 owns the rest.
+In `pipeline.py`, PL touches only the two layout steps.
 `compute_node_colors` in `wp_visualization.cpp` and `color_map.cpp` are PL.6's (moved from P6.12 on 2026-12-26).
 
 ---
@@ -257,19 +270,20 @@ structure, contracts and parameter surface.
 
 ---
 
-## PL.0 Notices and the stale TODO item (independent; can land now)
+## PL.0 Notices (independent; can land now)
 
 **Change:**
 - Add `THIRD_PARTY_NOTICES.md` in both repos:
-  - one section per vendored library (Armadillo, hnswlib, pcg until it is removed, fastapprox, aarand,
-    colorspace) and pybind11, each with its upstream URL, version, license name and license text. All of
-    these except pybind11's are in `src/libactionet/vendor/vendored.toml` and next to the vendored files;
+  - one section per vendored library (Armadillo, hnswlib, pcg until it is removed, aarand, colorspace), for
+    fastapprox's formula, and for pybind11, each with its upstream URL, version, license name and license text. All of
+    these except pybind11's are in `src/libactionet/vendor/vendored.toml` and next to the vendored files; fastapprox's
+    is `src/libactionet/vendor/notices/fastapprox.txt`;
   - Armadillo's `NOTICE.txt`, as Apache-2.0 requires;
   - no entries for uwot or umappp; they are removed before the next release.
 - Ship the file in the sdist and in the wheel's `.dist-info/licenses/`: list it in
   `project.license-files` and in `MANIFEST.in`.
-- Replace the stale "Remove dead GPL-licensed vendored files" item at the top of
-  `src/libactionet/TODO.md`. Those files went in `880be74`; the replacement item points to PL.
+- If D15 is approved: one leg in `.github/workflows/tests.yml` that installs h5py from pip.
+- Done already (2026-12-26): the stale GPL item at the top of `src/libactionet/TODO.md` points to PL.
 
 **Test:** `python -m build`, then list the sdist and wheel contents and confirm the file is present.
 

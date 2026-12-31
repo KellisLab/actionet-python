@@ -1019,8 +1019,8 @@ Branch `core-cleanup/vendored` in both repos, from `59e4271` / `2080449`. M4 Pro
 - **Time**, Armadillo 15.2.3 against 15.8.1 on `scale_50k`, all threads, mean of 4 alternating runs:
   `reduce_kernel` 2.35 / 2.37 s, `run_action` 14.06 / 13.92 s, `build_network` 5.94 / 5.94 s.
 
-Checked on Linux with MKL on 2026-12-29. Open:
-[the hnswlib pull request](HNSWLIB_UPSTREAM_PR.md), a separate task.
+Checked on Linux with MKL on 2026-12-29. The hnswlib race fixes are submitted upstream and wait for a review
+([HNSWLIB_UPSTREAM_PR.md](HNSWLIB_UPSTREAM_PR.md)).
 
 ---
 
@@ -2384,7 +2384,7 @@ Changelog:
 
 ### Closing checks (Linux)
 
-Full page: [linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Code: `be96ad3` / `2fe7f75`. Only documentation changed after it.
+Full page: [linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Code: `2745237` / `7dd6558`. Only documentation changed after it.
 
 - **Checks:** suites 1878 passed, native engine 894, python engine 901, shared libhdf5 904; ctest 22/22, 17/17 without HDF5; 3,384 reference
   hashes, 0 differ, streamed and resident.
@@ -2395,7 +2395,7 @@ Full page: [linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md). Code:
   the native persisted transform. Fixed afterwards, see below.
 - **Found:** `benchmark_backed_annotation.py` calls a function that no longer exists. It was run through an adapter; the script is unchanged.
 - **Acceptance:** met, except for dense files (14 passes for `reduce_kernel`, own team sizes), which are left out by decision.
-- **Open:** macOS, CI and the merge. MKL, LLVM and Intel OpenMP were tested afterwards, see "Other builds".
+- **Done afterwards** (2026-12-31): macOS, CI and the merge into `dev-core-cleanup`; MKL, LLVM and Intel OpenMP, see "Other builds".
 
 ### Faster backed normalization (2026-12-31)
 
@@ -2407,7 +2407,7 @@ Plan: [P8_NORMALIZE_SPEEDUP_PLAN.md](P8_NORMALIZE_SPEEDUP_PLAN.md), slices 1 to 
 | 2 Native transform | Value loop and float32 conversion on the team; reused buffers; `indices` copied as stored; no chunk cache for whole chunks | T0 |
 | 3 Writeback | Starts after every write instead of an `fsync` stop every 512 MB; failed writes are raised, also in subset and copy | T0 |
 
-`tests/benchmark_backed_normalize.py`, seconds, medians of alternating runs on fresh copies ("before" is `9cfa73a`). The stored bits are equal in
+`tests/benchmark_backed_normalize.py`, seconds, medians of alternating runs on fresh copies ("before" is `bc78403`). The stored bits are equal in
 every row with a "before":
 
 | File | Threads | Before | After | Runs |
@@ -2454,7 +2454,7 @@ Intel OpenMP, and the real cgroup limit of slice D1.
   bound is missed. The default builds are not affected.
 - **Fixed:** `install_optimized.sh --native` adds `-ffp-contract=off` on x86_64 (user, 2026-12-31), and every suite passes with it. It costs 5-9% in SVD and
   correction at 4 threads, up to 26% in Halko at 48 (0.65 -> 0.82 s), and nothing measurable in `run_action`. `--fp-contract-fast` brings the old flags back.
-- **Open:** CI, macOS and the merge.
+- **Done afterwards** (2026-12-31): CI, macOS and the merge into `dev-core-cleanup`.
 
 Changelog:
 
@@ -2462,7 +2462,7 @@ Changelog:
 
 ### Audit after P8 (2026-12-31)
 
-An audit of the whole phase, and the fixes the user asked for. Base: `f088834` / `36bf7a1`. Rows marked Verified were measured or tested on the
+An audit of the whole phase, and the fixes the user asked for. Base: `85d586b` / `09e0f9b`. Rows marked Verified were measured or tested on the
 Linux machine; the others follow from the code. Decisions: `context/DECISIONS.md`, "Backed compute operators".
 
 | Finding | Fix | Evidence |
@@ -2496,7 +2496,7 @@ changed the weak singular values by up to 5.6% in the test.
 |---|---|
 | Python, default engine | 2,111 passed, 3 skipped, 1 xfailed (with the specificity change below) |
 | `tests/backed`, native / python engine | 1,072 passed, 20 xfailed / 1,090 passed, 2 xfailed; 2 skipped in each |
-| anndata 0.12.10 with pandas 3 | 2,033 passed; 15 fail as on `f088834` (dtype of string indices, a pandas deprecation), none new |
+| anndata 0.12.10 with pandas 3 | 2,033 passed; 15 fail as on `85d586b` (dtype of string indices, a pandas deprecation), none new |
 | C++ with / without HDF5 | 23/23 and 17/17; 0 warnings in the changed files |
 | ASan and UBSan, the 8 C++ programs of this code | no report |
 | `reference_products.py` against the hashes of slice D2, streamed and resident | 3,168 cases each, 0 differ |
@@ -2520,7 +2520,7 @@ Changelog:
 ## P9 - Backed subset, read and persist (2026-12-31, macOS and Linux)
 
 Spec: [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md); steps: [P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). Branch
-`core-cleanup/p9-backed-subset` in both repos, base `bfbd54d` / `54087ac`. Machine: macOS arm64, 14 CPUs, 48 GB, APFS, two HDF5 libraries. Everything here is
+`core-cleanup/p9-backed-subset` in both repos, base `cebc305` / `eed8a96`. Machine: macOS arm64, 14 CPUs, 48 GB, APFS, two HDF5 libraries. Everything here is
 Verified on that machine unless marked otherwise. Linux, with the
 atlas: "Linux check" below.
 
@@ -2648,7 +2648,7 @@ It also raised an error at about 2,400 points and sent Ctrl-C at 70 more, and si
 
 ### macOS after the Linux check
 
-2026-12-31, `b87bb62` / `e50a863` against the P9 build before these changes (`9f8a6c4` / `e51b511`), on the machine of this section (M4 Pro, Apple Clang 21, HDF5 2.3.1 and h5py's 2.0.0). No defect. Read-ahead does
+2026-12-31, `908e1be` / `38b9d99` against the P9 build before these changes (`296f4c3` / `150e4ab`), on the machine of this section (M4 Pro, Apple Clang 21, HDF5 2.3.1 and h5py's 2.0.0). No defect. Read-ahead does
 nothing on macOS; the function that finds the type of a matrix does run there.
 
 | Check | Result |
@@ -2693,7 +2693,7 @@ Changelog:
 
 ### Audit after P9 (2026-12-31)
 
-An audit of P9 (`de1f1f1` / `e50a863`) with attention to HDF5 operations and to AnnData up to 0.14.0, and the fixes the user asked for. The user decided
+An audit of P9 (`2f8fd9d` / `38b9d99`) with attention to HDF5 operations and to AnnData up to 0.14.0, and the fixes the user asked for. The user decided
 to support anndata 0.14 (`context/DECISIONS.md`, "Supported AnnData versions"). macOS, M4 Pro, HDF5 2.3.1 and h5py's 2.0.0. All rows are Verified by a
 test that fails without the fix, unless marked.
 

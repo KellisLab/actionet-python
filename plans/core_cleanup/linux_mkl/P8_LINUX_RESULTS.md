@@ -3,7 +3,7 @@
 Plan: [../P8_IMPLEMENTATION_PLAN.md](../P8_IMPLEMENTATION_PLAN.md), "At the end". Results of the single slices: [../RESULTS.md](../RESULTS.md).
 Machine: Xeon 8581C, 24 cores / 48 threads, 203 GB; GCC 13.3, OpenBLAS 0.3.26 (pthreads), libgomp. Everything here is Verified on it.
 
-- **After:** `be96ad3` / libactionet `2fe7f75`, all P8 slices except E. Built again; `build_info()` reports both commits as clean, 0 warnings.
+- **After:** `2745237` / libactionet `7dd6558`, all P8 slices except E. Built again; `build_info()` reports both commits as clean, 0 warnings.
 - **Before:** the pre-P8 build `/data/actionet_pre_p8_check/work/venv_fix`, the same code as the P8 base `113020e` / `d4a30cf`.
 - **Data:** `scale_25k` (65M nonzeros) and `scale_200k` (519M nonzeros, 5.9 GB), CSR, warm page cache. Timings ran alone on the machine.
 - Raw results and scripts: `/data/actionet_p8_check/scratch/wrapup/`.
@@ -189,8 +189,8 @@ place (at most 3.4e-16 relative in a 600 x 400 example; products of 8 and 40 col
 
 | What | Where | State |
 |---|---|---|
-| CI: `Tests` (Python 3.12 and 3.14, three engines, vendored code, C++ with and without HDF5) | GitHub, on a push | Passed on `f088834`. On `94010db` (the audit) one of 9 jobs failed: `test_persist_blocks.cpp` did not compile with `_FILE_OFFSET_BITS=64`, which conda-forge's HDF5 sets. Fixed in libactionet `54087ac`; see the later runs on GitHub |
-| OpenBLAS ACTION workflow (check 7 of the pre-P8 list) | GitHub, on a pull request or by hand | **Done:** both halves (pthreads, OpenMP) passed on `dev-core-cleanup` at `113020e` (2026-12-29) and `bfbd54d` (2026-12-31) |
+| CI: `Tests` (Python 3.12 and 3.14, three engines, vendored code, C++ with and without HDF5) | GitHub, on a push | **Done:** passes at `cebc305` (2026-12-31) and after P9. At `a374e7f` (the audit) one of 9 jobs had failed: `test_persist_blocks.cpp` did not compile with `_FILE_OFFSET_BITS=64`, which conda-forge's HDF5 sets. Fixed in libactionet `eed8a96` |
+| OpenBLAS ACTION workflow (check 7 of the pre-P8 list) | GitHub, on a pull request or by hand | **Done:** both halves (pthreads, OpenMP) passed on `dev-core-cleanup` at `113020e` (2026-12-29) and `cebc305` (2026-12-31; the run shows its earlier hash, `bfbd54d`) |
 | Suites, C++ tests and timings on the Mac (M4 Pro) | The user's machine | **Done** on 2026-12-31: [../P8_MACOS_RESULTS.md](../P8_MACOS_RESULTS.md) |
 | Merge into `dev-core-cleanup` and `dev` | - | `dev-core-cleanup`: **done** on 2026-12-31. `dev`: needs approval |
 

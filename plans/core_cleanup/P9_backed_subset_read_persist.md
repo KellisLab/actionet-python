@@ -17,7 +17,7 @@ HDF5 tuning.
 
 ## Review (2026-12-31)
 
-Checked at `bfbd54d` (libactionet `54087ac`). Measured on macOS (arm64, 14 CPUs, APFS, warm cache), mostly single runs. The file is
+Checked at `cebc305` (libactionet `eed8a96`). Measured on macOS (arm64, 14 CPUs, APFS, warm cache), mostly single runs. The file is
 `scale_subset_200k.h5ad` unless another is named. The P0.4 cases give the same times as on 2026-11-30, so P8 changed nothing here.
 
 **1. Rewrites lose edits of the user (new, P9.0).** Reproduced on small files, with default settings unless noted:

@@ -1,8 +1,21 @@
-# To-do: hnswlib pull request for the addPoint races
+# hnswlib pull request for the addPoint races
 
-**Status:** not submitted; a separate task. Checked against upstream on 2026-12-28.
+**Status (2026-12-31):** submitted as [nmslib/hnswlib#724](https://github.com/nmslib/hnswlib/pull/724), "Fix data races in concurrent addPoint and updatePoint", against `develop`. Open,
+no review yet.
 
-## Plan
+**What was submitted** differs from the first draft below:
+- `global` guards the level generator and the entry point; there is no new mutex. `addPointWithLevel` takes it before the element lock, as proposed
+  in [#721](https://github.com/nmslib/hnswlib/issues/721).
+- `updatePoint` gets the same protection, for the entry point and for its own random generator.
+- A new test, `multiThread_insert_test`. ThreadSanitizer gives 5 reports per run on `develop` and none with the change (macOS).
+
+**Left:**
+1. Follow the review.
+2. When a release contains the fix, drop patches 1 and 2 (`0001-level-generator-lock.patch`, `0002-entry-point-under-lock.patch`) from
+   `src/libactionet/vendor/patches/hnswlib/`. Keep them until then.
+3. Patch 3 (prefetch bounds) is not part of it: see item 2 of the plan. The comment on #695 is not written yet.
+
+## First plan (2026-12-28; items 1 and 3 are done)
 
 1. Open a pull request with the two race fixes below, **against `develop`**. hnswlib's README asks for that branch.
 2. Leave the prefetch fix (our patch 3) out. [#695](https://github.com/nmslib/hnswlib/pull/695) already has the same three loop guards, and
@@ -14,7 +27,9 @@
 4. When a release contains a fix, drop the matching file from `src/libactionet/vendor/patches/hnswlib/`. #628 has been open since
    2025, so keep our patches until then.
 
-## Draft
+## First draft (superseded by the pull request)
+
+This is the form of our patches 1 and 2.
 
 **Title:** Fix data races on the level generator and entry point in addPoint
 

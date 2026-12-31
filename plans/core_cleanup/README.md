@@ -1,16 +1,16 @@
 # Core cleanup and optimization program
 
 Date: 2026-11-30
-Status (2026-12-31): P0-P7 and PI are complete. P8 is complete on Linux and macOS, audited and merged into `dev-core-cleanup`. P9 is complete on macOS and Linux, not merged (below). PL has not started.
+Status (2026-12-31): P0-P7 and PI are complete. P8 and P9 are complete on Linux and macOS, audited and merged into `dev-core-cleanup`. PL is the only phase left; it has not started.
 
 | Phases | State | Branch |
 |---|---|---|
 | P0-P5 with P5.B and the P0-P5 audit | Complete, checked on Linux | `dev` (since 2026-12-26) |
 | P6, P7, D22 (no thread contention between the SVD and OpenBLAS) | Complete, checked on Linux | `dev-core-cleanup` |
 | P6-7 audit, vendored-code update, PI and its audit | Complete, checked on Linux | `dev-core-cleanup` |
-| P8 (without slice E, dense files; with faster backed normalization) | Complete, checked on Linux with GCC, Clang, MKL and `actionet-r` ([linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md)). Audited on 2026-12-31 ([RESULTS.md](RESULTS.md), "Audit after P8"). Checked on macOS ([P8_MACOS_RESULTS.md](P8_MACOS_RESULTS.md)). Merged into `dev-core-cleanup` on 2026-12-31. CI: "Still open" in the Linux results | `core-cleanup/p8-backed-ops` |
-| PL | Next | - |
-| P9 (without lazy opening, P9.3) | Complete, checked on macOS and on Linux with the atlas ([linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md)): backed rewrites keep the user's edits; subsets, saves and filters are faster ([RESULTS.md](RESULTS.md), "P9"). Plan and decisions: [P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). Files that are not in the page cache are read ahead on Linux since the check (Finding 1). Those changes were tested on macOS too ("macOS after the Linux check"). Audited on 2026-12-31, with the fixes and support for anndata 0.14 ([RESULTS.md](RESULTS.md), "Audit after P9"). Open: the merge | `core-cleanup/p9-backed-subset` |
+| P8 (without slice E, dense files; with faster backed normalization) | Complete, checked on Linux with GCC, Clang, MKL and `actionet-r` ([linux_mkl/P8_LINUX_RESULTS.md](linux_mkl/P8_LINUX_RESULTS.md)). Audited on 2026-12-31 ([RESULTS.md](RESULTS.md), "Audit after P8"). Checked on macOS ([P8_MACOS_RESULTS.md](P8_MACOS_RESULTS.md)). CI passes | `dev-core-cleanup` (since 2026-12-31) |
+| P9 (without lazy opening, P9.3) | Complete, checked on macOS and on Linux with the atlas ([linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md)): backed rewrites keep the user's edits; subsets, saves and filters are faster ([RESULTS.md](RESULTS.md), "P9"). Plan and decisions: [P9_IMPLEMENTATION_PLAN.md](P9_IMPLEMENTATION_PLAN.md). Files that are not in the page cache are read ahead on Linux since the check (Finding 1). Those changes were tested on macOS too ("macOS after the Linux check"). Audited on 2026-12-31, with the fixes and support for anndata 0.14 ([RESULTS.md](RESULTS.md), "Audit after P9"). CI passes | `dev-core-cleanup` (since 2026-12-31) |
+| PL | **Next.** Nothing blocks it. The open decisions D9, D15 and D17 are taken there, each with a recommendation ([PL_umap_layout.md](PL_umap_layout.md), "Open decisions") | - |
 
 **Before P8 and PL:** the checks of [linux_mkl/PRE_P8_LINUX_CHECK.md](linux_mkl/PRE_P8_LINUX_CHECK.md) ran on 2026-12-29 ([linux_mkl/PRE_P8_LINUX_RESULTS.md](linux_mkl/PRE_P8_LINUX_RESULTS.md)).
 The last two are done too: the OpenBLAS ACTION workflow (check 7) passed on GitHub on 2026-12-29 and 2026-12-31 with both builds of OpenBLAS, and the atlas subset profile (check 10) ran on 2026-12-31 with P9. Merging `dev-core-cleanup` into `dev` is a separate step that needs approval.
@@ -48,7 +48,14 @@ updates it owes.
 | `actionet-python` (parent) | `dev-core-cleanup` | `dev` | `0024f6d` |
 | `libactionet` (submodule `src/libactionet`) | `dev-core-cleanup` | `dev` | `bcd3bfd` |
 
-Both branches are pushed to `origin`. Rules:
+Both branches are pushed to `origin`.
+
+**History rewritten on 2026-12-31.** Co-author lines were removed from the commit messages, so every commit from P8 slice D3 on has a new hash with the same content. These
+files name the new ones. GitHub shows runs from before that under the earlier hashes, and so do builds and raw data.
+- Parent, earlier -> now: `9cfa73a` -> `bc78403`, `be96ad3` -> `2745237`, `f088834` -> `85d586b`, `94010db` -> `a374e7f`, `bfbd54d` -> `cebc305`, `9f8a6c4` -> `296f4c3`, `b87bb62` -> `908e1be`, `de1f1f1` -> `2f8fd9d`.
+- libactionet: `2fe7f75` -> `7dd6558`, `f64f46b` -> `621ccfd`, `36bf7a1` -> `09e0f9b`, `f40a35e` -> `fddeb4f`, `54087ac` -> `eed8a96`, `e51b511` -> `150e4ab`, `e50a863` -> `38b9d99`.
+
+Rules:
 
 - C++ changes are committed in the submodule on `dev-core-cleanup`. The parent then commits the updated
   submodule pointer in the same logical change, so Python never builds against a mismatched core.

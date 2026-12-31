@@ -1,17 +1,17 @@
 # P9 implementation plan: backed subset, read and persist
 
-**Status (2026-12-31):** approved by the user, with all six decisions as recommended. Slices A to F are done on macOS and committed on `core-cleanup/p9-backed-subset` in both repos, not
-merged. Results: [RESULTS.md](RESULTS.md), "P9". The Linux check with the atlas passes ([linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md)). The filter keeps reading uncompressed files from disk (user decision). Cold files were read slowly; on Linux the native readers
+**Status (2026-12-31):** approved by the user, with all six decisions as recommended. Slices A to F are done and merged into `dev-core-cleanup` in both repos (2026-12-31).
+Results: [RESULTS.md](RESULTS.md), "P9". The Linux check with the atlas passes ([linux_mkl/P9_LINUX_RESULTS.md](linux_mkl/P9_LINUX_RESULTS.md)). The filter keeps reading uncompressed files from disk (user decision). Cold files were read slowly; on Linux the native readers
 now ask the disk ahead (user decision). The user decided that the Python engine and layers in memory
 round once, as the native engine does ("Where the work stops", 4).
 What came after the Linux check was built and tested on macOS on 2026-12-31 ([RESULTS.md](RESULTS.md), "P9", "macOS after the Linux check").
 An audit after completion found one more defect (saves stopped by a shuffle filter in `uns`) and smaller ones; they are fixed, and anndata 0.14 is supported (user decision; [RESULTS.md](RESULTS.md), "Audit after P9").
-**Open:** the merge into `dev-core-cleanup`.
+**Open:** nothing in this phase. The merge into `dev` needs approval.
 **Deviations:** slice A is one commit, not three. The filter keeps a matrix in memory only if it is compressed. Normalization of CSC under the Python engine now keeps its orientation, so the
 two orientation tests need no exception (D13).
 **Spec:** [P9_backed_subset_read_persist.md](P9_backed_subset_read_persist.md), reviewed on 2026-12-31. This file gives the order of work, the commits,
 the gates and the points where the work stops for the user. The spec holds the evidence and the details of each item.
-**Base:** `dev-core-cleanup` at `bfbd54d`, libactionet `54087ac`.
+**Base:** `dev-core-cleanup` at `cebc305`, libactionet `eed8a96`.
 
 The review found that in-place rewrites silently lose edits of the user. That comes first (slice A). The native transfer, the persist and the filter follow, in the
 order of measured cost.
