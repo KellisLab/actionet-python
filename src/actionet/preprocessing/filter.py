@@ -175,8 +175,9 @@ def _iterate_filter_native(
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """``iterate`` with the statistics of one native operator, or None where row chunks have to be used.
 
-    Every iteration is one pass over the file, or over the decoded matrix if that fits the
-    resident budget (``resident="auto"``). A view is read through its parent.
+    Every iteration is one pass over the file. A compressed matrix stays decoded in memory
+    between them if it fits the resident budget (``resident="auto"``): that saves decompressing
+    it each time. An uncompressed one is as fast from the file. A view is read through its parent.
 
     None if the matrix is dense or in memory, for the ``python`` engine, for a view whose
     selection is unordered or has duplicates (the operator takes masks), for a file with
@@ -202,12 +203,14 @@ def _iterate_filter_native(
     context = "compute_filter_masks"
     adapter = BackedAnnDataAdapter(adata)
     location = BackedMatrixLocation(adapter.filename, _backed_group_path(layer))
-    if read_natively(adapter, lambda: native_matrix_info(location, preserve_layout=False)) is None:
+    info = read_natively(adapter, lambda: native_matrix_info(location, preserve_layout=False))
+    if info is None:
         return None
     with contextlib.ExitStack() as stack:
         try:
             op = stack.enter_context(
-                open_backed_operator_for(adata, layer=layer, context=context, chunk_size=chunk_size, resident="auto")
+                open_backed_operator_for(adata, layer=layer, context=context, chunk_size=chunk_size,
+                                         resident="auto" if info["filtered"] else False)
             )
         except Exception as error:
             if backed_io_engine() == "native":
@@ -270,9 +273,10 @@ def compute_filter_masks(
     Notes
     -----
     Stored entries count as expressed, explicit zeros included. A backed sparse matrix is
-    read by the native engine (:envvar:`ACTIONET_BACKED_IO_ENGINE`), once per iteration,
-    or once in total if the decoded matrix fits the budget of ``backed_resident="auto"``
-    of :func:`run_svd`. It then stays in memory until the function returns.
+    read by the native engine (:envvar:`ACTIONET_BACKED_IO_ENGINE`), once per iteration.
+    A compressed one is read once in total if the decoded matrix fits the budget of
+    ``backed_resident="auto"`` of :func:`run_svd`; it then stays in memory until the function
+    returns.
     """
     if min_feats_per_cell is not None and min_feats_per_cell == 0:
         min_feats_per_cell = None

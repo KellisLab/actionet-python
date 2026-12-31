@@ -2,7 +2,7 @@
 
 Date: 2026-07-26
 Status (2026-12-30): core-cleanup P8 has addressed the items about the compute operators (4.2, 4.3 and those marked below).
-The items about `h5ad_matrix_io.cpp` and the Python writers are left for P9 (`plans/core_cleanup/P9_backed_subset_read_persist.md`), 4.10 included.
+The items about `h5ad_matrix_io.cpp` and the Python writers were done in P9 (`plans/core_cleanup/P9_backed_subset_read_persist.md`), 4.10 included.
 Since 2026-12-31 the transform of `normalize_anndata` is rewritten, and every native writer raises a failed `fsync`.
 Baseline: parent `8c080c4` + submodule `714d5ed`, plus the local quick-win commit that
 landed the Section 1 items below
@@ -226,6 +226,9 @@ Numbering matches the audit synthesis for cross-reference.
 
 ### 4.1 Shared `run_rewrite(adapter, payload_fn)` helper
 
+**Addressed (P9 slice A, 2026-12-31).** `run_rewrite` in `src/actionet/io/rewrite.py`; subset and materialization use it too. What goes into the
+new file is decided in one place, `object_writer.py`. The four call sites below are gone.
+
 Extract into `src/actionet/io/rewrite.py`. Route the four call sites that
 currently reimplement the same five-line sequence:
 
@@ -284,6 +287,9 @@ Removes the constructor-leak-on-throw class of bugs enumerated in Section
 
 ### 4.4 Split `h5ad_matrix_io.cpp`
 
+**Addressed (P9 slice F, 2026-12-31).** `matrix_open.cpp`, `transfer_parts.cpp`, `matrix_subset.cpp`, `matrix_copy.cpp`, `matrix_transform.cpp`, the
+private header `matrix_io_parts.hpp`, and the public functions in `h5ad_matrix_io.cpp`. The largest file has about 730 lines.
+
 At 2384 lines it is the single largest file in the refactor. After the
 correctness fixes above land, split into:
 
@@ -338,9 +344,18 @@ checkers something to bite on.
 
 ### 4.10 Revisit the scan-vs-gather cost model
 
+**Addressed (P9 slice B, 2026-12-31).** There is no such choice any more. The one loop reads a gap between two slices if it is at most
+`gap_merge_bytes`, which now stands for the cost of one more read call.
+
 Decouple the per-call latency estimate from the `gap_merge_bytes` merge
 threshold in `src/libactionet/src/io/backed_h5ad/h5ad_matrix_io.cpp:860-874,
 1634-1642, 1793-1801`. **Deferred with Q2.**
+
+### 4.11 Retiring the Python engine (note from P9)
+
+`ACTIONET_BACKED_IO_ENGINE=python` cannot go yet: `python_writers.py` and `_write_normalized` also serve matrices that the native library cannot
+read (LZF and other plugins with two HDF5 libraries) and handles into other files. Its remaining differences from the native engine: subsets of a CSC
+matrix are stored as CSR, and normalized values are rounded twice, so about 6% of the float32 values differ in the last digit.
 
 ## 5. Suggested execution order
 

@@ -635,8 +635,8 @@ unchanged.
 - **Interrupts stop within about one block.** Every pass calls `cancellation_point()` once per block (per slab of
   a dense matrix), outside the HDF5 sections and the OpenMP regions. The backed specificity, `vision`, marker
   statistics, guide calling and column-take bindings run through `interruptible()`; they released the GIL without
-  it before and could not be interrupted. The native transfers (subset, copy, normalization) have no cancellation point:
-  Ctrl-C takes effect when the running transfer returns, and the original file is kept.
+  it before and could not be interrupted. The native transfers (subset, copy, normalization) have one before every
+  read (P9); the original file is kept.
 - **`for_each_block(visitor, content)`** hands every decoded block to a visitor, in file order, as a
   `backed::DecodedBlock`: a canonical `SparseView` of the block with its outer range and its entry range in the
   file. The backed specificity scans use it; the operator has no `friend` left. It is the boundary the resident
@@ -765,9 +765,9 @@ reference).
   a budget must be finite and above 0. In-memory inputs ignore valid values, like the other `backed_*` options.
 - **Only solves and filters keep the matrix.** `open_backed_operator_for(..., resident=False, resident_budget_bytes=None)`
   defaults to off: column reads, specificity, `annotate_cells`, guide calling and row statistics make one or two
-  passes and keep nothing. `compute_filter_masks` makes one pass per iteration and opens its operator with `"auto"`
-  (P9.6): it saves 15-27% from 5 iterations on an uncompressed file in the page cache, nothing below, and more
-  where reading is slow. `run_actionet` does not read the expression matrix and has no such option.
+  passes and keep nothing. `compute_filter_masks` makes one pass per iteration and keeps the matrix (`"auto"`)
+  only if it is compressed (P9.6): 0.9 instead of 3.5 s for a gzip file. For an uncompressed one, 200k cells, it saved
+  0-13% and took 6.6 instead of 0.6 GB. `run_actionet` does not read the expression matrix and has no such option.
 - **The C++ core has no policy.** `_core.create_backed_operator(..., resident_budget_bytes=0)` passes bytes, and
   the operator keeps its blocks when all of them fit (`src/libactionet/context/DECISIONS.md`, "Resident store of
   decoded blocks"). If an allocation for the store fails, the operator frees it and streams.
@@ -2092,6 +2092,11 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
   repack/decompress, normalization, checkpoint, and persistence paths.
 - `backed_write_chunk_size` remains public as a maximum rows-per-batch. Native
   byte limits may lower the effective batch size.
+- A matrix that is copied whole is copied as it is stored, without decompression, if its
+  dtype, chunks and filters stay (P9.7). A layer that shares `indices` with `X` keeps sharing them.
+- Subsets use one native loop for every selector (P9.8, P9.11; `src/libactionet/context/DECISIONS.md`,
+  "Transfers of H5AD matrices"). Writeback is paced as in normalization; the final `fsync` stays.
+- LZF is not vendored (D4): no real file at hand is compressed. h5py reads such files, more slowly.
 - `ACTIONET_BACKED_IO_ENGINE=auto|native|python` is a private one-release
   rollback switch. Only pre-transfer capability rejection can fall back;
   runtime transfer failures abort the rewrite. In `auto`, the first fallback for a matrix is

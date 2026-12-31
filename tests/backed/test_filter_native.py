@@ -348,12 +348,14 @@ def test_bits_do_not_depend_on_blocks_threads_or_the_store(tmp_path, fmt):
 
 
 @pytest.mark.parametrize("fmt", ["csr", "csc"])
-@pytest.mark.parametrize("resident", [True, False])
-def test_one_read_of_the_file_per_pass_or_in_total(tmp_path, monkeypatch, masks, calls, fmt, resident):
+@pytest.mark.parametrize("compression, budget", [(None, None), ("gzip", None), ("gzip", 0)])
+def test_one_read_of_the_file_per_pass_or_in_total(tmp_path, monkeypatch, masks, calls, fmt, compression, budget):
+    """Only a compressed matrix is kept between the passes, and only if it fits the budget."""
     X = as_format(matrix("int64"), fmt)
-    adata = ad.read_h5ad(write(tmp_path / "x.h5ad", X), backed="r")
-    if not resident:
-        monkeypatch.setattr(_resident, "default_resident_budget_bytes", lambda *args: 0)
+    adata = ad.read_h5ad(write(tmp_path / "x.h5ad", X, compression=compression), backed="r")
+    resident = compression is not None and budget is None
+    if budget is not None:
+        monkeypatch.setattr(_resident, "default_resident_budget_bytes", lambda *args: budget)
     for thresholds, with_sums in ((ALL_THRESHOLDS, True), (THRESHOLDS["min_cells"], False)):
         masks("auto", adata, backed_chunk_size=50, **thresholds)
         n_passes = len(calls)
