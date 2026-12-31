@@ -557,10 +557,9 @@ void init_io(py::module_ &m) {
                   max_rows_per_batch,
                   preserve_layout,
                   collect_span_stats);
-              actionet::h5ad::TransferStats stats;
-              {
-                  py::gil_scoped_release release;
-                  stats = actionet::h5ad::subset_matrix(
+              // interruptible: a transfer checks for Ctrl-C before every read.
+              const auto stats = interruptible([&] {
+                  return actionet::h5ad::subset_matrix(
                       source_file_path,
                       source_group_path,
                       destination_file_path,
@@ -568,7 +567,7 @@ void init_io(py::module_ &m) {
                       rows,
                       columns,
                       options);
-              }
+              });
               return transfer_stats_to_dict(stats);
           },
           "Subset a supported H5AD matrix with the native transfer engine",
@@ -599,16 +598,15 @@ void init_io(py::module_ &m) {
                   max_rows_per_batch,
                   preserve_layout,
                   collect_span_stats);
-              actionet::h5ad::TransferStats stats;
-              {
-                  py::gil_scoped_release release;
-                  stats = actionet::h5ad::copy_matrix(
+              // interruptible: a transfer checks for Ctrl-C before every read.
+              const auto stats = interruptible([&] {
+                  return actionet::h5ad::copy_matrix(
                       source_file_path,
                       source_group_path,
                       destination_file_path,
                       destination_group_path,
                       options);
-              }
+              });
               return transfer_stats_to_dict(stats);
           },
           "Copy a supported H5AD matrix with the native transfer engine",

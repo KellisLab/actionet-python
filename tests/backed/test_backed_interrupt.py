@@ -1,4 +1,4 @@
-"""Ctrl-C stops a pass over a backed matrix within about one block.
+"""Ctrl-C stops a pass over a backed matrix, or a native transfer of one, within about one block.
 
 The backed operators call ``cancellation_point()`` before every block (and every
 slab of a dense matrix), and the bindings that reach them run through
@@ -13,6 +13,7 @@ latency check. ``_thread.interrupt_main`` stands in for Ctrl-C, as in
 
 from __future__ import annotations
 
+import h5py
 import numpy as np
 import pytest
 
@@ -99,3 +100,22 @@ def test_backed_pass_stops_within_a_block(slow_files, kind, name):
     n_obs, n_var = shape
     with backed(path, chunk_size=1_000_000, n_threads=1) as op:
         assert _core._debug.operator_product(op, np.ones((n_var, 1)), "forward").shape == (n_obs, 1)
+
+
+@pytest.mark.parametrize("kind", ["csr", "csc", "dense"])
+def test_native_subset_stops_within_a_batch(slow_files, kind, tmp_path):
+    path, (n_obs, n_var) = slow_files[kind]
+    target = str(tmp_path / "subset.h5")
+    h5py.File(target, "w").close()
+
+    def subset(rows, max_rows_per_batch):
+        return _core.h5ad_subset_matrix(path, "/X", target, "/X", rows, None, max_rows_per_batch=max_rows_per_batch)
+
+    # One row (or column) per batch: seconds, if the interrupt were ignored.
+    latency = interrupted(lambda rows: subset(rows, 1), None)
+    assert latency < MAX_LATENCY, f"{kind}: interrupted after {latency:.2f} s"
+
+    # The transfer closed its files: another one can write the same destination.
+    assert subset(np.arange(3), 16384)["destination"]["shape"] == (3, n_var)
+    with h5py.File(target, "r") as f:
+        assert f["X"].attrs["encoding-type"] == ("array" if kind == "dense" else f"{kind}_matrix")
