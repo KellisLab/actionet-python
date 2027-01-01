@@ -1143,11 +1143,6 @@ def plot_umap_interactive(
     See Also
     --------
     - [`plot_umap`][actionet.plot_umap]: A static plot with lets-plot.
-
-    Notes
-    -----
-    RGB colors, such as those of `color_slot`, give one Plotly trace and legend entry for every
-    distinct color, nearly one per cell: such figures are slow beyond a few thousand cells.
     """
 
     try:
@@ -1188,16 +1183,16 @@ def plot_umap_interactive(
 
     color_args = {}
     category_orders_arg: dict = {}
+    marker: dict = {"size": size, "opacity": scalar_alpha}
     if ctx.kind == "none":
         plot_df["color"] = "default"
         color_args["color_discrete_map"] = {"default": "#4c72b0"}
         color_key = "color"
     elif ctx.kind == "rgb":
-        plot_df["color"] = _prepare_rgb_values(ctx.values)
-        color_args["color_discrete_map"] = {
-            value: value for value in plot_df["color"].unique().tolist()
-        }
-        color_key = "color"
+        # One trace with a color per point: a color column would make Plotly Express draw a
+        # trace, and a legend entry, for every distinct color (nearly one per cell).
+        marker["color"] = _prepare_rgb_values(ctx.values)
+        color_key = None
     elif ctx.kind == "categorical":
         _, labels, categories_out, color_map = _prepare_categorical_payload(
             ctx.values,
@@ -1265,7 +1260,7 @@ def plot_umap_interactive(
             **color_args,
         )
         fig.update_traces(
-            marker={"size": size, "opacity": scalar_alpha, "line": {"width": 0}},
+            marker={**marker, "line": {"width": 0}},
             hovertemplate="%{customdata[0]}<extra></extra>",
         )
         fig.update_layout(
@@ -1294,7 +1289,7 @@ def plot_umap_interactive(
             **color_args,
         )
         fig.update_traces(
-            marker={"size": size, "opacity": scalar_alpha},
+            marker=marker,
             hovertemplate="%{customdata[0]}<extra></extra>",
         )
         fig.update_layout(

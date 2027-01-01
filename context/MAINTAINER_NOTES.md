@@ -297,3 +297,5 @@ started.
 - `aggregate_anndata` works on a backed sparse `X`, which it reads into memory.
 - `guide_call_gmm(result_mode="auto")` reports `metadata["result_mode"] == "full"` when the result
   includes `"fits"`; it reported `"simple"` when it derived the thresholds.
+- `plot_umap_interactive` with RGB colors draws one trace without a legend, instead of a trace and
+  a legend entry per distinct color.

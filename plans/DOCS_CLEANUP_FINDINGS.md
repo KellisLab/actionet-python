@@ -37,7 +37,9 @@ a regression test in `tests/`.
   result includes the fits and `"simple"` otherwise; the payload is unchanged; test
   `tests/test_guide_calling.py::test_auto_result_mode_reports_whether_fits_are_included`.
 - **`plot_umap_interactive` with RGB colors** (the default after `run_actionet`) makes one trace per
-  distinct color: 5000 cells give 4999 traces.
+  distinct color: 5000 cells give 4999 traces. **Fixed:** RGB colors are one trace with a color
+  per point and no legend (5000 cells: 1 trace, 0.1 s instead of 5 s); test
+  `tests/test_plotting_interactive.py`.
 
 ## All findings: pilot (decomposition)
 - reduce_kernel_from_svd: UserWarning uses stacklevel=2 (kernel.py:237), points into kernel.py, not the caller.
@@ -137,7 +139,7 @@ a regression test in `tests/`.
 ## All findings: visualization group
 - Default keys disagree: plot_umap* and plot_feature_expression* default to basis="umap_2d_actionet" (run_actionet), layout_network writes X_umap; compute_node_colors writes colors_{embedding_key} (colors_umap_3d_actionet), plot_umap's color_slot reads colors_actionet.
 - get_feature_abundance and plot_qc_violin(features=...) fail with a numpy array or pandas Index (features == "all" is ambiguous); lists work.
-- plot_umap_interactive with RGB colors (default color_slot after run_actionet) makes one trace and legend entry per distinct color: 5000 cells -> 4999 traces, 4.6 s. Continuous NaN values ignore na_color.
+- plot_umap_interactive with RGB colors (default color_slot after run_actionet) makes one trace and legend entry per distinct color: 5000 cells -> 4999 traces, 4.6 s (**Fixed**, see Most important). Continuous NaN values ignore na_color.
 - plot_qc_violin* with several arrays in keys raises TypeError (result dict keyed by arrays).
 - compute_node_colors raises IndexError on scipy sparse arrays (csr_array); only sp.spmatrix is checked.
 - QC with lazy_transform densifies each block: chunk_size x genes x 8 B (about 2.2 GB at 8192 x 33k), for features="all" and the total pass of fraction/percent/ratio.
