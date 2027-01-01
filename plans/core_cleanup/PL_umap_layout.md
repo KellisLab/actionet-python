@@ -323,7 +323,9 @@ and parameter surface.
 ## Stage 0: own changes on `dev-core-cleanup`
 
 **D17, oriented SVD in `compute_node_colors`** (`core-cleanup/d17-color-orientation`, both repos).
-- **Done 2026-12-31** (parent `78312df`, libactionet `3bee248`; not yet merged into `dev-core-cleanup`).
+- **Done 2026-12-31** and merged into `dev-core-cleanup` (parent `4d7ec99`, libactionet `3bee248`), then into
+  this branch (`de5183c`). Its docstring sentence was dropped before the merge: the docs rewrite on
+  `docs-cleanup` owns that docstring, and the rule is recorded in `DECISIONS.md` and `color_map.cpp`.
   `computeNodeColors` orients its three left singular vectors alone with `orient_columns`, the rule of
   the correction basis, which is now shared in `utils_decomp`. It does not orient them with V
   (`orient_svd`), because that would tie the colors to the orientation of the axes. Each node keeps its
@@ -335,6 +337,7 @@ and parameter surface.
 
 **D15, pip-h5py CI leg** (`core-cleanup/d15-pip-h5py`, parent only). One `include` leg in the `python`
 job of `tests.yml`, with h5py from pip. The leg asserts that `_core` and h5py load two libraries.
+**Done 2026-12-31** and merged into `dev-core-cleanup` (`01e805b`). It runs once the branch is pushed.
 
 ## Stage 1: the new engine, opt-in
 
