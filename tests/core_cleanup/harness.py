@@ -925,7 +925,8 @@ DEFAULT_TOLERANCES: Dict[str, Any] = {
         "diffusion": {"portable": {"*": "T2"}},
         # layout items gate on shape + finiteness only (Procrustes reported) unless T3
         "layout": {"portable": {"*": "T2"}},
-        "colors": {"portable": {"*": "report"}},
+        # compute_node_colors orients its SVD (D17), so its signs no longer depend on LAPACK
+        "colors": {"portable": {"*": "T2"}},
         "batch_correction": {
             "portable": {"*": "soft:T2", "input/counts_sha256": "T0", "*/correction_rank": "T0", "grouped/groups": "T0"}
         },

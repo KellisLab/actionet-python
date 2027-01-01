@@ -24,18 +24,18 @@
       "seed": 0
     }
   },
-  "created_utc": "2026-12-29T00:07:33Z",
-  "feed_from": null,
+  "created_utc": "2027-01-01T00:05:13Z",
+  "feed_from": "tests/core_cleanup/goldens/synthetic_small",
   "git": {
     "actionet-python": {
-      "sha": "78aecec01c7ab892b4f75d42b7bd26e86e025409",
+      "sha": "2c7c20db4cee27b197f63c3e3397c665f3ce7d73",
       "dirty": true,
-      "branch": "dev-core-cleanup"
+      "branch": "core-cleanup/d17-color-orientation"
     },
     "libactionet": {
-      "sha": "c4ca72aea4a713d02e03725c38eea37f5a042627",
+      "sha": "ccd4325b3572716965c04b5f6a81e66c76fbe1ff",
       "dirty": true,
-      "branch": "dev-core-cleanup"
+      "branch": "core-cleanup/d17-color-orientation"
     }
   },
   "versions": {
@@ -130,7 +130,7 @@
     {
       "user_api": "openmp",
       "internal_api": "openmp",
-      "num_threads": 2,
+      "num_threads": 14,
       "prefix": "libomp",
       "filepath": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
       "version": null
@@ -150,11 +150,11 @@
     "version": "0.5.0",
     "git": {
       "actionet_python": {
-        "sha": "78aecec",
+        "sha": "2c7c20d",
         "dirty": true
       },
       "libactionet": {
-        "sha": "c4ca72a",
+        "sha": "ccd4325",
         "dirty": true
       }
     },
@@ -189,7 +189,7 @@
       "runtime": "LLVM",
       "library": "/opt/homebrew/opt/libomp/lib/libomp.dylib",
       "version": 202011,
-      "max_threads": 2,
+      "max_threads": 14,
       "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
       "loaded_runtimes": [
         "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib"
@@ -219,7 +219,7 @@
       "runtime_version": "2.3.1",
       "resolved_library": "/opt/homebrew/Cellar/hdf5/2.3.1/lib/libhdf5.320.3.1.dylib",
       "loaded_libraries": [
-        "/Users/sebastian/Documents/git_projects/actionet-python/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib",
+        "/Users/sebastian/Documents/git_projects/actionet-python-d17/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib",
         "/opt/homebrew/Cellar/hdf5/2.3.1/lib/libhdf5.320.3.1.dylib"
       ]
     },
@@ -253,11 +253,11 @@
       "version": "0.5.0",
       "git": {
         "actionet_python": {
-          "sha": "78aecec",
+          "sha": "2c7c20d",
           "dirty": true
         },
         "libactionet": {
-          "sha": "c4ca72a",
+          "sha": "ccd4325",
           "dirty": true
         }
       },
@@ -292,7 +292,7 @@
         "runtime": "LLVM",
         "library": "/opt/homebrew/opt/libomp/lib/libomp.dylib",
         "version": 202011,
-        "max_threads": 2,
+        "max_threads": 14,
         "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
         "loaded_runtimes": [
           "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib"
@@ -322,7 +322,7 @@
         "runtime_version": "2.3.1",
         "resolved_library": "/opt/homebrew/Cellar/hdf5/2.3.1/lib/libhdf5.320.3.1.dylib",
         "loaded_libraries": [
-          "/Users/sebastian/Documents/git_projects/actionet-python/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib",
+          "/Users/sebastian/Documents/git_projects/actionet-python-d17/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib",
           "/opt/homebrew/Cellar/hdf5/2.3.1/lib/libhdf5.320.3.1.dylib"
         ]
       },
@@ -331,7 +331,7 @@
     "backed_io_engine": "auto",
     "threads": 1
   },
-  "fingerprint_id": "60a9a3f114612576",
+  "fingerprint_id": "d70c92e46f2b8f2a",
   "steps": {
     "reduce_kernel": {
       "file": "reduce_kernel.npz",
@@ -401,13 +401,13 @@
     },
     "colors": {
       "file": "colors.npz",
-      "seconds": 0.001,
+      "seconds": 1.079,
       "n_items": 3,
-      "bytes": 35250,
+      "bytes": 34591,
       "warnings": [],
-      "fingerprint_id": "60a9a3f114612576",
-      "actionet_python_sha": "78aecec01c7ab892b4f75d42b7bd26e86e025409",
-      "libactionet_sha": "c4ca72aea4a713d02e03725c38eea37f5a042627",
+      "fingerprint_id": "d70c92e46f2b8f2a",
+      "actionet_python_sha": "2c7c20db4cee27b197f63c3e3397c665f3ce7d73",
+      "libactionet_sha": "ccd4325b3572716965c04b5f6a81e66c76fbe1ff",
       "threads": 1
     },
     "batch_correction": {

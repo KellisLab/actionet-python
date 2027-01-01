@@ -112,8 +112,7 @@ numpy/scipy versions, numpy BLAS, the BLAS/OpenMP libraries linked by `_core`,
   `tolerances.yaml` apply. Hard expectations fail the test; `soft:` expectations
   xfail (non-strict) with the comparison details.
   Policies are conservative where cross-platform behavior is not verified yet
-  (Halko RNG, HNSW SIMD distances, unoriented SVD signs); tighten them once a
-  second platform has been checked.
+  (HNSW SIMD distances); tighten them once a second platform has been checked.
 - **forced**: `ACTIONET_GOLDEN_TIER=T0|T1|T2|T3` applies one tier to every item.
 
 Known limitation (2026-12-08): exact mode never triggers against the committed goldens. Their P0
@@ -200,8 +199,10 @@ macOS), so read it before and after the call.
 - S_r is rounded to a grid (`epsilon = 0.01/sqrt(n)`), so tiny upstream differences
   can move single S_r entries by one grid step (about 3e-3 here), well above the T2
   rtol.
-- `compute_node_colors` uses an unoriented SVD; a sign flip upstream changes every
-  color.
+- `compute_node_colors` orients its SVD since D17 (2026-12-31): LAPACK's signs no
+  longer change the colors, so `colors` is compared at a hard T2 on other platforms
+  (not checked on Linux yet). Before, a sign flip changed every color, and
+  `colors_fixed` differed between Linux and macOS.
 - On this machine every step except `build_network` (k\*nn HNSW) is bitwise
   identical between `threads=1` and `threads=4` when fed the same inputs.
   `build_network` at `threads=4` is T2 (Jaccard 0.9999, shared-edge weights

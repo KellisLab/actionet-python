@@ -57,8 +57,9 @@ steps:
   layout:
     portable: {"*": "T2"}
   colors:
-    # compute_node_colors takes an unoriented SVD; a sign flip changes every color.
-    portable: {"*": "report"}
+    # compute_node_colors orients its SVD since D17 (2026-12-31), so LAPACK's signs no longer
+    # change the colors; the colors golden was recaptured then (macOS). Not checked on Linux yet.
+    portable: {"*": "T2"}
   batch_correction:
     # Since P7.2 the new columns of A and B no longer depend on rounding. Everything else is T1 on Linux.
     portable: {"*": "T2", "input/counts_sha256": "T0", "*/correction_rank": "T0", "grouped/groups": "T0"}

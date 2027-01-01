@@ -155,6 +155,8 @@ T3 items approved for this program, each landing in its own phase:
     reductions. Approved on 2026-12-28.
 20. Normalization of layers in memory of backed objects, and of the Python engine, rounds once like the native engine (P9.9). Last
     digit of about 6% of the float32 values. Approved on 2026-12-31.
+21. Node colors from an oriented SVD (D17, taken out of PL.6). Changes `colors` wherever LAPACK returned a vector with the other
+    sign. Approved on 2026-12-31.
 
 ## Evidence labels
 

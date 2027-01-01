@@ -2733,3 +2733,37 @@ Changelog:
 - Sparse matrices of rewritten and subset files can be appended to where their source could (`maxshape`).
 - Unsigned indices that do not fit the output are an error.
 - `copy_h5_group(chunk_size=...)` is deprecated.
+
+---
+
+## D17 - Node colors from an oriented SVD (2026-12-31, macOS)
+
+- Parent and libactionet: `core-cleanup/d17-color-orientation`, from `2c7c20d` / `ccd4325`. Not merged into `dev-core-cleanup` yet.
+- Machine: macOS arm64 (M4 Pro), Apple Clang, Accelerate, LLVM OpenMP. Linux is not checked yet.
+- Decision: `context/DECISIONS.md`, "Node colors use an oriented SVD". Taken out of PL.6 (user, 2026-12-31).
+
+| Item | Tier | Evidence |
+|---|---|---|
+| `compute_node_colors` orients its three left singular vectors with `orient_columns`, alone and not with V | T3: every item of the `colors` golden changed. `colors_layout` by up to 1.0 (all 1,200 rows), `colors_fixed` by up to 0.69 (1,108 of 1,200 rows) | `capture_goldens.py --classify` against the committed goldens |
+| `orient_columns` is shared with the correction basis of `orthogonalization.cpp` (its private copy is gone) | T0 | `batch_correction` at a forced T0 |
+| Every other step of both synthetic datasets, `layout` included | T0; `reduce_kernel_backed` T1, as before this change (its golden predates PI; P8, slice D2) | `--classify` of a full capture fed from the goldens; `ACTIONET_GOLDEN_TIER=T0` for `layout`, `colors` and `batch_correction` |
+
+- **Margins:** a column is negated when its negative entries carry more of its squared norm, which is 1. The smallest difference
+  between the two parts is 0.056 for `colors_layout` and 0.0038 for `colors_fixed` (isotropic input, singular values 34.7, 34.4 and
+  33.6), far above rounding, so rounding on another platform cannot change the orientation.
+- **Invariance** (`tests/test_node_colors.py`, 24 tests): sign flips of the coordinates (the global negation included), permutations
+  of their columns, random rotations and reflections, and reorderings of the cells keep each node's color within 1e-9 (about 5e-15
+  measured). With the build before the change, the sign flips already kept the colors on this machine, but 13 of 20 random
+  rotations, 4 of 5 column permutations and 18 of 20 reorderings of a test cloud changed them by up to 1; the rotation and
+  reordering tests fail on that build.
+- **Golden:** `colors.npz` of `synthetic_small` recaptured with `capture_goldens.py --dataset synthetic_small --steps colors
+  --feed-from tests/core_cleanup/goldens` (byte-identical to a second capture). `layout.npz` and the other goldens are unchanged.
+  The portable tier of `colors` is T2 (`atol 1e-6`) in `tolerances.yaml` and in `harness.DEFAULT_TOLERANCES`; it was `report`.
+- **Suites:** Python 2,895 passed, 6 skipped (`-m "not benchmark"`, without `tests/core_cleanup`); `tests/core_cleanup` 21 passed;
+  ctest 24/24 (`test_decomp_utils` 184 checks, 4 of them new).
+
+Changelog:
+
+- Node colors (`compute_node_colors`, and the colors of `run_actionet`) no longer depend on the signs LAPACK returns: they are the
+  same on every platform, and each node keeps its color when the layout is reflected or rotated or the cells are reordered. Colors
+  computed before can differ. R's colors change in the same way once `actionet-r` moves its pin.
