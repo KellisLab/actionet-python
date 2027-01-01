@@ -767,6 +767,10 @@ opened, searched or listed; every search named allowed files only.
     merge of `origin/feature/umap-layout` (`3d297e2`) in the parent, with the names of the files it
     changes (the off-limits paths excluded by pathspec) and its diff of `layout.py` and this plan. No
     history of any off-limits path.
+  - **Follow-up** (the same day, after the orchestrator's PL.6 work): the merges of
+    `feature/umap-layout` in libactionet (`30d937d`) and the parent (`58eb2f6`), with the names of the
+    files they change (off-limits paths excluded by pathspec); `layout.py` (a grep, and lines 262-270,
+    the call of `check_arguments`); `tests/test_layout_network.py`.
 
 ### PL.3/PL.4 implementer: deviations from spec revision 2
 
@@ -807,3 +811,10 @@ Spec revision 4 (`PL_umap_layout_spec.md`, revision history) records the decisio
   in Armadillo's `config.hpp`). `pytest tests -q -m "not benchmark"` in the clean room, after the merge
   of `feature/umap-layout` (`3d297e2`, the default layout key `f"{method}_{n_components}d_{network_key}"`):
   3230 passed, 32 skipped, none failed.
+- **Follow-up** (after the merges of `feature/umap-layout`: libactionet `30d937d`, parent `58eb2f6`).
+  `check_arguments` takes `opt_method="adam"` and `batch=True` as keyword arguments and checks them with
+  `compute_layout`'s helper, so that the errors come before the SVD initialization once `layout.py`
+  passes them; until then the test of that order (P15) is a strict `xfail`, which a simulated `layout.py`
+  change turns into a pass. `approx_pow` is a uwot-only key in the tests, as `layout.py` now records it.
+  `ctest`: 25 of 25. `pytest tests -q -m "not benchmark"`: 3246 passed, 35 skipped, 3 xfailed, none
+  failed.

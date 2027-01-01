@@ -48,11 +48,15 @@ def check_arguments(
     grain_size: int,
     ai: Any,
     aj: Any,
+    opt_method: Any = "adam",
+    batch: bool = True,
 ) -> None:
-    """Check the arguments that the uwot engine alone uses (spec §15.2).
+    """Check the arguments of `layout_network` that this engine treats differently (spec §15.2).
 
-    `layout_network` validates `method` against both engines' methods first; `rng_type` is validated
-    only on the uwot path, so this function checks its type and value itself before warning.
+    It runs before `layout_network` looks at the network or computes an initialization. `method`
+    has been validated against both engines' methods; `rng_type` is validated only on the uwot path,
+    so this function checks its type and value itself. `opt_method` must be "adam" or "sgd", and
+    "sgd" needs `batch=False`. The uwot-only arguments then get one warning.
     """
     if method in ("leopold", "leopold2"):
         raise ValueError(
@@ -63,6 +67,7 @@ def check_arguments(
             raise TypeError("`rng_type` must be a string when provided.")
         if rng_type.strip().lower() not in _VALID_RNG:
             raise ValueError(f"Invalid `rng_type` '{rng_type}'. Must be one of {sorted(_VALID_RNG)}.")
+    _optimizer(opt_method, batch)
 
     ignored = []
     if pcg_rand is not True:
@@ -121,7 +126,8 @@ def compute_layout(G: Any, initial_coords: np.ndarray, **params: Any) -> tuple[n
     and `resolved_b`; `layout_network` adds them to `uns[f"{key_added}_params"]`.
     """
     batch = params["batch"]
-    # The argument checks come before anything is computed.
+    # check_arguments has checked opt_method already once layout_network passes it there; the check
+    # here also gives the name of the optimizer that runs.
     optimizer = _optimizer(params["opt_method"], batch)
     seed = _engine_seed(params["seed"])
     n_components = params["n_components"]

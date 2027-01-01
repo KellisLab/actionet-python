@@ -34,10 +34,11 @@ N_OBS = 300
 # The raw keys of uns[f"{key_added}_params"] that both engines write (§15.4).
 SHARED_KEYS = {
     "engine", "network_key", "initial_coords", "method", "n_components", "spread", "min_dist", "n_epochs",
-    "learning_rate", "repulsion_strength", "negative_sample_rate", "approx_pow", "batch", "a", "b", "opt_method",
+    "learning_rate", "repulsion_strength", "negative_sample_rate", "batch", "a", "b", "opt_method",
     "alpha", "beta1", "beta2", "eps", "seed",
 }
-UWOT_KEYS = {"pcg_rand", "rng_type", "grain_size"}
+# approx_pow has no effect with the new engine (spec §5.5), so only uwot's record has it.
+UWOT_KEYS = {"approx_pow", "pcg_rand", "rng_type", "grain_size"}
 
 
 def _graph(n=N_OBS, seed=0, density=0.03):
@@ -529,6 +530,49 @@ def test_batch_sgd_raises_before_the_layout_and_writes_nothing(adata, monkeypatc
         an.layout_network(adata, engine="actionet", initial_coords=initial_coords, opt_method=opt_method,
                           batch=True, inplace=inplace, verbose=False)
     assert "batch=True" in str(err.value)
+    assert _stored(adata) == before
+
+
+def test_check_arguments_checks_the_optimizer():
+    from actionet.visualization import _layout_actionet
+
+    base = dict(method="umap", pcg_rand=True, rng_type=None, grain_size=1, ai=None, aj=None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _layout_actionet.check_arguments(**base)  # opt_method="adam", batch=True by default
+        _layout_actionet.check_arguments(**base, opt_method=" Adam ", batch=True)
+        for opt_method in ("adam", "sgd", " SGD "):
+            _layout_actionet.check_arguments(**base, opt_method=opt_method, batch=False)
+    with pytest.raises(ValueError, match=r"opt_method='adam'`, or `batch=False` for SGD in place"):
+        _layout_actionet.check_arguments(**base, opt_method="sgd", batch=True)
+    for batch in (True, False):
+        with pytest.raises(ValueError, match="`opt_method` must be 'adam' or 'sgd'"):
+            _layout_actionet.check_arguments(**base, opt_method="adamw", batch=batch)
+        with pytest.raises(TypeError, match="`opt_method` must be a string"):
+            _layout_actionet.check_arguments(**base, opt_method=None, batch=batch)
+
+
+# layout_network does not pass opt_method and batch to check_arguments yet, so its SVD init runs before
+# compute_layout raises. Remove the marker once it does: the test then passes (strict).
+@pytest.mark.xfail(
+    raises=AssertionError, strict=True,
+    reason="layout.py does not pass opt_method and batch to _layout_actionet.check_arguments yet",
+)
+@pytest.mark.parametrize(
+    "opt_method, batch, error", [("sgd", True, ValueError), ("adamw", False, ValueError), (None, True, TypeError)]
+)
+def test_optimizer_errors_come_before_the_svd_init(adata, monkeypatch, opt_method, batch, error):
+    import actionet.visualization.layout as layout_module
+
+    def no_svd(*args, **kwargs):
+        raise AssertionError("the SVD init ran")
+
+    monkeypatch.setattr(layout_module, "run_svd", no_svd)
+    _forbid_the_layout(monkeypatch)
+    before = _stored(adata)
+    with pytest.raises(error, match="opt_method"):
+        an.layout_network(adata, engine="actionet", initial_coords=None, opt_method=opt_method, batch=batch,
+                          verbose=False)
     assert _stored(adata) == before
 
 
