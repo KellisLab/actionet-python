@@ -32,62 +32,15 @@
 
 
 ## From the docs cleanup
-Open items of `plans/DOCS_CLEANUP_FINDINGS.md` (details and file lines there). The six most important
-bugs are fixed (marked **Fixed** there); the layout items are in `plans/core_cleanup/PL_umap_layout.md`.
-* Decisions for the user
-  * `run_label_propagation`: which values mean "unlabeled" (NaN, `None`, a category?). NaN is a label of
-    its own today and spreads; the core takes `-1`.
-  * Errors: raise `ValueError` for bad input everywhere. Today some come from C++ as `RuntimeError`
-    (`build_network` options, a shape mismatch in `reduce_kernel_from_svd`, an all-zero matrix), and
-    missing layers and columns are bare `KeyError`s.
-  * Printing: the core prints for the specificity functions, the corrections and the layout without
-    a `verbose`; `aggregate_anndata(min_count=...)` prints instead of warning.
-  * Names: `layer_name` (filters) vs `layer`; `chunk_size` (QC) vs `backed_chunk_size`;
-    `backed_write_chunk_size=None` accepted by some writers only; axis conventions of `matrix_sums`,
-    `aggregate_anndata` and `aggregate_matrix`; `variance_floor` is a floor on sigma;
-    `compute_archetype_feature_specificity` writes `{key}_feat_specificity_*`, `annotate_archetypes`
-    reads `{specificity_key}_*`.
-  * `find_markers` always recomputes specificity; it could read what `compute_feature_specificity` wrote.
-  * `obs["assigned_archetype"]` is int32, so plots need `color_type="categorical"`.
-  * `local_pagerank` takes each cell's largest score over all groups (as R does), not its own group's.
-* Bugs
-  * `annotate_archetypes` marker mode reads `obsm["archetype_footprint"]` and ignores `archetype_slot`.
-  * `annotate_cells`: signed markers (`"CD8A-"`) are looked up literally; sets with one matching gene
-    score 0, and all-zero scores pick the first cell type.
-  * `aggregate_*`: NaN group labels raise under pandas 3; several `by` columns joined with `"_"` can
-    merge groups.
-  * `cluster_network` reads only the upper triangle: an asymmetric network loses edges.
-  * `normalize_anndata`: `dtype_out="float16"` writes a backed file that AnnData cannot read;
-    `log_base=1` gives inf; with `pseudocount != 1`, sparse and dense results differ.
-  * Backed views and read-only files are found only after the computation (`run_action`,
-    `run_label_propagation`, the specificity functions, `run_actionet`); `set_auto_persist(view)` and
-    `materialize_backed(non_view, filename)` do nothing silently; `create_lazy_transform` accepts a view.
-  * `checkpoint_backed(validate=True)` warns that `None` in `uns` is skipped; AnnData stores it.
-  * Inputs that fail: feature names as a numpy array (`get_feature_abundance`, `plot_qc_violin`),
-    several arrays in `keys` (`plot_qc_violin*`), `csr_array` (`compute_node_colors`), sparse
-    `obsm`/`scores` (`build_network`, `compute_network_diffusion`).
-  * Subsets: empty selections and `output_file` behave differently in `subset_anndata` and
-    `apply_filter`.
-  * QC with a lazy transform makes each block dense (about 2.2 GB at 8192 x 33k genes).
-  * Guide calling: `n_threads` does not reach the in-memory call step; `fit_guides_gmm` errors name
-    `guide_call_gmm`; passing one threshold copies it to the other.
-  * `correct_batch_effect(groups="auto")` writes the group labels before the solve, and they stay if it
-    fails.
-  * `compute_network_diffusion(approx=False)` ignores `tol`.
-  * `import_anndata_generic` without headers gives integer columns that `write_h5ad` refuses.
-* Cleanup
-  * `LazyTransform` validation attributes should be private; `open_backed_operator_for`'s `source` is
-    internal. Error messages of the lazy transform name old parameters.
-  * Warning `stacklevel`s point inside actionet (`reduce_kernel_from_svd`, `_encode_markers`,
-    `HDF5RuntimeWarning`).
-  * A missing layer in `open_backed_operator_for` prints HDF5's full error stack.
-  * Annotations that the docs show wrongly: `compute_archetype_centrality(assignments: np.ndarray)`
-    also takes a column name; `create_lazy_transform` returns the string `"LazyTransform"`.
-  * Unreachable igraph `ImportError` branch in `_leiden_membership`; an unprofessional comment at
-    `annotation.py:403`.
-  * Module docstrings of the subpackages still use Sphinx roles (they are not rendered).
-  * About 780 ruff findings in `src/actionet`, nearly all older than the cleanup (mostly `Optional`/`Union` and
-    import order); `ruff check --fix` would remove most.
+Fixed on branch `core-cleanup/docs-findings`, except for what is listed here. Minor open items are in
+`plans/DOCS_CLEANUP_FINDINGS.md` (those without a mark); the layout items are in
+`plans/core_cleanup/PL_umap_layout.md`.
+* After PL is merged
+  * `compute_node_colors` fails on `csr_array`: `sp.issparse` instead of `isinstance(obj, sp.spmatrix)`.
+  * About 790 ruff findings in `src/actionet` (mostly `Optional`/`Union` and import order):
+    `ruff check --fix` in one commit, listed in `.git-blame-ignore-revs`.
+* `annotate_archetypes(labels=...)` with missing labels: `TypeError`, or NaN as a category.
+* PerturbseqPipeline: `plans/PERTURBSEQ_PIPELINE_UPDATES.md`
 * Docs, deferred by the user
   * `CHANGELOG.md`: the entries wait in `context/MAINTAINER_NOTES.md`, "For the future changelog".
   * Guides and tutorials: `docs/guides/backed_mode.md` is long and keeps timings of one machine;
@@ -98,6 +51,8 @@ bugs are fixed (marked **Fixed** there); the layout items are in `plans/core_cle
     (`.github/workflows/docs.yml`).
 
 ## Done
+* Findings of the docs cleanup: errors, early checks, `verbose`, parameter names, labels, annotation,
+  storage-independent normalization, subsets, memory of the lazy QC (2026-12-31)
 * Docstrings rewritten from the code, with a style guide (`context/DOCSTRING_STYLE.md`) that
   `mkdocs build --strict` enforces; maintainer content moved to `context/MAINTAINER_NOTES.md`
 * Documentation audit: docs site, installation, quick start, README (docs cleanup, 2026-12-31)

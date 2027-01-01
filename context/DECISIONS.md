@@ -2148,6 +2148,29 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 **Related:** `context/DOCSTRING_STYLE.md`, `context/MAINTAINER_NOTES.md`,
 `plans/DOCS_CLEANUP_FINDINGS.md`, `.github/workflows/docs.yml`.
 
+### Public behavior after the docs cleanup (user, 2026-12-31)
+
+**Decision:**
+
+- **Bad input raises `ValueError`**, also for missing layers and columns (`actionet._keys.missing_key`) and for what the
+  core checks (`std::invalid_argument`). Internal and I/O failures stay `RuntimeError`.
+- **What cannot be stored is refused before it is computed** (`require_copyable`): a view of a backed object, and a
+  read-only backed object unless auto-persist is off. A call that would have no effect raises.
+- **No label**: missing values and negative integers, in every function that takes labels. Such cells belong to no
+  group, and in `run_label_propagation` they spread nothing but can receive a label.
+- **No evidence, no label**: annotation gives `None` where every score is 0, not the first cell type.
+- **`"local_pagerank"` is the score of the cell's own group**, like `"local_coreness"`. R takes the largest score over all
+  groups. On the test data that is the score of another group for 1-11% of the cells.
+- **Renames have no aliases.** What PerturbseqPipeline has to change is logged in `plans/PERTURBSEQ_PIPELINE_UPDATES.md`.
+- **`axis` is the axis that is aggregated**, in `matrix_sums`, `aggregate_matrix` and `aggregate_anndata`.
+- **Integer labels keep their type in the object** (`obs["assigned_archetype"]` is int32). With `color_type="auto"` the
+  plots show booleans, and integers with at most 100 distinct values, as categories.
+- **Zeros stay zero in `normalize_anndata`** for every `pseudocount`, as in R, so storage does not change results.
+- **Negative markers (`"CD8A-"`) are left out with a warning.** Scoring them would be a new feature.
+- Functions that print have `verbose`, `True` by default. Warnings name the user's line (`actionet._warnings.warn`).
+
+**Related:** `plans/DOCS_CLEANUP_FINDINGS.md`; `context/MAINTAINER_NOTES.md`, "For the future changelog".
+
 ---
 
 ## Change management
