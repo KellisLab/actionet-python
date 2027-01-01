@@ -1506,6 +1506,53 @@ tier is T2 (it was `report`).
 `tests/test_node_colors.py`, `docs/quickstart.md`; `plans/DOCS_CLEANUP_FINDINGS.md`,
 `plans/core_cleanup/PL_umap_layout.md` ("Work taken over from the docs cleanup").
 
+### A second layout engine beside uwot (D24, user, 2026-12-31 and 2027-01-01; draft until uwot is removed)
+
+**Decision:**
+
+- `layout_network(engine=...)` and `run_actionet(layout_engine=...)` choose between `"uwot"`, the default, and
+  `"actionet"`: `layoutUmap` in libactionet, written clean-room from a cited spec
+  (`plans/core_cleanup/PL_umap_layout_spec.md`) and not derived from uwot. uwot stays intact, the default and
+  selectable until the new engine has been used in real work; there is no default flip before it is removed. The
+  maintainer's sign-off starts the removal (PL Stage 3), with no fixed checklist; `PL_FIELD_TESTS.md` is the record.
+- The branch `feature/umap-layout` is for internal testing and does not ship before uwot is removed. Licensing work
+  (notices, `license-files`) waits until then.
+- The build option `LIBACTIONET_WITH_UWOT` (default `ON`) leaves uwot out when `OFF`; `build_info()["layout_engines"]`
+  lists the engines of a build. The private switch `ACTIONET_LAYOUT_ENGINE` opts in without code changes
+  (`context/MAINTAINER_NOTES.md`).
+- The new engine's contract: batch mode is bitwise identical for every thread count; its random numbers come from a
+  counter-based generator (SplitMix64 with Lemire's bounded draw), the same on every platform; it reads the graph in
+  place, keeps float32 state, has 64-bit edge offsets and is cancellable.
+- Its defaults, from the PL.5 gate and its addendum (2027-01-01):
+  - the batch attraction factor is fixed at 2 (factor 1 left less slack against uwot);
+  - batch mode uses Adam only: batch SGD is removed, because at the default step it fails in both engines (label
+    purity 0.557 and 0.556 against 0.994 on 25k cells), at a step of 0.01 it still trails Adam, and it is no faster;
+    `opt_method="sgd"` with `batch=True` raises `ValueError`;
+  - `approx_pow` is ignored: the exact power is as fast and the quality is equal;
+  - in-place mode (`batch=False`, SGD) stays an option; it is 1.2-1.4x slower than uwot's and at least as good; whether
+    it survives the removal depends on its use;
+  - `run_actionet` runs 200 epochs in 2D (100 in 3D) with the new engine when `layout_epochs` is `None`; uwot keeps
+    100, so its layouts do not change. Batch mode moves each cell once per epoch, and at 200k cells 100 epochs leave
+    the 2D layout of both engines unconverged (label purity 0.96 against 0.998 at 200 epochs; 500 adds little).
+- D9: with the new engine, a 3D start whose third column would be constant gets a seeded N(0, 1e-4) third column.
+
+**Rationale:**
+
+- uwot's code is treated as GPL-3, and an MIT release needs it replaced (`src/libactionet/TODO.md`, Primary).
+  Replacing it in one step would change every layout before the new engine has met real data.
+- The gate (macOS, 2026-12-31): quality within -0.0006 to +0.0023 of uwot in 18 of 18 rows (neighborhood
+  preservation, label purity, trustworthiness; 6.8k, 25k and 200k cells, 2D and 3D); 0.55-0.86x uwot's time at 1, 4
+  and 14 threads; 1.8 GB against 11.8 GB for the 200k 2D layout; bitwise equal across thread counts. The independence
+  scan found no shared run of 50 tokens and no uwot-specific identifier.
+
+**Effect:** T0 for uwot: its layouts and colors are unchanged, and `layout_network` now writes a parameter record,
+`uns[f"{key_added}_params"]`. The new engine has its own golden steps, `layout_actionet` and `colors_actionet`.
+
+**Related:** `plans/core_cleanup/PL_umap_layout.md` (plan, decisions, provenance protocol),
+`plans/core_cleanup/PL_umap_layout_spec.md` (spec and sign-off), `tests/benchmark_results/core_cleanup/PL_gate/`
+(gate, addendum), `plans/core_cleanup/PL_FIELD_TESTS.md`, `plans/core_cleanup/linux_mkl/PL_LINUX_CHECK.md`; D9 and
+D24 in `plans/core_cleanup/X_decisions_docs_r_coordination.md`.
+
 ---
 
 ## Batch correction
