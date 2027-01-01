@@ -12,6 +12,7 @@ from .visualization import (
     compute_node_colors,
     layout_network,
 )
+from .visualization.layout import resolve_layout_engine
 from .network import (
     build_network,
     compute_network_centrality,
@@ -303,6 +304,8 @@ def run_actionet(
         )
 
         # Step 5: Compute 2D layout
+        # One engine for both layouts and for the z-jitter of step 6.
+        engine = resolve_layout_engine(layout_engine)
         report_progress(f"Computing 2D {layout_method.upper()} layout...", verbose)
         # Only the columns the layouts use are copied and scaled. `scale` works per column, and a
         # C-order copy keeps its sums in the same order as a copy of the whole matrix did.
@@ -323,7 +326,7 @@ def run_actionet(
             n_threads=n_threads if layout_parallel else 1,
             inplace=True,
             verbose=verbose,
-            engine=layout_engine,
+            engine=engine,
         )
 
         # Step 6: Compute 3D layout (optional)
@@ -335,12 +338,18 @@ def run_actionet(
                 adata.obsm[layout_2d_key],
                 initial_coordinates[:, 2] if initial_coordinates.shape[1] > 2 else np.zeros(adata.n_obs)
             ])
+            initial_coordinates_3d = scale(initial_coordinates_3d)
+            if engine == "actionet" and initial_coordinates.shape[1] < 3:
+                # D9: a flat z column would stay flat (every z-difference is 0), so the new engine
+                # gets a seeded N(0, 1e-4) jitter, added after `scale`. uwot's z stays 0.
+                jitter = np.random.default_rng(int(seed) % 2**64).normal(loc=0.0, scale=1e-4, size=adata.n_obs)
+                initial_coordinates_3d[:, 2] += jitter
 
             layout_3d_key = f"{layout_method}_3d_{network_key}"
             layout_network(
                 adata,
                 network_key=network_key,
-                initial_coords=scale(initial_coordinates_3d),
+                initial_coords=initial_coordinates_3d,
                 method=layout_method,
                 n_components=3,
                 min_dist=layout_min_dist,
@@ -351,7 +360,7 @@ def run_actionet(
                 n_threads=n_threads if layout_parallel else 1,
                 inplace=True,
                 verbose=verbose,
-                engine=layout_engine,
+                engine=engine,
             )
 
             # Compute node colors from 3D coordinates
