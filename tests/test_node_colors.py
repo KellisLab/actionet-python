@@ -92,7 +92,25 @@ def test_anndata_and_array_give_the_same_colors():
     adata = ad.AnnData(np.zeros((X.shape[0], 2), dtype=np.float32))
     adata.obsm["layout_3d"] = X
     an.compute_node_colors(adata, embedding_key="layout_3d", verbose=False)
-    np.testing.assert_array_equal(adata.obsm["colors_layout_3d"], _colors(X))
+    np.testing.assert_array_equal(adata.obsm["colors_actionet"], _colors(X))
+
+
+def test_default_key_is_the_one_plot_umap_reads():
+    # `None` keeps the key built from the layout.
+    X = _layout(0)
+    adata = ad.AnnData(np.zeros((X.shape[0], 2), dtype=np.float32))
+    adata.obsm["umap_3d_actionet"] = X
+    an.compute_node_colors(adata, verbose=False)
+    assert set(adata.obsm) == {"umap_3d_actionet", "colors_actionet"}
+
+    an.compute_node_colors(adata, key_added=None, verbose=False)
+    assert set(adata.obsm) == {"umap_3d_actionet", "colors_actionet", "colors_umap_3d_actionet"}
+    colors = adata.obsm["colors_actionet"]
+    np.testing.assert_array_equal(adata.obsm["colors_umap_3d_actionet"], colors)
+
+    adata.obsm["layout_3d"] = X
+    an.compute_node_colors(adata, embedding_key="layout_3d", key_added=None, verbose=False)
+    assert "colors_layout_3d" in adata.obsm
 
 
 def test_fewer_than_three_columns_raise():

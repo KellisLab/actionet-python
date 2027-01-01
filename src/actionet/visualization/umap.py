@@ -602,8 +602,8 @@ def plot_umap(
         categories to the rest.
     basis : str
         Key of the layout in `adata.obsm`; its first two columns are plotted. The default is the
-        2D layout of [`run_actionet`][actionet.run_actionet];
-        [`layout_network`][actionet.layout_network] writes `"X_umap"`.
+        2D layout of [`run_actionet`][actionet.run_actionet] and
+        [`layout_network`][actionet.layout_network].
     cmap : str or list of str
         Gradient of continuous values: a list of colors, or a name: `"viridis"`, `"magma"`,
         `"inferno"`, `"plasma"`, `"cividis"`, `"greys"`, `"BlGrRd"`, `"RdYlBu"`, `"Spectral"` or any
@@ -645,9 +645,10 @@ def plot_umap(
     hide_na : bool
         Leave out the cells with a missing category.
     color_slot : str or None
-        Key of `adata.obsm` with cells x 3 RGB colors, used when `color` is `None`;
-        [`run_actionet`][actionet.run_actionet] writes `"colors_actionet"`. Without it, all cells
-        have one color.
+        Key of `adata.obsm` with cells x 3 RGB colors, used when `color` is `None`; the default is
+        that of [`run_actionet`][actionet.run_actionet] and
+        [`compute_node_colors`][actionet.compute_node_colors]. Without it, all cells have one
+        color.
     text_labels : bool
         Write every category at the median position of its cells.
     text_label_size : float
@@ -892,8 +893,8 @@ def plot_umap_raster(
         categories to the rest.
     basis : str
         Key of the layout in `adata.obsm`; its first two columns are plotted. The default is the
-        2D layout of [`run_actionet`][actionet.run_actionet];
-        [`layout_network`][actionet.layout_network] writes `"X_umap"`.
+        2D layout of [`run_actionet`][actionet.run_actionet] and
+        [`layout_network`][actionet.layout_network].
     cmap : str or list of str
         Gradient of continuous values: a list of colors, or a name: `"viridis"`, `"magma"`,
         `"inferno"`, `"plasma"`, `"cividis"`, `"greys"`, `"BlGrRd"`, `"RdYlBu"`, `"Spectral"` or any
@@ -935,9 +936,10 @@ def plot_umap_raster(
     hide_na : bool
         Leave out the cells with a missing category.
     color_slot : str or None
-        Key of `adata.obsm` with cells x 3 RGB colors, used when `color` is `None`;
-        [`run_actionet`][actionet.run_actionet] writes `"colors_actionet"`. Without it, all cells
-        have one color.
+        Key of `adata.obsm` with cells x 3 RGB colors, used when `color` is `None`; the default is
+        that of [`run_actionet`][actionet.run_actionet] and
+        [`compute_node_colors`][actionet.compute_node_colors]. Without it, all cells have one
+        color.
     text_labels : bool
         Write every category at the median position of its cells.
     text_label_size : float
@@ -1080,8 +1082,8 @@ def plot_umap_interactive(
         categories to the rest.
     basis : str
         Key of the layout in `adata.obsm`; its first two columns (three with `plot_3d`) are
-        plotted. The default is the 2D layout of [`run_actionet`][actionet.run_actionet];
-        [`layout_network`][actionet.layout_network] writes `"X_umap"`.
+        plotted. The default is the 2D layout of [`run_actionet`][actionet.run_actionet] and
+        [`layout_network`][actionet.layout_network].
     cmap : str or list of str
         Gradient of continuous values: a list of colors, or a name: `"viridis"`, `"magma"`,
         `"inferno"`, `"plasma"`, `"cividis"`, `"greys"`, `"BlGrRd"`, `"RdYlBu"`, `"Spectral"` or any
@@ -1114,9 +1116,10 @@ def plot_umap_interactive(
     hide_na : bool
         Leave out the cells with a missing category.
     color_slot : str or None
-        Key of `adata.obsm` with cells x 3 RGB colors, used when `color` is `None`;
-        [`run_actionet`][actionet.run_actionet] writes `"colors_actionet"`. Without it, all cells
-        have one color.
+        Key of `adata.obsm` with cells x 3 RGB colors, used when `color` is `None`; the default is
+        that of [`run_actionet`][actionet.run_actionet] and
+        [`compute_node_colors`][actionet.compute_node_colors]. Without it, all cells have one
+        color.
     trans_attr : str or array_like of float or None
         Values, a key of `adata.obs` or one per cell, that make cells with low values transparent:
         the opacity of a cell whose z-score `z` is below `trans_th` is multiplied by
@@ -1128,8 +1131,9 @@ def plot_umap_interactive(
         z-score of `trans_attr` below which cells fade.
     plot_3d : bool
         Plot the first three columns of `basis` in 3D. If `basis` has only two,
-        `adata.obsm["umap_3d_actionet"]`, the 3D layout of [`run_actionet`][actionet.run_actionet],
-        is plotted.
+        `adata.obsm["umap_3d_actionet"]` is plotted, the 3D layout of
+        [`run_actionet`][actionet.run_actionet] and of [`layout_network`][actionet.layout_network]
+        with `n_components=3`.
 
     Returns
     -------

@@ -38,7 +38,7 @@ markers = an.find_markers(adata, labels="assigned_archetype", top_genes=10)
 `assigned_archetype` holds, for every cell, the merged archetype that it belongs to most.
 
 ```python
-p = an.plot_umap(adata, basis="X_umap", color="assigned_archetype")
+p = an.plot_umap(adata, color="assigned_archetype")
 p.to_png("umap.png")  # in a notebook, `p` is shown by itself
 ```
 
@@ -77,7 +77,7 @@ p = an.plot_umap(adata)  # 2D layout, cells colored by their position in the 3D 
 | `obs["assigned_archetype"]` | `run_action` | Merged archetype of every cell (0-based) |
 | `uns["action_params"]` | `run_action` | Parameters of the ACTION run |
 | `obsp["actionet"]` | `build_network` | Network of cells, cells x cells (sparse, symmetric) |
-| `obsm["X_umap"]` | `layout_network` | 2D layout, cells x 2 |
+| `obsm["umap_2d_actionet"]` | `layout_network` | 2D layout, cells x 2 |
 | `varm["specificity_profile"]`, `varm["specificity_upper"]`, `varm["specificity_lower"]` | `compute_feature_specificity` | Mean expression per archetype, and the upper- and lower-tail specificity of every gene, genes x archetypes |
 | `obs["node_centrality"]` | `run_actionet` | Centrality of every cell within its archetype |
 | `obsm["archetype_footprint"]` | `run_actionet` | `H_merged` smoothed over the network |
@@ -86,7 +86,7 @@ p = an.plot_umap(adata)  # 2D layout, cells colored by their position in the 3D 
 
 Some names follow parameters: `key_added` of `reduce_kernel` (`"action"`), `network_key`
 (`"actionet"`), `key_added` of `layout_network` and of `compute_feature_specificity`, and the
-layout method of `run_actionet` (`umap_*`). The others are fixed.
+layout method of `layout_network` and `run_actionet` (`umap_*`). The others are fixed.
 
 ## Progress messages
 
