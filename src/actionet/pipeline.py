@@ -57,6 +57,7 @@ def run_actionet(
     inplace: bool = True,
     network_deterministic: bool = False,
     verbose: bool = True,
+    layout_engine: Optional[Literal["uwot", "actionet"]] = None,
 ) -> Optional[AnnData]:
     """
     Run the complete ACTIONet pipeline.
@@ -137,6 +138,8 @@ def run_actionet(
         If True, compute both 2D and 3D layouts.
     layout_parallel : bool, optional (default: True)
         Use multiple threads for layout computation.
+    layout_engine : {"uwot", "actionet"} or None, optional (default: None)
+        Layout engine of both layouts (see :func:`layout_network`). `None` uses "uwot".
     n_threads : int, optional (default: 0)
         Number of threads (0=auto). With more than one, repeated runs can give
         slightly different networks; see Notes.
@@ -301,13 +304,15 @@ def run_actionet(
 
         # Step 5: Compute 2D layout
         report_progress(f"Computing 2D {layout_method.upper()} layout...", verbose)
-        initial_coordinates = adata.obsm[layout_init_key or "archetype_footprint"].copy()
+        # Only the columns the layouts use are copied and scaled. `scale` works per column, and a
+        # C-order copy keeps its sums in the same order as a copy of the whole matrix did.
+        initial_coordinates = np.asarray(adata.obsm[layout_init_key or "archetype_footprint"])
 
         layout_2d_key = f"{layout_method}_2d_{network_key}"
         layout_network(
             adata,
             network_key=network_key,
-            initial_coords=scale(initial_coordinates),
+            initial_coords=scale(np.ascontiguousarray(initial_coordinates[:, :2])),
             method=layout_method,
             n_components=2,
             min_dist=layout_min_dist,
@@ -318,6 +323,7 @@ def run_actionet(
             n_threads=n_threads if layout_parallel else 1,
             inplace=True,
             verbose=verbose,
+            engine=layout_engine,
         )
 
         # Step 6: Compute 3D layout (optional)
@@ -345,6 +351,7 @@ def run_actionet(
                 n_threads=n_threads if layout_parallel else 1,
                 inplace=True,
                 verbose=verbose,
+                engine=layout_engine,
             )
 
             # Compute node colors from 3D coordinates

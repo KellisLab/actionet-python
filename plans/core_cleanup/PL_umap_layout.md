@@ -323,12 +323,15 @@ and parameter surface.
 ## Stage 0: own changes on `dev-core-cleanup`
 
 **D17, oriented SVD in `compute_node_colors`** (`core-cleanup/d17-color-orientation`, both repos).
-- `color_map.cpp:21` takes `svd_econ(U, s, V, coords, "left", "std")`. With an empty `V`, `orient_svd`
-  (`utils_internal/utils_decomp.cpp:470`) does nothing. Take both factors (V is 3 x 3), then call
-  `orient_svd(U, V)`.
-- T3 for colors wherever the sign differs. The `colors` golden is regenerated, `steps.colors.portable`
-  moves from `report` to T2, and a test checks that colors don't change when the signs of the SVD flip.
-- `DECISIONS.md` in both repos, the ledger row, and the R follow-up in `src/libactionet/TODO.md`.
+- **Done 2026-12-31** (parent `78312df`, libactionet `3bee248`; not yet merged into `dev-core-cleanup`).
+  `computeNodeColors` orients its three left singular vectors alone with `orient_columns`, the rule of
+  the correction basis, which is now shared in `utils_decomp`. It does not orient them with V
+  (`orient_svd`), because that would tie the colors to the orientation of the axes. Each node keeps its
+  color when the coordinates are reflected, rotated or reordered.
+- T3 for colors: the `colors` golden is recaptured (the `layout` golden is unchanged), and
+  `steps.colors.portable` moves from `report` to T2. New `tests/test_node_colors.py`.
+- `DECISIONS.md` in both repos ("Node colors use an oriented SVD"), the ledger row, and the R
+  follow-up in `src/libactionet/TODO.md`.
 
 **D15, pip-h5py CI leg** (`core-cleanup/d15-pip-h5py`, parent only). One `include` leg in the `python`
 job of `tests.yml`, with h5py from pip. The leg asserts that `_core` and h5py load two libraries.
@@ -384,8 +387,10 @@ All of it lands before the clean room is cut.
 - **Build option.** `option(LIBACTIONET_WITH_UWOT "Build the uwot-based layout (GPL-3; removed in PL Stage 3)" ON)`.
   - When OFF, a `list(FILTER SOURCES_VISUALIZATION EXCLUDE ...)` drops `uwot_actionet.cpp`,
     `find_ab.cpp` and `layout_network.cpp`. This follows the HDF5 filter at `CMakeLists.txt:93-100`.
-  - When ON, `target_compile_definitions(actionet PUBLIC LIBACTIONET_WITH_UWOT)`.
-  - `libactionet.hpp:43` includes `layout_network.hpp` only under that definition.
+  - When OFF, `target_compile_definitions(actionet PUBLIC LIBACTIONET_NO_UWOT)`, the pattern of
+    `LIBACTIONET_NO_HDF5`. **(Built 2026-12-31)** The plan had a definition when ON; a definition when
+    OFF means that a build that doesn't use this CMake file keeps uwot.
+  - `libactionet.hpp:43` includes `layout_network.hpp` only without `LIBACTIONET_NO_UWOT`.
 - **Binding split (a move, T0).**
   - The `layout_network` binding moves from `wp_visualization.cpp:37-79,94-106` to
     `wp_layout_uwot.cpp` (`init_layout_uwot`). The parent `CMakeLists.txt` adds the file only with
@@ -402,8 +407,10 @@ All of it lands before the clean room is cut.
   - A `requires_uwot` marker covers `test_layout_network_uwot_options.py`, the layout cases of
     `test_binding_strides.py` and `test_const_inputs.py`, the stderr check of
     `test_network_robustness.py:389`, and the uwot `layout` and `colors` goldens.
-  - `ACTIONET_LAYOUT_ENGINE` goes into the harness fingerprint and env record, and into
-    `perf_baseline`'s cache key.
+  - `ACTIONET_LAYOUT_ENGINE` goes into the harness fingerprint and env record.
+  - **(Built 2026-12-31)** `op_layout` takes `engine="uwot"` and pins it, because the `layout` goldens
+    and `perf_baseline`'s prepared 2D state are uwot's. The cache therefore needs no engine key. PL.6
+    gives the new engine its own step.
 - **CI.** Add `feature/**` to the triggers. Add a C++ job and a Python leg with
   `-DLIBACTIONET_WITH_UWOT=OFF`.
 - **Docs.** The `engine` and `layout_engine` docstrings. The environment switch is recorded here and in
@@ -412,6 +419,23 @@ All of it lands before the clean room is cut.
 - **Acceptance.**
   - Full build: all suites pass, and the `layout` and `colors` goldens are unchanged.
   - The OFF build: all suites pass, except the `requires_uwot` skips and the stub.
+  - **Result (2026-12-31, macOS).** Full build: every suite passes. The uwot `layout` and `colors`
+    items are bitwise equal to their goldens. A before/after `run_actionet` on `small_full` is bitwise
+    equal for both layouts and the colors, so the init slicing applies to both engines.
+  - OFF build: libactionet's C++ tests pass (24/24), with no uwot source compiled. In Python, the
+    `requires_uwot` tests and the `layout` golden are skipped. These tests fail on the stub and must
+    pass again after PL.4:
+    - `tests/backed/test_backed_parity.py`: `TestAnnotateCellsParity::test_actionet_parity[csr]`,
+      `TestAnnotateCellsParity::test_vision_parity[csr]` and `TestImputeFeaturesParity::test_parity[csr]`
+      (errors in a fixture that runs `run_actionet`);
+    - `tests/backed/test_backed_extension.py`: `test_backed_e2e_layer`, `test_backed_e2e_x`,
+      `test_backed_parity_markers_and_imputation` and `test_backed_persistence_after_reopen`;
+    - `tests/backed/test_lazy_transform_cache.py`: `test_annotate_cells_lazy_transform_runs_without_error`
+      and `test_lazy_transform_cache_reused_across_reduce_correct_and_run_actionet`;
+    - `tests/backed/test_run_actionet_persist.py`: `test_backed_run_rewrites_file_once` and
+      `test_backed_run_leaves_pending_updates_when_auto_persist_off`;
+    - `tests/test_network_robustness.py`: `test_run_actionet_deterministic_network`,
+      `test_run_actionet_is_silent_without_verbose` and `test_run_actionet_messages`.
 
 ### PL.3 Core (implementer, clean room, from the signed-off spec only)
 

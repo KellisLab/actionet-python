@@ -7,6 +7,8 @@ import scipy.sparse as sp
 
 import actionet as act
 
+pytestmark = pytest.mark.requires_uwot
+
 
 def _make_toy_adata(n_obs: int = 12, n_vars: int = 5) -> ad.AnnData:
     rng = np.random.default_rng(7)

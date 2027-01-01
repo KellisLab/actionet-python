@@ -27,6 +27,12 @@ pytestmark = pytest.mark.filterwarnings("ignore")
 CASES = [(ds, step) for ds in harness.SYNTHETIC_DATASETS for step in harness.get_dataset(ds).golden_steps]
 
 
+def harness_core():
+    from actionet import _core
+
+    return _core
+
+
 def _feed_enabled() -> bool:
     return os.environ.get("ACTIONET_GOLDEN_FEED", "1").strip().lower() not in ("0", "false", "no")
 
@@ -50,6 +56,8 @@ def runner_for(tmp_path_factory):
 @pytest.mark.parametrize("dataset,step", CASES, ids=[f"{d}-{s}" for d, s in CASES])
 def test_step_matches_golden(dataset, step, runner_for):
     gdir = harness.GOLDEN_ROOT / dataset
+    if step == "layout" and not hasattr(harness_core(), "layout_network"):
+        pytest.skip("the `layout` goldens are uwot's, which is not in this build (LIBACTIONET_WITH_UWOT=OFF)")
     if not (gdir / f"{step}.npz").exists():
         pytest.skip(f"no golden {gdir.name}/{step}.npz; capture with tests/core_cleanup/capture_goldens.py")
     manifest = harness.load_manifest(gdir)

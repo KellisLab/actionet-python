@@ -66,6 +66,8 @@ def build_info(print_: bool = False) -> dict:
         - ``hdf5``: ``compile_version``, ``runtime_version``,
           ``resolved_library`` (image providing ``H5get_libversion``),
           ``loaded_libraries`` (core libhdf5 copies in the process).
+        - ``layout_engines``: the ``layout_network`` engines compiled in
+          (``"uwot"`` unless built with ``LIBACTIONET_WITH_UWOT=OFF``).
         - ``cuda``: ``False``.
         - ``python``: ``version``, ``implementation``, ``platform``,
           ``executable``, versions of numpy, scipy, h5py and anndata, and

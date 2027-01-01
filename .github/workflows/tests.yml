@@ -11,12 +11,17 @@ name: Tests
 # AnnData: Python 3.14 resolves the newest supported release (0.14) and Python
 # 3.12 the newest 0.13 (0.14 needs Python 3.13). One more leg runs the oldest
 # supported release, 0.12.10, with pandas 2.
+#
+# Layout engines (feature/umap-layout): one Python leg and one C++ leg build
+# with LIBACTIONET_WITH_UWOT=OFF after deleting the uwot files, as the removal
+# of uwot will (plans/core_cleanup/PL_umap_layout.md). Until PL.4 the Python
+# leg fails wherever a layout runs: the new engine is a placeholder.
 
 on:
   push:
-    branches: [dev, main, dev-core-cleanup, "core-cleanup/**"]
+    branches: [dev, main, dev-core-cleanup, "core-cleanup/**", "feature/**"]
   pull_request:
-    branches: [dev, main, dev-core-cleanup, "core-cleanup/**"]
+    branches: [dev, main, dev-core-cleanup, "core-cleanup/**", "feature/**"]
   workflow_dispatch:
 
 permissions:
@@ -33,7 +38,7 @@ defaults:
 
 jobs:
   python:
-    name: Python ${{ matrix.python-version }} / engine ${{ matrix.engine }} / anndata ${{ matrix.anndata }}
+    name: Python ${{ matrix.python-version }} / engine ${{ matrix.engine }} / anndata ${{ matrix.anndata }}${{ matrix.uwot == 'off' && ' / uwot off' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -42,10 +47,15 @@ jobs:
         python-version: ["3.12", "3.14"]
         engine: [default, native, python]
         anndata: [newest]
+        uwot: ["on"]
         include:
           - python-version: "3.12"
             engine: default
             anndata: "0.12.10"
+          - python-version: "3.12"
+            engine: default
+            anndata: newest
+            uwot: "off"
 
     steps:
       - uses: actions/checkout@v4
@@ -78,6 +88,17 @@ jobs:
         if: matrix.engine != 'default'
         run: echo "ACTIONET_BACKED_IO_ENGINE=${{ matrix.engine }}" >> "$GITHUB_ENV"
 
+      # A build without uwot must not need its files.
+      - name: Delete the uwot files
+        if: matrix.uwot == 'off'
+        run: |
+          cd src/libactionet
+          rm -rf include/extern/uwot include/extern/pcg _EXCLUDE/extra/visualization_ext.cc
+          rm -f src/visualization/{_UmapFactory.hpp,_uwot_rng.hpp,_uwot_parallel.hpp,uwot_actionet.cpp,find_ab.cpp,layout_network.cpp}
+          rm -f include/visualization/{uwot_actionet.hpp,UwotArgs.hpp,OptimizerArgs.hpp,find_ab.hpp,layout_network.hpp}
+          rm -f ../actionet/bindings/wp_layout_uwot.cpp
+          echo "CMAKE_ARGS=-DLIBACTIONET_WITH_UWOT=OFF" >> "$GITHUB_ENV"
+
       - name: Build and install actionet
         id: install
         run: |
@@ -102,6 +123,7 @@ jobs:
           python -c 'import h5py; print(h5py.version.info)'
           python -c 'from importlib.metadata import version as v; print("anndata", v("anndata"), "pandas", v("pandas"))'
           echo "ACTIONET_BACKED_IO_ENGINE=${ACTIONET_BACKED_IO_ENGINE:-<unset>}"
+          python -c 'import actionet; print("layout engines:", actionet.build_info()["layout_engines"])'
 
       - name: Run test suite
         run: python -m pytest tests -q -m "not benchmark" --ignore=tests/core_cleanup -rfEsxX
@@ -129,14 +151,26 @@ jobs:
         run: python src/libactionet/vendor/vendor.py check
 
   libactionet-cpp:
-    name: libactionet C++ tests
+    name: libactionet C++ tests${{ matrix.uwot == 'OFF' && ' (uwot off)' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        uwot: ["ON", "OFF"]
 
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Delete the uwot files
+        if: matrix.uwot == 'OFF'
+        run: |
+          cd src/libactionet
+          rm -rf include/extern/uwot include/extern/pcg _EXCLUDE/extra/visualization_ext.cc
+          rm -f src/visualization/{_UmapFactory.hpp,_uwot_rng.hpp,_uwot_parallel.hpp,uwot_actionet.cpp,find_ab.cpp,layout_network.cpp}
+          rm -f include/visualization/{uwot_actionet.hpp,UwotArgs.hpp,OptimizerArgs.hpp,find_ab.hpp,layout_network.hpp}
 
       - name: Set up conda-forge toolchain
         uses: mamba-org/setup-micromamba@v2
@@ -163,6 +197,7 @@ jobs:
           -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
           -DBLA_VENDOR=OpenBLAS
           -DLIBACTIONET_OPENMP_RUNTIME=GNU
+          -DLIBACTIONET_WITH_UWOT=${{ matrix.uwot }}
           -DLIBACTIONET_BUILD_TESTS=ON
 
       - name: Build libactionet and tests

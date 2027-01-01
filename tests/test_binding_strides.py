@@ -110,6 +110,7 @@ def _ring_graph(n):
     return (upper + upper.T).tocsr()
 
 
+@pytest.mark.requires_uwot
 @pytest.mark.parametrize("kind", VIEWS)
 def test_layout_vertex_weight_and_init_views(kind):
     n = 12

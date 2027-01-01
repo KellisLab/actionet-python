@@ -804,6 +804,7 @@ def environment_fingerprint(threads: int) -> Dict[str, Any]:
         "core_runtime_libs": _runtime_libs(),
         "core_build_info": _core_build_info(),
         "backed_io_engine": os.environ.get("ACTIONET_BACKED_IO_ENGINE", "auto").strip().lower() or "auto",
+        "layout_engine": os.environ.get("ACTIONET_LAYOUT_ENGINE", "default").strip().lower() or "default",
         "threads": int(threads),
     }
 
@@ -847,6 +848,7 @@ def environment_info(threads: int) -> Dict[str, Any]:
                 "MKL_NUM_THREADS",
                 "VECLIB_MAXIMUM_THREADS",
                 "ACTIONET_BACKED_IO_ENGINE",
+                "ACTIONET_LAYOUT_ENGINE",
                 "ACTIONET_HARNESS_THREADS",
             )
         },
@@ -1712,8 +1714,11 @@ def op_diffusion(a, threads: int) -> None:
                                  network_key=NETWORK_KEY, key_added="archetype_footprint", n_threads=threads)
 
 
-def op_layout(a, threads: int, dims: int) -> None:
-    """The run_actionet layout recipe; the 3D pass starts from the 2D result."""
+def op_layout(a, threads: int, dims: int, engine: str = "uwot") -> None:
+    """The run_actionet layout recipe; the 3D pass starts from the 2D result.
+
+    The `layout` goldens are uwot's, so the engine is pinned rather than taken from ACTIONET_LAYOUT_ENGINE.
+    """
     import actionet as an
 
     footprint = np.asarray(a.obsm["archetype_footprint"])
@@ -1730,7 +1735,7 @@ def op_layout(a, threads: int, dims: int) -> None:
         raise ValueError(dims)
     an.layout_network(a, network_key=NETWORK_KEY, initial_coords=init, method="umap", n_components=dims,
                       min_dist=1.0, spread=1.0, n_epochs=epochs, seed=0, n_threads=threads, verbose=False,
-                      key_added=key)
+                      key_added=key, engine=engine)
 
 
 def op_colors(a, threads: int) -> None:

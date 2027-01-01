@@ -1,5 +1,6 @@
 """Network layout and node color visualization functions."""
 
+import os
 from typing import Literal, Optional, Union
 import numpy as np
 from anndata import AnnData
@@ -8,6 +9,41 @@ from scipy import sparse as sp
 from .. import _core
 from ..io.persist import persist_updates
 from ..decomposition import run_svd
+
+# Layout engines: "uwot" (the default while it exists; compiled in unless libactionet is built with
+# LIBACTIONET_WITH_UWOT=OFF) and "actionet" (the independent engine of phase PL). The private switch
+# ACTIONET_LAYOUT_ENGINE selects the engine when the argument is None; plans/core_cleanup/PL_umap_layout.md.
+LAYOUT_ENGINES = ("uwot", "actionet")
+_LAYOUT_ENGINE_ENV = "ACTIONET_LAYOUT_ENGINE"
+
+
+def _uwot_available() -> bool:
+    return hasattr(_core, "layout_network")
+
+
+def resolve_layout_engine(engine: Optional[str] = None) -> str:
+    """Return the layout engine to use: `engine`, else `ACTIONET_LAYOUT_ENGINE`, else the default.
+
+    The default is `"uwot"` when the build has it, otherwise `"actionet"`. The environment value is
+    read on every call.
+    """
+    source = "`engine`"
+    if engine is None:
+        raw = os.environ.get(_LAYOUT_ENGINE_ENV)
+        if raw is None:
+            return "uwot" if _uwot_available() else "actionet"
+        engine, source = raw, _LAYOUT_ENGINE_ENV
+    if not isinstance(engine, str):
+        raise TypeError("`engine` must be a string or None.")
+    value = engine.strip().lower()
+    if value not in LAYOUT_ENGINES:
+        raise ValueError(f"{source} must be one of {', '.join(LAYOUT_ENGINES)}; got {engine!r}.")
+    if value == "uwot" and not _uwot_available():
+        raise ValueError(
+            "The layout engine 'uwot' is not in this build (libactionet was built with "
+            "LIBACTIONET_WITH_UWOT=OFF). Use engine='actionet'."
+        )
+    return value
 
 
 def layout_network(
@@ -42,9 +78,10 @@ def layout_network(
     verbose: bool = True,
     key_added: str = "X_umap",
     inplace: bool = True,
+    engine: Optional[Literal["uwot", "actionet"]] = None,
 ) -> Optional[AnnData]:
     """
-    Compute 2D/3D layout of ACTIONet graph using uwot methods.
+    Compute 2D/3D layout of ACTIONet graph.
 
     Parameters
     ----------
@@ -104,6 +141,9 @@ def layout_network(
         Key to store layout in adata.obsm.
     inplace
         If True, modifies the AnnData object in place. If False, returns a new AnnData object with the results.
+    engine
+        Layout engine: "uwot", or "actionet", an independent implementation in testing. `None` uses
+        "uwot".
 
     Returns
     -------
@@ -114,7 +154,11 @@ def layout_network(
     --------------
     adata.obsm[key_added] : np.ndarray
         Layout coordinates (cells × n_components).
+    adata.uns[f"{key_added}_params"] : dict
+        The engine and parameters of the run.
     """
+    engine = resolve_layout_engine(engine)
+
     valid_methods = {"umap", "tumap", "largevis", "leopold", "leopold2"}
     method = method.lower()
     if method not in valid_methods:
@@ -122,41 +166,51 @@ def layout_network(
             f"Invalid `method` '{method}'. Must be one of {sorted(valid_methods)}."
         )
 
-    rng_value = ""
-    if rng_type is not None:
-        if not isinstance(rng_type, str):
-            raise TypeError("`rng_type` must be a string when provided.")
-        rng_value = rng_type.strip().lower()
-        valid_rng = {"pcg", "tausworthe", "deterministic"}
-        if rng_value not in valid_rng:
-            raise ValueError(
-                f"Invalid `rng_type` '{rng_type}'. Must be one of {sorted(valid_rng)}."
-            )
+    if engine == "uwot":
+        rng_value = ""
+        if rng_type is not None:
+            if not isinstance(rng_type, str):
+                raise TypeError("`rng_type` must be a string when provided.")
+            rng_value = rng_type.strip().lower()
+            valid_rng = {"pcg", "tausworthe", "deterministic"}
+            if rng_value not in valid_rng:
+                raise ValueError(
+                    f"Invalid `rng_type` '{rng_type}'. Must be one of {sorted(valid_rng)}."
+                )
 
-    def _coerce_optional_vector(values: Optional[np.ndarray], name: str) -> Optional[np.ndarray]:
-        if values is None:
-            return None
-        arr = np.asarray(values, dtype=np.float64).reshape(-1)
-        if arr.shape[0] != adata.n_obs:
-            raise ValueError(
-                f"`{name}` must have length {adata.n_obs} (number of observations), "
-                f"got {arr.shape[0]}."
-            )
-        return np.ascontiguousarray(arr, dtype=np.float64)
+        def _coerce_optional_vector(values: Optional[np.ndarray], name: str) -> Optional[np.ndarray]:
+            if values is None:
+                return None
+            arr = np.asarray(values, dtype=np.float64).reshape(-1)
+            if arr.shape[0] != adata.n_obs:
+                raise ValueError(
+                    f"`{name}` must have length {adata.n_obs} (number of observations), "
+                    f"got {arr.shape[0]}."
+                )
+            return np.ascontiguousarray(arr, dtype=np.float64)
 
-    ai_arr = _coerce_optional_vector(ai, "ai")
-    aj_arr = _coerce_optional_vector(aj, "aj")
+        ai_arr = _coerce_optional_vector(ai, "ai")
+        aj_arr = _coerce_optional_vector(aj, "aj")
 
-    if method == "leopold" and ai_arr is None:
-        raise ValueError("`ai` must be provided when `method='leopold'`.")
-    if method == "leopold2" and (ai_arr is None or aj_arr is None):
-        raise ValueError("`ai` and `aj` must be provided when `method='leopold2'`.")
+        if method == "leopold" and ai_arr is None:
+            raise ValueError("`ai` must be provided when `method='leopold'`.")
+        if method == "leopold2" and (ai_arr is None or aj_arr is None):
+            raise ValueError("`ai` and `aj` must be provided when `method='leopold2'`.")
+    else:
+        from . import _layout_actionet
+
+        _layout_actionet.check_arguments(
+            method=method, pcg_rand=pcg_rand, rng_type=rng_type, grain_size=grain_size, ai=ai, aj=aj
+        )
 
     from ..tools.anndata import require_copyable, resolve_network
     require_copyable(adata, inplace, "layout_network")
     G = resolve_network(adata, network_key)
     
     # Handle initial_coords
+    initial_coords_source = (
+        "svd" if initial_coords is None else initial_coords if isinstance(initial_coords, str) else "array"
+    )
     if initial_coords is None:
         # Compute initial coordinates from SVD
         if verbose:
@@ -206,39 +260,91 @@ def layout_network(
     # Ensure initial_coords is float64 and C-contiguous (binding accepts double)
     initial_coords = np.ascontiguousarray(initial_coords, dtype=np.float64)
 
-    coords = _core.layout_network(
-        G=G,
-        initial_coords=initial_coords,
-        method=method,
-        n_components=n_components,
-        spread=spread,
-        min_dist=min_dist,
-        n_epochs=n_epochs,
-        seed=seed,
-        thread_no=n_threads,
-        verbose=verbose,
-        learning_rate=learning_rate,
-        repulsion_strength=repulsion_strength,
-        negative_sample_rate=negative_sample_rate,
-        approx_pow=approx_pow,
-        pcg_rand=pcg_rand,
-        rng_type=rng_value,
-        batch=batch,
-        grain_size=grain_size,
-        a=a,
-        b=b,
-        opt_method=opt_method,
-        alpha=alpha,
-        beta1=beta1,
-        beta2=beta2,
-        eps=eps,
-        ai=ai_arr,
-        aj=aj_arr,
-    )
+    if engine == "uwot":
+        coords = _core.layout_network(
+            G=G,
+            initial_coords=initial_coords,
+            method=method,
+            n_components=n_components,
+            spread=spread,
+            min_dist=min_dist,
+            n_epochs=n_epochs,
+            seed=seed,
+            thread_no=n_threads,
+            verbose=verbose,
+            learning_rate=learning_rate,
+            repulsion_strength=repulsion_strength,
+            negative_sample_rate=negative_sample_rate,
+            approx_pow=approx_pow,
+            pcg_rand=pcg_rand,
+            rng_type=rng_value,
+            batch=batch,
+            grain_size=grain_size,
+            a=a,
+            b=b,
+            opt_method=opt_method,
+            alpha=alpha,
+            beta1=beta1,
+            beta2=beta2,
+            eps=eps,
+            ai=ai_arr,
+            aj=aj_arr,
+        )
+    else:
+        coords = _layout_actionet.compute_layout(
+            G,
+            initial_coords,
+            method=method,
+            n_components=n_components,
+            spread=spread,
+            min_dist=min_dist,
+            n_epochs=n_epochs,
+            learning_rate=learning_rate,
+            repulsion_strength=repulsion_strength,
+            negative_sample_rate=negative_sample_rate,
+            approx_pow=approx_pow,
+            batch=batch,
+            a=a,
+            b=b,
+            opt_method=opt_method,
+            alpha=alpha,
+            beta1=beta1,
+            beta2=beta2,
+            eps=eps,
+            seed=seed,
+            n_threads=n_threads,
+            verbose=verbose,
+        )
+
+    params = {
+        "engine": engine,
+        "network_key": network_key,
+        "initial_coords": initial_coords_source,
+        "method": method,
+        "n_components": int(n_components),
+        "spread": float(spread),
+        "min_dist": float(min_dist),
+        "n_epochs": int(n_epochs),
+        "learning_rate": float(learning_rate),
+        "repulsion_strength": float(repulsion_strength),
+        "negative_sample_rate": float(negative_sample_rate),
+        "approx_pow": bool(approx_pow),
+        "batch": bool(batch),
+        "a": float(a),
+        "b": float(b),
+        "opt_method": str(opt_method),
+        "alpha": float(alpha),
+        "beta1": float(beta1),
+        "beta2": float(beta2),
+        "eps": float(eps),
+        "seed": int(seed),
+    }
+    if engine == "uwot":
+        params.update({"pcg_rand": bool(pcg_rand), "rng_type": rng_value, "grain_size": int(grain_size)})
 
     if not inplace:
         adata = adata.copy()
-    persist_updates(adata, obsm={key_added: coords})
+    persist_updates(adata, obsm={key_added: coords}, uns={f"{key_added}_params": params})
     if not inplace:
         return adata
     return None
