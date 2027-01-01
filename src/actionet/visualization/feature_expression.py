@@ -264,8 +264,8 @@ def plot_feature_expression(
         Key of the network in `adata.obsp`, for `"diffusion"` and `"pca"`.
     basis : str
         Key of the layout in `adata.obsm`; its first two columns are plotted. The default is the
-        2D layout of [`run_actionet`][actionet.run_actionet];
-        [`layout_network`][actionet.layout_network] writes `"X_umap"`.
+        2D layout of [`run_actionet`][actionet.run_actionet] and
+        [`layout_network`][actionet.layout_network].
     single_plot : bool
         Return one figure with a grid of the features, instead of a dict of figures.
     legend : bool
@@ -434,8 +434,8 @@ def plot_feature_expression_raster(
         Key of the network in `adata.obsp`, for `"diffusion"` and `"pca"`.
     basis : str
         Key of the layout in `adata.obsm`; its first two columns are plotted. The default is the
-        2D layout of [`run_actionet`][actionet.run_actionet];
-        [`layout_network`][actionet.layout_network] writes `"X_umap"`.
+        2D layout of [`run_actionet`][actionet.run_actionet] and
+        [`layout_network`][actionet.layout_network].
     single_plot : bool
         Return one figure with a grid of the features, 6 x 5 inches each, instead of a dict of
         figures. In the grid, the point size is divided by the number of rows.

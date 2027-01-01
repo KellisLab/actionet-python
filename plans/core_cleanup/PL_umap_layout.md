@@ -199,6 +199,12 @@ The docs cleanup (branch `docs-cleanup`) rewrote every public docstring except t
   `run_actionet` writes. `compute_node_colors` writes `obsm[f"colors_{embedding_key}"]`, but
   `plot_umap` reads `color_slot="colors_actionet"`. PL.4 decides one set of defaults (it changes
   output keys, so it needs the user's approval) and updates those docstrings.
+  **Fixed** on `dev-core-cleanup`, before PL (user, 2027-01-01: ACTIONet's names everywhere):
+  `layout_network(key_added=None)` writes `obsm[f"{method}_{n_components}d_{network_key}"]`, and
+  `compute_node_colors` defaults to `key_added="colors_actionet"` (`None` still gives
+  `f"colors_{embedding_key}"`). The readers keep their defaults, which now match. PL's rewrite keeps
+  `key_added=None` and its `key_added` docstring entry, and a parameter record in `uns` uses the
+  resolved key (`context/DECISIONS.md`, "Default layout and color keys are those of `run_actionet`").
 - `run_actionet(layout_epochs=1)` gives the 3D layout `layout_epochs // 2 = 0` epochs, which the core
   reads as automatic (500 or 200), more than the 2D layout gets.
 - `run_actionet` checks `layout_method` and a one-column `layout_init_key` only at step 5, after

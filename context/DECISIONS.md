@@ -1468,6 +1468,44 @@ tier is T2 (it was `report`).
 (`test_orient_columns`), `tests/test_node_colors.py`, `tests/core_cleanup/tolerances.yaml`; D17 in
 `plans/core_cleanup/X_decisions_docs_r_coordination.md`.
 
+### Default layout and color keys are those of `run_actionet` (user, 2027-01-01)
+
+**Decision:**
+
+- `layout_network(key_added=None)`, the new default, writes `obsm[f"{method}_{n_components}d_{network_key}"]`, the
+  key of `run_actionet`: `"umap_2d_actionet"` with the defaults, `"umap_3d_actionet"` with `n_components=3`. It wrote
+  `obsm["X_umap"]`, scanpy's name. An explicit key works as before.
+- `compute_node_colors(key_added="colors_actionet")`, the key that `plot_umap` reads and `run_actionet` writes with the
+  default `network_key`. `None` is still accepted and still means `f"colors_{embedding_key}"` (it was the default).
+- The readers keep their defaults: `basis="umap_2d_actionet"` of `plot_umap*` and `plot_feature_expression*`,
+  `color_slot="colors_actionet"`, the 3D fallback `"umap_3d_actionet"` of `plot_umap_interactive(plot_3d=True)`, and
+  `embedding_key="umap_3d_actionet"` of `compute_node_colors`.
+- ACTIONet's names everywhere, not scanpy's, and on `dev-core-cleanup` rather than in PL (user, 2027-01-01).
+
+**Rationale:**
+
+- The steps did not chain by their defaults: after `layout_network`, `plot_umap` raised for the missing `basis` and
+  `compute_node_colors` for the missing 3D layout, and `plot_umap` drew colors stored under `colors_{embedding_key}`
+  in one color. The step-by-step workflow and `run_actionet` now write the same keys.
+- Every reader and `run_actionet` already used ACTIONet's names, so only two writer defaults change.
+
+**Consequences:**
+
+- User-visible change of default output keys (`context/MAINTAINER_NOTES.md`, "For the future changelog"). Callers that
+  relied on `obsm["X_umap"]`, for example for scanpy's plots, pass `key_added="X_umap"`; callers that relied on
+  `colors_{embedding_key}` pass `key_added=None`.
+- With another `network_key`, `run_actionet` still writes `colors_{network_key}` (it passes the key); the default of
+  `compute_node_colors` stays `"colors_actionet"`.
+- `layout_network` writes no parameter record on this branch, so no `uns` key follows. PL's record must use the
+  resolved key.
+- PerturbseqPipeline passes `key_added="umap"` and is unaffected.
+
+**Effect:** T0. The golden harness passes every key explicitly; no golden changed.
+
+**Related:** `src/actionet/visualization/layout.py`, `tests/test_layout_network_uwot_options.py`,
+`tests/test_node_colors.py`, `docs/quickstart.md`; `plans/DOCS_CLEANUP_FINDINGS.md`,
+`plans/core_cleanup/PL_umap_layout.md` ("Work taken over from the docs cleanup").
+
 ---
 
 ## Batch correction

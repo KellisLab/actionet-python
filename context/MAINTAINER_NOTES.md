@@ -361,3 +361,8 @@ started.
 - `open_backed_operator_for` has no `source` parameter, and the attributes that a `LazyTransform` uses
   to check its matrix (`source_shape`, `matrix_fingerprint`, `validation_row_indices`, ...) are
   private.
+- `layout_network` writes `obsm[f"{method}_{n_components}d_{network_key}"]` by default
+  (`"umap_2d_actionet"`), the key of `run_actionet` and the default `basis` of the plots; it wrote
+  `obsm["X_umap"]`. Pass `key_added="X_umap"` for scanpy's plots. `compute_node_colors` writes
+  `obsm["colors_actionet"]` by default, the key that `plot_umap` reads; it wrote
+  `obsm[f"colors_{embedding_key}"]`, which `key_added=None` still gives.

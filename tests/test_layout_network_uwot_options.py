@@ -1,4 +1,4 @@
-"""Tests for extended uwot layout options exposed in the Python API."""
+"""Tests for extended uwot layout options exposed in the Python API, and for the default keys."""
 
 import anndata as ad
 import numpy as np
@@ -169,3 +169,56 @@ def test_layout_network_leopold2_runs_with_ai_and_aj():
     )
 
     assert out.obsm["X_leopold2"].shape == (adata.n_obs, 2)
+
+
+def _layout(adata: ad.AnnData, **kwargs):
+    kwargs.setdefault("initial_coords", _init_coords(adata, n_dims=3))
+    return act.layout_network(adata, n_epochs=10, seed=0, n_threads=1, verbose=False, **kwargs)
+
+
+def test_layout_network_default_key_follows_method_dims_and_network():
+    adata = _make_toy_adata()
+    adata.obsp["g"] = adata.obsp["actionet"]
+
+    _layout(adata)
+    assert set(adata.obsm) == {"umap_2d_actionet"}
+    _layout(adata, method="tumap", n_components=3, network_key="g")
+    assert set(adata.obsm) == {"umap_2d_actionet", "tumap_3d_g"}
+    assert adata.obsm["tumap_3d_g"].shape == (adata.n_obs, 3)
+
+    out = _layout(adata, method="largevis", inplace=False)
+    assert "largevis_2d_actionet" in out.obsm
+    assert "largevis_2d_actionet" not in adata.obsm
+
+    _layout(adata, key_added="X_umap")
+    assert "X_umap" in adata.obsm
+
+
+def test_default_keys_connect_layouts_colors_and_plots():
+    pytest.importorskip("lets_plot")
+    from actionet.visualization.utils import _rgb_to_hex
+
+    adata = _make_toy_adata()
+    _layout(adata)
+    _layout(adata, n_components=3)
+    act.compute_node_colors(adata, verbose=False)
+    assert set(adata.obsm) == {"umap_2d_actionet", "umap_3d_actionet", "colors_actionet"}
+
+    data = act.plot_umap(adata).as_dict()["data"]
+    np.testing.assert_array_equal(data[["x", "y"]].to_numpy(), adata.obsm["umap_2d_actionet"])
+    assert list(data["color"]) == _rgb_to_hex(adata.obsm["colors_actionet"])
+
+
+def test_default_keys_give_the_3d_fallback_of_plot_umap_interactive():
+    pytest.importorskip("plotly")
+    from actionet.visualization.utils import _rgb_to_hex
+
+    adata = _make_toy_adata()
+    _layout(adata)
+    _layout(adata, n_components=3)
+    act.compute_node_colors(adata, verbose=False)
+
+    (trace,) = act.plot_umap_interactive(adata, plot_3d=True).data
+    coords = np.column_stack([trace.x, trace.y, trace.z])
+    np.testing.assert_array_equal(coords, adata.obsm["umap_3d_actionet"])
+    assert list(trace.marker.color) == _rgb_to_hex(adata.obsm["colors_actionet"])
