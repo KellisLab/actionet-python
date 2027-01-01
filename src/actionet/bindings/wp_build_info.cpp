@@ -479,6 +479,14 @@ py::dict build_info() {
     hdf5["loaded_libraries"] = loaded_images_matching(is_core_hdf5_library);
     info["hdf5"] = hdf5;
 
+    // Network layout engines compiled into this extension (layout_network(engine=...)).
+    py::list layout_engines;
+#if !defined(LIBACTIONET_NO_UWOT)
+    layout_engines.append("uwot");
+#endif
+    layout_engines.append("actionet");
+    info["layout_engines"] = layout_engines;
+
     info["cuda"] = false;
     return info;
 }

@@ -1,0 +1,130 @@
+{
+  "description": "a and b of 1 / (1 + a x^(2b)) fitted to y = 1 for x < min_dist, else exp(-(x - min_dist) / spread), on x = linspace(0, 3 * spread, 300) (x = 0 included), with scipy.optimize.curve_fit defaults (Levenberg-Marquardt, p0 = (1, 1)), as umap-learn's find_ab_params (BSD-3).",
+  "n_points": 300,
+  "scipy": "1.18.1",
+  "numpy": "2.5.4",
+  "generated_utc": "2027-01-01T00:06:58Z",
+  "grid": [
+    {
+      "spread": 0.5,
+      "min_dist": 0.001,
+      "a": 5.776298988234409,
+      "b": 0.7925153076947631,
+      "rms_residual": 0.023949217249575452,
+      "max_abs_residual": 0.05076489107780968
+    },
+    {
+      "spread": 0.5,
+      "min_dist": 0.01,
+      "a": 5.720240828607395,
+      "b": 0.8108767593218882,
+      "rms_residual": 0.022146731876328634,
+      "max_abs_residual": 0.04462342603529468
+    },
+    {
+      "spread": 0.5,
+      "min_dist": 0.1,
+      "a": 5.069309328207566,
+      "b": 1.003005422770762,
+      "rms_residual": 0.01348046911150962,
+      "max_abs_residual": 0.047251687541980836
+    },
+    {
+      "spread": 0.5,
+      "min_dist": 0.5,
+      "a": 1.6677168666622886,
+      "b": 1.929240435347153,
+      "rms_residual": 0.03130191877927173,
+      "max_abs_residual": 0.10097770418785468
+    },
+    {
+      "spread": 0.5,
+      "min_dist": 1.0,
+      "a": 0.0956835202514821,
+      "b": 3.891226528641106,
+      "rms_residual": 0.02777435824494896,
+      "max_abs_residual": 0.08629514797082838
+    },
+    {
+      "spread": 1.0,
+      "min_dist": 0.001,
+      "a": 1.9290733953235648,
+      "b": 0.7915045331404773,
+      "rms_residual": 0.024054157532317263,
+      "max_abs_residual": 0.051128520381565346
+    },
+    {
+      "spread": 1.0,
+      "min_dist": 0.01,
+      "a": 1.8956058663977156,
+      "b": 0.800637843967512,
+      "rms_residual": 0.023127614643773615,
+      "max_abs_residual": 0.04791513204927578
+    },
+    {
+      "spread": 1.0,
+      "min_dist": 0.1,
+      "a": 1.5769434605754993,
+      "b": 0.8950608781680347,
+      "rms_residual": 0.016190050243497116,
+      "max_abs_residual": 0.027348450214023323
+    },
+    {
+      "spread": 1.0,
+      "min_dist": 0.5,
+      "a": 0.5830300207571723,
+      "b": 1.3341669921303172,
+      "rms_residual": 0.02071642308591139,
+      "max_abs_residual": 0.08302766844437859
+    },
+    {
+      "spread": 1.0,
+      "min_dist": 1.0,
+      "a": 0.11497568273577367,
+      "b": 1.9292371475038186,
+      "rms_residual": 0.03130191877572111,
+      "max_abs_residual": 0.10097816594646958,
+      "used_by": "run_actionet and layout_network defaults"
+    },
+    {
+      "spread": 2.0,
+      "min_dist": 0.001,
+      "a": 0.644970931143821,
+      "b": 0.7909991474375301,
+      "rms_residual": 0.024106794384824916,
+      "max_abs_residual": 0.05130919842184456
+    },
+    {
+      "spread": 2.0,
+      "min_dist": 0.01,
+      "a": 0.6353444076600832,
+      "b": 0.795552890186387,
+      "rms_residual": 0.023637211458214135,
+      "max_abs_residual": 0.04965831337334026
+    },
+    {
+      "spread": 2.0,
+      "min_dist": 0.1,
+      "a": 0.5446605405569125,
+      "b": 0.842055426299001,
+      "rms_residual": 0.019516321914620563,
+      "max_abs_residual": 0.03642288262018667
+    },
+    {
+      "spread": 2.0,
+      "min_dist": 0.5,
+      "a": 0.2588787410721249,
+      "b": 1.057499699759442,
+      "rms_residual": 0.013786227440219892,
+      "max_abs_residual": 0.05593222286136956
+    },
+    {
+      "spread": 2.0,
+      "min_dist": 1.0,
+      "a": 0.09171550999294863,
+      "b": 1.334166559632488,
+      "rms_residual": 0.02071642308614644,
+      "max_abs_residual": 0.08302774595884643
+    }
+  ]
+}

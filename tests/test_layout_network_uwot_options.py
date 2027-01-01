@@ -1,4 +1,5 @@
-"""Tests for extended uwot layout options exposed in the Python API, and for the default keys."""
+"""Tests for extended uwot layout options exposed in the Python API (engine="uwot" pinned), and for the
+default keys (default engine)."""
 
 import anndata as ad
 import numpy as np
@@ -6,6 +7,8 @@ import pytest
 import scipy.sparse as sp
 
 import actionet as act
+
+pytestmark = pytest.mark.requires_uwot
 
 
 def _make_toy_adata(n_obs: int = 12, n_vars: int = 5) -> ad.AnnData:
@@ -39,6 +42,7 @@ def test_layout_network_deterministic_rng_is_reproducible():
 
     out_a = act.layout_network(
         adata,
+        engine="uwot",
         initial_coords=init,
         method="umap",
         n_components=2,
@@ -52,6 +56,7 @@ def test_layout_network_deterministic_rng_is_reproducible():
     )
     out_b = act.layout_network(
         adata,
+        engine="uwot",
         initial_coords=init,
         method="umap",
         n_components=2,
@@ -73,6 +78,7 @@ def test_layout_network_largevis_runs():
 
     out = act.layout_network(
         adata,
+        engine="uwot",
         initial_coords=init,
         method="largevis",
         n_components=2,
@@ -94,6 +100,7 @@ def test_layout_network_leopold_requires_ai():
     with pytest.raises(ValueError, match="`ai` must be provided"):
         act.layout_network(
             adata,
+            engine="uwot",
             initial_coords=init,
             method="leopold",
             n_components=2,
@@ -112,6 +119,7 @@ def test_layout_network_leopold_runs_with_ai():
 
     out = act.layout_network(
         adata,
+        engine="uwot",
         initial_coords=init,
         method="leopold",
         ai=ai,
@@ -135,6 +143,7 @@ def test_layout_network_leopold2_requires_ai_and_aj():
     with pytest.raises(ValueError, match="`ai` and `aj` must be provided"):
         act.layout_network(
             adata,
+            engine="uwot",
             initial_coords=init,
             method="leopold2",
             ai=ai,
@@ -155,6 +164,7 @@ def test_layout_network_leopold2_runs_with_ai_and_aj():
 
     out = act.layout_network(
         adata,
+        engine="uwot",
         initial_coords=init,
         method="leopold2",
         ai=ai,

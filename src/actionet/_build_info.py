@@ -36,7 +36,7 @@ def build_info(print_: bool = False) -> dict:
     Returns
     -------
     dict
-        The report. Each entry is a dict of fields, except `version` and `cuda`:
+        The report. Each entry is a dict of fields, except `version`, `layout_engines` and `cuda`:
 
         - `version`: the version of the package.
         - `git`: for `actionet_python` and `libactionet`, the commit that was built (`sha`)
@@ -56,6 +56,9 @@ def build_info(print_: bool = False) -> dict:
         - `hdf5`: the HDF5 version of the build (`compile_version`) and the loaded one
           (`runtime_version`), and `loaded_libraries`, the libhdf5 copies loaded in the
           process, h5py's included.
+        - `layout_engines`: the engines of [`layout_network`][actionet.layout_network] in this
+          build, `"uwot"` and `"actionet"`; a build with `LIBACTIONET_WITH_UWOT=OFF` has only
+          `"actionet"`.
         - `cuda`: `False`; GPU support is not available yet.
         - `python`: the Python version, platform and executable, the versions of NumPy, SciPy,
           h5py and AnnData, and `h5py_hdf5_version`, the HDF5 version of h5py.

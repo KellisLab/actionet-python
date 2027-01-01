@@ -106,6 +106,7 @@ def _reduction_prior(S, order):
     return (*mats, np.array(red["sigma"], dtype=np.float64))
 
 
+@pytest.mark.requires_uwot
 def test_layout_network(fmt, order):
     G = _graph(fmt)
     init = _dense(np.random.default_rng(3).standard_normal((N_CELLS, 3)), order)

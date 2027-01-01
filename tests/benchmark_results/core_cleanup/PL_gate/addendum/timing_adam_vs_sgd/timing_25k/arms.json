@@ -1,0 +1,34 @@
+{
+  "arms": [
+    {
+      "name": "uwot_adam",
+      "engine": "uwot",
+      "layout_kwargs": {}
+    },
+    {
+      "name": "uwot_sgd",
+      "engine": "uwot",
+      "layout_kwargs": {
+        "opt_method": "sgd",
+        "alpha": 0.01
+      }
+    },
+    {
+      "name": "actionet_adam",
+      "engine": "actionet",
+      "layout_kwargs": {}
+    },
+    {
+      "name": "actionet_sgd",
+      "engine": "actionet",
+      "layout_kwargs": {
+        "opt_method": "sgd",
+        "alpha": 0.01
+      }
+    }
+  ],
+  "max_load": 4.0,
+  "reps": 2,
+  "env": {},
+  "order": "A B per repeat; the first arm is the base"
+}

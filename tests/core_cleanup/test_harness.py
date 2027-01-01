@@ -177,3 +177,19 @@ def test_structural_failures_are_never_soft():
     drifted = harness.compare("colors", {"x": Item("float", gold_arr * 2.0), "g": gold["g"]}, gold, "report")
     assert not drifted.hard_failures and len(drifted.soft_failures) == 1
 
+
+
+def test_layout_epochs_are_run_actionets_defaults():
+    from actionet import pipeline
+
+    assert harness.LAYOUT_EPOCHS == pipeline._DEFAULT_LAYOUT_EPOCHS["uwot"]
+    assert harness.LAYOUT_EPOCHS_ACTIONET == pipeline._DEFAULT_LAYOUT_EPOCHS["actionet"]
+
+
+def test_gate_layout_values_gates_layout_items():
+    gold = {"l": Item("layout", np.arange(6, dtype=np.float32).reshape(3, 2))}
+    moved = {"l": Item("layout", gold["l"].value + 1.0)}
+    tol = harness.load_tolerances(None)
+    assert not harness.compare("layout", moved, gold, "T0", tol).hard_failures
+    assert harness.compare("layout_actionet", moved, gold, "T0", tol).hard_failures
+    assert not harness.compare("layout_actionet", gold, gold, "T0", tol).hard_failures

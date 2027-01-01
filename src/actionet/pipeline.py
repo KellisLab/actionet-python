@@ -1,5 +1,6 @@
 """Main ACTIONet pipeline functions."""
 
+import operator
 from typing import Optional, Literal
 import numpy as np
 from anndata import AnnData
@@ -12,6 +13,7 @@ from .visualization import (
     compute_node_colors,
     layout_network,
 )
+from .visualization.layout import resolve_layout_engine
 from .network import (
     build_network,
     compute_network_centrality,
@@ -26,6 +28,17 @@ from .io.persist import (
     is_writable_backed,
     set_auto_persist,
 )
+
+
+
+# run_actionet's layout methods; leopold and leopold2 need per-cell coefficients it does not pass.
+_LAYOUT_METHODS = ("umap", "tumap", "largevis")
+# Epochs of the 2D layout when `layout_epochs` is None. uwot keeps the earlier 100, so its
+# layouts do not change while both engines exist. The new engine gets 200: in batch mode a cell
+# moves once per epoch, and at 200k cells 100 epochs leave the 2D layout unconverged (label purity
+# 0.96 against 0.998 at 200; 500 adds little). Evidence: plans/core_cleanup/PL_umap_layout.md,
+# "PL.6 defaults", and tests/benchmark_results/core_cleanup/PL_gate/addendum/.
+_DEFAULT_LAYOUT_EPOCHS = {"uwot": 100, "actionet": 200}
 
 
 def run_actionet(
@@ -46,7 +59,7 @@ def run_actionet(
     network_k: int = 100,
     mutual_edges_only: bool = True,
     layout_method: Literal["umap", "tumap", "largevis"] = "umap",
-    layout_epochs: int = 100,
+    layout_epochs: int | None = None,
     layout_spread: float = 1.0,
     layout_min_dist: float = 1.0,
     layout_init_key: str | None = None,
@@ -57,6 +70,7 @@ def run_actionet(
     inplace: bool = True,
     network_deterministic: bool = False,
     verbose: bool = True,
+    layout_engine: Optional[Literal["uwot", "actionet"]] = None,
 ) -> Optional[AnnData]:
     """Run the ACTIONet workflow on a kernel reduction: archetypes, cell network and layouts.
 
@@ -124,9 +138,11 @@ def run_actionet(
         pair.
     layout_method : str
         Layout algorithm: `"umap"`, `"tumap"` or `"largevis"`. It also names the layouts.
-    layout_epochs : int
-        Epochs of the 2D layout; the 3D layout runs half as many. `0` uses `500` for up to
-        10,000 cells and `200` for more.
+    layout_epochs : int or None
+        Epochs of the 2D layout; the 3D layout runs half as many, at least 1. `None` uses `200`
+        with the `"actionet"` layout engine and `100` with `"uwot"`. `0` leaves the number of both
+        layouts to [`layout_network`][actionet.layout_network]: `500` for up to 10,000 cells and
+        `200` for more.
     layout_spread : float
         `"umap"` only: scale of the layout; with `layout_min_dist`, it sets how tightly cells
         are packed.
@@ -154,6 +170,11 @@ def run_actionet(
         Print progress messages. Those of `run_actionet` itself go to the `actionet.progress`
         logger at level INFO if the application has set up logging, and are printed otherwise;
         the steps print their own.
+    layout_engine : str or None
+        Engine of both layouts: `"uwot"` or `"actionet"` (see `engine` of
+        [`layout_network`][actionet.layout_network]). `None` uses the default engine. With
+        `"actionet"` and a start of 2 columns, the 3D layout starts from a third column of small
+        seeded noise instead of zeros, which would keep it flat.
 
     Returns
     -------
@@ -191,9 +212,10 @@ def run_actionet(
     Raises
     ------
     ValueError
-        If `adata.obsm` has no `reduction_key` or `layout_init_key`; if `adata` is a view of a
-        backed object, or a backed `adata` was opened read-only; if `inplace=False` for a backed
-        `adata`.
+        If `adata.obsm` has no `reduction_key` or `layout_init_key`, or `layout_init_key` has
+        fewer than 2 columns; if `layout_method` or `layout_engine` is not one of its values; if
+        `adata` is a view of a backed object, or a backed `adata` was opened read-only; if
+        `inplace=False` for a backed `adata`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -230,10 +252,32 @@ def run_actionet(
     >>> an.plot_umap(adata)  # the 2D layout, in the colors of the 3D layout
     """
     require_copyable(adata, inplace, "run_actionet")
-    if layout_init_key is not None and layout_init_key not in adata.obsm:
+    # The layout arguments are checked here, before step 1 writes anything.
+    # One engine for both layouts and for the z-jitter of step 6.
+    engine = resolve_layout_engine(layout_engine)
+    layout_method = str(layout_method).lower()
+    if layout_method not in _LAYOUT_METHODS:
         raise ValueError(
-            f"Layout initial coordinates '{layout_init_key}' not found in adata.obsm."
+            f"Invalid `layout_method` '{layout_method}'. Must be one of {list(_LAYOUT_METHODS)}."
         )
+    if layout_epochs is None:
+        layout_epochs = _DEFAULT_LAYOUT_EPOCHS[engine]
+    layout_epochs = operator.index(layout_epochs)
+    if layout_epochs < 0:
+        raise ValueError(f"`layout_epochs` must be non-negative; got {layout_epochs}.")
+    # Half the epochs of the 2D layout, at least 1; `0` stays `0`, the automatic number.
+    layout_epochs_3d = max(1, layout_epochs // 2) if layout_epochs > 0 else 0
+    if layout_init_key is not None:
+        if layout_init_key not in adata.obsm:
+            raise ValueError(
+                f"Layout initial coordinates '{layout_init_key}' not found in adata.obsm."
+            )
+        init_shape = np.shape(adata.obsm[layout_init_key])
+        if len(init_shape) != 2 or init_shape[1] < 2:
+            raise ValueError(
+                f"`adata.obsm['{layout_init_key}']` must have at least 2 columns for the layouts; "
+                f"got shape {init_shape}."
+            )
     if not inplace:
         adata = adata.copy()
 
@@ -312,13 +356,15 @@ def run_actionet(
 
         # Step 5: Compute 2D layout
         report_progress(f"Computing 2D {layout_method.upper()} layout...", verbose)
-        initial_coordinates = adata.obsm[layout_init_key or "archetype_footprint"].copy()
+        # Only the columns the layouts use are copied and scaled. `scale` works per column, and a
+        # C-order copy keeps its sums in the same order as a copy of the whole matrix did.
+        initial_coordinates = np.asarray(adata.obsm[layout_init_key or "archetype_footprint"])
 
         layout_2d_key = f"{layout_method}_2d_{network_key}"
         layout_network(
             adata,
             network_key=network_key,
-            initial_coords=scale(initial_coordinates),
+            initial_coords=scale(np.ascontiguousarray(initial_coordinates[:, :2])),
             method=layout_method,
             n_components=2,
             min_dist=layout_min_dist,
@@ -329,6 +375,7 @@ def run_actionet(
             n_threads=n_threads if layout_parallel else 1,
             inplace=True,
             verbose=verbose,
+            engine=engine,
         )
 
         # Step 6: Compute 3D layout (optional)
@@ -336,28 +383,34 @@ def run_actionet(
             report_progress(f"Computing 3D {layout_method.upper()} layout...", verbose)
 
             # Warm-start: xy from converged 2D; z from the init matrix's 3rd column,
-            # or zeros if it has two. Half the epochs of the 2D layout: `layout_epochs=1`
-            # gives 0, which the core takes as auto (500 epochs up to 10k cells, else 200).
+            # or zeros if it has two.
             initial_coordinates_3d = np.column_stack([
                 adata.obsm[layout_2d_key],
                 initial_coordinates[:, 2] if initial_coordinates.shape[1] > 2 else np.zeros(adata.n_obs)
             ])
+            initial_coordinates_3d = scale(initial_coordinates_3d)
+            if engine == "actionet" and initial_coordinates.shape[1] < 3:
+                # D9: a flat z column would stay flat (every z-difference is 0), so the new engine
+                # gets a seeded N(0, 1e-4) jitter, added after `scale`. uwot's z stays 0.
+                jitter = np.random.default_rng(operator.index(seed) % 2**64).normal(loc=0.0, scale=1e-4, size=adata.n_obs)
+                initial_coordinates_3d[:, 2] += jitter
 
             layout_3d_key = f"{layout_method}_3d_{network_key}"
             layout_network(
                 adata,
                 network_key=network_key,
-                initial_coords=scale(initial_coordinates_3d),
+                initial_coords=initial_coordinates_3d,
                 method=layout_method,
                 n_components=3,
                 min_dist=layout_min_dist,
                 spread=layout_spread,
-                n_epochs=layout_epochs // 2,
+                n_epochs=layout_epochs_3d,
                 key_added=layout_3d_key,
                 seed=seed,
                 n_threads=n_threads if layout_parallel else 1,
                 inplace=True,
                 verbose=verbose,
+                engine=engine,
             )
 
             # Compute node colors from 3D coordinates

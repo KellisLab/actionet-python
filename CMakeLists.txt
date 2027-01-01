@@ -119,10 +119,16 @@ set(WRAPPER_SOURCES
     src/actionet/bindings/wp_io.cpp
     src/actionet/bindings/wp_tools.cpp
     src/actionet/bindings/wp_visualization.cpp
+    src/actionet/bindings/wp_layout_umap.cpp
     src/actionet/bindings/wp_abi_checks.cpp
     src/actionet/bindings/wp_build_info.cpp
     src/actionet/bindings/wp_debug.cpp
 )
+# The uwot layout (engine="uwot") is bound only when libactionet builds it; see
+# LIBACTIONET_WITH_UWOT in src/libactionet/CMakeLists.txt.
+if(LIBACTIONET_WITH_UWOT)
+    list(APPEND WRAPPER_SOURCES src/actionet/bindings/wp_layout_uwot.cpp)
+endif()
 
 # Create pybind11 extension module
 pybind11_add_module(_core MODULE ${WRAPPER_SOURCES})

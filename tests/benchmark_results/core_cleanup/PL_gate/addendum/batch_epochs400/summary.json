@@ -1,0 +1,709 @@
+{
+  "format_version": 1,
+  "generated_utc": "2027-01-01T06:48:04Z",
+  "environment": {
+    "captured_utc": "2027-01-01T06:48:04Z",
+    "git": {
+      "actionet-python": {
+        "sha": "75b5ee163fb10c8cc150d40fd6ae327a56826c75",
+        "branch": "feature/umap-layout",
+        "dirty": false
+      },
+      "libactionet": {
+        "sha": "4c268ae31fc82940ca3c9949bc2ba4614dbafe52",
+        "branch": "feature/umap-layout",
+        "dirty": false
+      }
+    },
+    "machine": {
+      "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+      "machine": "arm64",
+      "cpu_count": 14,
+      "python": "3.14.5",
+      "machdep.cpu.brand_string": "Apple M4 Pro",
+      "hw.perflevel0.physicalcpu": "10",
+      "hw.perflevel1.physicalcpu": "4",
+      "hw.memsize": "51539607552"
+    },
+    "build_info": {
+      "version": "0.5.0",
+      "git": {
+        "actionet_python": {
+          "sha": "b4cc40f",
+          "dirty": false
+        },
+        "libactionet": {
+          "sha": "4c268ae",
+          "dirty": false
+        }
+      },
+      "compiler": {
+        "id": "AppleClang",
+        "version": "21.0.0.21000503",
+        "build_type": "Release",
+        "cxx_flags": "-O3 -DNDEBUG",
+        "march": "default"
+      },
+      "blas": "Accelerate",
+      "openmp": {
+        "runtime": "LLVM",
+        "version": 202011,
+        "max_threads": 14,
+        "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib"
+      },
+      "simd": "neon",
+      "python": {
+        "version": "3.14.5",
+        "numpy": "2.5.4",
+        "scipy": "1.18.1",
+        "anndata": "0.13.4",
+        "h5py": "3.16.0"
+      },
+      "layout_engines": [
+        "uwot",
+        "actionet"
+      ]
+    }
+  },
+  "n_runs": 2,
+  "status_counts": {
+    "ok": 2
+  },
+  "skipped": [],
+  "failed": [],
+  "reference": null,
+  "reference_check": [],
+  "rows": [
+    {
+      "dataset": "scale_subset_200k",
+      "engine": "actionet",
+      "dims": 2,
+      "threads": 14,
+      "seeds": [
+        0
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.04853330447330447,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.04853330447330447,
+        "max": 0.04853330447330447
+      },
+      "label_purity": {
+        "mean": 0.9981933333333334,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9981933333333334,
+        "max": 0.9981933333333334
+      },
+      "trustworthiness": {
+        "mean": 0.9707272814139187,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9707272814139187,
+        "max": 0.9707272814139187
+      },
+      "procrustes_error": {
+        "mean": null,
+        "sd": null,
+        "n": 0
+      },
+      "wall_s": {
+        "mean": 108.2211,
+        "sd": 0.0,
+        "n": 1,
+        "min": 108.2211,
+        "max": 108.2211
+      },
+      "peak_rss_mb": {
+        "mean": 1812.7,
+        "sd": 0.0,
+        "n": 1,
+        "min": 1812.7,
+        "max": 1812.7
+      },
+      "peak_rss_abs_mb": {
+        "mean": 3067.2,
+        "sd": 0.0,
+        "n": 1,
+        "min": 3067.2,
+        "max": 3067.2
+      }
+    },
+    {
+      "dataset": "scale_subset_200k",
+      "engine": "actionet",
+      "dims": 3,
+      "threads": 14,
+      "seeds": [
+        0
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.11456908008658008,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.11456908008658008,
+        "max": 0.11456908008658008
+      },
+      "label_purity": {
+        "mean": 0.9984200000000001,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9984200000000001,
+        "max": 0.9984200000000001
+      },
+      "trustworthiness": {
+        "mean": 0.9853803574888911,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9853803574888911,
+        "max": 0.9853803574888911
+      },
+      "procrustes_error": {
+        "mean": null,
+        "sd": null,
+        "n": 0
+      },
+      "wall_s": {
+        "mean": 64.4087,
+        "sd": 0.0,
+        "n": 1,
+        "min": 64.4087,
+        "max": 64.4087
+      },
+      "peak_rss_mb": {
+        "mean": 4.9,
+        "sd": 0.0,
+        "n": 1,
+        "min": 4.9,
+        "max": 4.9
+      },
+      "peak_rss_abs_mb": {
+        "mean": 3089.9,
+        "sd": 0.0,
+        "n": 1,
+        "min": 3089.9,
+        "max": 3089.9
+      }
+    },
+    {
+      "dataset": "scale_subset_200k",
+      "engine": "uwot",
+      "dims": 2,
+      "threads": 14,
+      "seeds": [
+        0
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.04915532828282828,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.04915532828282828,
+        "max": 0.04915532828282828
+      },
+      "label_purity": {
+        "mean": 0.9982666666666667,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9982666666666667,
+        "max": 0.9982666666666667
+      },
+      "trustworthiness": {
+        "mean": 0.970760825899569,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.970760825899569,
+        "max": 0.970760825899569
+      },
+      "procrustes_error": {
+        "mean": null,
+        "sd": null,
+        "n": 0
+      },
+      "wall_s": {
+        "mean": 162.071,
+        "sd": 0.0,
+        "n": 1,
+        "min": 162.071,
+        "max": 162.071
+      },
+      "peak_rss_mb": {
+        "mean": 11752.9,
+        "sd": 0.0,
+        "n": 1,
+        "min": 11752.9,
+        "max": 11752.9
+      },
+      "peak_rss_abs_mb": {
+        "mean": 13010.7,
+        "sd": 0.0,
+        "n": 1,
+        "min": 13010.7,
+        "max": 13010.7
+      }
+    },
+    {
+      "dataset": "scale_subset_200k",
+      "engine": "uwot",
+      "dims": 3,
+      "threads": 14,
+      "seeds": [
+        0
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.1132045202020202,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.1132045202020202,
+        "max": 0.1132045202020202
+      },
+      "label_purity": {
+        "mean": 0.9984400000000001,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9984400000000001,
+        "max": 0.9984400000000001
+      },
+      "trustworthiness": {
+        "mean": 0.985325722495072,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.985325722495072,
+        "max": 0.985325722495072
+      },
+      "procrustes_error": {
+        "mean": null,
+        "sd": null,
+        "n": 0
+      },
+      "wall_s": {
+        "mean": 81.4038,
+        "sd": 0.0,
+        "n": 1,
+        "min": 81.4038,
+        "max": 81.4038
+      },
+      "peak_rss_mb": {
+        "mean": 3636.1,
+        "sd": 0.0,
+        "n": 1,
+        "min": 3636.1,
+        "max": 3636.1
+      },
+      "peak_rss_abs_mb": {
+        "mean": 13013.3,
+        "sd": 0.0,
+        "n": 1,
+        "min": 13013.3,
+        "max": 13013.3
+      }
+    }
+  ],
+  "pooled": [
+    {
+      "dataset": "scale_subset_200k",
+      "engine": "actionet",
+      "dims": 2,
+      "threads": [
+        14
+      ],
+      "seeds": [
+        0
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.04853330447330447,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.04853330447330447,
+        "max": 0.04853330447330447
+      },
+      "label_purity": {
+        "mean": 0.9981933333333334,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9981933333333334,
+        "max": 0.9981933333333334
+      },
+      "trustworthiness": {
+        "mean": 0.9707272814139187,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9707272814139187,
+        "max": 0.9707272814139187
+      },
+      "procrustes_error": {
+        "mean": null,
+        "sd": null,
+        "n": 0
+      },
+      "wall_s": {
+        "mean": 108.2211,
+        "sd": 0.0,
+        "n": 1,
+        "min": 108.2211,
+        "max": 108.2211
+      },
+      "peak_rss_mb": {
+        "mean": 1812.7,
+        "sd": 0.0,
+        "n": 1,
+        "min": 1812.7,
+        "max": 1812.7
+      },
+      "peak_rss_abs_mb": {
+        "mean": 3067.2,
+        "sd": 0.0,
+        "n": 1,
+        "min": 3067.2,
+        "max": 3067.2
+      }
+    },
+    {
+      "dataset": "scale_subset_200k",
+      "engine": "actionet",
+      "dims": 3,
+      "threads": [
+        14
+      ],
+      "seeds": [
+        0
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.11456908008658008,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.11456908008658008,
+        "max": 0.11456908008658008
+      },
+      "label_purity": {
+        "mean": 0.9984200000000001,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9984200000000001,
+        "max": 0.9984200000000001
+      },
+      "trustworthiness": {
+        "mean": 0.9853803574888911,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9853803574888911,
+        "max": 0.9853803574888911
+      },
+      "procrustes_error": {
+        "mean": null,
+        "sd": null,
+        "n": 0
+      },
+      "wall_s": {
+        "mean": 64.4087,
+        "sd": 0.0,
+        "n": 1,
+        "min": 64.4087,
+        "max": 64.4087
+      },
+      "peak_rss_mb": {
+        "mean": 4.9,
+        "sd": 0.0,
+        "n": 1,
+        "min": 4.9,
+        "max": 4.9
+      },
+      "peak_rss_abs_mb": {
+        "mean": 3089.9,
+        "sd": 0.0,
+        "n": 1,
+        "min": 3089.9,
+        "max": 3089.9
+      }
+    },
+    {
+      "dataset": "scale_subset_200k",
+      "engine": "uwot",
+      "dims": 2,
+      "threads": [
+        14
+      ],
+      "seeds": [
+        0
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.04915532828282828,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.04915532828282828,
+        "max": 0.04915532828282828
+      },
+      "label_purity": {
+        "mean": 0.9982666666666667,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9982666666666667,
+        "max": 0.9982666666666667
+      },
+      "trustworthiness": {
+        "mean": 0.970760825899569,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.970760825899569,
+        "max": 0.970760825899569
+      },
+      "procrustes_error": {
+        "mean": null,
+        "sd": null,
+        "n": 0
+      },
+      "wall_s": {
+        "mean": 162.071,
+        "sd": 0.0,
+        "n": 1,
+        "min": 162.071,
+        "max": 162.071
+      },
+      "peak_rss_mb": {
+        "mean": 11752.9,
+        "sd": 0.0,
+        "n": 1,
+        "min": 11752.9,
+        "max": 11752.9
+      },
+      "peak_rss_abs_mb": {
+        "mean": 13010.7,
+        "sd": 0.0,
+        "n": 1,
+        "min": 13010.7,
+        "max": 13010.7
+      }
+    },
+    {
+      "dataset": "scale_subset_200k",
+      "engine": "uwot",
+      "dims": 3,
+      "threads": [
+        14
+      ],
+      "seeds": [
+        0
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.1132045202020202,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.1132045202020202,
+        "max": 0.1132045202020202
+      },
+      "label_purity": {
+        "mean": 0.9984400000000001,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9984400000000001,
+        "max": 0.9984400000000001
+      },
+      "trustworthiness": {
+        "mean": 0.985325722495072,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.985325722495072,
+        "max": 0.985325722495072
+      },
+      "procrustes_error": {
+        "mean": null,
+        "sd": null,
+        "n": 0
+      },
+      "wall_s": {
+        "mean": 81.4038,
+        "sd": 0.0,
+        "n": 1,
+        "min": 81.4038,
+        "max": 81.4038
+      },
+      "peak_rss_mb": {
+        "mean": 3636.1,
+        "sd": 0.0,
+        "n": 1,
+        "min": 3636.1,
+        "max": 3636.1
+      },
+      "peak_rss_abs_mb": {
+        "mean": 13013.3,
+        "sd": 0.0,
+        "n": 1,
+        "min": 13013.3,
+        "max": 13013.3
+      }
+    }
+  ],
+  "reference_rows": [],
+  "reference_pooled": [],
+  "determinism": [
+    {
+      "dataset": "scale_subset_200k",
+      "engine": "actionet",
+      "seed": 0,
+      "dims": 2,
+      "threads": [
+        14
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "scale_subset_200k",
+      "engine": "actionet",
+      "seed": 0,
+      "dims": 3,
+      "threads": [
+        14
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "scale_subset_200k",
+      "engine": "uwot",
+      "seed": 0,
+      "dims": 2,
+      "threads": [
+        14
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "scale_subset_200k",
+      "engine": "uwot",
+      "seed": 0,
+      "dims": 3,
+      "threads": [
+        14
+      ],
+      "bitwise_equal": true
+    }
+  ],
+  "gate": [
+    {
+      "check": "quality",
+      "dataset": "scale_subset_200k",
+      "dims": 2,
+      "engine": "actionet",
+      "metric": "neighborhood_preservation",
+      "uwot_mean": 0.04915532828282828,
+      "uwot_sd": 0.0,
+      "new_mean": 0.04853330447330447,
+      "margin": 0.01,
+      "slack": 0.009377976190476194,
+      "pass": true
+    },
+    {
+      "check": "quality",
+      "dataset": "scale_subset_200k",
+      "dims": 2,
+      "engine": "actionet",
+      "metric": "label_purity",
+      "uwot_mean": 0.9982666666666667,
+      "uwot_sd": 0.0,
+      "new_mean": 0.9981933333333334,
+      "margin": 0.01,
+      "slack": 0.00992666666666664,
+      "pass": true
+    },
+    {
+      "check": "quality",
+      "dataset": "scale_subset_200k",
+      "dims": 2,
+      "engine": "actionet",
+      "metric": "trustworthiness",
+      "uwot_mean": 0.970760825899569,
+      "uwot_sd": 0.0,
+      "new_mean": 0.9707272814139187,
+      "margin": 0.01,
+      "slack": 0.009966455514349715,
+      "pass": true
+    },
+    {
+      "check": "quality",
+      "dataset": "scale_subset_200k",
+      "dims": 3,
+      "engine": "actionet",
+      "metric": "neighborhood_preservation",
+      "uwot_mean": 0.1132045202020202,
+      "uwot_sd": 0.0,
+      "new_mean": 0.11456908008658008,
+      "margin": 0.01,
+      "slack": 0.01136455988455988,
+      "pass": true
+    },
+    {
+      "check": "quality",
+      "dataset": "scale_subset_200k",
+      "dims": 3,
+      "engine": "actionet",
+      "metric": "label_purity",
+      "uwot_mean": 0.9984400000000001,
+      "uwot_sd": 0.0,
+      "new_mean": 0.9984200000000001,
+      "margin": 0.01,
+      "slack": 0.009979999999999989,
+      "pass": true
+    },
+    {
+      "check": "quality",
+      "dataset": "scale_subset_200k",
+      "dims": 3,
+      "engine": "actionet",
+      "metric": "trustworthiness",
+      "uwot_mean": 0.985325722495072,
+      "uwot_sd": 0.0,
+      "new_mean": 0.9853803574888911,
+      "margin": 0.01,
+      "slack": 0.01005463499381909,
+      "pass": true
+    },
+    {
+      "check": "wall_time",
+      "dataset": "scale_subset_200k",
+      "dims": 2,
+      "threads": 14,
+      "engine": "actionet",
+      "uwot_mean_s": 162.071,
+      "new_mean_s": 108.2211,
+      "ratio": 0.6677388305125532,
+      "pass": true,
+      "uwot_peak_rss_mb": 11752.9,
+      "new_peak_rss_mb": 1812.7
+    },
+    {
+      "check": "wall_time",
+      "dataset": "scale_subset_200k",
+      "dims": 3,
+      "threads": 14,
+      "engine": "actionet",
+      "uwot_mean_s": 81.4038,
+      "new_mean_s": 64.4087,
+      "ratio": 0.7912247339804774,
+      "pass": true,
+      "uwot_peak_rss_mb": 3636.1,
+      "new_peak_rss_mb": 4.9
+    }
+  ],
+  "samples": {
+    "scale_subset_200k": {
+      "size": 10000,
+      "seed": 0,
+      "indices_sha256": "104910381b090eedb21d214c30797006ffebc08c0360120bcaf8f7149e397116",
+      "n_without_graph_neighbors": 0,
+      "n_with_fewer_than_k": 9
+    }
+  },
+  "inputs_sha256": {
+    "scale_subset_200k": {
+      "reduction": "c0fb0e2f9e07c9c2396d57bf04fedddca05afc16cf0f305f218b551c8d6f19cf",
+      "footprint": "39d101a63182eade1a037f17b23cd62b85ac25f43b06d9770068887323c7c392",
+      "graph_indptr": "f2a3e9df5f9e151d9f35f7a36c8b426238bcda40f253b72bc4939973ac1cbd98",
+      "graph_indices": "ec7a6f05fee75afa597a422ca92e5973ff9deec443656c8411c1f74bfeaadec9",
+      "graph_data": "0c258df8db66aa3ea03ffe7e09f11a60007cdddc1300e9379f321e98a32e00bb",
+      "labels": "b3d3d527fb516eb924baa9b8d6f2fe0e1ebf96ad139157cfdf5fa194f851242f"
+    }
+  },
+  "timing": {},
+  "variants": [],
+  "step_size": [],
+  "coords_in_results": []
+}

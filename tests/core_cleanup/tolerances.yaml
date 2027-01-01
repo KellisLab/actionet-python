@@ -60,6 +60,14 @@ steps:
     # compute_node_colors orients its SVD since D17 (2026-12-31), so LAPACK's signs no longer
     # change the colors; the colors golden was recaptured then (macOS). Not checked on Linux yet.
     portable: {"*": "T2"}
+  layout_actionet:
+    # The new engine's batch layout is bitwise equal for every thread count, so its values are
+    # gated: exact (T0) on the machine of the golden. Across platforms the layout amplifies
+    # rounding differences; soft until the Linux check (linux_mkl/PL_LINUX_CHECK.md) has measured it.
+    gate_layout_values: true
+    portable: {"*": "soft:T2"}
+  colors_actionet:
+    portable: {"*": "soft:T2"}
   batch_correction:
     # Since P7.2 the new columns of A and B no longer depend on rounding. Everything else is T1 on Linux.
     portable: {"*": "T2", "input/counts_sha256": "T0", "*/correction_rank": "T0", "grouped/groups": "T0"}

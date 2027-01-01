@@ -2767,3 +2767,54 @@ Changelog:
 - Node colors (`compute_node_colors`, and the colors of `run_actionet`) no longer depend on the signs LAPACK returns: they are the
   same on every platform, and each node keeps its color when the layout is reflected or rotated or the cells are reordered. Colors
   computed before can differ. R's colors change in the same way once `actionet-r` moves its pin.
+
+## PL - A second layout engine beside uwot (Stage 1, 2026-12-31 to 2027-01-01, macOS)
+
+- Branch `feature/umap-layout` in both repos; the engine was written in a clean-room clone on `feature/umap-layout-impl`.
+  Plan: [PL_umap_layout.md](PL_umap_layout.md); spec: [PL_umap_layout_spec.md](PL_umap_layout_spec.md) (revision 4); decision:
+  `context/DECISIONS.md`, "A second layout engine beside uwot" (draft, D24). Merged into `dev-core-cleanup` after Stage 1 (user,
+  2027-01-01), because other branches build on it; uwot stays the default, and Stage 3 removes it.
+- Machine: macOS arm64 (M4 Pro, 14 CPUs, 48 GB), Apple Clang, Accelerate, LLVM OpenMP. Linux: [linux_mkl/PL_LINUX_CHECK.md](linux_mkl/PL_LINUX_CHECK.md),
+  not run yet.
+- Evidence: `tests/benchmark_results/core_cleanup/PL_reference/` (uwot, PL.1), `PL_gate/` (PL.5, with its addendum) and
+  `PL6_final/` (the final engine). Datasets: `small_full` (6,790 cells), `scale_subset_25k`, `scale_subset_200k`; seeds 0-2; the
+  run_actionet recipe (2D, then 3D from the 2D result, 100 and 50 epochs) unless marked.
+
+| Item | Result | Tier |
+|---|---|---|
+| uwot path (`engine="uwot"`, the default) | `layout` and `colors` goldens recaptured bitwise equal after every merge; uwot's timing runs reproduce the PL.1 reference bytes. `layout_network` adds a parameter record, `uns[f"{key_added}_params"]` | T0 |
+| Build option `LIBACTIONET_WITH_UWOT=OFF` | Builds without any uwot file; C++ 25 of 25, the Python suite passes with the uwot tests skipped | - |
+| Quality of the new engine (final) | 18 of 18 rows within the margin of uwot (neighborhood preservation, label purity, trustworthiness; 3 datasets, 2D and 3D): -0.0010 to +0.0025, smallest slack +0.0090 | T3 (new output, same quality) |
+| Determinism | Batch layouts bitwise equal at 1, 4 and 14 threads, every dataset, seed and dimension; the C++ tests also check 1, 2, 4 and 8 threads | T0 across thread counts |
+| Speed (interleaved, new / uwot) | 25k: 0.84 (1 thread), 0.62 (4), 0.52 (14); 200k: 0.82 (1, not interleaved), 0.68 (4), 0.64 (14), 2D | - |
+| Memory, 200k 2D layout call | 1.81 GB against 11.7 GB | - |
+| `run_actionet` with the new engine: 200 epochs | 200k 2D label purity 0.998 and trustworthiness 0.970, against 0.960 and 0.949 at 100 epochs (either engine); about twice the time of 100 | T3 (new default, new engine only) |
+| New goldens `layout_actionet`, `colors_actionet` (`synthetic_small`) | Captured twice byte-identically; layout values gated (T0 on this machine, `soft:T2` elsewhere until the Linux check) | T0 |
+
+- **Gate (PL.5, the engine before PL.6):** 18 of 18 rows, smallest slack +0.0094; 0.55-0.86x uwot's time; step sizes observed with a
+  replay of the engine's epoch loop (`PL_gate/step_size_observer.cpp`). Variants: attraction factor 1 passes with less slack
+  (+0.0064); batch SGD fails every row at the default step and trails Adam at every step tried, in uwot too (25k 2D label purity
+  0.557 and 0.556; 0.971 and 0.972 at a step of 0.01) and is no faster; the exact power is as fast as the approximation; in-place
+  mode is at least as good as uwot's in-place mode and 1.2-1.4x slower at 14 threads; `largevis` matches uwot and is 2.8x faster.
+  Visual review: side-by-side figures (`PL_gate/figures/`), signed off for internal use by the maintainer (2027-01-01).
+- **PL.6 changes** (the maintainer's decisions after the gate): attraction factor fixed at 2; no batch SGD in the new engine
+  (`opt_method="sgd"` with `batch=True` raises `ValueError`, before any computation); `approx_pow` has no effect on it; in-place
+  mode an opt-in; `run_actionet` runs 200 epochs with the new engine (uwot keeps 100); `run_actionet` checks its layout arguments
+  before step 1, and its 3D layout gets at least one epoch. Layouts with `approx_pow=False` are bitwise unchanged by the removals
+  (108 layouts, 216 runs, checked by the implementer); the default `approx_pow=True` layouts of `umap` change slightly (the rows
+  above moved by at most 0.0004).
+- **Provenance:** spec by a clean author, reviewed against uwot and signed off (spec §18); engine by a clean implementer in a
+  sparse clone without the uwot files (sources listed in the plan's Results); clean code review; independence scan
+  (`PL_independence_scan.md`, not in the clean room): no shared run of 50 tokens or more across 297 file pairs, pooled 5-gram
+  Jaccard at the level of unrelated ACTIONet code, no uwot-specific identifier. Revision 4 only removes engine content.
+- **Default keys** (on `dev-core-cleanup`, 2027-01-01): `layout_network` writes `f"{method}_{n_components}d_{network_key}"` and
+  `compute_node_colors` `"colors_actionet"` by default, the keys of `run_actionet` and the plots (T0 for the goldens).
+- **Suites** (feature tip, full build): Python 3,276 passed and 8 skipped, with uwot and with `ACTIONET_LAYOUT_ENGINE=actionet` as
+  the default; `tests/core_cleanup` 26 passed; ctest 25 of 25.
+
+Changelog (for when the branch merges):
+
+- `layout_network(engine=...)` and `run_actionet(layout_engine=...)` select the layout engine; `build_info()["layout_engines"]`
+  lists them. `layout_network` records its parameters in `uns[f"{key_added}_params"]`.
+- `run_actionet(layout_epochs=None)`, the new default, runs 100 epochs with uwot (as before) and 200 with the new engine; its 3D
+  layout gets at least one epoch, and its layout arguments are checked before the first step.

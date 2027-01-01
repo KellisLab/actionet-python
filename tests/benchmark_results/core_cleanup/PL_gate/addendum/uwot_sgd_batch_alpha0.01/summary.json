@@ -1,0 +1,412 @@
+{
+  "format_version": 1,
+  "generated_utc": "2027-01-01T06:12:20Z",
+  "environment": {
+    "captured_utc": "2027-01-01T06:12:20Z",
+    "git": {
+      "actionet-python": {
+        "sha": "75b5ee163fb10c8cc150d40fd6ae327a56826c75",
+        "branch": "feature/umap-layout",
+        "dirty": false
+      },
+      "libactionet": {
+        "sha": "4c268ae31fc82940ca3c9949bc2ba4614dbafe52",
+        "branch": "feature/umap-layout",
+        "dirty": false
+      }
+    },
+    "machine": {
+      "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+      "machine": "arm64",
+      "cpu_count": 14,
+      "python": "3.14.5",
+      "machdep.cpu.brand_string": "Apple M4 Pro",
+      "hw.perflevel0.physicalcpu": "10",
+      "hw.perflevel1.physicalcpu": "4",
+      "hw.memsize": "51539607552"
+    },
+    "build_info": {
+      "version": "0.5.0",
+      "git": {
+        "actionet_python": {
+          "sha": "b4cc40f",
+          "dirty": false
+        },
+        "libactionet": {
+          "sha": "4c268ae",
+          "dirty": false
+        }
+      },
+      "compiler": {
+        "id": "AppleClang",
+        "version": "21.0.0.21000503",
+        "build_type": "Release",
+        "cxx_flags": "-O3 -DNDEBUG",
+        "march": "default"
+      },
+      "blas": "Accelerate",
+      "openmp": {
+        "runtime": "LLVM",
+        "version": 202011,
+        "max_threads": 14,
+        "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib"
+      },
+      "simd": "neon",
+      "python": {
+        "version": "3.14.5",
+        "numpy": "2.5.4",
+        "scipy": "1.18.1",
+        "anndata": "0.13.4",
+        "h5py": "3.16.0"
+      },
+      "layout_engines": [
+        "uwot",
+        "actionet"
+      ]
+    }
+  },
+  "n_runs": 3,
+  "status_counts": {
+    "ok": 3
+  },
+  "skipped": [],
+  "failed": [],
+  "reference": null,
+  "reference_check": [],
+  "rows": [
+    {
+      "dataset": "scale_subset_25k",
+      "engine": "uwot",
+      "dims": 2,
+      "threads": 14,
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.15229322779072776,
+        "sd": 0.0017326483031150515,
+        "n": 3,
+        "min": 0.1502926909201909,
+        "max": 0.15331492784992784
+      },
+      "label_purity": {
+        "mean": 0.9718444444444444,
+        "sd": 0.0016658175614837896,
+        "n": 3,
+        "min": 0.9705600000000002,
+        "max": 0.9737266666666666
+      },
+      "trustworthiness": {
+        "mean": 0.9584954922989543,
+        "sd": 0.0019108329185023895,
+        "n": 3,
+        "min": 0.9568367685677057,
+        "max": 0.9605849173098125
+      },
+      "procrustes_error": {
+        "mean": 0.06856910541953323,
+        "sd": 0.01091630387466447,
+        "n": 2,
+        "min": 0.060850112924264996,
+        "max": 0.07628809791480146
+      },
+      "wall_s": {
+        "mean": 2.4294333333333333,
+        "sd": 0.059724059920046715,
+        "n": 3,
+        "min": 2.3715,
+        "max": 2.4908
+      },
+      "peak_rss_mb": {
+        "mean": 697.8000000000001,
+        "sd": 0.8185352771872575,
+        "n": 3,
+        "min": 697.1,
+        "max": 698.7
+      },
+      "peak_rss_abs_mb": {
+        "mean": 972.5,
+        "sd": 0.0,
+        "n": 3,
+        "min": 972.5,
+        "max": 972.5
+      }
+    },
+    {
+      "dataset": "scale_subset_25k",
+      "engine": "uwot",
+      "dims": 3,
+      "threads": 14,
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.2246442067192067,
+        "sd": 0.0003720485464355876,
+        "n": 3,
+        "min": 0.22427942834942838,
+        "max": 0.22502312243312245
+      },
+      "label_purity": {
+        "mean": 0.9923666666666668,
+        "sd": 0.0012661928938533602,
+        "n": 3,
+        "min": 0.9914599999999999,
+        "max": 0.9938133333333335
+      },
+      "trustworthiness": {
+        "mean": 0.9814248852360429,
+        "sd": 0.0007696595778202187,
+        "n": 3,
+        "min": 0.9808853302595971,
+        "max": 0.9823062477030503
+      },
+      "procrustes_error": {
+        "mean": 0.14741376382161092,
+        "sd": 0.07583041359047787,
+        "n": 2,
+        "min": 0.09379356415160348,
+        "max": 0.20103396349161834
+      },
+      "wall_s": {
+        "mean": 1.4668999999999999,
+        "sd": 0.1824333028808063,
+        "n": 3,
+        "min": 1.3574,
+        "max": 1.6775
+      },
+      "peak_rss_mb": {
+        "mean": 1.8666666666666665,
+        "sd": 0.1527525231651947,
+        "n": 3,
+        "min": 1.7,
+        "max": 2.0
+      },
+      "peak_rss_abs_mb": {
+        "mean": 974.5666666666666,
+        "sd": 0.2081665999465969,
+        "n": 3,
+        "min": 974.4,
+        "max": 974.8
+      }
+    }
+  ],
+  "pooled": [
+    {
+      "dataset": "scale_subset_25k",
+      "engine": "uwot",
+      "dims": 2,
+      "threads": [
+        14
+      ],
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.15229322779072776,
+        "sd": 0.0017326483031150515,
+        "n": 3,
+        "min": 0.1502926909201909,
+        "max": 0.15331492784992784
+      },
+      "label_purity": {
+        "mean": 0.9718444444444444,
+        "sd": 0.0016658175614837896,
+        "n": 3,
+        "min": 0.9705600000000002,
+        "max": 0.9737266666666666
+      },
+      "trustworthiness": {
+        "mean": 0.9584954922989543,
+        "sd": 0.0019108329185023895,
+        "n": 3,
+        "min": 0.9568367685677057,
+        "max": 0.9605849173098125
+      },
+      "procrustes_error": {
+        "mean": 0.06856910541953323,
+        "sd": 0.01091630387466447,
+        "n": 2,
+        "min": 0.060850112924264996,
+        "max": 0.07628809791480146
+      },
+      "wall_s": {
+        "mean": 2.4294333333333333,
+        "sd": 0.059724059920046715,
+        "n": 3,
+        "min": 2.3715,
+        "max": 2.4908
+      },
+      "peak_rss_mb": {
+        "mean": 697.8000000000001,
+        "sd": 0.8185352771872575,
+        "n": 3,
+        "min": 697.1,
+        "max": 698.7
+      },
+      "peak_rss_abs_mb": {
+        "mean": 972.5,
+        "sd": 0.0,
+        "n": 3,
+        "min": 972.5,
+        "max": 972.5
+      }
+    },
+    {
+      "dataset": "scale_subset_25k",
+      "engine": "uwot",
+      "dims": 3,
+      "threads": [
+        14
+      ],
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.2246442067192067,
+        "sd": 0.0003720485464355876,
+        "n": 3,
+        "min": 0.22427942834942838,
+        "max": 0.22502312243312245
+      },
+      "label_purity": {
+        "mean": 0.9923666666666668,
+        "sd": 0.0012661928938533602,
+        "n": 3,
+        "min": 0.9914599999999999,
+        "max": 0.9938133333333335
+      },
+      "trustworthiness": {
+        "mean": 0.9814248852360429,
+        "sd": 0.0007696595778202187,
+        "n": 3,
+        "min": 0.9808853302595971,
+        "max": 0.9823062477030503
+      },
+      "procrustes_error": {
+        "mean": 0.14741376382161092,
+        "sd": 0.07583041359047787,
+        "n": 2,
+        "min": 0.09379356415160348,
+        "max": 0.20103396349161834
+      },
+      "wall_s": {
+        "mean": 1.4668999999999999,
+        "sd": 0.1824333028808063,
+        "n": 3,
+        "min": 1.3574,
+        "max": 1.6775
+      },
+      "peak_rss_mb": {
+        "mean": 1.8666666666666665,
+        "sd": 0.1527525231651947,
+        "n": 3,
+        "min": 1.7,
+        "max": 2.0
+      },
+      "peak_rss_abs_mb": {
+        "mean": 974.5666666666666,
+        "sd": 0.2081665999465969,
+        "n": 3,
+        "min": 974.4,
+        "max": 974.8
+      }
+    }
+  ],
+  "reference_rows": [],
+  "reference_pooled": [],
+  "determinism": [
+    {
+      "dataset": "scale_subset_25k",
+      "engine": "uwot",
+      "seed": 0,
+      "dims": 2,
+      "threads": [
+        14
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "scale_subset_25k",
+      "engine": "uwot",
+      "seed": 0,
+      "dims": 3,
+      "threads": [
+        14
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "scale_subset_25k",
+      "engine": "uwot",
+      "seed": 1,
+      "dims": 2,
+      "threads": [
+        14
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "scale_subset_25k",
+      "engine": "uwot",
+      "seed": 1,
+      "dims": 3,
+      "threads": [
+        14
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "scale_subset_25k",
+      "engine": "uwot",
+      "seed": 2,
+      "dims": 2,
+      "threads": [
+        14
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "scale_subset_25k",
+      "engine": "uwot",
+      "seed": 2,
+      "dims": 3,
+      "threads": [
+        14
+      ],
+      "bitwise_equal": true
+    }
+  ],
+  "gate": [],
+  "samples": {
+    "scale_subset_25k": {
+      "size": 10000,
+      "seed": 0,
+      "indices_sha256": "d680dd53df1199b47dc01285838a2c01f907172ccac96bc3e1e0514ff8fb30d0",
+      "n_without_graph_neighbors": 0,
+      "n_with_fewer_than_k": 24
+    }
+  },
+  "inputs_sha256": {
+    "scale_subset_25k": {
+      "reduction": "ca7f5190aa504302bc56a7aada7beddbdf6779deb925c2c1ce394afd18c7e70f",
+      "footprint": "e2c356dfcb3381c014b81359c48e89ab4d16cbec055aa0dbd3214756ceb61ed1",
+      "graph_indptr": "997887cd778e4d28386d7033513bc1dca951273044f05ed16b7e1d29c4b27d50",
+      "graph_indices": "5fce090105d9c8f305aeb32d5b389f3b9eae26783e62efeb6f347ce5402e905a",
+      "graph_data": "99cc61fe399a7cc0dc277123be746f70d5ce273eeaec98216d0e252f3ae592bb",
+      "labels": "78f337fe94dccb13545022a5a93198b6856697bebbdf1b4996f6345103cf26e2"
+    }
+  },
+  "timing": {},
+  "variants": [],
+  "step_size": [],
+  "coords_in_results": []
+}
