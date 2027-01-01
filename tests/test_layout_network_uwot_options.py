@@ -1,4 +1,4 @@
-"""Tests for extended uwot layout options exposed in the Python API."""
+"""Tests for extended uwot layout options exposed in the Python API (engine="uwot" pinned)."""
 
 import anndata as ad
 import numpy as np
@@ -41,6 +41,7 @@ def test_layout_network_deterministic_rng_is_reproducible():
 
     out_a = act.layout_network(
         adata,
+        engine="uwot",
         initial_coords=init,
         method="umap",
         n_components=2,
@@ -54,6 +55,7 @@ def test_layout_network_deterministic_rng_is_reproducible():
     )
     out_b = act.layout_network(
         adata,
+        engine="uwot",
         initial_coords=init,
         method="umap",
         n_components=2,
@@ -75,6 +77,7 @@ def test_layout_network_largevis_runs():
 
     out = act.layout_network(
         adata,
+        engine="uwot",
         initial_coords=init,
         method="largevis",
         n_components=2,
@@ -96,6 +99,7 @@ def test_layout_network_leopold_requires_ai():
     with pytest.raises(ValueError, match="`ai` must be provided"):
         act.layout_network(
             adata,
+            engine="uwot",
             initial_coords=init,
             method="leopold",
             n_components=2,
@@ -114,6 +118,7 @@ def test_layout_network_leopold_runs_with_ai():
 
     out = act.layout_network(
         adata,
+        engine="uwot",
         initial_coords=init,
         method="leopold",
         ai=ai,
@@ -137,6 +142,7 @@ def test_layout_network_leopold2_requires_ai_and_aj():
     with pytest.raises(ValueError, match="`ai` and `aj` must be provided"):
         act.layout_network(
             adata,
+            engine="uwot",
             initial_coords=init,
             method="leopold2",
             ai=ai,
@@ -157,6 +163,7 @@ def test_layout_network_leopold2_runs_with_ai_and_aj():
 
     out = act.layout_network(
         adata,
+        engine="uwot",
         initial_coords=init,
         method="leopold2",
         ai=ai,
