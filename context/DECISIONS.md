@@ -1436,6 +1436,40 @@ the new one.
 
 ---
 
+## Visualization
+
+### Node colors use an oriented SVD (D17, 2026-12-31)
+
+**Decision:**
+
+- `compute_node_colors` orients the three left singular vectors of the coordinates with `orient_columns`
+  (`utils_internal/utils_decomp.hpp`) before they are z-scored and mapped to Lab: each is negated when its negative
+  entries carry more of its norm.
+- U is oriented alone, not with V as `orient_svd` does for the SVD drivers. `orient_columns` is the one-factor form of
+  that rule; the batch correction basis already used it (as a private copy in `orthogonalization.cpp`, now shared).
+- Decided by the user (D17).
+
+**Rationale:**
+
+- LAPACK's signs are arbitrary. One flipped vector changes every color (by up to 1), so `colors_fixed` differed between
+  Linux and macOS. On one machine (macOS, Accelerate) the colors of a test cloud also changed under 13 of 20 random
+  rotations of the coordinates, 4 of 5 permutations of their columns and 18 of 20 reorderings of the cells.
+- The colors use only U, and U is determined up to sign by the rows' geometry (`X X'`). Orienting U alone keeps that
+  property: reflected, rotated or reordered coordinates give each node the same color up to rounding (for distinct
+  singular values). Orienting U with V would make the colors depend on V, that is on the orientation of the axes: a
+  global negation or a mirrored axis could change them.
+
+**Effect:** T3 for the colors wherever the orientation flips a vector, and for R once `actionet-r` moves its pin (the core
+is shared). On the synthetic goldens every item of `colors` changed (largest absolute difference 1.0 for `colors_layout`,
+0.69 for `colors_fixed`); every other step is bitwise unchanged. The `colors` golden was recaptured, and its portable
+tier is T2 (it was `report`).
+
+**Related:** `src/libactionet/src/visualization/color_map.cpp`, `src/libactionet/tests/test_decomp_utils.cpp`
+(`test_orient_columns`), `tests/test_node_colors.py`, `tests/core_cleanup/tolerances.yaml`; D17 in
+`plans/core_cleanup/X_decisions_docs_r_coordination.md`.
+
+---
+
 ## Batch correction
 
 ### Orthogonalization basis and within-group designs

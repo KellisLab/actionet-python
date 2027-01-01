@@ -12,6 +12,10 @@ name: Tests
 # 3.12 the newest 0.13 (0.14 needs Python 3.13). One more leg runs the oldest
 # supported release, 0.12.10, with pandas 2.
 #
+# h5py: every leg takes it from conda-forge, so the process loads one libhdf5,
+# except one leg that installs h5py's own wheel from pip. That leg loads two
+# libhdf5 copies, as most local installs do (D15).
+#
 # Layout engines (feature/umap-layout): one Python leg and one C++ leg build
 # with LIBACTIONET_WITH_UWOT=OFF after deleting the uwot files, as the removal
 # of uwot will (plans/core_cleanup/PL_umap_layout.md). Until PL.4 the Python
@@ -38,7 +42,7 @@ defaults:
 
 jobs:
   python:
-    name: Python ${{ matrix.python-version }} / engine ${{ matrix.engine }} / anndata ${{ matrix.anndata }}${{ matrix.uwot == 'off' && ' / uwot off' || '' }}
+    name: Python ${{ matrix.python-version }} / engine ${{ matrix.engine }} / anndata ${{ matrix.anndata }}${{ matrix.h5py == 'pip' && ' / h5py pip' || '' }}${{ matrix.uwot == 'off' && ' / uwot off' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -47,11 +51,16 @@ jobs:
         python-version: ["3.12", "3.14"]
         engine: [default, native, python]
         anndata: [newest]
+        h5py: [conda]
         uwot: ["on"]
         include:
           - python-version: "3.12"
             engine: default
             anndata: "0.12.10"
+          - python-version: "3.12"
+            engine: default
+            anndata: newest
+            h5py: pip
           - python-version: "3.12"
             engine: default
             anndata: newest
@@ -63,7 +72,8 @@ jobs:
           submodules: recursive
 
       # h5py comes from conda-forge so the process loads the same libhdf5
-      # that actionet._core links against.
+      # that actionet._core links against. The pip leg leaves it out here, and
+      # pip installs h5py's wheel, with its own libhdf5, as a dependency.
       - name: Set up conda-forge toolchain
         uses: mamba-org/setup-micromamba@v2
         with:
@@ -74,7 +84,7 @@ jobs:
             cmake
             ninja
             hdf5
-            h5py
+            ${{ matrix.h5py != 'pip' && 'h5py' || '' }}
             openblas
             libblas=*=*openblas
             liblapack=*=*openblas
@@ -121,6 +131,9 @@ jobs:
           readlink -f "$resolved_blas" | grep -q openblas
           ldd "$extension" | grep -q libgomp
           python -c 'import h5py; print(h5py.version.info)'
+          if [ "${{ matrix.h5py }}" = "pip" ]; then
+            python -c 'import h5py; from actionet import _core; libs = _core.loaded_hdf5_libraries(); print("loaded libhdf5:", libs); assert len(libs) > 1, "the pip leg must load two libhdf5 copies"'
+          fi
           python -c 'from importlib.metadata import version as v; print("anndata", v("anndata"), "pandas", v("pandas"))'
           echo "ACTIONET_BACKED_IO_ENGINE=${ACTIONET_BACKED_IO_ENGINE:-<unset>}"
           python -c 'import actionet; print("layout engines:", actionet.build_info()["layout_engines"])'
