@@ -25,8 +25,13 @@ cleanup". Items below without a mark are open, and minor.
   `basis="umap_2d_actionet"` (written by `run_actionet`), while `layout_network` writes
   `obsm["X_umap"]`. `compute_node_colors` writes `colors_{embedding_key}`, while `plot_umap`'s
   `color_slot` reads `colors_actionet`. (PL rewrites `layout_network`.)
-  **Deferred** to plan PL (`plans/core_cleanup/PL_umap_layout.md`), which owns `layout_network`
-  and the layout steps of `run_actionet`; its plan does not list the mismatch yet.
+  **Fixed** on `dev-core-cleanup`, before PL (user decision, 2027-01-01: ACTIONet's names
+  everywhere): `layout_network` writes `obsm[f"{method}_{n_components}d_{network_key}"]` by default
+  (`"umap_2d_actionet"`; `"umap_3d_actionet"` with `n_components=3`), and `compute_node_colors`
+  writes `"colors_actionet"` (`key_added=None` still gives `f"colors_{embedding_key}"`). The readers
+  keep their defaults, which now match, the 3D fallback of `plot_umap_interactive` included; tests
+  `tests/test_layout_network_uwot_options.py` (`test_layout_network_default_key_*`,
+  `test_default_keys_*`) and `tests/test_node_colors.py::test_default_key_is_the_one_plot_umap_reads`.
 - **`apply_filter` misreads integer arrays when backed**: `np.where(mask)` makes `[0, 1, 2]` keep rows
   1 and 2; in memory they are indexed. A too-short mask is accepted when backed.
   **Fixed:** when backed, integer arrays are positions, as in memory, and a mask of the wrong
@@ -64,7 +69,7 @@ cleanup". Items below without a mark are open, and minor.
 - Shared-parameter inconsistencies: compute_filter_masks does not validate backed_chunk_size; writers with backed_write_chunk_size=None raise TypeError; corrections hard-code 16384; filter functions call layer `layer_name`, QC functions call backed_chunk_size `chunk_size`. **Fixed**, except that the corrections still decompress 16384 rows at a time and compute_filter_masks does not validate backed_chunk_size.
 
 ## All findings: install/quick start agent
-- layout_network writes obsm["X_umap"] by default, plot_umap defaults to basis "umap_2d_actionet" (PL touches layout_network).
+- layout_network writes obsm["X_umap"] by default, plot_umap defaults to basis "umap_2d_actionet" (PL touches layout_network). **Fixed** (see Most important).
 - assigned_archetype is int32, so plot_umap needs color_type="categorical" for one color per archetype. **Fixed.**
 - find_markers recomputes specificity after compute_feature_specificity. **Fixed.**
 - normalize_anndata docstring says it mimics R normalize.ace, but it replaces X; R writes a logcounts layer.
@@ -147,7 +152,7 @@ cleanup". Items below without a mark are open, and minor.
 - import_anndata_generic: without headers obs/var columns are integers and write_h5ad raises TypeError; AnnData warns about duplicate names before they are made unique; prefilter=True without prefil_params filters nothing. **Fixed** (the column names).
 
 ## All findings: visualization group
-- Default keys disagree: plot_umap* and plot_feature_expression* default to basis="umap_2d_actionet" (run_actionet), layout_network writes X_umap; compute_node_colors writes colors_{embedding_key} (colors_umap_3d_actionet), plot_umap's color_slot reads colors_actionet.
+- Default keys disagree: plot_umap* and plot_feature_expression* default to basis="umap_2d_actionet" (run_actionet), layout_network writes X_umap; compute_node_colors writes colors_{embedding_key} (colors_umap_3d_actionet), plot_umap's color_slot reads colors_actionet. **Fixed** (see Most important).
 - get_feature_abundance and plot_qc_violin(features=...) fail with a numpy array or pandas Index (features == "all" is ambiguous); lists work. **Fixed.**
 - plot_umap_interactive with RGB colors (default color_slot after run_actionet) makes one trace and legend entry per distinct color: 5000 cells -> 4999 traces, 4.6 s (**Fixed**, see Most important). Continuous NaN values ignore na_color.
 - plot_qc_violin* with several arrays in keys raises TypeError (result dict keyed by arrays). **Fixed.**

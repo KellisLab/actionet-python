@@ -76,7 +76,7 @@ def layout_network(
     seed: int = 0,
     n_threads: int = 0,
     verbose: bool = True,
-    key_added: str = "X_umap",
+    key_added: Optional[str] = None,
     inplace: bool = True,
     engine: Optional[Literal["uwot", "actionet"]] = None,
 ) -> Optional[AnnData]:
@@ -138,7 +138,10 @@ def layout_network(
     verbose
         Whether to print progress messages.
     key_added
-        Key to store layout in adata.obsm.
+        Key to store layout in adata.obsm. `None` uses `f"{method}_{n_components}d_{network_key}"`,
+        the key of [`run_actionet`][actionet.run_actionet] and the default `basis` of
+        [`plot_umap`][actionet.plot_umap]: `"umap_2d_actionet"` with the defaults. Pass
+        `"X_umap"` for the plots of scanpy.
     inplace
         If True, modifies the AnnData object in place. If False, returns a new AnnData object with the results.
     engine
@@ -346,6 +349,8 @@ def layout_network(
     # largevis, resolved_a and resolved_b.
     params.update(resolved)
 
+    if key_added is None:
+        key_added = f"{method}_{n_components}d_{network_key}"
     if not inplace:
         adata = adata.copy()
     persist_updates(adata, obsm={key_added: coords}, uns={f"{key_added}_params": params})
@@ -357,7 +362,7 @@ def layout_network(
 def compute_node_colors(
     obj: Union[AnnData, np.ndarray, sp.spmatrix],
     embedding_key: str = "umap_3d_actionet",
-    key_added: Optional[str] = None,
+    key_added: Optional[str] = "colors_actionet",
     n_threads: int = 1,
     return_raw: bool = False,
     verbose: bool = True,
@@ -375,10 +380,11 @@ def compute_node_colors(
         themselves, cells x 3 or more.
     embedding_key : str
         Key of the layout in `obj.obsm`, cells x 3 or more; only for an `AnnData`. The default is
-        the 3D layout of [`run_actionet`][actionet.run_actionet].
+        the 3D layout of [`run_actionet`][actionet.run_actionet], and of
+        [`layout_network`][actionet.layout_network] with `n_components=3`.
     key_added : str or None
-        Key of the colors in `obj.obsm`. `None` uses `f"colors_{embedding_key}"`; `plot_umap`
-        reads `"colors_actionet"`, the key that `run_actionet` writes.
+        Key of the colors in `obj.obsm`. The default is the key that `plot_umap` reads and
+        `run_actionet` writes. `None` uses `f"colors_{embedding_key}"`.
     n_threads : int
         Number of threads. `0` uses all OpenMP threads.
     return_raw : bool
@@ -410,8 +416,8 @@ def compute_node_colors(
     Examples
     --------
     >>> import actionet as an
-    >>> an.layout_network(adata, n_components=3, key_added="X_umap_3d")
-    >>> an.compute_node_colors(adata, embedding_key="X_umap_3d", key_added="colors_actionet")
+    >>> an.layout_network(adata, n_components=3)  # adata.obsm["umap_3d_actionet"]
+    >>> an.compute_node_colors(adata)
     >>> adata.obsm["colors_actionet"].shape  # cells x 3
     """
     is_anndata = False
