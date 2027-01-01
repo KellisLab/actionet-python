@@ -396,19 +396,11 @@ def _resolve_fixed_labels(
     return arr.astype(np.intp)
 
 
-def _unlabeled(labels) -> np.ndarray:
-    """Which labels mean "no label": missing values and negative integers, as for the specificity."""
-    series = pd.Series(labels)
-    missing = series.isna().to_numpy()
-    values = series.cat.categories if isinstance(series.dtype, pd.CategoricalDtype) else series
-    if pd.api.types.is_integer_dtype(values.dtype):
-        missing = missing | (series.astype(object).where(~missing, 0).to_numpy() < 0)
-    return missing
-
-
 def _propagate_labels(G, labels, *, lambda_param, iterations, sig_threshold, fixed_labels, n_threads, verbose):
     """Label propagation on the values of *labels*; cells that stay unlabeled keep their value."""
-    unlabeled = _unlabeled(labels)
+    from ..tools.anndata import unlabeled_mask
+
+    unlabeled = unlabeled_mask(labels)
     if unlabeled.all():
         raise ValueError("No cell has a label: every value is missing or a negative integer.")
     values = np.asarray(labels)

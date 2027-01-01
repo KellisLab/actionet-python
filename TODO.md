@@ -37,7 +37,6 @@ Fixed, except for what is listed here. Minor open items are in
 `plans/core_cleanup/PL_umap_layout.md`.
 * 64 ruff findings in `src/actionet` that have no safe automatic fix (mostly broad `except`,
   closures in loops and style).
-* `annotate_archetypes(labels=...)` with missing labels: `TypeError`, or NaN as a category.
 * PerturbseqPipeline: `plans/PERTURBSEQ_PIPELINE_UPDATES.md`
 * Docs, deferred by the user
   * `CHANGELOG.md`: the entries wait in `context/MAINTAINER_NOTES.md`, "For the future changelog".

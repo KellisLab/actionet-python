@@ -389,3 +389,5 @@ started.
 - `run_actionet(layout_epochs=1)` gives the 3D layout 1 epoch; it gave it `0`, the automatic
   number (500 or 200).
 - `compute_node_colors` takes sparse arrays (`csr_array`) and sparse coordinates in `obsm`.
+- `annotate_archetypes(labels=...)`: cells with a missing label or a negative integer count for no
+  label. `None` raised `TypeError`, and NaN and negative integers were labels of their own.

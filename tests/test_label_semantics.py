@@ -208,6 +208,38 @@ def test_annotate_archetypes_reads_archetype_slot():
     assert labels(labels="group", archetype_slot="archetype_footprint") == ["g2", "g1", "g0"]
 
 
+@pytest.mark.parametrize("kind", ["None", "nan", "list", "categorical", "negative", "nullable"])
+def test_annotate_archetypes_ignores_cells_without_a_label(kind):
+    adata = _expression()
+    rng = np.random.default_rng(3)
+    group = np.arange(60) % 3
+    adata.obsm["H_merged"] = np.eye(3)[group] + 0.3 * rng.random((60, 3))
+    gone = group == 2  # the third group has no label
+    numbers = np.where(gone, -1, group)
+    labels = {
+        "None": np.where(gone, None, adata.obs["group"].to_numpy(dtype=object)),
+        "nan": np.where(gone, np.nan, group),
+        "list": [np.nan if g else v for g, v in zip(gone, adata.obs["group"])],
+        "categorical": pd.Categorical(np.where(gone, None, adata.obs["group"].to_numpy(dtype=object))),
+        "negative": numbers,
+        "nullable": pd.array(numbers, dtype="Int64"),
+    }[kind]
+    out = an.annotate_archetypes(adata, labels=labels)
+    full = an.annotate_archetypes(adata, labels="group")
+    np.testing.assert_allclose(out["enrichment"], full["enrichment"][:, :2])  # the same two columns
+    assert [str(v).lstrip("g")[:1] for v in out["labels"][:2]] == ["0", "1"]
+    if kind in ("None", "categorical", "negative"):
+        adata.obs["partly"] = labels
+        np.testing.assert_array_equal(an.annotate_archetypes(adata, labels="partly")["enrichment"], out["enrichment"])
+
+
+def test_annotate_archetypes_needs_a_label():
+    adata = _expression()
+    adata.obsm["H_merged"] = np.random.default_rng(0).random((60, 3))
+    with pytest.raises(ValueError, match="No cell has a label"):
+        an.annotate_archetypes(adata, labels=np.full(60, np.nan))
+
+
 # Network ---------------------------------------------------------------------------------------
 
 

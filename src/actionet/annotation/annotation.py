@@ -13,7 +13,7 @@ from .._warnings import warn
 from ..io.lazy_transform import LazyTransform, _validate_lazy_transform
 from ..io.matrix_source import MatrixSource, read_columns
 from ..io.operator import open_backed_operator_for
-from ..tools.anndata import as_plain_labels, label_array
+from ..tools.anndata import as_plain_labels, label_array, unlabeled_mask
 from .specificity import (
     _cluster_names_for_specificity_labels,
     compute_archetype_feature_specificity,
@@ -953,7 +953,9 @@ def annotate_archetypes(
         `"CD8A+"` means `"CD8A"`; negative markers such as `"CD8A-"` are left out, with a
         warning.
     labels : str or array_like or None
-        Label of each cell: a column of `adata.obs`, or an array of length `n_obs`.
+        Label of each cell: a column of `adata.obs`, or an array of length `n_obs`. Missing
+        values and negative integers mark cells without a label; these still count among all
+        cells.
     scores : str or numpy.ndarray or None
         Scores of the cells, cells x scores (or one score per cell): a key of `adata.obsm`, or
         the array. The columns are named `"S1"`, `"S2"`, ...
@@ -1103,12 +1105,15 @@ def annotate_archetypes(
                 raise ValueError(f"Labels key '{labels}' not found in adata.obs.")
             label_vec = adata.obs[labels].values
         else:
-            label_vec = np.asarray(labels)
-        label_vec = as_plain_labels(label_vec)
-        categories, inverse = np.unique(label_vec, return_inverse=True)
-        n_cat = len(categories)
-        X2 = np.zeros((label_vec.shape[0], n_cat), dtype=np.float64)
-        X2[np.arange(label_vec.shape[0]), inverse] = 1.0
+            label_vec = label_array(labels)
+        labeled = np.flatnonzero(~unlabeled_mask(label_vec))
+        if labeled.size == 0:
+            raise ValueError("No cell has a label: every value is missing or a negative integer.")
+        label_vec = np.asarray(label_vec)
+        categories, inverse = np.unique(label_vec[labeled], return_inverse=True)
+        # Cells without a label stay in the comparison and belong to no label.
+        X2 = np.zeros((label_vec.shape[0], len(categories)), dtype=np.float64)
+        X2[labeled, inverse] = 1.0
         col_names = np.asarray(categories, dtype=object)
     else:
         if isinstance(scores, str):

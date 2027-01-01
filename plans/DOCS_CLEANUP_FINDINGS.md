@@ -170,4 +170,4 @@ cleanup". Items below without a mark are open, and minor.
 ## Found in the second round
 - annotate_cells(method="actionet") failed on a matrix with stored zeros ("spglue_merge::subview_merge(): count != merge_n_nonzero"), from assigning columns to an arma::sp_mat in computeFeatureStats. **Fixed.**
 - NaN in a plain list of strings became the label "nan" in every function that takes labels (np.asarray). **Fixed.**
-- annotate_archetypes(labels=...) with missing labels: None among strings raises TypeError, and NaN among numbers is a category of its own. Open; cells without a label should count for no label, as in run_label_propagation.
+- annotate_archetypes(labels=...) with missing labels: None among strings raises TypeError, and NaN among numbers is a category of its own. **Fixed:** cells without a label count for no label.

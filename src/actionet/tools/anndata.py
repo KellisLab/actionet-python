@@ -147,6 +147,16 @@ def label_array(labels) -> np.ndarray:
     return array
 
 
+def unlabeled_mask(labels) -> np.ndarray:
+    """Which labels mean "no label": missing values and negative integers, as for the specificity."""
+    series = pd.Series(labels)
+    missing = series.isna().to_numpy()
+    values = series.cat.categories if isinstance(series.dtype, pd.CategoricalDtype) else series
+    if pd.api.types.is_integer_dtype(values.dtype):
+        missing = missing | (series.astype(object).where(~missing, 0).to_numpy() < 0)
+    return missing
+
+
 def as_plain_labels(labels):
     """Coerce a pandas Categorical / Series to a plain ndarray of its values.
 

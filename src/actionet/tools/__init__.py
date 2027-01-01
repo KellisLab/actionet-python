@@ -7,7 +7,8 @@ of ACTIONet:
 - `aggregate` — `aggregate_matrix`, `aggregate_anndata`,
   `matrix_sums`.
 - `anndata` — `anndata_to_matrix`, `resolve_network`,
-  `norm_method_to_int`, `as_plain_labels`, `label_array`.
+  `norm_method_to_int`, `as_plain_labels`, `label_array`,
+  `unlabeled_mask`.
 - `guide_calling` — fit-first per-guide 2-component GMM guide-RNA
   calling for perturb-seq (cells x guides).
 - `batch_correction` — orthogonalization-based batch-effect and
