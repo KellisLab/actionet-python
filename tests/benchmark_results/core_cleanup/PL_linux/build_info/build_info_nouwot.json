@@ -1,0 +1,92 @@
+{
+ "version": "0.5.0",
+ "git": {
+  "actionet_python": {
+   "sha": "4ba48b8",
+   "dirty": false
+  },
+  "libactionet": {
+   "sha": "d05e2d4",
+   "dirty": false
+  }
+ },
+ "compiler": {
+  "id": "GNU",
+  "version": "13.3.0",
+  "build_type": "Release",
+  "cxx_flags": "-O3 -DNDEBUG",
+  "march": "default",
+  "lto_core": true,
+  "lto_library": false
+ },
+ "blas": {
+  "vendor": "OpenBLAS",
+  "bla_vendor": "OpenBLAS",
+  "libraries": [
+   "/usr/lib/x86_64-linux-gnu/libopenblas.so"
+  ],
+  "lapack_libraries": [
+   "/usr/lib/x86_64-linux-gnu/libopenblas.so",
+   "/usr/lib/x86_64-linux-gnu/libopenblas.so"
+  ],
+  "cblas_include_dir": "/usr/include/x86_64-linux-gnu",
+  "mkl_headers": false,
+  "accelerate": false,
+  "mkl_rt": false,
+  "mkl_threading_layer": null,
+  "mkl_interface_layer": null
+ },
+ "openmp": {
+  "runtime": "GNU",
+  "library": "/usr/lib/gcc/x86_64-linux-gnu/13/libgomp.so",
+  "version": 201511,
+  "max_threads": 48,
+  "resolved_library": "/usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0",
+  "loaded_runtimes": [
+   "/usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0"
+  ]
+ },
+ "armadillo": {
+  "version": "15.8.1",
+  "arma_64bit_word": true,
+  "openmp_threads": 256,
+  "no_debug": false,
+  "use_openmp": true,
+  "blas_long_long": false
+ },
+ "simd": {
+  "hnswlib": "sse",
+  "jsd": "avx512",
+  "macros": {
+   "__AVX512F__": false,
+   "__AVX2__": false,
+   "__AVX__": false,
+   "__SSE2__": true,
+   "__ARM_NEON": false
+  }
+ },
+ "hdf5": {
+  "compile_version": "1.10.10",
+  "runtime_version": "1.10.10",
+  "resolved_library": "/usr/lib/x86_64-linux-gnu/libhdf5_serial.so.103.4.0",
+  "loaded_libraries": [
+   "/data/actionet_pl_check/work/venv_nouwot/lib/python3.12/site-packages/h5py.libs/libhdf5-9e18f0c6.so.320.0.0",
+   "/usr/lib/x86_64-linux-gnu/libhdf5_serial.so.103.4.0"
+  ]
+ },
+ "layout_engines": [
+  "actionet"
+ ],
+ "cuda": false,
+ "python": {
+  "version": "3.12.3",
+  "implementation": "CPython",
+  "platform": "Linux-7.0.0-1022-gcp-x86_64-with-glibc2.39",
+  "executable": "/data/actionet_pl_check/work/venv_nouwot/bin/python",
+  "numpy": "2.6.0",
+  "scipy": "1.18.1",
+  "h5py": "3.16.0",
+  "anndata": "0.13.5",
+  "h5py_hdf5_version": "2.0.0"
+ }
+}

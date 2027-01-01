@@ -935,9 +935,10 @@ DEFAULT_TOLERANCES: Dict[str, Any] = {
         # compute_node_colors orients its SVD (D17), so its signs no longer depend on LAPACK
         "colors": {"portable": {"*": "T2"}},
         # The new engine's batch layout is exact on the golden's machine for every thread count,
-        # so its values are gated; across platforms rounding is amplified (soft until checked).
-        "layout_actionet": {"gate_layout_values": True, "portable": {"*": "soft:T2"}},
-        "colors_actionet": {"portable": {"*": "soft:T2"}},
+        # so its values are gated there; across platforms they are not portable (reported; shape and
+        # finiteness fail). Colors fed from the golden layout are T2.
+        "layout_actionet": {"gate_layout_values": True, "portable": {"*": "report"}},
+        "colors_actionet": {"portable": {"*": "T2"}},
         "batch_correction": {
             "portable": {"*": "soft:T2", "input/counts_sha256": "T0", "*/correction_rank": "T0", "grouped/groups": "T0"}
         },

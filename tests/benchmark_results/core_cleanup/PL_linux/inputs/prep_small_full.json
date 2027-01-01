@@ -1,0 +1,92 @@
+{
+  "prep_version": 1,
+  "dataset": "small_full",
+  "source": {
+    "path": "/data/actionet_pl_check/work/src_gcc/data/test_adata.h5ad",
+    "resolved": "/data/adatas/test_adata.h5ad",
+    "size": 229790638,
+    "mtime": 1773547551
+  },
+  "n_obs": 6790,
+  "n_vars": 32236,
+  "nnz": 18698227,
+  "label_key": "CellLabel",
+  "label_categories": [
+    "CT_1",
+    "CT_2",
+    "CT_3",
+    "CT_4",
+    "CT_5",
+    "CT_6",
+    "CT_7",
+    "CT_8",
+    "CT_9",
+    "CT_10",
+    "CT_11",
+    "CT_12",
+    "CT_13",
+    "CT_14",
+    "CT_15",
+    "CT_16"
+  ],
+  "n_unlabeled": 0,
+  "reduction_shape": [
+    6790,
+    30
+  ],
+  "footprint_shape": [
+    6790,
+    24
+  ],
+  "graph": {
+    "nnz": 1044350,
+    "dtype": "float32",
+    "index_dtype": "int32",
+    "degree_min": 2,
+    "degree_median": 151.0,
+    "degree_max": 361,
+    "n_isolated": 0
+  },
+  "sha256": {
+    "reduction": "8bb232cdc3400547a2730ce5df9ad1f06b86277972096e4a63db607c391a6d5f",
+    "footprint": "4d5245dce134b5434f81ca8aee9aaa28fb63b8fc4803b1e89b2b702c96fa5cda",
+    "graph_indptr": "8942583645b1f1634313f0575ee494be774c82c723d126e89681965700984af3",
+    "graph_indices": "d79daaacd522e9b5b68334af1b4575fcc940ca42671f88a603d40d08ac611ff1",
+    "graph_data": "d1e92b02af73b5be6ee4d329c87101a0a0d9cb672dcbed12579217af5929a77b",
+    "labels": "3342a0009dda563127195697aca5477fdbc0126f4a70e958a45b76d1d3f89918"
+  },
+  "recipe": {
+    "normalize": "normalize_anndata defaults",
+    "reduce_kernel": {
+      "n_components": 30,
+      "svd_algorithm": "auto",
+      "seed": 0
+    },
+    "run_action": "run_actionet step 1 arguments (k_min=2, k_max=30, return_c_matrices=False)",
+    "build_network": "run_actionet step 2 defaults (k*nn, jsd, density 1) with deterministic=True",
+    "diffusion": "run_actionet step 4 (H_merged, pagerank)",
+    "batch_correction": "none (as the harness and perf_baseline)"
+  },
+  "threads": 47,
+  "timings_s": {
+    "read": 2.973,
+    "normalize": 0.493,
+    "reduce_kernel": 1.069,
+    "run_action": 1.639,
+    "build_network": 2.092,
+    "diffusion": 0.007
+  },
+  "created_utc": "2027-01-01T11:41:38Z",
+  "git": {
+    "actionet-python": {
+      "sha": "4ba48b86cd6e46d0f8509e44283f0f88776a1c0f",
+      "branch": "HEAD",
+      "dirty": false
+    },
+    "libactionet": {
+      "sha": "d05e2d4e7feba95cb9b55fea71793654da49f1cf",
+      "branch": "HEAD",
+      "dirty": false
+    }
+  }
+}

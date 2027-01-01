@@ -1,0 +1,94 @@
+{
+  "prep_version": 1,
+  "dataset": "scale_subset_25k",
+  "source": {
+    "path": "/data/actionet_benchmark/scale_subset_25k.h5ad",
+    "resolved": "/data/actionet_benchmark/scale_subset_25k.h5ad",
+    "size": 788228296,
+    "mtime": 1796193879
+  },
+  "n_obs": 25000,
+  "n_vars": 31728,
+  "nnz": 64979549,
+  "label_key": "CellType",
+  "label_categories": [
+    "Astro",
+    "CH",
+    "Cycling",
+    "Endo",
+    "Epend",
+    "Fibro",
+    "MSN_D1",
+    "MSN_D2",
+    "Micro",
+    "Mural",
+    "Neur",
+    "OPC",
+    "Oligo",
+    "PV",
+    "PVM",
+    "SOM",
+    "SSN",
+    "T_Cell"
+  ],
+  "n_unlabeled": 0,
+  "reduction_shape": [
+    25000,
+    30
+  ],
+  "footprint_shape": [
+    25000,
+    23
+  ],
+  "graph": {
+    "nnz": 6688494,
+    "dtype": "float32",
+    "index_dtype": "int32",
+    "degree_min": 0,
+    "degree_median": 257.0,
+    "degree_max": 776,
+    "n_isolated": 1
+  },
+  "sha256": {
+    "reduction": "6e11b5c913e55d7c7969ba55bf3a8c0ac6e718633d4a120f2d99e768062499e6",
+    "footprint": "7388a4a008aa1e80dd692a3dee194fb6b649665fb4f2c7954c308ec6df6775bd",
+    "graph_indptr": "3c4d8dd8197d878464d9164c4e528b3b72918c6292efd7e4c262f4f298af7310",
+    "graph_indices": "1752c8f1b8868952e3a9e77c0d196a52dac9a80a808f8dd74f6a4f351889c8fe",
+    "graph_data": "4f7c2d3ee0a705d0ac3ee622c3b508c9beba0799e0c81d007173ac3a427c17df",
+    "labels": "78f337fe94dccb13545022a5a93198b6856697bebbdf1b4996f6345103cf26e2"
+  },
+  "recipe": {
+    "normalize": "normalize_anndata defaults",
+    "reduce_kernel": {
+      "n_components": 30,
+      "svd_algorithm": "auto",
+      "seed": 0
+    },
+    "run_action": "run_actionet step 1 arguments (k_min=2, k_max=30, return_c_matrices=False)",
+    "build_network": "run_actionet step 2 defaults (k*nn, jsd, density 1) with deterministic=True",
+    "diffusion": "run_actionet step 4 (H_merged, pagerank)",
+    "batch_correction": "none (as the harness and perf_baseline)"
+  },
+  "threads": 47,
+  "timings_s": {
+    "read": 4.695,
+    "normalize": 0.62,
+    "reduce_kernel": 0.648,
+    "run_action": 5.209,
+    "build_network": 18.977,
+    "diffusion": 0.038
+  },
+  "created_utc": "2027-01-01T11:42:10Z",
+  "git": {
+    "actionet-python": {
+      "sha": "4ba48b86cd6e46d0f8509e44283f0f88776a1c0f",
+      "branch": "HEAD",
+      "dirty": false
+    },
+    "libactionet": {
+      "sha": "d05e2d4e7feba95cb9b55fea71793654da49f1cf",
+      "branch": "HEAD",
+      "dirty": false
+    }
+  }
+}

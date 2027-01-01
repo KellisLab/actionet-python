@@ -1,0 +1,1044 @@
+{
+  "format_version": 1,
+  "generated_utc": "2027-01-01T18:47:20Z",
+  "environment": {
+    "captured_utc": "2027-01-01T18:47:20Z",
+    "git": {
+      "actionet-python": {
+        "sha": "4ba48b86cd6e46d0f8509e44283f0f88776a1c0f",
+        "branch": "HEAD",
+        "dirty": false
+      },
+      "libactionet": {
+        "sha": "d05e2d4e7feba95cb9b55fea71793654da49f1cf",
+        "branch": "HEAD",
+        "dirty": false
+      }
+    },
+    "machine": {
+      "platform": "Linux-7.0.0-1022-gcp-x86_64-with-glibc2.39",
+      "machine": "x86_64",
+      "cpu_count": 48,
+      "python": "3.12.3",
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz"
+    },
+    "build_info": {
+      "version": "0.5.0",
+      "git": {
+        "actionet_python": {
+          "sha": "4ba48b8",
+          "dirty": false
+        },
+        "libactionet": {
+          "sha": "d05e2d4",
+          "dirty": false
+        }
+      },
+      "compiler": {
+        "id": "GNU",
+        "version": "13.3.0",
+        "build_type": "Release",
+        "cxx_flags": "-O3 -DNDEBUG",
+        "march": "default"
+      },
+      "blas": "OpenBLAS",
+      "openmp": {
+        "runtime": "GNU",
+        "version": 201511,
+        "max_threads": 47,
+        "resolved_library": "/usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0"
+      },
+      "simd": "avx512",
+      "python": {
+        "version": "3.12.3",
+        "numpy": "2.6.0",
+        "scipy": "1.18.1",
+        "anndata": "0.13.5",
+        "h5py": "3.16.0"
+      },
+      "layout_engines": [
+        "uwot",
+        "actionet"
+      ]
+    }
+  },
+  "n_runs": 8,
+  "status_counts": {
+    "ok": 8
+  },
+  "skipped": [],
+  "failed": [],
+  "reference": null,
+  "reference_check": [],
+  "rows": [
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "dims": 2,
+      "threads": 16,
+      "seeds": [
+        0,
+        1
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.017903333333333334,
+        "sd": 9.899494936611508e-05,
+        "n": 2,
+        "min": 0.017833333333333336,
+        "max": 0.017973333333333334
+      },
+      "label_purity": {
+        "mean": 0.7039033333333333,
+        "sd": 0.0003818376618406465,
+        "n": 2,
+        "min": 0.7036333333333334,
+        "max": 0.7041733333333333
+      },
+      "trustworthiness": {
+        "mean": 0.9598609989642846,
+        "sd": 0.00015896779132206092,
+        "n": 2,
+        "min": 0.9597485917610504,
+        "max": 0.9599734061675186
+      },
+      "procrustes_error": {
+        "mean": 0.0075500438901518864,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.0075500438901518864,
+        "max": 0.0075500438901518864
+      },
+      "wall_s": {
+        "mean": 965.1664000000001,
+        "sd": 9.040077354757583,
+        "n": 2,
+        "min": 958.7741,
+        "max": 971.5587
+      },
+      "peak_rss_mb": {
+        "mean": 17686.2,
+        "sd": 0.0,
+        "n": 2,
+        "min": 17686.2,
+        "max": 17686.2
+      },
+      "peak_rss_abs_mb": {
+        "mean": 27229.550000000003,
+        "sd": 0.21213203435544978,
+        "n": 2,
+        "min": 27229.4,
+        "max": 27229.7
+      }
+    },
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "dims": 2,
+      "threads": 48,
+      "seeds": [
+        0,
+        1
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.017903333333333334,
+        "sd": 9.899494936611508e-05,
+        "n": 2,
+        "min": 0.017833333333333336,
+        "max": 0.017973333333333334
+      },
+      "label_purity": {
+        "mean": 0.7039033333333333,
+        "sd": 0.0003818376618406465,
+        "n": 2,
+        "min": 0.7036333333333334,
+        "max": 0.7041733333333333
+      },
+      "trustworthiness": {
+        "mean": 0.9598609989642846,
+        "sd": 0.00015896779132206092,
+        "n": 2,
+        "min": 0.9597485917610504,
+        "max": 0.9599734061675186
+      },
+      "procrustes_error": {
+        "mean": 0.0075500438901518864,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.0075500438901518864,
+        "max": 0.0075500438901518864
+      },
+      "wall_s": {
+        "mean": 588.5264,
+        "sd": 8.729233213747948,
+        "n": 2,
+        "min": 582.3539,
+        "max": 594.6989
+      },
+      "peak_rss_mb": {
+        "mean": 17686.8,
+        "sd": 0.0,
+        "n": 2,
+        "min": 17686.8,
+        "max": 17686.8
+      },
+      "peak_rss_abs_mb": {
+        "mean": 27230.449999999997,
+        "sd": 0.49497474683109777,
+        "n": 2,
+        "min": 27230.1,
+        "max": 27230.8
+      }
+    },
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "dims": 3,
+      "threads": 16,
+      "seeds": [
+        0,
+        1
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.07243690476190476,
+        "sd": 2.323350852469885e-05,
+        "n": 2,
+        "min": 0.07242047619047619,
+        "max": 0.07245333333333333
+      },
+      "label_purity": {
+        "mean": 0.7989366666666667,
+        "sd": 0.000834386001800097,
+        "n": 2,
+        "min": 0.7983466666666668,
+        "max": 0.7995266666666667
+      },
+      "trustworthiness": {
+        "mean": 0.985811694898266,
+        "sd": 4.9165549579505766e-05,
+        "n": 2,
+        "min": 0.9857769296047576,
+        "max": 0.9858464601917745
+      },
+      "procrustes_error": {
+        "mean": 0.011927831030776428,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.011927831030776428,
+        "max": 0.011927831030776428
+      },
+      "wall_s": {
+        "mean": 563.41305,
+        "sd": 0.735744605824649,
+        "n": 2,
+        "min": 562.8928,
+        "max": 563.9333
+      },
+      "peak_rss_mb": {
+        "mean": 17719.5,
+        "sd": 0.0,
+        "n": 2,
+        "min": 17719.5,
+        "max": 17719.5
+      },
+      "peak_rss_abs_mb": {
+        "mean": 27099.1,
+        "sd": 0.14142135623782398,
+        "n": 2,
+        "min": 27099.0,
+        "max": 27099.2
+      }
+    },
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "dims": 3,
+      "threads": 48,
+      "seeds": [
+        0,
+        1
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.07243690476190476,
+        "sd": 2.323350852469885e-05,
+        "n": 2,
+        "min": 0.07242047619047619,
+        "max": 0.07245333333333333
+      },
+      "label_purity": {
+        "mean": 0.7989366666666667,
+        "sd": 0.000834386001800097,
+        "n": 2,
+        "min": 0.7983466666666668,
+        "max": 0.7995266666666667
+      },
+      "trustworthiness": {
+        "mean": 0.985811694898266,
+        "sd": 4.9165549579505766e-05,
+        "n": 2,
+        "min": 0.9857769296047576,
+        "max": 0.9858464601917745
+      },
+      "procrustes_error": {
+        "mean": 0.011927831030776428,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.011927831030776428,
+        "max": 0.011927831030776428
+      },
+      "wall_s": {
+        "mean": 331.78395,
+        "sd": 2.1851720859007573,
+        "n": 2,
+        "min": 330.2388,
+        "max": 333.3291
+      },
+      "peak_rss_mb": {
+        "mean": 17719.5,
+        "sd": 0.0,
+        "n": 2,
+        "min": 17719.5,
+        "max": 17719.5
+      },
+      "peak_rss_abs_mb": {
+        "mean": 27100.050000000003,
+        "sd": 0.49497474683109777,
+        "n": 2,
+        "min": 27099.7,
+        "max": 27100.4
+      }
+    },
+    {
+      "dataset": "atlas",
+      "engine": "uwot",
+      "dims": 2,
+      "threads": 16,
+      "seeds": [
+        0,
+        1
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.017705,
+        "sd": 0.0001579205144649949,
+        "n": 2,
+        "min": 0.017593333333333332,
+        "max": 0.017816666666666665
+      },
+      "label_purity": {
+        "mean": 0.7055,
+        "sd": 0.0005562573345335289,
+        "n": 2,
+        "min": 0.7051066666666667,
+        "max": 0.7058933333333335
+      },
+      "trustworthiness": {
+        "mean": 0.960642539507534,
+        "sd": 2.2386162965366186e-05,
+        "n": 2,
+        "min": 0.9606267100998964,
+        "max": 0.9606583689151715
+      },
+      "procrustes_error": {
+        "mean": 0.008101462623186523,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.008101462623186523,
+        "max": 0.008101462623186523
+      },
+      "wall_s": {
+        "mean": 1033.6652,
+        "sd": 36.34288438993245,
+        "n": 2,
+        "min": 1007.9669,
+        "max": 1059.3635
+      },
+      "peak_rss_mb": {
+        "mean": 79661.4,
+        "sd": 0.0,
+        "n": 2,
+        "min": 79661.4,
+        "max": 79661.4
+      },
+      "peak_rss_abs_mb": {
+        "mean": 89204.45,
+        "sd": 0.07071067812277065,
+        "n": 2,
+        "min": 89204.4,
+        "max": 89204.5
+      }
+    },
+    {
+      "dataset": "atlas",
+      "engine": "uwot",
+      "dims": 2,
+      "threads": 48,
+      "seeds": [
+        0,
+        1
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.017705,
+        "sd": 0.0001579205144649949,
+        "n": 2,
+        "min": 0.017593333333333332,
+        "max": 0.017816666666666665
+      },
+      "label_purity": {
+        "mean": 0.7055,
+        "sd": 0.0005562573345335289,
+        "n": 2,
+        "min": 0.7051066666666667,
+        "max": 0.7058933333333335
+      },
+      "trustworthiness": {
+        "mean": 0.960642539507534,
+        "sd": 2.2386162965366186e-05,
+        "n": 2,
+        "min": 0.9606267100998964,
+        "max": 0.9606583689151715
+      },
+      "procrustes_error": {
+        "mean": 0.008101462623186523,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.008101462623186523,
+        "max": 0.008101462623186523
+      },
+      "wall_s": {
+        "mean": 671.49455,
+        "sd": 0.39350492373025325,
+        "n": 2,
+        "min": 671.2163,
+        "max": 671.7728
+      },
+      "peak_rss_mb": {
+        "mean": 79661.9,
+        "sd": 0.0,
+        "n": 2,
+        "min": 79661.9,
+        "max": 79661.9
+      },
+      "peak_rss_abs_mb": {
+        "mean": 89205.95000000001,
+        "sd": 0.21213203435802222,
+        "n": 2,
+        "min": 89205.8,
+        "max": 89206.1
+      }
+    },
+    {
+      "dataset": "atlas",
+      "engine": "uwot",
+      "dims": 3,
+      "threads": 16,
+      "seeds": [
+        0,
+        1
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.07158999999999999,
+        "sd": 0.00022156012477179385,
+        "n": 2,
+        "min": 0.07143333333333332,
+        "max": 0.07174666666666667
+      },
+      "label_purity": {
+        "mean": 0.8002266666666666,
+        "sd": 0.00032055507413780346,
+        "n": 2,
+        "min": 0.8,
+        "max": 0.8004533333333332
+      },
+      "trustworthiness": {
+        "mean": 0.9859720573986837,
+        "sd": 7.516910555997105e-05,
+        "n": 2,
+        "min": 0.9859189048144065,
+        "max": 0.9860252099829608
+      },
+      "procrustes_error": {
+        "mean": 0.011549555595124491,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.011549555595124491,
+        "max": 0.011549555595124491
+      },
+      "wall_s": {
+        "mean": 691.7464,
+        "sd": 0.47574144238234595,
+        "n": 2,
+        "min": 691.41,
+        "max": 692.0828
+      },
+      "peak_rss_mb": {
+        "mean": 79483.6,
+        "sd": 0.0,
+        "n": 2,
+        "min": 79483.6,
+        "max": 79483.6
+      },
+      "peak_rss_abs_mb": {
+        "mean": 88943.45,
+        "sd": 0.07071067812277065,
+        "n": 2,
+        "min": 88943.4,
+        "max": 88943.5
+      }
+    },
+    {
+      "dataset": "atlas",
+      "engine": "uwot",
+      "dims": 3,
+      "threads": 48,
+      "seeds": [
+        0,
+        1
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.07158999999999999,
+        "sd": 0.00022156012477179385,
+        "n": 2,
+        "min": 0.07143333333333332,
+        "max": 0.07174666666666667
+      },
+      "label_purity": {
+        "mean": 0.8002266666666666,
+        "sd": 0.00032055507413780346,
+        "n": 2,
+        "min": 0.8,
+        "max": 0.8004533333333332
+      },
+      "trustworthiness": {
+        "mean": 0.9859720573986837,
+        "sd": 7.516910555997105e-05,
+        "n": 2,
+        "min": 0.9859189048144065,
+        "max": 0.9860252099829608
+      },
+      "procrustes_error": {
+        "mean": 0.011549555595124491,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.011549555595124491,
+        "max": 0.011549555595124491
+      },
+      "wall_s": {
+        "mean": 454.47625,
+        "sd": 3.9387969032434076,
+        "n": 2,
+        "min": 451.6911,
+        "max": 457.2614
+      },
+      "peak_rss_mb": {
+        "mean": 79471.75,
+        "sd": 16.758430714129407,
+        "n": 2,
+        "min": 79459.9,
+        "max": 79483.6
+      },
+      "peak_rss_abs_mb": {
+        "mean": 88944.9,
+        "sd": 0.14142135623525157,
+        "n": 2,
+        "min": 88944.8,
+        "max": 88945.0
+      }
+    }
+  ],
+  "pooled": [
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "dims": 2,
+      "threads": [
+        16,
+        48
+      ],
+      "seeds": [
+        0,
+        1
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.017903333333333334,
+        "sd": 8.082903768654632e-05,
+        "n": 4,
+        "min": 0.017833333333333336,
+        "max": 0.017973333333333334
+      },
+      "label_purity": {
+        "mean": 0.7039033333333333,
+        "sd": 0.00031176914536232514,
+        "n": 4,
+        "min": 0.7036333333333334,
+        "max": 0.7041733333333333
+      },
+      "trustworthiness": {
+        "mean": 0.9598609989642846,
+        "sd": 0.00012979665809209498,
+        "n": 4,
+        "min": 0.9597485917610504,
+        "max": 0.9599734061675186
+      },
+      "procrustes_error": {
+        "mean": 0.0075500438901518864,
+        "sd": 0.0,
+        "n": 2,
+        "min": 0.0075500438901518864,
+        "max": 0.0075500438901518864
+      },
+      "wall_s": {
+        "mean": 776.8464,
+        "sd": 217.57421117945026,
+        "n": 4,
+        "min": 582.3539,
+        "max": 971.5587
+      },
+      "peak_rss_mb": {
+        "mean": 17686.5,
+        "sd": 0.3464101615129353,
+        "n": 4,
+        "min": 17686.2,
+        "max": 17686.8
+      },
+      "peak_rss_abs_mb": {
+        "mean": 27230.0,
+        "sd": 0.605530070818497,
+        "n": 4,
+        "min": 27229.4,
+        "max": 27230.8
+      }
+    },
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "dims": 3,
+      "threads": [
+        16,
+        48
+      ],
+      "seeds": [
+        0,
+        1
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.07243690476190476,
+        "sd": 1.8970080273371788e-05,
+        "n": 4,
+        "min": 0.07242047619047619,
+        "max": 0.07245333333333333
+      },
+      "label_purity": {
+        "mean": 0.7989366666666669,
+        "sd": 0.0006812733176437347,
+        "n": 4,
+        "min": 0.7983466666666668,
+        "max": 0.7995266666666667
+      },
+      "trustworthiness": {
+        "mean": 0.985811694898266,
+        "sd": 4.014350313109906e-05,
+        "n": 4,
+        "min": 0.9857769296047576,
+        "max": 0.9858464601917745
+      },
+      "procrustes_error": {
+        "mean": 0.011927831030776428,
+        "sd": 0.0,
+        "n": 2,
+        "min": 0.011927831030776428,
+        "max": 0.011927831030776428
+      },
+      "wall_s": {
+        "mean": 447.5985,
+        "sd": 133.7377486775019,
+        "n": 4,
+        "min": 330.2388,
+        "max": 563.9333
+      },
+      "peak_rss_mb": {
+        "mean": 17719.5,
+        "sd": 0.0,
+        "n": 4,
+        "min": 17719.5,
+        "max": 17719.5
+      },
+      "peak_rss_abs_mb": {
+        "mean": 27099.575,
+        "sd": 0.623832242407641,
+        "n": 4,
+        "min": 27099.0,
+        "max": 27100.4
+      }
+    },
+    {
+      "dataset": "atlas",
+      "engine": "uwot",
+      "dims": 2,
+      "threads": [
+        16,
+        48
+      ],
+      "seeds": [
+        0,
+        1
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.017705,
+        "sd": 0.00012894156011901585,
+        "n": 4,
+        "min": 0.017593333333333332,
+        "max": 0.017816666666666665
+      },
+      "label_purity": {
+        "mean": 0.7055,
+        "sd": 0.00045418221176259663,
+        "n": 4,
+        "min": 0.7051066666666667,
+        "max": 0.7058933333333335
+      },
+      "trustworthiness": {
+        "mean": 0.960642539507534,
+        "sd": 1.8278225521312376e-05,
+        "n": 4,
+        "min": 0.9606267100998964,
+        "max": 0.9606583689151715
+      },
+      "procrustes_error": {
+        "mean": 0.008101462623186523,
+        "sd": 0.0,
+        "n": 2,
+        "min": 0.008101462623186523,
+        "max": 0.008101462623186523
+      },
+      "wall_s": {
+        "mean": 852.5798749999999,
+        "sd": 210.14958149956544,
+        "n": 4,
+        "min": 671.2163,
+        "max": 1059.3635
+      },
+      "peak_rss_mb": {
+        "mean": 79661.65,
+        "sd": 0.28867513459481287,
+        "n": 4,
+        "min": 79661.4,
+        "max": 79661.9
+      },
+      "peak_rss_abs_mb": {
+        "mean": 89205.20000000001,
+        "sd": 0.875595035775345,
+        "n": 4,
+        "min": 89204.4,
+        "max": 89206.1
+      }
+    },
+    {
+      "dataset": "atlas",
+      "engine": "uwot",
+      "dims": 3,
+      "threads": [
+        16,
+        48
+      ],
+      "seeds": [
+        0,
+        1
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.07158999999999999,
+        "sd": 0.00018090308434609006,
+        "n": 4,
+        "min": 0.07143333333333332,
+        "max": 0.07174666666666667
+      },
+      "label_purity": {
+        "mean": 0.8002266666666666,
+        "sd": 0.0002617321220325503,
+        "n": 4,
+        "min": 0.8,
+        "max": 0.8004533333333332
+      },
+      "trustworthiness": {
+        "mean": 0.9859720573986837,
+        "sd": 6.137531768111168e-05,
+        "n": 4,
+        "min": 0.9859189048144065,
+        "max": 0.9860252099829608
+      },
+      "procrustes_error": {
+        "mean": 0.011549555595124491,
+        "sd": 0.0,
+        "n": 2,
+        "min": 0.011549555595124491,
+        "max": 0.011549555595124491
+      },
+      "wall_s": {
+        "mean": 573.111325,
+        "sd": 137.00713428137905,
+        "n": 4,
+        "min": 451.6911,
+        "max": 692.0828
+      },
+      "peak_rss_mb": {
+        "mean": 79477.675,
+        "sd": 11.85000000000582,
+        "n": 4,
+        "min": 79459.9,
+        "max": 79483.6
+      },
+      "peak_rss_abs_mb": {
+        "mean": 88944.175,
+        "sd": 0.8421203397798244,
+        "n": 4,
+        "min": 88943.4,
+        "max": 88945.0
+      }
+    }
+  ],
+  "reference_rows": [],
+  "reference_pooled": [],
+  "determinism": [
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "seed": 0,
+      "dims": 2,
+      "threads": [
+        16,
+        48
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "seed": 0,
+      "dims": 3,
+      "threads": [
+        16,
+        48
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "seed": 1,
+      "dims": 2,
+      "threads": [
+        16,
+        48
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "seed": 1,
+      "dims": 3,
+      "threads": [
+        16,
+        48
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "atlas",
+      "engine": "uwot",
+      "seed": 0,
+      "dims": 2,
+      "threads": [
+        16,
+        48
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "atlas",
+      "engine": "uwot",
+      "seed": 0,
+      "dims": 3,
+      "threads": [
+        16,
+        48
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "atlas",
+      "engine": "uwot",
+      "seed": 1,
+      "dims": 2,
+      "threads": [
+        16,
+        48
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "atlas",
+      "engine": "uwot",
+      "seed": 1,
+      "dims": 3,
+      "threads": [
+        16,
+        48
+      ],
+      "bitwise_equal": true
+    }
+  ],
+  "gate": [
+    {
+      "check": "quality",
+      "dataset": "atlas",
+      "dims": 2,
+      "engine": "actionet",
+      "metric": "neighborhood_preservation",
+      "uwot_mean": 0.017705,
+      "uwot_sd": 0.00012894156011901585,
+      "new_mean": 0.017903333333333334,
+      "margin": 0.01,
+      "slack": 0.010198333333333335,
+      "pass": true
+    },
+    {
+      "check": "quality",
+      "dataset": "atlas",
+      "dims": 2,
+      "engine": "actionet",
+      "metric": "label_purity",
+      "uwot_mean": 0.7055,
+      "uwot_sd": 0.00045418221176259663,
+      "new_mean": 0.7039033333333333,
+      "margin": 0.01,
+      "slack": 0.008403333333333318,
+      "pass": true
+    },
+    {
+      "check": "quality",
+      "dataset": "atlas",
+      "dims": 2,
+      "engine": "actionet",
+      "metric": "trustworthiness",
+      "uwot_mean": 0.960642539507534,
+      "uwot_sd": 1.8278225521312376e-05,
+      "new_mean": 0.9598609989642846,
+      "margin": 0.01,
+      "slack": 0.009218459456750594,
+      "pass": true
+    },
+    {
+      "check": "quality",
+      "dataset": "atlas",
+      "dims": 3,
+      "engine": "actionet",
+      "metric": "neighborhood_preservation",
+      "uwot_mean": 0.07158999999999999,
+      "uwot_sd": 0.00018090308434609006,
+      "new_mean": 0.07243690476190476,
+      "margin": 0.01,
+      "slack": 0.010846904761904773,
+      "pass": true
+    },
+    {
+      "check": "quality",
+      "dataset": "atlas",
+      "dims": 3,
+      "engine": "actionet",
+      "metric": "label_purity",
+      "uwot_mean": 0.8002266666666666,
+      "uwot_sd": 0.0002617321220325503,
+      "new_mean": 0.7989366666666669,
+      "margin": 0.01,
+      "slack": 0.008710000000000218,
+      "pass": true
+    },
+    {
+      "check": "quality",
+      "dataset": "atlas",
+      "dims": 3,
+      "engine": "actionet",
+      "metric": "trustworthiness",
+      "uwot_mean": 0.9859720573986837,
+      "uwot_sd": 6.137531768111168e-05,
+      "new_mean": 0.985811694898266,
+      "margin": 0.01,
+      "slack": 0.009839637499582388,
+      "pass": true
+    },
+    {
+      "check": "wall_time",
+      "dataset": "atlas",
+      "dims": 2,
+      "threads": 16,
+      "engine": "actionet",
+      "uwot_mean_s": 1033.6652,
+      "new_mean_s": 965.1664000000001,
+      "ratio": 0.9337321213870798,
+      "pass": true,
+      "uwot_peak_rss_mb": 79661.4,
+      "new_peak_rss_mb": 17686.2
+    },
+    {
+      "check": "wall_time",
+      "dataset": "atlas",
+      "dims": 2,
+      "threads": 48,
+      "engine": "actionet",
+      "uwot_mean_s": 671.49455,
+      "new_mean_s": 588.5264,
+      "ratio": 0.8764425563841136,
+      "pass": true,
+      "uwot_peak_rss_mb": 79661.9,
+      "new_peak_rss_mb": 17686.8
+    },
+    {
+      "check": "wall_time",
+      "dataset": "atlas",
+      "dims": 3,
+      "threads": 16,
+      "engine": "actionet",
+      "uwot_mean_s": 691.7464,
+      "new_mean_s": 563.41305,
+      "ratio": 0.8144791935310397,
+      "pass": true,
+      "uwot_peak_rss_mb": 79483.6,
+      "new_peak_rss_mb": 17719.5
+    },
+    {
+      "check": "wall_time",
+      "dataset": "atlas",
+      "dims": 3,
+      "threads": 48,
+      "engine": "actionet",
+      "uwot_mean_s": 454.47625,
+      "new_mean_s": 331.78395,
+      "ratio": 0.7300358379563289,
+      "pass": true,
+      "uwot_peak_rss_mb": 79471.75,
+      "new_peak_rss_mb": 17719.5
+    }
+  ],
+  "samples": {
+    "atlas": {
+      "size": 10000,
+      "seed": 0,
+      "indices_sha256": "f632a5ab3d4a2c9a5be22cef927c0602b5ad64515e20ce75ebf64d361b836af5",
+      "n_without_graph_neighbors": 0,
+      "n_with_fewer_than_k": 7
+    }
+  },
+  "inputs_sha256": {
+    "atlas": {
+      "reduction": "9673545b1b3d36f4e85edbc8da2a47db2e70098bc97b1e28cc08f572be5f523e",
+      "footprint": "c131cd6abfca684bdbacf4834a705d48d1cf463db6ab47bed876ddc17ca5b935",
+      "graph_indptr": "3f27e788bb1c34637a1a93e441903342c6d093b2b21ec373cde4ce6a73a7506a",
+      "graph_indices": "112ca88610b682ee518c1773b3d1879e1a8fead318592625f9e7d4d9c080e980",
+      "graph_data": "09a41caae1dc75454b20fe096a34878955860652d0b358bd420eb3561d248b15",
+      "labels": "b1c1993f12d98750ceb6f24aa79d736af109863730708cc633e12005ab9fb1b0"
+    }
+  },
+  "timing": {},
+  "variants": [],
+  "step_size": [],
+  "coords_in_results": []
+}

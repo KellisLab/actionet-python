@@ -1,0 +1,353 @@
+{
+  "format_version": 1,
+  "generated_utc": "2027-01-01T22:13:55Z",
+  "environment": {
+    "captured_utc": "2027-01-01T22:13:55Z",
+    "git": {
+      "actionet-python": {
+        "sha": "4ba48b86cd6e46d0f8509e44283f0f88776a1c0f",
+        "branch": "HEAD",
+        "dirty": false
+      },
+      "libactionet": {
+        "sha": "d05e2d4e7feba95cb9b55fea71793654da49f1cf",
+        "branch": "HEAD",
+        "dirty": false
+      }
+    },
+    "machine": {
+      "platform": "Linux-7.0.0-1022-gcp-x86_64-with-glibc2.39",
+      "machine": "x86_64",
+      "cpu_count": 48,
+      "python": "3.12.3",
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz"
+    },
+    "build_info": {
+      "version": "0.5.0",
+      "git": {
+        "actionet_python": {
+          "sha": "4ba48b8",
+          "dirty": false
+        },
+        "libactionet": {
+          "sha": "d05e2d4",
+          "dirty": false
+        }
+      },
+      "compiler": {
+        "id": "GNU",
+        "version": "13.3.0",
+        "build_type": "Release",
+        "cxx_flags": "-O3 -DNDEBUG",
+        "march": "default"
+      },
+      "blas": "OpenBLAS",
+      "openmp": {
+        "runtime": "GNU",
+        "version": 201511,
+        "max_threads": 47,
+        "resolved_library": "/usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0"
+      },
+      "simd": "avx512",
+      "python": {
+        "version": "3.12.3",
+        "numpy": "2.6.0",
+        "scipy": "1.18.1",
+        "anndata": "0.13.5",
+        "h5py": "3.16.0"
+      },
+      "layout_engines": [
+        "uwot",
+        "actionet"
+      ]
+    }
+  },
+  "n_runs": 1,
+  "status_counts": {
+    "ok": 1
+  },
+  "skipped": [],
+  "failed": [],
+  "reference": null,
+  "reference_check": [],
+  "rows": [
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "dims": 2,
+      "threads": 48,
+      "seeds": [
+        0
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.022773333333333336,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.022773333333333336,
+        "max": 0.022773333333333336
+      },
+      "label_purity": {
+        "mean": 0.7615866666666666,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.7615866666666666,
+        "max": 0.7615866666666666
+      },
+      "trustworthiness": {
+        "mean": 0.9792415749557315,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9792415749557315,
+        "max": 0.9792415749557315
+      },
+      "procrustes_error": {
+        "mean": null,
+        "sd": null,
+        "n": 0
+      },
+      "wall_s": {
+        "mean": 2366.9534,
+        "sd": 0.0,
+        "n": 1,
+        "min": 2366.9534,
+        "max": 2366.9534
+      },
+      "peak_rss_mb": {
+        "mean": 17686.9,
+        "sd": 0.0,
+        "n": 1,
+        "min": 17686.9,
+        "max": 17686.9
+      },
+      "peak_rss_abs_mb": {
+        "mean": 27229.9,
+        "sd": 0.0,
+        "n": 1,
+        "min": 27229.9,
+        "max": 27229.9
+      }
+    },
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "dims": 3,
+      "threads": 48,
+      "seeds": [
+        0
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.08034444444444444,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.08034444444444444,
+        "max": 0.08034444444444444
+      },
+      "label_purity": {
+        "mean": 0.8026466666666667,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.8026466666666667,
+        "max": 0.8026466666666667
+      },
+      "trustworthiness": {
+        "mean": 0.9888851431626073,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9888851431626073,
+        "max": 0.9888851431626073
+      },
+      "procrustes_error": {
+        "mean": null,
+        "sd": null,
+        "n": 0
+      },
+      "wall_s": {
+        "mean": 1336.3503,
+        "sd": 0.0,
+        "n": 1,
+        "min": 1336.3503,
+        "max": 1336.3503
+      },
+      "peak_rss_mb": {
+        "mean": 17719.5,
+        "sd": 0.0,
+        "n": 1,
+        "min": 17719.5,
+        "max": 17719.5
+      },
+      "peak_rss_abs_mb": {
+        "mean": 27099.4,
+        "sd": 0.0,
+        "n": 1,
+        "min": 27099.4,
+        "max": 27099.4
+      }
+    }
+  ],
+  "pooled": [
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "dims": 2,
+      "threads": [
+        48
+      ],
+      "seeds": [
+        0
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.022773333333333336,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.022773333333333336,
+        "max": 0.022773333333333336
+      },
+      "label_purity": {
+        "mean": 0.7615866666666666,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.7615866666666666,
+        "max": 0.7615866666666666
+      },
+      "trustworthiness": {
+        "mean": 0.9792415749557315,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9792415749557315,
+        "max": 0.9792415749557315
+      },
+      "procrustes_error": {
+        "mean": null,
+        "sd": null,
+        "n": 0
+      },
+      "wall_s": {
+        "mean": 2366.9534,
+        "sd": 0.0,
+        "n": 1,
+        "min": 2366.9534,
+        "max": 2366.9534
+      },
+      "peak_rss_mb": {
+        "mean": 17686.9,
+        "sd": 0.0,
+        "n": 1,
+        "min": 17686.9,
+        "max": 17686.9
+      },
+      "peak_rss_abs_mb": {
+        "mean": 27229.9,
+        "sd": 0.0,
+        "n": 1,
+        "min": 27229.9,
+        "max": 27229.9
+      }
+    },
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "dims": 3,
+      "threads": [
+        48
+      ],
+      "seeds": [
+        0
+      ],
+      "neighborhood_preservation": {
+        "mean": 0.08034444444444444,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.08034444444444444,
+        "max": 0.08034444444444444
+      },
+      "label_purity": {
+        "mean": 0.8026466666666667,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.8026466666666667,
+        "max": 0.8026466666666667
+      },
+      "trustworthiness": {
+        "mean": 0.9888851431626073,
+        "sd": 0.0,
+        "n": 1,
+        "min": 0.9888851431626073,
+        "max": 0.9888851431626073
+      },
+      "procrustes_error": {
+        "mean": null,
+        "sd": null,
+        "n": 0
+      },
+      "wall_s": {
+        "mean": 1336.3503,
+        "sd": 0.0,
+        "n": 1,
+        "min": 1336.3503,
+        "max": 1336.3503
+      },
+      "peak_rss_mb": {
+        "mean": 17719.5,
+        "sd": 0.0,
+        "n": 1,
+        "min": 17719.5,
+        "max": 17719.5
+      },
+      "peak_rss_abs_mb": {
+        "mean": 27099.4,
+        "sd": 0.0,
+        "n": 1,
+        "min": 27099.4,
+        "max": 27099.4
+      }
+    }
+  ],
+  "reference_rows": [],
+  "reference_pooled": [],
+  "determinism": [
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "seed": 0,
+      "dims": 2,
+      "threads": [
+        48
+      ],
+      "bitwise_equal": true
+    },
+    {
+      "dataset": "atlas",
+      "engine": "actionet",
+      "seed": 0,
+      "dims": 3,
+      "threads": [
+        48
+      ],
+      "bitwise_equal": true
+    }
+  ],
+  "gate": [],
+  "samples": {
+    "atlas": {
+      "size": 10000,
+      "seed": 0,
+      "indices_sha256": "f632a5ab3d4a2c9a5be22cef927c0602b5ad64515e20ce75ebf64d361b836af5",
+      "n_without_graph_neighbors": 0,
+      "n_with_fewer_than_k": 7
+    }
+  },
+  "inputs_sha256": {
+    "atlas": {
+      "reduction": "9673545b1b3d36f4e85edbc8da2a47db2e70098bc97b1e28cc08f572be5f523e",
+      "footprint": "c131cd6abfca684bdbacf4834a705d48d1cf463db6ab47bed876ddc17ca5b935",
+      "graph_indptr": "3f27e788bb1c34637a1a93e441903342c6d093b2b21ec373cde4ce6a73a7506a",
+      "graph_indices": "112ca88610b682ee518c1773b3d1879e1a8fead318592625f9e7d4d9c080e980",
+      "graph_data": "09a41caae1dc75454b20fe096a34878955860652d0b358bd420eb3561d248b15",
+      "labels": "b1c1993f12d98750ceb6f24aa79d736af109863730708cc633e12005ab9fb1b0"
+    }
+  },
+  "timing": {},
+  "variants": [],
+  "step_size": [],
+  "coords_in_results": []
+}

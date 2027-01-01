@@ -62,12 +62,16 @@ steps:
     portable: {"*": "T2"}
   layout_actionet:
     # The new engine's batch layout is bitwise equal for every thread count, so its values are
-    # gated: exact (T0) on the machine of the golden. Across platforms the layout amplifies
-    # rounding differences; soft until the Linux check (linux_mkl/PL_LINUX_CHECK.md) has measured it.
+    # gated: exact (T0) on the machine of the golden. Across platforms they are not portable: the
+    # Linux x86-64 builds (GCC 13, Clang 18, MKL, conda-forge GCC 16) agree bitwise with each other,
+    # but differ from the macOS arm64 golden by a Procrustes error of 0.097 in 2D and 0.0048 in 3D;
+    # a build with FMA moves them (PL Linux check, 2027-01-01). So values are reported (xfail), and
+    # a wrong shape or a non-finite value fails.
     gate_layout_values: true
-    portable: {"*": "soft:T2"}
+    portable: {"*": "report"}
   colors_actionet:
-    portable: {"*": "soft:T2"}
+    # Golden-fed from layout_actionet: T1 on Linux (GCC, Clang, MKL, conda-forge), 2027-01-01.
+    portable: {"*": "T2"}
   batch_correction:
     # Since P7.2 the new columns of A and B no longer depend on rounding. Everything else is T1 on Linux.
     portable: {"*": "T2", "input/counts_sha256": "T0", "*/correction_rank": "T0", "grouped/groups": "T0"}

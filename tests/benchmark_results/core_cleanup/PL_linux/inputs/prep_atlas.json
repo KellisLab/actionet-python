@@ -1,0 +1,138 @@
+{
+  "prep_version": 1,
+  "dataset": "atlas",
+  "source": {
+    "path": "/data/tau_project/tmp/adata_agg_ALL_fil.h5ad",
+    "resolved": "/data/tau_project/tmp/adata_agg_ALL_fil.h5ad",
+    "size": 87592517716,
+    "mtime": 1795588430
+  },
+  "n_obs": 1484428,
+  "n_vars": 28852,
+  "nnz": 5443812846,
+  "label_key": "full_label",
+  "label_categories": [
+    "DA.ALDH1A1",
+    "DA.CALB1",
+    "GABA.5HT3aR.CDH4_RELN",
+    "GABA.5HT3aR.DISC1_CCK",
+    "GABA.5HT3aR.DISC1_RELN",
+    "GABA.5HT3aR.VIP_CLSTN2",
+    "GABA.5HT3aR.VIP_HTR2C",
+    "GABA.5HT3aR.VIP_LAMA3",
+    "GABA.5HT3aR.VIP_TRPM3",
+    "GABA.5HT3aR.VIP_ZBTB20",
+    "GABA.MEIS2",
+    "GABA.PV.PVALB_CEMIP",
+    "GABA.PV.PVALB_MYBPC1",
+    "GABA.PV.PVALB_PTHLH",
+    "GABA.RMST.EBF2_FOXP2",
+    "GABA.RMST.GATA3_PAX5",
+    "GABA.RMST.GATA3_SEMA5A",
+    "GABA.RMST.GATA3_SIX3",
+    "GABA.Rose.LAMP5_CA3",
+    "GABA.Rose.LAMP5_PMEPA1",
+    "GABA.SOM.SST_ADAMTS19",
+    "GABA.SOM.SST_BRINP3",
+    "GABA.SOM.SST_GALNT14",
+    "GABA.SOM.SST_NPY",
+    "Glia.Astro.ILVP",
+    "Glia.Astro.PP",
+    "Glia.OPC",
+    "Glia.Oligo.MF",
+    "Glia.Oligo.Mat",
+    "Glia.Oligo.NF",
+    "Glia.Oligo.TR",
+    "Glut.L2_L3.CUX2_RASGRF2",
+    "Glut.L3_L5.CUX2_RORB",
+    "Glut.L3_L5.SCN4B_NEFH",
+    "Glut.L4_L5.RORB_FOXO1",
+    "Glut.L4_L5.RORB_POU3F2",
+    "Glut.L4_L6.RORB_ADGRL4",
+    "Glut.L4_L6.RORB_LRRK1",
+    "Glut.L5.PCP4_NXPH2",
+    "Glut.L5.VAT1L",
+    "Glut.L5_L6.THEMIS_NR4A2",
+    "Glut.L5_L6.THEMIS_TMEM233",
+    "Glut.L6.TLE4_CCBE1",
+    "Glut.L6.TLE4_MEGF11",
+    "Glut.L6.TLE4_SEMA3D",
+    "Glut.RMST.EBF2_FOXP2",
+    "Glut.RMST.FOXP2_SIM1",
+    "Glut.RMST.PAX5",
+    "Glut.SLC17A7",
+    "Imm.Lymph",
+    "Imm.Micro",
+    "Imm.Micro.Prl",
+    "Imm.PVM",
+    "Vasc.Endo.Art",
+    "Vasc.Endo.Cap",
+    "Vasc.Endo.Ven",
+    "Vasc.Fibro",
+    "Vasc.Mural.Peri",
+    "Vasc.Mural.SMC"
+  ],
+  "n_unlabeled": 0,
+  "reduction_shape": [
+    1484428,
+    30
+  ],
+  "footprint_shape": [
+    1484428,
+    18
+  ],
+  "graph": {
+    "nnz": 1102453886,
+    "dtype": "float32",
+    "index_dtype": "int32",
+    "degree_min": 0,
+    "degree_median": 713.0,
+    "degree_max": 3258,
+    "n_isolated": 20
+  },
+  "sha256": {
+    "reduction": "9673545b1b3d36f4e85edbc8da2a47db2e70098bc97b1e28cc08f572be5f523e",
+    "footprint": "c131cd6abfca684bdbacf4834a705d48d1cf463db6ab47bed876ddc17ca5b935",
+    "graph_indptr": "3f27e788bb1c34637a1a93e441903342c6d093b2b21ec373cde4ce6a73a7506a",
+    "graph_indices": "112ca88610b682ee518c1773b3d1879e1a8fead318592625f9e7d4d9c080e980",
+    "graph_data": "09a41caae1dc75454b20fe096a34878955860652d0b358bd420eb3561d248b15",
+    "labels": "b1c1993f12d98750ceb6f24aa79d736af109863730708cc633e12005ab9fb1b0"
+  },
+  "recipe": {
+    "normalize": "lazy transform on the backed, read-only file (create_lazy_transform defaults = normalize_anndata defaults); not _prepare_main's in-memory normalize_anndata, which exceeded 188 GB",
+    "reduce_kernel": {
+      "n_components": 30,
+      "svd_algorithm": "auto",
+      "seed": 0,
+      "resolved": "halko",
+      "lazy_transform": true
+    },
+    "run_action": "run_actionet step 1 arguments (k_min=2, k_max=30, return_c_matrices=False)",
+    "build_network": "run_actionet step 2 defaults (k*nn, jsd, density 1) with deterministic=False; deterministic=True inserts on one thread and had not finished after 2.8 h at 1.48M cells",
+    "diffusion": "run_actionet step 4 (H_merged, pagerank)",
+    "batch_correction": "none (as the harness and perf_baseline)",
+    "script": "/data/actionet_pl_check/work/prep_atlas_backed.py"
+  },
+  "threads": 48,
+  "timings_s": {
+    "read_backed": 10.332,
+    "lazy_transform": 40.867,
+    "reduce_kernel": 158.678,
+    "run_action": 932.471,
+    "build_network": 968.44,
+    "diffusion": 5.361
+  },
+  "created_utc": "2027-01-01T15:48:29Z",
+  "git": {
+    "actionet-python": {
+      "sha": "4ba48b86cd6e46d0f8509e44283f0f88776a1c0f",
+      "branch": "HEAD",
+      "dirty": false
+    },
+    "libactionet": {
+      "sha": "d05e2d4e7feba95cb9b55fea71793654da49f1cf",
+      "branch": "HEAD",
+      "dirty": false
+    }
+  }
+}

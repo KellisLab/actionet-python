@@ -1,0 +1,170 @@
+{
+  "format_version": 1,
+  "dataset": "scale_subset_25k",
+  "engine": "actionet",
+  "threads": 48,
+  "seed": 1,
+  "epochs": 100,
+  "epochs_3d": 50,
+  "layout_kwargs": {
+    "method": "umap",
+    "min_dist": 1.0,
+    "spread": 1.0
+  },
+  "child_env_extra": {},
+  "sample": {
+    "size": 10000,
+    "seed": 0,
+    "indices_sha256": "d680dd53df1199b47dc01285838a2c01f907172ccac96bc3e1e0514ff8fb30d0",
+    "n_without_graph_neighbors": 0,
+    "n_with_fewer_than_k": 24
+  },
+  "inputs_sha256": {
+    "reduction": "6e11b5c913e55d7c7969ba55bf3a8c0ac6e718633d4a120f2d99e768062499e6",
+    "footprint": "7388a4a008aa1e80dd692a3dee194fb6b649665fb4f2c7954c308ec6df6775bd",
+    "graph_indptr": "3c4d8dd8197d878464d9164c4e528b3b72918c6292efd7e4c262f4f298af7310",
+    "graph_indices": "1752c8f1b8868952e3a9e77c0d196a52dac9a80a808f8dd74f6a4f351889c8fe",
+    "graph_data": "4f7c2d3ee0a705d0ac3ee622c3b508c9beba0799e0c81d007173ac3a427c17df",
+    "labels": "78f337fe94dccb13545022a5a93198b6856697bebbdf1b4996f6345103cf26e2"
+  },
+  "label_key": "CellType",
+  "n_obs": 25000,
+  "started_utc": "2027-01-01T12:06:04Z",
+  "loadavg_start": [
+    12.11,
+    6.16,
+    5.01
+  ],
+  "external_busy_cores": 0.97,
+  "status": "ok",
+  "dims": {
+    "2": {
+      "n_epochs": 100,
+      "wall_s": 3.0074,
+      "peak_rss_mb": 108.5,
+      "peak_rss_abs_mb": 369.7,
+      "rss_before_mb": 261.2,
+      "coords_file": "t48_s1_2d.npy",
+      "coords_sha256": "df25315faa136873c941fa6b9c8d8d7a838f8f3cebf8eb7af5ea72487acc30b8",
+      "coords_dtype": "float64",
+      "coords_shape": [
+        25000,
+        2
+      ],
+      "finite": true,
+      "uns_params": {
+        "engine": "actionet",
+        "network_key": "actionet",
+        "initial_coords": "array",
+        "method": "umap",
+        "n_components": 2,
+        "spread": 1.0,
+        "min_dist": 1.0,
+        "n_epochs": 100,
+        "learning_rate": 1.0,
+        "repulsion_strength": 1.0,
+        "negative_sample_rate": 3.0,
+        "batch": true,
+        "a": 0.0,
+        "b": 0.0,
+        "opt_method": "adam",
+        "alpha": -1.0,
+        "beta1": 0.5,
+        "beta2": 0.9,
+        "eps": 1e-07,
+        "seed": 1,
+        "resolved_n_epochs": 100,
+        "resolved_alpha": 1.0,
+        "resolved_opt_method": "adam",
+        "resolved_a": 0.11496659295008897,
+        "resolved_b": 1.9292938237601442
+      },
+      "metrics": {
+        "neighborhood_preservation": 0.14785062437562438,
+        "neighborhood_preservation_n": 10000,
+        "label_purity": 0.9939533333333335,
+        "label_purity_n": 10000,
+        "trustworthiness": 0.9742444074705155,
+        "procrustes_error": 0.07595116062557326,
+        "metrics_s": 2.32
+      }
+    },
+    "3": {
+      "n_epochs": 50,
+      "wall_s": 1.6692,
+      "peak_rss_mb": 107.0,
+      "peak_rss_abs_mb": 369.9,
+      "rss_before_mb": 262.8,
+      "coords_file": "t48_s1_3d.npy",
+      "coords_sha256": "a09be1d37199463a6f5e872da6eafd5d8a81e4b0fe84f1bd8f8c8e5ca5348938",
+      "coords_dtype": "float64",
+      "coords_shape": [
+        25000,
+        3
+      ],
+      "finite": true,
+      "uns_params": {
+        "engine": "actionet",
+        "network_key": "actionet",
+        "initial_coords": "array",
+        "method": "umap",
+        "n_components": 3,
+        "spread": 1.0,
+        "min_dist": 1.0,
+        "n_epochs": 50,
+        "learning_rate": 1.0,
+        "repulsion_strength": 1.0,
+        "negative_sample_rate": 3.0,
+        "batch": true,
+        "a": 0.0,
+        "b": 0.0,
+        "opt_method": "adam",
+        "alpha": -1.0,
+        "beta1": 0.5,
+        "beta2": 0.9,
+        "eps": 1e-07,
+        "seed": 1,
+        "resolved_n_epochs": 50,
+        "resolved_alpha": 1.0,
+        "resolved_opt_method": "adam",
+        "resolved_a": 0.11496659295008897,
+        "resolved_b": 1.9292938237601442
+      },
+      "metrics": {
+        "neighborhood_preservation": 0.23833084332334334,
+        "neighborhood_preservation_n": 10000,
+        "label_purity": 0.9970733333333334,
+        "label_purity_n": 10000,
+        "trustworthiness": 0.9845879268985332,
+        "procrustes_error": 0.06729140652645318,
+        "metrics_s": 2.27
+      }
+    }
+  },
+  "build_git": {
+    "actionet_python": {
+      "sha": "4ba48b8",
+      "dirty": false
+    },
+    "libactionet": {
+      "sha": "d05e2d4",
+      "dirty": false
+    }
+  },
+  "child_ru_maxrss_mb": 352.0,
+  "child_wall_s": 6.45,
+  "child_env_threads": {
+    "OMP_NUM_THREADS": "48",
+    "OPENBLAS_NUM_THREADS": "48",
+    "MKL_NUM_THREADS": "48",
+    "VECLIB_MAXIMUM_THREADS": "48"
+  },
+  "finished_utc": "2027-01-01T12:06:11Z",
+  "loadavg_end": [
+    15.06,
+    6.87,
+    5.25
+  ],
+  "metrics_version": 1,
+  "k": 15
+}

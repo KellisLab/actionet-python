@@ -1,6 +1,6 @@
 # PL on Linux: the new layout engine beside uwot
 
-**Status:** to run. Results go into `PL_LINUX_RESULTS.md` next to this file, with a summary in
+**Status:** run on 2027-01-01. Results: [PL_LINUX_RESULTS.md](PL_LINUX_RESULTS.md), with a summary in
 [RESULTS.md](../RESULTS.md) and in the Results of [PL_umap_layout.md](../PL_umap_layout.md).
 
 PL Stage 1 was developed and gated on arm64 macOS with Apple clang and Accelerate. This check covers what could not be tested

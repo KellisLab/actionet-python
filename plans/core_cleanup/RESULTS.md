@@ -2774,8 +2774,7 @@ Changelog:
   Plan: [PL_umap_layout.md](PL_umap_layout.md); spec: [PL_umap_layout_spec.md](PL_umap_layout_spec.md) (revision 4); decision:
   `context/DECISIONS.md`, "A second layout engine beside uwot" (draft, D24). Merged into `dev-core-cleanup` after Stage 1 (user,
   2027-01-01), because other branches build on it; uwot stays the default, and Stage 3 removes it.
-- Machine: macOS arm64 (M4 Pro, 14 CPUs, 48 GB), Apple Clang, Accelerate, LLVM OpenMP. Linux: [linux_mkl/PL_LINUX_CHECK.md](linux_mkl/PL_LINUX_CHECK.md),
-  not run yet.
+- Machine: macOS arm64 (M4 Pro, 14 CPUs, 48 GB), Apple Clang, Accelerate, LLVM OpenMP. Linux: "Linux check" below (2027-01-01).
 - Evidence: `tests/benchmark_results/core_cleanup/PL_reference/` (uwot, PL.1), `PL_gate/` (PL.5, with its addendum) and
   `PL6_final/` (the final engine). Datasets: `small_full` (6,790 cells), `scale_subset_25k`, `scale_subset_200k`; seeds 0-2; the
   run_actionet recipe (2D, then 3D from the 2D result, 100 and 50 epochs) unless marked.
@@ -2789,7 +2788,7 @@ Changelog:
 | Speed (interleaved, new / uwot) | 25k: 0.84 (1 thread), 0.62 (4), 0.52 (14); 200k: 0.82 (1, not interleaved), 0.68 (4), 0.64 (14), 2D | - |
 | Memory, 200k 2D layout call | 1.81 GB against 11.7 GB | - |
 | `run_actionet` with the new engine: 200 epochs | 200k 2D label purity 0.998 and trustworthiness 0.970, against 0.960 and 0.949 at 100 epochs (either engine); about twice the time of 100 | T3 (new default, new engine only) |
-| New goldens `layout_actionet`, `colors_actionet` (`synthetic_small`) | Captured twice byte-identically; layout values gated (T0 on this machine, `soft:T2` elsewhere until the Linux check) | T0 |
+| New goldens `layout_actionet`, `colors_actionet` (`synthetic_small`) | Captured twice byte-identically; layout values gated (T0 on this machine; across platforms `report`, colors `T2`, set by the Linux check) | T0 |
 
 - **Gate (PL.5, the engine before PL.6):** 18 of 18 rows, smallest slack +0.0094; 0.55-0.86x uwot's time; step sizes observed with a
   replay of the engine's epoch loop (`PL_gate/step_size_observer.cpp`). Variants: attraction factor 1 passes with less slack
@@ -2811,6 +2810,29 @@ Changelog:
   `compute_node_colors` `"colors_actionet"` by default, the keys of `run_actionet` and the plots (T0 for the goldens).
 - **Suites** (feature tip, full build): Python 3,276 passed and 8 skipped, with uwot and with `ACTIONET_LAYOUT_ENGINE=actionet` as
   the default; `tests/core_cleanup` 26 passed; ctest 25 of 25.
+
+### Linux check
+
+[linux_mkl/PL_LINUX_RESULTS.md](linux_mkl/PL_LINUX_RESULTS.md) (2027-01-01, `4ba48b8` / `d05e2d4`): Xeon 8581C, 48 threads. Evidence:
+`tests/benchmark_results/core_cleanup/PL_linux/`. Correct and deterministic everywhere; two expectations not met. User, 2027-01-01: the atlas
+memory is accepted; a clean-room agent gives the engine a faster power.
+
+- **Builds:** GCC 13 with OpenBLAS, Clang 18, GCC 13 with MKL and Intel OpenMP, conda-forge GCC 16 with one HDF5, and GCC without uwot. 0 warnings,
+  also under `-Wall -Wextra -Wpedantic` in the new files. Python 3,283 passed in both engine modes (conda-forge 3,271; without uwot 3,257 with the
+  `requires_uwot` tests skipped), ctest 25 of 25 (conda-forge 24: `jsd_distance` with GCC 16, as in P9).
+- **Determinism:** both engines bitwise equal at 1, 4, 16 and 48 threads on every dataset, and at 16 and 48 on the atlas. The five portable builds
+  give the same layout bytes.
+- **Quality:** 18 of 18 rows (smallest slack +0.0099) and 6 of 6 on the atlas (+0.0084).
+- **Atlas** (1.48M cells, 1.1 billion edges): 17.7 GB against uwot's 79.7 GB, above the target of about 13 GB. The cost per edge equals that at 200k
+  (16 bytes); the `k*nn` graph is denser than the target assumed. 0.73-0.93x uwot's time. **200 epochs are enough:** 400 improve every metric by less
+  than 0.005.
+- **Speed, interleaved:** 0.61-0.93x uwot at 16 and 48 threads, but **1.05-1.23x at one thread**. The exact power: uwot's approximation saves 28% with
+  glibc and nothing on macOS; against uwot with the exact power the new engine takes 0.88x.
+- **Across platforms:** against the macOS goldens the new layout is T3 (Procrustes 0.097 in 2D); a build with FMA moves it to 0.0066. The portable
+  tier of `layout_actionet` is now `report` (values reported, shape and finiteness fail), `colors_actionet` `T2` (measured T1). End to end on
+  `small_full`, both engines differ from macOS like two seeds, with the same metrics.
+- **The benchmark's atlas recipe does not fit 188 GB** (in-memory normalization), and `deterministic=True` networks take hours at this size. The
+  cache was built backed with the lazy transform and with `deterministic=False`, and is shared by both engines.
 
 Changelog (for when the branch merges):
 

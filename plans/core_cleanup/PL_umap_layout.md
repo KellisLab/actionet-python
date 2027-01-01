@@ -3,8 +3,9 @@
 **Status (2027-01-01):** Stage 1 done on macOS and **merged into `dev-core-cleanup`** (user,
 2027-01-01: other branches build on it). The PL.5 gate passed and the maintainer signed off on
 internal use; PL.6 is done, with the defaults decided after the gate ("PL.6 defaults"). uwot stays
-the default, and no release ships before it is removed. Open in Stage 1: the Linux check
-([PL_LINUX_CHECK.md](linux_mkl/PL_LINUX_CHECK.md)). Stages 2 and 3 continue from `dev-core-cleanup`.
+the default, and no release ships before it is removed. The Linux check ran on 2027-01-01
+([PL_LINUX_RESULTS.md](linux_mkl/PL_LINUX_RESULTS.md)): correct and deterministic everywhere, with two results for the
+maintainer (one-thread speed, atlas memory). Stages 2 and 3 continue from `dev-core-cleanup`.
 
 **Status (2026-12-31):** Stage 1 started. On 2026-12-31 the user restructured PL from a replacement
 into a feature. The new engine is built on its own branch and runs beside uwot. uwot stays intact, is
@@ -115,8 +116,9 @@ Decided after the PL.5 gate and its addendum (`tests/benchmark_results/core_clea
   | 200 | 0.2665 / 0.9673 | 0.1572 / 0.9971 | 0.9978 / 0.9697 | 51.6 |
   | 500 | 0.2691 / 0.9674 | 0.1620 / 0.9973 | 0.9983 / 0.9707 | 152.7 (under load) |
 
-  The atlas (1.48M cells) is measured at 200 and 400 epochs in the Linux check before the default is
-  final for very large data.
+  The atlas (1.48M cells) was measured at 200 and 400 epochs in the Linux check: 400 improve every metric
+  by less than 0.005 (2D label purity 0.758 -> 0.762) at twice the time, so 200 stay the default at every
+  size.
 - **Default keys** (user, 2027-01-01, on `dev-core-cleanup`): `layout_network` writes
   `f"{method}_{n_components}d_{network_key}"` and `compute_node_colors` `"colors_actionet"`, the keys of
   `run_actionet` and the plots (`context/DECISIONS.md`, "Default layout and color keys are those of
@@ -608,7 +610,8 @@ first run.
   - the run_actionet recipe with the new engine and its default epochs (200 / 100), in a state of
     their own, so the uwot `colors` step never sees them;
   - a golden for `synthetic_small`. Its layout values are gated (`gate_layout_values`): T0 on the
-    golden's machine; `soft:T2` across platforms until the Linux check has measured them;
+    golden's machine; `soft:T2` across platforms until the Linux check has measured them (since the check:
+    `report`, and `T2` for `colors_actionet`);
   - a check that batch output is equal at 1 and 4 threads (`test_goldens.py`).
 - **Records:** a draft entry in both `DECISIONS.md` files, `RESULTS.md`, and the R notes in
   `src/libactionet/TODO.md`.
@@ -699,10 +702,21 @@ The numbers are in [RESULTS.md](RESULTS.md), "PL - A second layout engine beside
   `layout_network` docstring, draft D24 entries, the R notes, [PL_FIELD_TESTS.md](PL_FIELD_TESTS.md). The gate on the final
   engine passes again (smallest slack +0.0090).
 - **Merged** into `dev-core-cleanup` in both repos and pushed with `feature/umap-layout` (user, 2027-01-01).
-- **Open in Stage 1:** the Linux check.
+- **Linux check** (2027-01-01, [PL_LINUX_RESULTS.md](linux_mkl/PL_LINUX_RESULTS.md), evidence in
+  `tests/benchmark_results/core_cleanup/PL_linux/`): five builds (GCC, Clang, MKL, conda-forge, without uwot) pass with 0
+  warnings; both engines bitwise equal at 1-48 threads; 24 of 24 quality rows, the atlas included; 200 atlas epochs are
+  enough. The portable tier of the new goldens is set: `layout_actionet` `report`, `colors_actionet` `T2`.
+  Decisions (user, 2027-01-01):
+  - **Faster power, clean room.** On one thread the new engine takes 1.05-1.23x uwot's time (0.61-0.93x from 16 threads
+    on). uwot's approximate power saves 28% with glibc; against uwot with the exact power the new engine takes 0.88x. A
+    clean-room agent gives the engine a faster power, with a spec revision.
+  - **Atlas memory accepted.** The atlas layout takes 17.7 GB (uwot 79.7 GB), above the target of about 13 GB, at the 16
+    bytes per edge of 200k; the `k*nn` graph of 1.48M cells has 1.1 billion edges.
+  - Open, not decided: the benchmark's atlas input recipe needs more than 188 GB, and `deterministic=True` networks take
+    hours at that size.
 - **Follow-ups (not blocking):** balance of the pass-B schedule; scratch memory for layouts of other than 2 or 3 dimensions;
-  in-place speed (only if field tests use it); the portable tier of the new goldens after the Linux check; a `.gitignore`
-  exception for `tests/benchmark_results/` (results are added with `-f`).
+  in-place speed (only if field tests use it); a `.gitignore` exception for `tests/benchmark_results/` (results are added
+  with `-f`).
 
 ### PL.3/PL.4 implementer: sources consulted
 

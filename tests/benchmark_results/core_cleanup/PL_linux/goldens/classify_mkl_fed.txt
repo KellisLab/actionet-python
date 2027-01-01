@@ -1,0 +1,24 @@
+| dataset | step | tier | limiting items |
+|---|---|---|---|
+| synthetic_small | reduce_kernel | missing |  |
+| synthetic_small | run_action | missing |  |
+| synthetic_small | build_network | missing |  |
+| synthetic_small | centrality | missing |  |
+| synthetic_small | diffusion | missing |  |
+| synthetic_small | layout | missing |  |
+| synthetic_small | colors | missing |  |
+| synthetic_small | layout_actionet | T3 | `umap_2d` (finite=True, max_abs_diff=3.975, max_rel_diff=146.6); `umap_3d` (finite=True, max_abs_diff=0.1988, max_rel_diff=476.2) |
+| synthetic_small | colors_actionet | T1 | `colors_layout` (max_abs_diff=2.684e-14, max_rel_diff=3.879e-12, n_diff=1953) |
+| synthetic_small | batch_correction | missing |  |
+| synthetic_small | imputation | missing |  |
+
+## synthetic_small/layout_actionet
+step=layout_actionet mode=- classified=T3 hard_fail=0 soft_fail=0
+  ok    input/counts_sha256                checksum   expect=T3       got=T0  
+  ok    umap_2d                            layout     expect=T3       got=T3  finite=True, max_abs_diff=3.975, max_rel_diff=146.6, n_diff=2400, procrustes_rel_err=0.09739
+  ok    umap_3d                            layout     expect=T3       got=T3  finite=True, max_abs_diff=0.1988, max_rel_diff=476.2, n_diff=3600, procrustes_rel_err=0.004805
+
+## synthetic_small/colors_actionet
+step=colors_actionet mode=- classified=T1 hard_fail=0 soft_fail=0
+  ok    colors_layout                      colors     expect=T3       got=T1  max_abs_diff=2.684e-14, max_rel_diff=3.879e-12, n_diff=1953
+  ok    input/counts_sha256                checksum   expect=T3       got=T0  

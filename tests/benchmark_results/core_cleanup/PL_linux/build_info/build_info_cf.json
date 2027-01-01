@@ -1,0 +1,92 @@
+{
+ "version": "0.5.0",
+ "git": {
+  "actionet_python": {
+   "sha": "4ba48b8",
+   "dirty": false
+  },
+  "libactionet": {
+   "sha": "d05e2d4",
+   "dirty": false
+  }
+ },
+ "compiler": {
+  "id": "GNU",
+  "version": "16.2.0",
+  "build_type": "Release",
+  "cxx_flags": "-fvisibility-inlines-hidden -fmessage-length=0 -march=nocona -mtune=haswell -ftree-vectorize -fPIC -fstack-protector-strong -fno-plt -O2 -ffunction-sections -pipe -isystem /data/actionet_pl_check/work/cf_env2/include -O3 -DNDEBUG",
+  "march": "nocona",
+  "lto_core": true,
+  "lto_library": false
+ },
+ "blas": {
+  "vendor": "OpenBLAS",
+  "bla_vendor": "OpenBLAS",
+  "libraries": [
+   "/data/actionet_pl_check/work/cf_env2/lib/libopenblas.so"
+  ],
+  "lapack_libraries": [
+   "/data/actionet_pl_check/work/cf_env2/lib/libopenblas.so",
+   "/data/actionet_pl_check/work/cf_env2/lib/libopenblas.so"
+  ],
+  "cblas_include_dir": "/data/actionet_pl_check/work/cf_env2/include",
+  "mkl_headers": false,
+  "accelerate": false,
+  "mkl_rt": false,
+  "mkl_threading_layer": null,
+  "mkl_interface_layer": null
+ },
+ "openmp": {
+  "runtime": "GNU",
+  "library": "/data/actionet_pl_check/work/cf_env2/lib/libgomp.so",
+  "version": 202111,
+  "max_threads": 48,
+  "resolved_library": "/data/actionet_pl_check/work/cf_env2/lib/libgomp.so.1.0.0",
+  "loaded_runtimes": [
+   "/data/actionet_pl_check/work/cf_env2/lib/libgomp.so.1.0.0"
+  ]
+ },
+ "armadillo": {
+  "version": "15.8.1",
+  "arma_64bit_word": true,
+  "openmp_threads": 256,
+  "no_debug": false,
+  "use_openmp": true,
+  "blas_long_long": false
+ },
+ "simd": {
+  "hnswlib": "sse",
+  "jsd": "avx512",
+  "macros": {
+   "__AVX512F__": false,
+   "__AVX2__": false,
+   "__AVX__": false,
+   "__SSE2__": true,
+   "__ARM_NEON": false
+  }
+ },
+ "hdf5": {
+  "compile_version": "2.3.1",
+  "runtime_version": "2.3.1",
+  "resolved_library": "/data/actionet_pl_check/work/cf_env2/lib/libhdf5.so.320.3.1",
+  "loaded_libraries": [
+   "/data/actionet_pl_check/work/cf_env2/lib/libhdf5.so.320.3.1"
+  ]
+ },
+ "layout_engines": [
+  "uwot",
+  "actionet"
+ ],
+ "cuda": false,
+ "python": {
+  "version": "3.12.16",
+  "implementation": "CPython",
+  "platform": "Linux-7.0.0-1022-gcp-x86_64-with-glibc2.39",
+  "executable": "/data/actionet_pl_check/work/cf_env2/bin/python",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "h5py": "3.16.0",
+  "anndata": "0.13.5",
+  "h5py_hdf5_version": "2.3.1"
+ }
+}
