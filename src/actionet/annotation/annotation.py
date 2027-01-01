@@ -775,8 +775,9 @@ def annotate_clusters(
     ------
     ValueError
         If `cluster_key` is not a column of `adata.obs`, the results of `specificity_key` are
-        not in `adata.varm`, `features_use` is not a column of `adata.var`, or no marker is
-        among the genes; without `specificity_key`, if `adata` is a view of a backed object.
+        not in `adata.varm` or have a column count other than the number of clusters,
+        `features_use` is not a column of `adata.var`, or no marker is among the genes; without
+        `specificity_key`, if `adata` is a view of a backed object.
     KeyError
         If `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
@@ -798,6 +799,9 @@ def annotate_clusters(
     -----
     A cell type with fewer than two markers among the genes scores `0` in every cluster. A
     cluster in which no cell type scores above `0` is assigned the first cell type.
+
+    For integer cluster labels, results of `specificity_key` with a column for each integer from
+    `0` to the largest label are accepted as well; `"cluster_names"` then holds those integers.
     """
     # Check if we have pre-computed specificity or need to compute it
     if specificity_key is not None:
@@ -861,15 +865,22 @@ def annotate_clusters(
     if cluster_names.shape[0] != n_clusters:
         from pandas.api.types import is_integer_dtype
 
-        if is_integer_dtype(cluster_labels):
-            # Backward-compat fallback for precomputed matrices generated before
-            # integer-label compaction (legacy behavior used 0..max(label)).
-            cluster_names = np.arange(n_clusters)
-        else:
+        # Specificity computed before integer labels were compacted has a column for each
+        # integer from 0 to the largest label. Only that layout is read with those integers as
+        # names: any other count of columns belongs to another clustering, whose columns would
+        # be given the wrong clusters' names.
+        legacy_layout = (
+            is_integer_dtype(cluster_labels)
+            and cluster_names.size > 0
+            and int(cluster_names.max()) + 1 == n_clusters
+        )
+        if not legacy_layout:
             raise ValueError(
-                "Cluster label cardinality does not match specificity matrix columns "
-                f"({cluster_names.shape[0]} labels vs {n_clusters} columns)."
+                f"Cluster key '{cluster_key}' has {cluster_names.shape[0]} clusters, but the "
+                f"specificity results have {n_clusters} columns. Pass the `specificity_key` of "
+                f"results computed for '{cluster_key}'."
             )
+        cluster_names = np.arange(n_clusters)
 
     return _annotate_from_markers(
         adata=adata,

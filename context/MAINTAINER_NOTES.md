@@ -291,3 +291,6 @@ started.
   `X` is normalized in place, the next use raises `ValueError` instead of applying the old scales.
 - `apply_filter` on a backed object reads integer arrays as positions, as in memory (they were
   taken as a mask), and raises `ValueError` for a mask of the wrong length.
+- `annotate_clusters` raises when the specificity results of `specificity_key` do not match the
+  clusters, for integer labels as well (it named the columns 0..n-1). It still reads the layout of
+  uncompacted integer labels, a column for every integer from 0 to the largest label.

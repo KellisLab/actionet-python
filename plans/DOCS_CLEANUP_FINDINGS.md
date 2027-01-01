@@ -26,6 +26,9 @@ a regression test in `tests/`.
   `IndexError`); test `tests/test_subset_anndata.py::TestApplyFilterSelectors`.
 - **`annotate_clusters` silently renames clusters** (`annotation.py:861-864`) when an integer
   clustering has another number of clusters than the specificity columns; the string case raises.
+  **Fixed:** both cases raise `ValueError`, except integer labels whose results have a column for
+  each integer from 0 to the largest label (the uncompacted layout, where those names are right);
+  test `tests/test_annotate_clusters.py`.
 - **`run_label_propagation` has no "unlabeled" value**: NaN becomes a label of its own and spreads.
 - **`aggregate_anndata` fails on a backed sparse `X`.**
 - **`guide_call_gmm(result_mode="auto")`** without given thresholds returns the fits but reports
@@ -63,7 +66,7 @@ a regression test in `tests/`.
 - The C++ core prints "Computing feature specificity ... done" on every call (specificity.cpp:241/250, 260/269, 435/463, 550/576): both specificity functions, find_markers, annotate_clusters, annotate_archetypes. Only annotate_cells has verbose, and only for LPA.
 - find_markers always recomputes specificity, even after compute_feature_specificity.
 - Signed markers ("G1+") are looked up literally: the cell type gets no markers, only a UserWarning, labels still assigned.
-- annotation.py:861-864 silently renames columns 0..n-1 when an integer clustering's cluster count differs from the specificity columns (mislabels clusters); the string case raises. Suggest raising in both.
+- annotation.py:861-864 silently renames columns 0..n-1 when an integer clustering's cluster count differs from the specificity columns (mislabels clusters); the string case raises. Suggest raising in both. **Fixed** (see Most important).
 - annotate_archetypes marker mode reads obsm["archetype_footprint"] and ignores archetype_slot (default H_merged); raises without run_actionet's footprint even when H_merged exists.
 - compute_archetype_feature_specificity writes {key}_feat_specificity_upper/_lower, annotate_archetypes reads {specificity_key}_upper (users pass "archetype_feat_specificity"); annotate_archetypes accepts a missing _lower, annotate_clusters requires it.
 - assess_enrichment skips marker sets with at most one matching gene (score 0 everywhere); with all scores 0 argmax picks the first cell type.
