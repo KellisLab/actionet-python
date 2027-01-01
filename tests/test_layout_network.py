@@ -1,6 +1,6 @@
 """layout_network with both layout engines (spec plans/core_cleanup/PL_umap_layout_spec.md, §16.2).
 
-Tests P1-P14. The uwot engine's cases need the uwot build (`requires_uwot`); the new engine
+Tests P1-P16. The uwot engine's cases need the uwot build (`requires_uwot`); the new engine
 (`engine="actionet"`) is in every build.
 """
 
@@ -220,8 +220,7 @@ def test_inputs_are_unchanged(fmt, order):
     coords, resolved = _call_and_check(
         _core.layout_umap, G=G, initial_coords=init, method="umap", n_components=2, spread=1.0, min_dist=1.0,
         a=0.0, b=0.0, n_epochs=10, learning_rate=1.0, repulsion_strength=1.0, negative_sample_rate=3.0,
-        approx_pow=True, batch=True, opt_method="adam", alpha=-1.0, beta1=0.5, beta2=0.9, eps=1e-7,
-        batch_attraction_scale=2.0, seed=0, thread_no=2, verbose=False,
+        batch=True, alpha=-1.0, beta1=0.5, beta2=0.9, eps=1e-7, seed=0, thread_no=2, verbose=False,
     )
     assert coords.shape == (60, 2)
     assert resolved["n_epochs"] == 10
@@ -258,12 +257,12 @@ def test_parameter_record_of_the_new_engine(adata, method, batch):
     assert params["n_epochs"] == 0 and params["a"] == 0.0 and params["b"] == 0.0 and params["alpha"] == -1.0
     assert params["resolved_n_epochs"] == 500  # n <= 10,000
     assert params["resolved_alpha"] == 0.5
-    expected = {"resolved_n_epochs", "resolved_alpha"}
+    # The optimizer that ran: Adam in batch mode, SGD in place; the raw opt_method is the default "adam".
+    assert params["opt_method"] == "adam"
+    assert params["resolved_opt_method"] == ("adam" if batch else "sgd")
+    expected = {"resolved_n_epochs", "resolved_alpha", "resolved_opt_method"}
     if method != "largevis":
         expected |= {"resolved_a", "resolved_b"}
-    if batch:
-        expected.add("resolved_batch_attraction_scale")
-        assert params["resolved_batch_attraction_scale"] == 2.0
     assert resolved == expected
     if method == "umap":
         # The fit for spread = 1, min_dist = 1 (spec §11.5).
@@ -417,9 +416,7 @@ def ring():
     return _ring_of_clusters()
 
 
-@pytest.mark.parametrize(
-    "config", [{}, {"opt_method": "sgd", "learning_rate": 0.1}, {"batch": False}], ids=["adam", "sgd", "in-place"]
-)
+@pytest.mark.parametrize("config", [{}, {"batch": False}], ids=["adam", "in-place"])
 def test_quality_floors(ring, config):
     adata, init = ring
     _, init_np = _quality(adata, init)
@@ -442,27 +439,20 @@ def test_quality_against_uwot(ring):
     assert (new.mean(axis=0) >= uwot.mean(axis=0) - margin).all(), (new.mean(axis=0), uwot.mean(axis=0))
 
 
-# ---- P13, P14: the attraction switch and numpy seeds --------------------------------------------------------
+# ---- P13, P14: the removed attraction switch, and numpy seeds ------------------------------------------------
 
 
-def test_attraction_scale_switch(adata, monkeypatch):
+def test_attraction_scale_variable_has_no_effect(adata, monkeypatch):
+    """The attraction weight of batch mode is always 2; the benchmark switch of PL.5 is gone."""
     monkeypatch.delenv("ACTIONET_LAYOUT_ATTRACTION_SCALE", raising=False)
     default = _layout(adata, key_added="X_default").copy()
     default_inplace = _layout(adata, batch=False, key_added="X_default_ip").copy()
-    assert adata.uns["X_default_params"]["resolved_batch_attraction_scale"] == 2.0
-
-    monkeypatch.setenv("ACTIONET_LAYOUT_ATTRACTION_SCALE", "1")
-    one = _layout(adata, key_added="X_one")
-    assert adata.uns["X_one_params"]["resolved_batch_attraction_scale"] == 1.0
-    assert not np.array_equal(one, default)
-    inplace = _layout(adata, batch=False, key_added="X_one_ip")
-    np.testing.assert_array_equal(inplace, default_inplace)
-    assert "resolved_batch_attraction_scale" not in adata.uns["X_one_ip_params"]
-
-    for bad in ["0", "-1", "nan", "inf", "abc", "2e6"]:
-        monkeypatch.setenv("ACTIONET_LAYOUT_ATTRACTION_SCALE", bad)
-        with pytest.raises(ValueError, match="ACTIONET_LAYOUT_ATTRACTION_SCALE"):
-            _layout(adata, key_added="X_bad")
+    for value in ["1", "0", "abc"]:
+        monkeypatch.setenv("ACTIONET_LAYOUT_ATTRACTION_SCALE", value)
+        assert _layout(adata, key_added="X_env").tobytes() == default.tobytes()
+        assert _layout(adata, batch=False, key_added="X_env_ip").tobytes() == default_inplace.tobytes()
+        for key in ("X_default_params", "X_env_params", "X_env_ip_params"):
+            assert not any("attraction" in name for name in adata.uns[key])
 
 
 @pytest.mark.parametrize("seed", [np.int64(5), np.int64(-1), np.uint64(7), np.int32(3), True])
@@ -504,6 +494,97 @@ def test_seeds_change_the_layout(adata):
     zero = _layout(adata, seed=0, key_added="X_0").copy()
     one = _layout(adata, seed=1, key_added="X_1")
     assert not np.array_equal(zero, one)
+
+
+# ---- P15: the optimizer ------------------------------------------------------------------------------------
+
+
+def _forbid_the_layout(monkeypatch):
+    from actionet.visualization import _layout_actionet
+
+    def not_called(*args, **kwargs):
+        raise AssertionError("the layout ran")
+
+    monkeypatch.setattr(_layout_actionet._core, "layout_umap", not_called)
+
+
+def _stored(adata):
+    return {name: set(getattr(adata, name)) for name in ("obsm", "uns", "obsp", "layers")}
+
+
+@pytest.mark.parametrize("initial_coords", ["init", None], ids=["obsm", "svd"])
+@pytest.mark.parametrize("inplace", [True, False])
+@pytest.mark.parametrize("opt_method", ["sgd", " SGD "])
+def test_batch_sgd_raises_before_the_layout_and_writes_nothing(adata, monkeypatch, opt_method, inplace,
+                                                               initial_coords):
+    _forbid_the_layout(monkeypatch)
+    before = _stored(adata)
+    with pytest.raises(ValueError, match=r"opt_method='adam'`, or `batch=False` for SGD in place") as err:
+        an.layout_network(adata, engine="actionet", initial_coords=initial_coords, opt_method=opt_method,
+                          batch=True, inplace=inplace, verbose=False)
+    assert "batch=True" in str(err.value)
+    assert _stored(adata) == before
+
+
+@pytest.mark.parametrize("batch", [True, False])
+def test_other_opt_methods_raise_before_the_layout(adata, monkeypatch, batch):
+    _forbid_the_layout(monkeypatch)
+    before = _stored(adata)
+    for bad in ["adamw", "", "momentum"]:
+        with pytest.raises(ValueError, match="`opt_method` must be 'adam' or 'sgd'"):
+            _layout(adata, batch=batch, opt_method=bad)
+    with pytest.raises(TypeError, match="`opt_method` must be a string"):
+        _layout(adata, batch=batch, opt_method=None)
+    assert _stored(adata) == before
+
+
+@pytest.mark.parametrize("opt_method", ["adam", "sgd", " Adam "])
+def test_in_place_runs_sgd_with_either_opt_method(adata, opt_method):
+    reference = _layout(adata, batch=False, key_added="X_ref").copy()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        coords = _layout(adata, batch=False, opt_method=opt_method, key_added="X_ip")
+    assert coords.tobytes() == reference.tobytes()
+    params = adata.uns["X_ip_params"]
+    assert params["opt_method"] == opt_method  # the raw value, as given
+    assert params["resolved_opt_method"] == "sgd"
+
+
+def test_batch_mode_records_adam(adata):
+    _layout(adata, opt_method=" ADAM ")
+    params = adata.uns["X_umap_params"]
+    assert params["batch"] is True and params["resolved_opt_method"] == "adam"
+
+
+# ---- P16: approx_pow ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("batch", [True, False])
+@pytest.mark.parametrize("method", METHODS)
+def test_approx_pow_has_no_effect(adata, method, batch):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        exact = _layout(adata, method=method, batch=batch, approx_pow=False, key_added="X_exact").copy()
+        default = _layout(adata, method=method, batch=batch, approx_pow=True, key_added="X_default")
+    assert exact.tobytes() == default.tobytes()
+    for key in ("X_exact_params", "X_default_params"):
+        assert not any(name.startswith("resolved_") and "pow" in name for name in adata.uns[key])
+
+
+@pytest.mark.parametrize("approx_pow", [True, False])
+def test_compute_layout_reports_no_approx_pow(approx_pow):
+    from actionet.visualization import _layout_actionet
+
+    G = _graph(60)
+    init = np.random.default_rng(4).standard_normal((60, 2))
+    _, resolved = _layout_actionet.compute_layout(
+        G, init, method="umap", n_components=2, spread=1.0, min_dist=1.0, n_epochs=10, learning_rate=1.0,
+        repulsion_strength=1.0, negative_sample_rate=3.0, approx_pow=approx_pow, batch=True, a=0.0, b=0.0,
+        opt_method="adam", alpha=-1.0, beta1=0.5, beta2=0.9, eps=1e-7, seed=0, n_threads=1, verbose=False,
+    )
+    assert set(resolved) == {
+        "resolved_n_epochs", "resolved_alpha", "resolved_opt_method", "resolved_a", "resolved_b",
+    }
 
 
 def test_default_engine_of_this_build(monkeypatch):

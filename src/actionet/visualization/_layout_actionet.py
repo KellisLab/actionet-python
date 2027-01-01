@@ -12,35 +12,32 @@ Rules of this engine, next to the uwot engine's:
   one `UserWarning` when any is set to a non-default value; `rng_type` is still validated.
 - `a` and `b` are both 0 (fitted from `spread` and `min_dist`, which then needs `min_dist <= 2 * spread`)
   or both given.
-- Batch mode (`batch=True`, the default) is bitwise identical for every thread count. The in-place mode
-  (`batch=False`) is plain SGD whatever `opt_method` says, and is deterministic only on one thread.
-- In batch mode the clip bounds each term, not the summed step of a vertex, so `opt_method="sgd"` with
-  `batch=True` needs a smaller `learning_rate` or `alpha` than the in-place mode.
+- Batch mode (`batch=True`, the default) steps with Adam and is bitwise identical for every thread
+  count. `opt_method="sgd"` with `batch=True` raises `ValueError`: batch SGD was removed after the PL.5
+  gate, where it broke the layouts at the default step and matched Adam at no step size tried.
+- The in-place mode (`batch=False`) is plain SGD, with `opt_method` "adam" (the default) or "sgd" alike,
+  and is deterministic only on one thread.
+- `approx_pow` is accepted and has no effect: the engine always computes the power exactly. It is not
+  warned about, because its default is `True`.
+- The attraction of batch mode always has weight 2, the balance of the in-place mode. The engine's
+  `UmapLayoutParams::batch_attraction_scale` exists for the C++ tests and is not passed from Python.
 - `seed` is any integer in [-2**63, 2**64), Python or numpy (`bool` too), reduced modulo 2**64. Floats
   and strings raise `TypeError`; integers outside that range raise `ValueError`, because the parameter
   record could not store them.
 - The engine prints its progress to stderr, and only with `verbose=True`.
-
-The private environment switch `ACTIONET_LAYOUT_ATTRACTION_SCALE` sets the weight of the attraction in
-batch mode (default 2.0). It exists for the PL.5 benchmark only and goes once PL.5 fixes the value.
 """
 
 from __future__ import annotations
 
-import math
 import operator
-import os
-import warnings
 from typing import Any
 
 import numpy as np
 
 from .. import _core
+from .._warnings import warn
 
 _VALID_RNG = {"pcg", "tausworthe", "deterministic"}
-_ATTRACTION_SCALE_ENV = "ACTIONET_LAYOUT_ATTRACTION_SCALE"
-_DEFAULT_ATTRACTION_SCALE = 2.0
-_MAX_ATTRACTION_SCALE = 1e6
 
 
 def check_arguments(
@@ -80,27 +77,24 @@ def check_arguments(
         ignored.append("aj")
     if ignored:
         names = ", ".join(f"`{name}`" for name in ignored)
-        warnings.warn(
-            f"The layout engine 'actionet' ignores {names} (arguments of the uwot engine).",
-            UserWarning,
-            # check_arguments <- layout_network <- its caller
-            stacklevel=3,
+        warn(f"The layout engine 'actionet' ignores {names} (arguments of the uwot engine).")
+
+
+def _optimizer(opt_method: Any, batch: bool) -> str:
+    """The optimizer that runs: "adam" in batch mode, "sgd" in place (spec §9, §15.2)."""
+    if not isinstance(opt_method, str):
+        raise TypeError(f"`opt_method` must be a string, got {type(opt_method).__name__} {opt_method!r}.")
+    value = opt_method.strip().lower()
+    if value not in ("adam", "sgd"):
+        raise ValueError(f"`opt_method` must be 'adam' or 'sgd', got {opt_method!r}.")
+    if not batch:
+        return "sgd"
+    if value == "sgd":
+        raise ValueError(
+            "The layout engine 'actionet' has no SGD in batch mode (`opt_method='sgd'` with "
+            "`batch=True`). Use the default `opt_method='adam'`, or `batch=False` for SGD in place."
         )
-
-
-def _attraction_scale() -> float:
-    """The batch attraction scale: `ACTIONET_LAYOUT_ATTRACTION_SCALE` if set, else 2.0."""
-    raw = os.environ.get(_ATTRACTION_SCALE_ENV)
-    if raw is None:
-        return _DEFAULT_ATTRACTION_SCALE
-    message = f"{_ATTRACTION_SCALE_ENV} must be a number in (0, {_MAX_ATTRACTION_SCALE:g}]; got {raw!r}."
-    try:
-        value = float(raw)
-    except ValueError:
-        raise ValueError(message) from None
-    if not (math.isfinite(value) and 0.0 < value <= _MAX_ATTRACTION_SCALE):
-        raise ValueError(message)
-    return value
+    return "adam"
 
 
 def _engine_seed(seed: Any) -> int:
@@ -120,16 +114,18 @@ def compute_layout(G: Any, initial_coords: np.ndarray, **params: Any) -> tuple[n
     """Compute the layout with the new engine.
 
     `initial_coords` is passed as `layout_network` found it (any float dtype and strides; at least
-    `n_components` columns). Returns the cells x n_components float64 coordinates, and the values the
-    engine used as a dict of scalars with the keys `resolved_n_epochs`, `resolved_alpha`, except for
-    largevis `resolved_a` and `resolved_b`, and in batch mode `resolved_batch_attraction_scale`;
-    `layout_network` adds them to `uns[f"{key_added}_params"]`.
+    `n_components` columns). `params` holds the layout arguments of `layout_network`; `approx_pow` is
+    among them and is ignored. Returns the cells x n_components float64 coordinates, and the values the
+    engine used as a dict of scalars with the keys `resolved_n_epochs`, `resolved_alpha`,
+    `resolved_opt_method` ("adam" in batch mode, "sgd" in place) and, except for largevis, `resolved_a`
+    and `resolved_b`; `layout_network` adds them to `uns[f"{key_added}_params"]`.
     """
-    scale = _attraction_scale()
+    batch = params["batch"]
+    # The argument checks come before anything is computed.
+    optimizer = _optimizer(params["opt_method"], batch)
     seed = _engine_seed(params["seed"])
     n_components = params["n_components"]
     method = params["method"]
-    batch = params["batch"]
     coords, used = _core.layout_umap(
         G=G,
         # A view of the columns the layout uses: no copy.
@@ -144,14 +140,11 @@ def compute_layout(G: Any, initial_coords: np.ndarray, **params: Any) -> tuple[n
         learning_rate=params["learning_rate"],
         repulsion_strength=params["repulsion_strength"],
         negative_sample_rate=params["negative_sample_rate"],
-        approx_pow=params["approx_pow"],
         batch=batch,
-        opt_method=params["opt_method"].strip().lower(),
         alpha=params["alpha"],
         beta1=params["beta1"],
         beta2=params["beta2"],
         eps=params["eps"],
-        batch_attraction_scale=scale,
         seed=seed,
         thread_no=params["n_threads"],
         verbose=params["verbose"],
@@ -159,10 +152,9 @@ def compute_layout(G: Any, initial_coords: np.ndarray, **params: Any) -> tuple[n
     resolved = {
         "resolved_n_epochs": int(used["n_epochs"]),
         "resolved_alpha": float(used["alpha"]),
+        "resolved_opt_method": optimizer,
     }
     if method != "largevis":
         resolved["resolved_a"] = float(used["a"])
         resolved["resolved_b"] = float(used["b"])
-    if batch:
-        resolved["resolved_batch_attraction_scale"] = float(scale)
     return coords, resolved

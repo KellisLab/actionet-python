@@ -23,17 +23,12 @@ actionet::UmapMethod parse_method(const std::string& method) {
     throw std::invalid_argument("layout_umap: method must be 'umap', 'tumap' or 'largevis', got '" + method + "'");
 }
 
-actionet::UmapOptimizer parse_optimizer(const std::string& opt_method) {
-    if (opt_method == "adam") return actionet::UmapOptimizer::Adam;
-    if (opt_method == "sgd") return actionet::UmapOptimizer::Sgd;
-    throw std::invalid_argument("layout_umap: opt_method must be 'adam' or 'sgd', got '" + opt_method + "'");
-}
-
+// Batch mode steps with Adam and the in-place mode with SGD, so there is no optimizer argument. The
+// attraction weight of batch mode is UmapLayoutParams' default, 2.
 py::tuple layout_umap(py::object G, py::object initial_coords, const std::string& method, int n_components,
                       double spread, double min_dist, double a, double b, int n_epochs, double learning_rate,
-                      double repulsion_strength, double negative_sample_rate, bool approx_pow, bool batch,
-                      const std::string& opt_method, double alpha, double beta1, double beta2, double eps,
-                      double batch_attraction_scale, std::uint64_t seed, int thread_no, bool verbose) {
+                      double repulsion_strength, double negative_sample_rate, bool batch, double alpha, double beta1,
+                      double beta2, double eps, std::uint64_t seed, int thread_no, bool verbose) {
     const Held<actionet::SparseView> graph = held_sparse(G, "G");
     // float32 and float64 are read in their own dtype and strides; other dtypes become float64.
     Held<actionet::DenseView> init = held_dense_any(initial_coords, "initial_coords");
@@ -50,14 +45,11 @@ py::tuple layout_umap(py::object G, py::object initial_coords, const std::string
     params.learning_rate = learning_rate;
     params.repulsion_strength = repulsion_strength;
     params.negative_sample_rate = negative_sample_rate;
-    params.approx_pow = approx_pow;
     params.batch = batch;
-    params.optimizer = parse_optimizer(opt_method);
     params.alpha = alpha;
     params.beta1 = beta1;
     params.beta2 = beta2;
     params.eps = eps;
-    params.batch_attraction_scale = batch_attraction_scale;
     params.seed = seed;
     params.verbose = verbose;
 
@@ -88,7 +80,7 @@ void init_layout_umap(py::module_& m) {
           "float64 C-order n x n_components coordinates, and the n_epochs, alpha, a and b it used.",
           py::arg("G"), py::arg("initial_coords"), py::arg("method"), py::arg("n_components"), py::arg("spread"),
           py::arg("min_dist"), py::arg("a"), py::arg("b"), py::arg("n_epochs"), py::arg("learning_rate"),
-          py::arg("repulsion_strength"), py::arg("negative_sample_rate"), py::arg("approx_pow"), py::arg("batch"),
-          py::arg("opt_method"), py::arg("alpha"), py::arg("beta1"), py::arg("beta2"), py::arg("eps"),
-          py::arg("batch_attraction_scale"), py::arg("seed"), py::arg("thread_no"), py::arg("verbose"));
+          py::arg("repulsion_strength"), py::arg("negative_sample_rate"), py::arg("batch"), py::arg("alpha"),
+          py::arg("beta1"), py::arg("beta2"), py::arg("eps"), py::arg("seed"), py::arg("thread_no"),
+          py::arg("verbose"));
 }

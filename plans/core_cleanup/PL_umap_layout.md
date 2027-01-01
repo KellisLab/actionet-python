@@ -670,6 +670,37 @@ opened, searched or listed; every search named allowed files only.
   scratch folder (`REVIEW.md`, `build_env.sh`, `mutate.sh`, the diff of `probe_u16.cpp` and
   `probe_u16_loop.cpp`, and the diffs of the mutant copies of the engine against it); spec revision 3 (`ce7c686`, read with `git show` without checking it out); and the benchmark's
   input cache (small_full), read as data by the bitwise-identity check.
+- **PL.6, the three gate decisions (2027-01-01;** attraction factor 2, `approx_pow` without effect, batch
+  SGD removed; spec revision 4). Nothing outside the clean room was read except the data file below;
+  every search named allowed files only.
+  - **Web:** none.
+  - **Brief:** the maintainer's decisions and their evidence, as given to the implementer.
+  - **Project rules:** `AGENTS.md`; `context/{AGENT_PLAYBOOK, PROJECT_CONTEXT, AGENT_BOOTSTRAP,
+    DOCSTRING_STYLE, MAINTAINER_NOTES}.md`; `context/DECISIONS.md` (the headings, lines 1-90, "Node
+    colors use an oriented SVD", the first three subsections of "Parallel execution and the Python/C++
+    boundary", "Documentation", and "Change management" to the end; a grep for layout, uwot, UMAP and
+    messages). `DATA_CONTRACTS.md` is not on this branch.
+  - **Spec and plan:** `PL_umap_layout_spec.md` revision 3 (all of it except §10-§11, with greps);
+    this plan (lines 1-60 and 469-684).
+  - **Gate results** (`tests/benchmark_results/core_cleanup/PL_gate/`, uwot as black-box numbers only):
+    `README.md`, `addendum/README.md`, the headings of `summary.md` and its "Interleaved timing
+    (`timing_approx_pow`)", "Variants" and "Step sizes per epoch" sections, and the folder lists of
+    `variants/` and `addendum/`.
+  - **libactionet:** `include/visualization/umap_layout.hpp`, `src/visualization/{umap_layout.cpp,
+    _umap_engine.hpp, _umap_gradients.hpp, _umap_optimizers.hpp}`; `tests/test_umap_layout.cpp` (lines
+    1-630, 900-1000, 1105-1475, 1590-1900 and 2030-2062, with greps); a grep of `tests/CMakeLists.txt`;
+    `.gitignore` (by `git check-ignore`).
+  - **actionet-python:** `src/actionet/bindings/wp_layout_umap.cpp`;
+    `src/actionet/visualization/_layout_actionet.py`; `layout.py` (lines 100-360, and a grep);
+    `pipeline.py` (lines 25-70 and 318-375, and a grep); `src/actionet/_warnings.py`; greps of
+    `decomposition/svd.py` (whether `run_svd` writes into `adata`) and `decomposition/kernel.py`
+    (`reduce_kernel`'s signature); `tests/test_layout_network.py`; `tests/test_warning_locations.py`
+    (lines 1-80); greps of `tests/benchmark_layout_quality.py` (the switch and the step modes) and
+    `pyproject.toml` (`[tool.scikit-build]`).
+  - **Data:** `data/test_adata.h5ad`, a link into the main checkout's data folder, read only as the
+    input of the bitwise check's pipeline graph.
+  - **git:** `status`, `log --oneline` and `sparse-checkout list` in both repositories; no history of
+    any path.
 
 ### PL.3/PL.4 implementer: deviations from spec revision 2
 
