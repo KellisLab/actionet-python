@@ -525,7 +525,7 @@ matrix for every chunk of rows (P9.6).
 Tested with anndata 0.12.10 and 0.13.5.
 
 **Related:** `src/actionet/io/matrix_source.py`, `src/actionet/decomposition/svd.py` (`_select_svd_algorithm`),
-`src/actionet/preprocessing/normalize.py` (`_save_restructured_layer`); `tests/backed/test_edited_layers.py`; `docs/api/io.md`
+`src/actionet/preprocessing/normalize.py` (`_save_restructured_layer`); `tests/backed/test_edited_layers.py`; `docs/guides/backed_mode.md`
 ("Layers of a backed object").
 
 ### HDF5 calls are serialized (P8.4, P8.14, 2026-12-29)
@@ -837,7 +837,7 @@ reference).
 - `tests/test_resident_budget.py`, `tests/backed/test_backed_resident.py`,
   `tests/backed/test_memory_regression.py` (Part E), `tests/backed/reference_products.py` (`--resident`),
   `tests/benchmark_backed_resident.py`; `src/libactionet/tests/test_backed_resident.cpp`.
-- `docs/api/io.md` ("Keeping the matrix in memory during a solve"); `plans/core_cleanup/RESULTS.md` (P8, slice D1).
+- `docs/guides/backed_mode.md` ("Keeping the matrix in memory during a solve"); `plans/core_cleanup/RESULTS.md` (P8, slice D1).
 - `plans/core_cleanup/P8_backed_compute_operators.md` (P8.11, decision 1).
 
 ### Side products ride on the solve; the fused Halko pass on CSR files with cells >= genes (P8.10, 2026-12-29)
@@ -966,7 +966,7 @@ in 37 blocks, and test files of 600 x 400, 500 x 500 and 400 x 600; on `scale_20
 - `tests/backed/test_backed_fused_normal.py`, `tests/backed/reference_products.py` (`--fuse-normal`);
   `src/libactionet/tests/test_decomp_utils.cpp`, `test_kernel_correction.cpp`, `test_backed_resident.cpp`.
 - `tests/benchmark_backed_fused_halko.py`, `tests/benchmark_backed_resident.py` (`--fuse`);
-  `docs/api/io.md` ("Passes over the file, and the fused pass"); `plans/core_cleanup/RESULTS.md` (P8, slice D2).
+  `docs/guides/backed_mode.md` ("Passes over the file, and the fused pass"); `plans/core_cleanup/RESULTS.md` (P8, slice D2).
 - `plans/core_cleanup/P8_backed_compute_operators.md` (P8.10, decision 3).
 
 ### Passes over a backed sparse file read the next block ahead (P8.11, 2026-12-30)
@@ -1012,7 +1012,7 @@ The block plan does not count it: counting it would shrink the blocks of an oper
 - **A resident solve on every CPU** reads its first pass without prefetch.
 - **Not run:** macOS. Clang with LLVM OpenMP and MKL with Intel OpenMP pass (2026-12-31).
 
-**Related:** `src/libactionet/context/DECISIONS.md` "Read-ahead of the next block"; `docs/api/io.md` ("Reading ahead");
+**Related:** `src/libactionet/context/DECISIONS.md` "Read-ahead of the next block"; `docs/guides/backed_mode.md` ("Reading ahead");
 `tests/backed/test_backed_prefetch.py` (with the limit per block), `src/libactionet/tests/test_read_ahead.cpp`,
 `test_backed_resident.cpp` (with the 15% rule); `plans/core_cleanup/RESULTS.md` (P8, slice D3).
 
@@ -1050,7 +1050,7 @@ The block plan does not count it: counting it would shrink the blocks of an oper
   instead of the decoded block: 0.1 ms more per take on 24,000 nonzeros.
 - Chunks above 1 MiB get the rule for contiguous data.
 
-**Related:** `src/libactionet/context/DECISIONS.md` "Column takes scan, read and scatter"; `docs/api/io.md`;
+**Related:** `src/libactionet/context/DECISIONS.md` "Column takes scan, read and scatter"; `docs/guides/backed_mode.md`;
 `tests/backed/test_backed_take_columns.py`, `tests/benchmark_backed_take_columns.py`; `plans/core_cleanup/RESULTS.md` (P8,
 slice F).
 
@@ -1073,7 +1073,7 @@ A pass over `scale_25k` stored dense (float32, 3.2 GB) takes about 8 s, against 
 **Reopen it** if a real workflow needs dense backed input. The findings and the design are kept in
 `plans/core_cleanup/P8_backed_compute_operators.md` (P8.13).
 
-**Related:** `docs/api/io.md` ("Dense backed matrices are slow");
+**Related:** `docs/guides/backed_mode.md` ("Dense backed matrices are slow");
 `src/libactionet/include/io/backed_h5ad/backed_dense_matrix_operator.hpp`.
 
 ---
@@ -1465,7 +1465,7 @@ the new one.
 - Vanilla correction (`batch_key` only) stays the default. `groups="auto"` is
   not a general default and is not presented as the standard call in the
   docs. User guidance is organized by data regime
-  (`docs/api/batch_correction.md`).
+  (`docs/guides/batch_correction.md`).
 - `strata_key` accepts one `obs` column or a list of them. Each observed
   combination of levels is one stratum.
 - Batch-confounded groups trigger a `UserWarning`. The diagnostic is computed
@@ -1566,8 +1566,8 @@ the new one.
 - `plans/GROUPED_BATCH_CORRECTION_HANDOFF.md` (atlas validation: section 4c;
   MSN: section 4b)
 - `plans/BATCH_CORRECTION_CROSS_DATASET_EVAL.md` (three-regime evaluation and
-  the user guidance behind `docs/api/batch_correction.md`)
-- `docs/api/batch_correction.md`
+  the user guidance behind `docs/guides/batch_correction.md`)
+- `docs/guides/batch_correction.md`
 - R front-end follow-up tracked in `src/libactionet/TODO.md`
 
 ### Kernel reductions and corrections are direct solves (2026-12-24)
@@ -1745,7 +1745,7 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 - `actionet.io.HDF5RuntimeWarning` is emitted once per process, at the first
   native backed operation, when more than one libhdf5 is loaded or the
   versions differ from h5py's. The recommended setups share one libhdf5
-  (`README.md`). With one shared libhdf5, the same check makes h5py's lock
+  (`docs/installation.md`, "Use a single libhdf5"). With one shared libhdf5, the same check makes h5py's lock
   the outer lock of the native HDF5 sections ("HDF5 calls are serialized").
 - Approved by the maintainer on 2026-12-07.
 - **The floor stays, and library code depends on the HDF5 version in three places only** (user, 2026-12-31): the list of the
@@ -2218,7 +2218,7 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 - Layers in memory are normalized in memory, under every engine.
 
 **Related:** `src/actionet/io/object_writer.py`, `src/actionet/io/rewrite.py`,
-`tests/backed/test_rewrite_keeps_edits.py`, `docs/api/io.md`.
+`tests/backed/test_rewrite_keeps_edits.py`, `docs/guides/backed_mode.md`.
 
 ### Supported AnnData versions (user, 2026-12-31)
 

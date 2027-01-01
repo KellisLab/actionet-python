@@ -10,7 +10,7 @@ from .archetypes import (
     run_simplex_regression,
     run_spa,
 )
-from .run_action import run_action
+from ._run_action import run_action
 
 __all__ = [
     "collect_archetypes",

@@ -1,9 +1,4 @@
-"""AnnData ↔ C++ core plumbing and misc data-shape helpers.
-
-Collects the small utilities that translate between AnnData structures
-and the C++ bindings' expected inputs. These used to live in
-``anndata_utils.py``.
-"""
+"""Helpers that take matrices, networks and arguments from an `AnnData` for the C++ core."""
 
 import warnings
 from typing import Optional, Union
@@ -19,22 +14,45 @@ def anndata_to_matrix(
     layer: Optional[str] = None,
     transpose: bool = False,
 ) -> Union[np.ndarray, sp.spmatrix]:
-    """Extract the expression matrix from an AnnData for C++ input.
+    """Return `X` or a layer of an `AnnData`, cells x genes.
 
-    Returns cells × genes (obs × var) orientation.  ``transpose`` is
-    deprecated (the C++ core now expects the native orientation) and
-    only left for compatibility.
+    Parameters
+    ----------
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    transpose : bool
+        Deprecated. Return the matrix transposed, genes x cells; a sparse one as CSR.
 
-    A layer that is a handle into an HDF5 file is loaded: the C++ core takes
-    arrays only.
+    Returns
+    -------
+    numpy.ndarray or scipy.sparse.spmatrix
+        The matrix of `adata`, not a copy. Of a backed `adata`, `X` is returned as its handle
+        into the file (`anndata.abc.CSRDataset`, `anndata.abc.CSCDataset` or `h5py.Dataset`),
+        which is not loaded; a layer that is a handle into a file is loaded into memory.
+
+    Raises
+    ------
+    KeyError
+        If `layer` is not in `adata.layers`.
+
+    Warns
+    -----
+    DeprecationWarning
+        If `transpose=True`.
     """
     X = adata.X if layer is None else adata.layers[layer]
     if layer is not None:
         from ..io.backed_adapter import is_file_handle
 
+        # The C++ core takes arrays only. A backed X is returned as its handle: the callers in
+        # the package read a backed X through a backed operator and call this only otherwise.
         if is_file_handle(X):
             X = X[()] if isinstance(X, h5py.Dataset) else X.to_memory()
 
+    # transpose is kept for old callers: the C++ core takes cells x genes as it is.
     if transpose:
         warnings.warn(
             "transpose=True is deprecated; the C++ core now accepts native "

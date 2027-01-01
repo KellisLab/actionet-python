@@ -233,41 +233,60 @@ def estimate_batch_groups(
     key_added: Optional[str] = None,
     verbose: bool = False,
 ) -> np.ndarray:
-    """Estimate coarse cell groups for within-group batch correction.
+    """Estimate coarse groups of cells for a batch correction within groups.
 
-    Builds an unconstrained kNN graph on ``adata.obsm[reduction_key]`` and
-    clusters it with Leiden at low resolution. The graph is discarded; nothing
-    is written to ``adata.obsp``.
+    The kNN graph of `adata.obsm[reduction_key]` is clustered with Leiden at low resolution; the
+    graph is not stored. [`correct_batch_effect`][actionet.correct_batch_effect] calls this
+    function for `groups="auto"`. Clusters of an uncorrected reduction follow the batches when
+    batch effects are strong ([choosing a configuration][choosing-a-configuration]).
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix with a computed reduction (in-memory or backed).
+        Cells x genes, in memory or backed.
     reduction_key : str
-        Key in ``adata.obsm`` with the cell embedding, usually the uncorrected
-        ``reduce_kernel`` output.
+        Key of the reduction in `adata.obsm`, usually the uncorrected one of
+        [`reduce_kernel`][actionet.reduce_kernel].
     k : int
-        Number of nearest neighbours per cell.
+        Number of nearest neighbors of each cell.
     resolution : float
-        Leiden resolution. Low values give a few broad groups, which is the
-        intended granularity: groups should separate cell classes, not batches.
-    distance_metric : {"l2", "ip", "jsd"}
-        Distance used for the kNN search. ``"jsd"`` needs nonnegative values, which reductions
-        do not have.
+        Leiden resolution. Low values give a few broad groups, as intended: groups should
+        separate cell classes, not batches.
+    distance_metric : str
+        Distance of the kNN search: `"l2"`, `"ip"` or `"jsd"`. `"jsd"` needs nonnegative values,
+        which a reduction does not have.
     n_threads : int
-        Number of threads for the kNN search (0 = auto).
+        Number of threads. `0` uses all OpenMP threads.
     random_state : int or None
-        Seed for Leiden.
+        Seed of Leiden. `None` does not seed it.
     key_added : str or None
-        If given, store the labels in ``adata.obs[key_added]``.
+        Column of `adata.obs` for the groups, if given.
     verbose : bool
-        Print progress messages during kNN graph construction. Default is ``False``.
+        Print progress messages.
 
     Returns
     -------
-    ndarray of int32
-        Group label per cell. Groups are numbered by decreasing size from 1;
-        groups smaller than 3 cells share label 0.
+    numpy.ndarray
+        The group of each cell (int32). Groups are numbered from 1 by decreasing size; groups of
+        fewer than 3 cells share the label `0`. With `key_added`, they are also written to
+        `adata.obs[key_added]`; for a backed `adata` they are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
+
+    Raises
+    ------
+    ValueError
+        If `adata.obsm` has no `reduction_key`, or `distance_metric="jsd"` and the reduction has
+        negative values.
+
+    See Also
+    --------
+    - [`correct_batch_effect`][actionet.correct_batch_effect]: Remove batch effects, within these
+      groups with `groups="auto"`.
+
+    Notes
+    -----
+    With several threads, a few edges of the kNN graph, and so the groups, can differ between
+    runs; `n_threads=1` avoids that (see [`build_network`][actionet.build_network]).
     """
     from ..network.build import _build_network_matrix
     from ..network.cluster import _leiden_membership
@@ -432,6 +451,10 @@ def _batch_design(
         depth_values = depth_values - depth_mean[g_codes]
 
     # --- Keep the design orthogonal to the reduction's cell-side centring terms ---
+    # For a fresh reduce_kernel reduction, B holds the per-cell projection on the gene-mean
+    # direction and the mean expression, which both track depth. This is the constraint of the
+    # original prototype design (context/DECISIONS.md, "Orthogonalization basis and within-group
+    # designs").
     basis: Optional[np.ndarray] = None
     if decorrelate_from_reduction:
         b_key = f"{reduction_key}_B"
@@ -469,73 +492,84 @@ def build_batch_design(
     group_kwargs: Optional[dict] = None,
     key_added: Optional[str] = None,
 ) -> np.ndarray:
-    """Build a design matrix that removes batch effects within cell groups.
+    """Build a design matrix that compares batches only within groups of cells.
 
-    The returned matrix is meant for ``correct_batch_effect(design=...)``, or is
-    built implicitly when ``correct_batch_effect`` receives ``groups``,
-    ``strata_key`` or ``depth``. Columns are batch one-hot indicators centred
-    within each group (cluster x stratum), so differences in group composition
-    between batches are not treated as batch effects.
+    Its columns are the batch indicators of the cells, centered within each group (cluster x
+    stratum), so that differences in the composition of batches are not removed as batch
+    effects; with `depth`, one more column holds the depth, centered the same way. Groups in
+    which one batch dominates are first merged into the nearest group.
+    [`correct_batch_effect`][actionet.correct_batch_effect] builds this design itself when given
+    `groups`, `strata_key`, `depth` or `decorrelate_from_reduction`; build it here to inspect
+    it or to pass it as `design`.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix with a computed ``reduce_kernel`` reduction.
+        Cells x genes, in memory or backed.
     batch_key : str
-        Column in ``adata.obs`` with batch labels (e.g. donor).
-    groups : str, ndarray, "auto", or None
-        Cell groups within which batches are compared. An ``adata.obs`` column,
-        a per-cell label array, ``"auto"`` to estimate them with
-        :func:`estimate_batch_groups` on ``obsm[reduction_key]``, or ``None``
-        for a single group. Groups should separate cell classes and cut across
-        batches. A ``UserWarning`` is raised when they follow batches instead
-        (more than 20% of cells in batch-dominated groups, or within-group
-        batch entropy below 0.7 of the overall entropy), which is common for
-        ``"auto"`` when batch effects dominate the uncorrected reduction.
-    strata_key : str, list of str, or None
-        Column(s) in ``adata.obs`` with covariates to protect (e.g. brain
-        region, or disease status when batches are donors). Groups become
-        cluster x stratum, so batch effects are only estimated between cells of
-        the same stratum. With several columns, each observed combination of
-        their levels is one stratum. A variable that is constant within each
-        batch has its effect removed by the correction unless it is a stratum.
-        Strata alone (``groups=None``) never merge groups or warn.
-    depth : str, ndarray, or None
-        Optional per-cell depth covariate (e.g. log total counts), added as
-        one extra column centred within groups. Experimental. It has little
-        effect with ``decorrelate_from_reduction=True``, which projects most
-        of it away.
+        Column of `adata.obs` with the batch of each cell. Every cell needs one, and there must
+        be at least two batches.
+    groups : str or array_like or None
+        Groups of cells within which batches are compared: a column of `adata.obs`, one label
+        per cell, or `"auto"` to estimate them with
+        [`estimate_batch_groups`][actionet.estimate_batch_groups]. `None` makes all cells one
+        group. Groups should separate cell classes and cut across the batches (see Warns).
+    strata_key : str or list of str or None
+        Columns of `adata.obs` whose levels are kept, for example region, or disease status when
+        batches are donors. Each observed combination of their levels is a stratum, and batches
+        are compared only within a stratum. Strata alone (`groups=None`) never merge groups or
+        warn.
+    depth : str or array_like or None
+        Sequencing depth of each cell, for example log total counts: a column of `adata.obs` or
+        one finite value per cell. Experimental.
     max_batch_frac : float or None
-        Groups in which a single batch exceeds this fraction of cells are
-        merged into the group with the nearest centroid in
-        ``obsm[reduction_key]``. Otherwise their batch effect would be kept as
-        if it were biology. Must be in ``(0, 1]``. Each batch has its own
-        threshold, ``max(max_batch_frac, min(0.95, 1.5 * share))`` with its
-        share of all cells, so that groups mixing the batches in proportion to
-        their sizes are not counted as dominated. The thresholds are recorded
-        as ``effective_max_batch_frac``. ``None`` disables merging; the
-        batch-confounding warning then uses 0.3.
+        Merge each group in which a batch has more than this fraction of the cells into the
+        group with the nearest centroid in `adata.obsm[reduction_key]`, so that a cluster of one
+        batch is not kept as biology. The limit of each batch is the larger of `max_batch_frac`
+        and 1.5 times its share of all cells (at most `0.95`). In `(0, 1]`; `None` merges no
+        group, and the warning then uses `0.3`.
     reduction_key : str
-        Key prefix of the ``reduce_kernel`` output that will be corrected.
+        Key of the reduction in `adata.obsm` that will be corrected, from
+        [`reduce_kernel`][actionet.reduce_kernel].
     decorrelate_from_reduction : bool
-        Make the design orthogonal over cells to the all-ones vector and to
-        ``obsm[f"{reduction_key}_B"]`` (for a fresh reduction, the per-cell
-        projection on the gene-mean direction and the mean expression).
-        ``True`` reproduces the original prototype design. Because those terms
-        track sequencing depth, the constraint also keeps most within-batch
-        depth variation out of the correction.
+        Make the design orthogonal to the per-cell centering terms of the reduction,
+        `adata.obsm[f"{reduction_key}_B"]`, which follow sequencing depth. Differences in depth
+        between batches are then kept, and a `depth` column has little effect.
     group_kwargs : dict or None
-        Keyword arguments for :func:`estimate_batch_groups` when
-        ``groups="auto"``.
+        Keyword arguments of [`estimate_batch_groups`][actionet.estimate_batch_groups], for
+        `groups="auto"` only.
     key_added : str or None
-        If given, store the cluster labels after merging in
-        ``adata.obs[key_added]``.
+        Column of `adata.obs` for the group of each cell after merging, without the strata
+        (categorical), if given. For a backed `adata` it is also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
 
     Returns
     -------
-    ndarray
-        Design matrix ``(n_obs, n_batches [+ 1])``. It is rank deficient by
-        construction; ``correct_batch_effect`` drops redundant directions.
+    numpy.ndarray
+        The design, cells x batches, with one more column for `depth`. It is rank deficient by
+        construction; [`correct_batch_effect`][actionet.correct_batch_effect] removes only its
+        independent directions.
+
+    Raises
+    ------
+    ValueError
+        If `adata.obsm` has no `reduction_key`; if a column of labels is missing, a cell has no
+        label or there are fewer than two batches; if every group is dominated by one batch.
+
+    Warns
+    -----
+    UserWarning
+        If the groups follow the batches: more than 20% of the cells are in groups that one
+        batch dominates (`dominated_cell_frac`), or the batch entropy within groups is below 0.7
+        of that of all cells (`batch_entropy_ratio`). A correction within such groups removes
+        little of the batch effect. The groups are checked before merging and without strata.
+
+    See Also
+    --------
+    - [`correct_batch_effect`][actionet.correct_batch_effect]: Remove batch effects with this
+      design.
+    - [`estimate_batch_groups`][actionet.estimate_batch_groups]: Estimate groups of cells for
+      `groups="auto"`.
     """
     design, info = _batch_design(
         adata,

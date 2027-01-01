@@ -32,7 +32,7 @@ def copy_h5_group(
     ----------
     src_group, dst_group : h5py.Group
         The group to copy, and the group that receives its attributes and members.
-    chunk_size : int, optional
+    chunk_size : int
         Deprecated and not used. A copy without filters writes large datasets in pieces of 64 MiB.
     preserve_compression : bool
         ``True`` copies the members as they are stored, with their filters. ``False``
@@ -60,36 +60,42 @@ def checkpoint_backed(
     validate: bool = False,
     verbose: bool = False,
 ) -> None:
-    """Write a backed AnnData object, as it is in memory, to its file.
+    """Save a backed `adata`, as it is in memory, to its file.
 
-    This is the recommended way to save a backed AnnData object after direct
-    edits, or after results that :func:`set_auto_persist` kept in memory.
-    Unlike ``adata.write_h5ad()``, it replaces the file atomically and leaves
-    the object open on it.
-
-    Everything except ``X`` and ``raw.X`` is written from the object. A key or
-    a column that was deleted from it is deleted from the file.
+    Use it after editing a backed object, or after results that
+    [`set_auto_persist`][actionet.set_auto_persist] kept in memory. Everything but `X` and
+    `raw.X` is written from the object, and what was deleted from the object is deleted from the
+    file ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]). Unlike
+    `adata.write_h5ad()`, it replaces the file only once the new one is complete, and the object
+    stays open on it.
 
     Parameters
     ----------
     adata : AnnData
-        A backed AnnData object opened in ``r+`` mode.
-    compact : bool, optional (default: False)
-        If ``True``, write a file without unused space.  This requires a full
-        file copy and is expensive for large files.
-    backed_write_chunk_size : int, optional (default: 16384)
-        Maximum rows per batch when matrices are copied. Atlas-scale files may
-        benefit from starting with ``32768``; larger values use proportionally
-        more temporary memory.
-    validate : bool, optional (default: False)
-        Check the shapes and values of the annotations before writing.
-    verbose : bool, optional (default: False)
+        A backed object opened with `backed="r+"`, not a view.
+    compact : bool
+        Write a complete new file, without the unused space that earlier saves can leave in it.
+        This copies `X`, which takes long for a large file.
+    backed_write_chunk_size : int
+        Largest number of rows (columns of a CSC file) that a rewrite of a backed file copies
+        at a time. `16384` by default.
+    validate : bool
+        Check the annotations before anything is written: their lengths against the file, and
+        float arrays for NaN and infinite values. A failed check raises an error.
+    verbose : bool
         Print progress messages.
 
     Raises
     ------
     ValueError
-        If *adata* is not backed or is opened read-only.
+        If `adata` is not backed; if `adata` is a view of a backed object, or a backed `adata` was
+        opened read-only.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    See Also
+    --------
+    - [`set_auto_persist`][actionet.set_auto_persist]: Keep results in memory until the next save.
     """
     backed_write_chunk_size = validate_chunk_size(
         backed_write_chunk_size,

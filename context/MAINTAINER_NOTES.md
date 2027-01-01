@@ -1,0 +1,289 @@
+# Maintainer notes
+
+Knowledge for authors and maintainers that does not belong in user docstrings
+(`context/DOCSTRING_STYLE.md`). Decisions and their reasons are in `context/DECISIONS.md`; a detail of
+one function is a comment in its body. This file holds the rest: details shared by several
+functions, private switches, the R front-end, and behavior changes for a future changelog.
+
+## Private switches
+
+Environment variables that users are not told about.
+
+- `ACTIONET_BACKED_IO_ENGINE=auto|native|python` is the one-release rollback switch of backed
+  transfers (`context/DECISIONS.md`, "Native H5AD backed-I/O boundary"). An empty value is
+  rejected.
+  - `auto` (default) uses the native engine for supported matrices and falls back to the Python
+    engine before anything is written when capability inspection rejects a matrix. The first
+    fallback for a matrix is a warning of the logger `actionet.io.native_h5ad`, for example for
+    an LZF-compressed matrix when h5py and actionet load different HDF5 libraries.
+  - `native` requires native support for every backed matrix; a CI leg runs the suite with it.
+  - `python` is the earlier Python/SciPy path. There `backed_write_chunk_size` of the rewrites
+    (`checkpoint_backed`, `materialize_backed`, `subset_backed_inplace`, `subset_anndata`,
+    `filter_anndata`, `normalize_anndata`, `decompress_backed_storage`) is the coupled read/write
+    row stride; the native engine uses it as a row ceiling under a 128 MiB buffer.
+  - It also decides how `compute_filter_masks` and `filter_anndata` read a backed sparse matrix
+    for their statistics: with `python`, by row chunks and without a copy kept in memory.
+  - An error after a native transfer has begun aborts the rewrite; it is never retried with the
+    Python engine.
+- `ACTIONET_H5AD_DEEP_VALIDATE=1` also loads a new file with AnnData before it replaces the old
+  one, for debugging.
+- Rewrite profiling (`tests/core_cleanup/profile_backed_subset.py`) reports the final `fsync` as
+  `transaction_commit` with `temp_fsync_s`. The size of the HDF5 file is not a progress indicator
+  for contiguous datasets.
+- `tests/benchmark_backed_write_chunks.py` compares write chunk sizes on one file system (wall
+  time, peak RSS, process I/O for repacking, decompression, subsetting, normalization and the
+  decompression of a solve). Its speedup gate is opt-in and not run in CI, because file system
+  speed depends on the hardware:
+
+  ```bash
+  python tests/benchmark_backed_write_chunks.py data/example.h5ad \
+    --chunk-sizes 4096 32768 --min-repack-speedup 2.0
+  ```
+
+## Backed I/O
+
+- **Native transfers.** `libactionet` inspects, validates, selects and copies backed dense, CSR
+  and CSC matrices with version-checked H5AD encodings; AnnData owns the container and the
+  metadata codec and is not the bulk reader. Transfers keep the orientation, exact values and
+  dtypes, ordered or repeated selectors, and compatible chunks and filters; a repack can ask for
+  uncompressed output. A transfer reads at most `backed_write_chunk_size` rows and at most
+  128 MiB at a time, merges nearby sparse ranges, and chooses between reading selected ranges and
+  a bounded sequential scan.
+- **One rewrite transaction.** Subset, materialization, repack, decompression, normalization and
+  persistence go through `actionet.io.rewrite.run_rewrite`: a temporary file in the same
+  directory, validated by metadata and synced before it replaces the original atomically. Work in
+  place also checks the inode, size and modification time of the source just before the commit
+  (`context/DECISIONS.md`, "A rewrite stores the object as it is in memory").
+- **Locks.** Native read-only opens use HDF5's default file locking, like h5py, and retry once with
+  locking disabled. actionet honors `HDF5_USE_FILE_LOCKING` and never sets it; `TRUE` or
+  `BEST_EFFORT` makes the retry lock as well. A file that is locked because AnnData holds it open
+  (some network file systems) is read again after that handle was closed, and the handle is
+  opened again afterwards (`context/DECISIONS.md`, "HDF5 version floor and file-locking policy").
+- The corrections take neither `backed_write_chunk_size` nor `backed_target_chunk_mb`;
+  decompression copies 16384 rows at a time.
+- **Lock retries differ.** An operator open tries `retry_attempts=3` times with AnnData's handle
+  released throughout (waits 0.25 s, 0.5 s). A native read inside a rewrite
+  (`native_h5ad.read_natively`) tries once with the handle, then up to 3 times without it (waits
+  0.25, 0.5, 0.75 s), checking the source fingerprint before each. The docs say "tried several
+  times".
+
+## Numerics and solvers
+
+- Sparse matrices may have more than 2^31 - 1 stored values (64-bit sparse indices,
+  `ARMA_64BIT_WORD`); each dimension must fit `INT_MAX`.
+- The corrections print the correction rank and "Solving for the corrected reduction ... done"
+  from the core; they have no `verbose`. The specificity functions print from the core too.
+- `svd_backend_requested` and `svd_backend_resolved` in the parameter records and in the full
+  result of `run_svd` are placeholders for GPU dispatch; both are always `"cpu"`.
+
+## GPU
+
+Not implemented. `environment-gpu.yml` (CUDA 12.2 with GCC 12) is kept for a future attempt and
+builds the CPU version today. Plans: `plans/GPU_INTEGRATION.md`,
+`plans/GPU_BACKED_SVD_AGENT_LAUNCHPAD.md`, `src/libactionet/plans/GPU_BACKEND_PLAN.md`.
+
+## Parameter records in `uns`
+
+The docstrings name only the fields of a record that users read. The full record of
+`reduce_kernel`, `uns[f"{key_added}_reduction_params"]` (the corrections add their own fields;
+see `context/DECISIONS.md`, "Parameter records in `uns`"):
+
+- `sigma`: the singular values, one per component.
+- `n_components`: as requested; `n_components_resolved`: as computed.
+- `layer`: the layer, `None` for `X`.
+- `svd_algorithm`: the solver used, `0` for Lanczos and `1` for Halko, `None` with
+  `precomputed_svd`; `svd_algorithm_name`: `"lanczos"`, `"halko"` or `"none"`.
+- `svd_backend_requested`, `svd_backend_resolved`: always `"cpu"`, a placeholder for GPU dispatch.
+- `used_precomputed_svd`: whether `precomputed_svd` was given.
+- `operator_mode`: whether the matrix was read from the backed file; `False` for a layer.
+- `max_iter`, `seed`: as given; `svd_converged`, `svd_n_restarts`, `svd_n_matvec`: the solver's
+  diagnostics. Absent with `precomputed_svd`.
+- `lazy_logcounts`: whether `lazy_transform` was given; the keys that start with `lazy_` record
+  its parameters.
+
+The corrections add `batch_key`, `original_reduction`, `n_components_resolved`,
+`correction_rank` and, for within-group designs, `grouped_design`: `groups` (the column name,
+`"auto"`, `"array"` or `"none"`), `strata_key` (a str, or a list if more than one), `depth` (the
+name, `"array"` or `None`), `max_batch_frac`, `decorrelate_from_reduction`, `merged_groups`,
+`n_groups`, `n_batches`, `design_columns`, and `batch_confounding` (only with more than one
+cluster). `correct_basal_expression` adds `basal_genes`, `n_basal_genes_requested` (after
+de-duplication) and `n_basal_genes_matched`.
+
+The record of `run_action`, `uns["action_params"]`: `k_min`, `k_max` (as given, `-1` included),
+`k_max_effective` (the value used), `max_iter`, `tolerance`, `specificity_threshold`,
+`min_observations`, `prenormalize`, `reduction_key`, `n_stacked`, `n_merged`.
+
+## R front-end
+
+The R package [`actionet-r`](https://github.com/KellisLab/actionet-r) is the reference for many
+behaviors (`context/AGENT_PLAYBOOK.md`, "Parity with R front-end"). The tables below moved here
+from the README. Names were checked against `actionet-r` at `bfaf1e8` (2026-08-01): R names are
+exports of its `NAMESPACE` unless marked internal.
+
+**To do:** when the Python port covers the R package, promote the function mapping and the
+container table to a public docs page for users coming from R. Until then they stay here, because
+the port is incomplete.
+
+### Function mapping
+
+| R (`actionet-r`) | Python (`actionet`) |
+| --- | --- |
+| `normalize.ace()` | `normalize_anndata()` |
+| `filterActionet()` | `filter_anndata()` |
+| `reduceKernel()` | `reduce_kernel()` |
+| `smoothKernel()` | `smooth_kernel()` |
+| `runSVD()` | `run_svd()` |
+| `runACTION()` | `run_action()` |
+| `mergeArchetypes()` | `merge_archetypes()` |
+| `runACTIONet()` | `run_actionet()` |
+| `buildNetwork()` | `build_network()` |
+| `networkDiffusion()` | `compute_network_diffusion()` |
+| `networkCentrality()` | `compute_network_centrality()` |
+| `propagateLabels()` | `run_label_propagation()` |
+| `clusterNetwork()` | `cluster_network()` |
+| `layoutNetwork()` | `layout_network()` |
+| `computeNodeColors()` | `compute_node_colors()` |
+| `computeFeatureSpecificity()` | `compute_feature_specificity()` |
+| `archetypeFeatureSpecificity()` | `compute_archetype_feature_specificity()` |
+| `findMarkers()` | `find_markers()` |
+| `annotateCells()` | `annotate_cells()` |
+| `annotateClusters()` | `annotate_clusters()` |
+| `annotateArchetypes()` | `annotate_archetypes()` |
+| `imputeFeatures()` | `impute_features()` |
+| `correctBatchEffect()` | `correct_batch_effect()` |
+| `C_orthogonalizeBasal()` (internal) | `correct_basal_expression()` |
+| `aggregateMatrix()` | `aggregate_matrix()` |
+| `getFeatureAbundance()` | `get_feature_abundance()` |
+| `plotFeatureDist()` | `plot_qc_violin()` |
+| `plotMitoDist()` | `plot_mito_violin()` |
+| `C_runSPA()` (internal) | `run_spa()` |
+| `C_runSimplexRegression()` (internal) | `run_simplex_regression()` |
+
+The README's earlier table used older R names (`reduce`, `computeNetworkDiffusion`,
+`compute_archetype_feature_specificity`, `orthogonalizeBatchEffect`, `orthogonalizeBasal`,
+`run_SPA`, `run_simplex_regression`, `run_label_propagation`); none of them is exported now.
+
+### Data containers
+
+`actionet-r` works on anndataR `AnnData` objects through accessor functions
+(`R/utils_anndata_adapter.R`); `ACTIONetExperiment` (ACE, deprecated) is only a suggested
+dependency. The accessors map to AnnData slots:
+
+| R accessor | Python (AnnData) |
+| --- | --- |
+| `colMaps(adata)` | `adata.obsm` |
+| `colNets(adata)` | `adata.obsp` |
+| `rowMaps(adata)` | `adata.varm` |
+| `metadata(ace)` (ACE) | `adata.obs` |
+| `assays(ace)$counts` (ACE) | `adata.X` or `adata.layers["counts"]` |
+| `assays(ace)$logcounts` (ACE) | `adata.layers["logcounts"]` |
+| `colMaps(ace)$ACTION` (ACE) | `adata.obsm["action"]` |
+| `colMaps(ace)$H_stacked` | `adata.obsm["H_stacked"]` |
+| `colNets(ace)$ACTIONet` (ACE) | `adata.obsp["actionet"]` |
+| `metadata(ace)$assigned_archetype` (ACE) | `adata.obs["assigned_archetype"]` |
+| `rowMaps(ace)$specificity` (ACE) | `adata.varm["specificity_upper"]` |
+
+`import_anndata_generic` ports `import.se.generic` of `spineda-utils` (`R/misc_sc_functions.R`),
+not an `actionet-r` export. Python drops `aggr` and `as_Csparse`, puts the counts in `X` (R: the
+assay `counts`), makes names unique, and filters only if `prefil_params` is given (R calls
+`filter.ace` with its defaults).
+
+`normalize.ace()` scales to the median library size (`scale_param = median`), uses log2, computes
+library sizes as sums of absolute values and transforms only nonzero values, dense included.
+`normalize_anndata()` uses `target_sum=1e4`, the natural log, plain sums, and transforms the zeros
+of a dense matrix.
+
+`filterActionet` counts `X > 0`; `filter_anndata` counts stored entries (explicit zeros too). With
+`return_fil_ace=FALSE` R returns only the removed names, 1-based, as `cols_filtered` and
+`rows_filtered`; Python returns all of them with a mask, 0-based, as `fil_vars` and `fil_obs`. R
+calls the parameter `layer`, Python `layer_name`.
+
+`_data/mito_features.csv` is `actionet-r`'s `mito_human_mouse_biomart_240924` (`R/sysdata.rda`,
+used by `.get_mito_feats()`). R's `getFeatureAbundance` treats a list that covers every feature as
+`"all"`; Python does not. R's `plotFeatureDist` stops when `log_trans` is used with a metric other
+than counts; Python allows it. `plot_mito_violin` defaults to `metric="fraction"`, R's
+`plotMitoDist` to `"counts"`.
+
+`scale` differs from R's `base::scale`: with `center=FALSE` R divides by the root mean square,
+Python by the standard deviation; R skips `NA` (`na.rm`), while in Python a NaN makes its column
+NaN; R returns NaN for a constant column, Python divides by 1; R attaches the `scaled:center` and
+`scaled:scale` attributes.
+
+`cluster_network` follows `clusterNetwork()`: Leiden (igraph) on the stored network; clusters
+smaller than `min_size` become 0 and the rest are numbered by decreasing size. Python adds `beta`
+(R fixes 0.01), `random_state` and the `uns[f"{key_added}_params"]` record. R's
+`networkCentrality` requires `label_attr` for plain `"pagerank"`; Python does not.
+
+`runACTIONet()` ends with `archetypeFeatureSpecificity` on `archetype_footprint` (layer
+`logcounts`); `run_actionet()` does not (`compute_archetype_feature_specificity` reads
+`archetype_footprint` by default). R halves `layout_epochs` as a float and requires a third column
+of the footprints for the 3D start; Python uses `// 2` and zeros. R passes explicit HNSW values
+(16/200/200); Python resolves `None` in the core, which differs only for `knn` (400/500 at
+`k=100`). Python adds `layout_init_key`, `network_deterministic`, `verbose` and `inplace`.
+
+Known divergence: `normalize.ace()` writes a `logcounts` layer and `runACTIONet()` reads
+`layer = "logcounts"` by default; `normalize_anndata()` replaces `X` unless `layer_added` is
+given, and `run_actionet()` starts from an existing reduction. The R package also stores the
+archetype matrices sparse; Python stores them dense.
+
+### R features not in Python
+
+From the README's former "Omissions report", with the reason given there and the suggested
+alternative. Files are under `actionet-r/R/`; those under `_old_R/` are no longer in the R
+package's code either.
+
+| R component | Reason | Alternative in Python |
+| --- | --- | --- |
+| Visualization helpers (`plots.R`, `r_visualization.R`, `utils_plotting_*.R`) | Python has mature plotting | `scanpy.pl`, and actionet's own `plot_*` functions |
+| Data I/O (`data.R`) | AnnData has native I/O | `anndata.read_h5ad`, `scanpy.read_*` |
+| Parallel backend (`utils_parallel.R`) | C++ threads through OpenMP instead | `n_threads` parameters |
+| Enrichment (`enrichment.R`, `assess.*`) | Dedicated Python packages | `gseapy`, `gprofiler-official`, `decoupler` |
+| Projection (`_old_R/projection.R`; `projectArchs` in `annotation.R`) | Needs R reference handling | Future work, or `scvi-tools` |
+| Pseudobulk DGE (`pseudobulk_DGE.R`) | Wraps R statistics packages | `pydeseq2`, `scanpy.tl.rank_genes_groups`, `rpy2` |
+| Marker helpers (`marker_detection.R`) | High-level R wrappers | `compute_feature_specificity` and post-processing |
+| Alignment (`_old_R/alignment.R`) | R-specific multi-dataset alignment | scanpy integration tools, `scvi-tools` |
+| `filterActionetByAttr` (`filter_ace.R`) | ACE-specific filtering | `adata[mask]`, `subset_anndata` |
+| Autocorrelation (Moran's I, Geary's C; `networkAutocorrelation`) | Low use | `squidpy.gr.spatial_autocorr` |
+| Maximum-weight matching (MWM) | Used by alignment only | `scipy.optimize.linear_sum_assignment` |
+| XICOR correlation | Niche | `scipy.stats.spearmanr` |
+
+Not in the former report, but exported by `actionet-r` and without a Python counterpart:
+`correctBatchEffectFastMNN`, `normalize.multiBatchNorm`, `variance.adjusted.limma`,
+`impute.genes.using.archetypes`, `impute.specific.genes.using.archetypes`, the
+`annotate.*.using.*` helpers, `getMitoAbundance` (Python has
+`get_mito_feats` and `get_feature_abundance`), `toAnnData` and `toACTIONetExperiment`.
+
+### Implemented in Python
+
+ACTION decomposition and archetype tools; network construction, diffusion, centrality, label
+propagation and Leiden clustering (igraph); feature specificity and markers; SVD and kernel
+reduction (in memory and backed); layouts (UMAP and related methods of the C++ core) and node
+colors; matrix aggregation, normalization and scaling; batch and basal-expression correction;
+imputation by network diffusion; cell, cluster and archetype annotation; filtering,
+normalization and backed decompression; plotting (UMAP, feature expression, QC and
+mitochondrial violins with lets-plot, matplotlib and Plotly); the `run_actionet` pipeline.
+Python-only: backed (out-of-core) mode, lazy transforms, guide calling.
+
+## For the future changelog
+
+Behavior changes that users of earlier versions may notice. They move to `CHANGELOG.md` when it is
+started.
+
+- Reduction parameters are stored in `uns[f"{key}_reduction_params"]`, for example
+  `uns["action_reduction_params"]`; the earlier name `uns[f"{key}_params"]` is still read.
+  `uns["action_params"]` now holds the parameters of `run_action`.
+- `backed_write_chunk_size=None` uses `16384`; it used to inherit `backed_chunk_size`.
+- `actionet.io.__all__` lists only the public names; the others can still be imported by name.
+- The modules `actionet/action/run_action.py` and `actionet/tools/scale.py` are now
+  `_run_action.py` and `_scale.py`; `an.run_action` and `an.scale` are unchanged.
+- `HDF5RuntimeWarning` points to the installation docs instead of a README section.
+- `decompress_backed_storage(chunk_size=...)` is the former name of `backed_write_chunk_size`; it
+  still works and takes precedence.
+- Batch corrections solve the corrected matrix directly. Results differ from earlier versions,
+  which updated the existing reduction and left removed batch directions in its last components,
+  about one per batch.
+- `plot_umap` draws every cell and shows no tooltips by default (`sampling="none"`,
+  `tooltips="none"`).
+- Integer cluster labels are compacted: specificity has one column per distinct non-negative
+  label, in ascending order, and `annotate_clusters` returns those labels as `cluster_names`.
+  Earlier versions had a column for every integer from 0 to the largest label.

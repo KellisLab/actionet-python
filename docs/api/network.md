@@ -1,13 +1,15 @@
 # Network
 
-The ACTIONet graph: construction, clustering, centrality, diffusion, and
-network-based feature imputation.
+Build the cell network, and cluster, rank, diffuse and impute on it.
 
-::: actionet.network
-    options:
-      members:
-        - build_network
-        - cluster_network
-        - compute_network_centrality
-        - compute_network_diffusion
-        - impute_features
+<!-- api-summary -->
+
+::: actionet.build_network
+
+::: actionet.cluster_network
+
+::: actionet.compute_network_centrality
+
+::: actionet.compute_network_diffusion
+
+::: actionet.impute_features

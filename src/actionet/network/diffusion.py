@@ -1,4 +1,4 @@
-"""Network diffusion / smoothing over ACTIONet graphs."""
+"""Diffusion of scores over the cell network."""
 
 from typing import Literal, Optional, Union
 
@@ -24,54 +24,77 @@ def compute_network_diffusion(
     return_raw: bool = False,
     inplace: bool = True,
 ) -> Optional[Union[AnnData, np.ndarray]]:
-    """Compute network diffusion/smoothing over ACTIONet graph.
+    """Diffuse scores of the cells over the cell network.
+
+    Diffusion smooths the scores: each cell moves toward the scores of its neighbors. The result
+    approximates the personalized PageRank `x = alpha * P @ x + (1 - alpha) * scores`, where `P`
+    is the normalized network.
 
     Parameters
     ----------
-    X : AnnData or scipy.sparse matrix
-        Either an AnnData object (network looked up from ``X.obsp[network_key]``)
-        or a raw sparse graph matrix.  When a sparse matrix is passed, the
-        result is always returned as a raw array regardless of ``return_raw``;
-        ``inplace``, ``key_added``, and ``network_key`` are ignored.
-    scores : str or np.ndarray
-        Score matrix to diffuse. When ``X`` is an AnnData, this may also be a
-        string key into ``X.obsm``; a string is not accepted for a raw matrix
-        input.
-    norm_method : int or {"pagerank", "pagerank_sym"}, default ``"pagerank"``
-        Graph normalization method: ``"pagerank"`` (``0``, column-stochastic),
-        ``1`` (row-stochastic), or ``"pagerank_sym"`` (``2``, symmetric).
-    alpha : float, default 0.85
-        Diffusion parameter in [0, 1].
-    n_threads : int, default 0
-        Number of threads (0 = auto).
-    approx : bool, default True
-        If True, use the Chebyshev-accelerated iteration, which keeps the scale
-        of the scores. If False, use the power iteration: each score column is
-        first divided by the sum of its absolute values, and the result stays
-        on that scale. Rescale before comparing the two.
-    max_iter : int, default 5
-        Maximum iterations.
-    tol : float, default 1e-8
-        Convergence tolerance for the diffusion iteration.
-    network_key : str, default ``"actionet"``
-        Key in ``X.obsp`` containing the graph.
-    key_added : str, default ``"diffused"``
-        Key to store diffused scores in ``X.obsm``. Ignored when
-        ``return_raw=True`` or when ``X`` is a sparse matrix.
-    return_raw : bool, default False
-        If ``True``, return the diffused scores array directly instead of
-        writing to the AnnData.
-    inplace : bool, default True
-        Modify in place or return a copy. ``inplace=False`` is not supported
-        for backed AnnData unless ``return_raw=True``; use ``inplace=True`` or
-        load into memory with ``adata.to_memory()``.
+    X : AnnData or scipy.sparse.spmatrix
+        Cells x genes with the network in `X.obsp[network_key]`, in memory or backed; or the
+        network itself, cells x cells, in which case the result is returned.
+    scores : str or numpy.ndarray
+        Scores to diffuse, cells x features or one per cell: a key of `X.obsm`, or an array.
+    norm_method : str or int
+        Normalization of the network: `"pagerank"` (`0`) by column sums, `1` by row sums, and
+        `"pagerank_sym"` (`2`) by the square roots of both.
+    alpha : float
+        Damping factor of the diffusion, in [0, 1]. `0` returns the scores unchanged; larger
+        values smooth more.
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    approx : bool
+        Use the Chebyshev-accelerated iteration, which keeps the scale of the scores. If
+        `False`, use the power iteration: each feature is first divided by the sum of its
+        absolute values, and the result stays on that scale.
+    max_iter : int
+        Number of diffusion steps. With `approx=True`, the largest number after the first;
+        diffusion stops earlier once a step changes the scores by less than `tol`.
+    tol : float
+        Tolerance of the early stop (see `max_iter`); not used with `approx=False`.
+    network_key : str
+        Key of the cell network in `X.obsp`, from [`build_network`][actionet.build_network].
+    key_added : str
+        Key of the results (see Returns).
+    return_raw : bool
+        Return the diffused scores instead of writing them into `X`; `inplace` is then ignored.
+    inplace : bool
+        Write the results into `X`. If `False`, write them into a copy and return it; not
+        available for a backed `X`.
 
     Returns
     -------
-    np.ndarray, AnnData, or None
-        Diffused score array when ``X`` is a sparse matrix or ``return_raw=True``;
-        a modified ``AnnData`` copy when ``inplace=False``; otherwise ``None``
-        (with diffused scores written to ``X.obsm[key_added]``).
+    AnnData, numpy.ndarray or None
+        The diffused scores, cells x features (cells x 1 for one score per cell), if `X` is a
+        matrix or `return_raw=True`; a copy with the results if `inplace=False`; otherwise
+        `None`. Results are written to:
+
+        - `X.obsm[key_added]`: the diffused scores, cells x features.
+
+        For a backed `X` the results are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
+
+    Raises
+    ------
+    ValueError
+        If `X.obsp` has no `network_key` or `X.obsm` no `scores`, or `scores` does not have one
+        row per cell; for an unknown `norm_method` or an `alpha` outside [0, 1]; if `X` is a
+        view of a backed object, or a backed `X` was opened read-only; if `inplace=False` for a
+        backed `X`.
+
+    See Also
+    --------
+    - [`smooth_kernel`][actionet.smooth_kernel]: Smooth the cell factors of a reduction over the
+      network.
+    - [`impute_features`][actionet.impute_features]: Impute expression by diffusion.
+    - [`compute_network_centrality`][actionet.compute_network_centrality]: PageRank and other
+      centralities of the cells.
+
+    Notes
+    -----
+    The results do not depend on the number of threads.
     """
     from ..tools.anndata import norm_method_to_int, require_copyable, resolve_network
 

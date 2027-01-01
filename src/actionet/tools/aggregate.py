@@ -1,10 +1,4 @@
-"""Grouped aggregation over matrices and AnnData objects.
-
-Covers :func:`aggregate_matrix` (grouped sums/means/vars on a matrix),
-:func:`aggregate_anndata` (AnnData-level wrapper that dispatches per
-``func`` and returns a new AnnData), and :func:`matrix_sums` (streaming
-row/column/global sums for backed or in-memory matrices).
-"""
+"""Grouped sums, means and variances of matrices and `AnnData` objects, and matrix sums."""
 
 from typing import Literal, Optional, Union
 
@@ -42,33 +36,47 @@ def aggregate_matrix(
     return_sparse: bool = False,
     return_inverse: bool = False,
 ) -> Union[np.ndarray, sp.spmatrix, tuple]:
-    """Aggregate a matrix by group labels along rows or columns.
-
-    Mirrors the R aggregateMatrix() API and uses the C++ core.
+    """Compute the sum, mean or variance of each group of rows or columns of a matrix.
 
     Parameters
     ----------
-    X : np.ndarray or sp.spmatrix
-        Input matrix (rows x columns).
-    group_vec : array-like
-        Group labels for columns (dim=1) or rows (dim=2).
-    dim : {1, 2}, default=1
-        1 aggregates columns, 2 aggregates rows.
-    method : {"sum", "mean", "var"}, default="sum"
-        Aggregation method. "var" uses sample variance (ddof=1) and returns
-        zeros for singleton groups.
-    return_sparse : bool, default=False
-        If True and X is sparse, return a sparse matrix.
-    return_inverse : bool, default=False
-        If True, also return the inverse indices and unique labels from
-        numpy.unique used to order the aggregated dimension.
+    X : numpy.ndarray or scipy.sparse.spmatrix
+        Matrix in memory, dense or sparse (any format, matrix or array).
+    group_vec : array_like
+        Group label of each column (`dim=1`) or row (`dim=2`). Must have no missing values.
+    dim : int
+        `1` aggregates columns (the result is rows x groups), `2` aggregates rows (groups x
+        columns).
+    method : str
+        One of `"sum"`, `"mean"` or `"var"`.
+        Statistic of each group. `"var"` is the sample variance (`ddof=1`), `0` for a group of
+        one.
+    return_sparse : bool
+        Return a [`csr_matrix`][scipy.sparse.csr_matrix] if `X` is sparse. Ignored for a dense
+        `X`.
+    return_inverse : bool
+        Also return the group labels and the group of each element of `group_vec` (see
+        Returns).
 
     Returns
     -------
-    np.ndarray or sp.spmatrix
-        Aggregated matrix.
-    tuple
-        If return_inverse=True, returns (aggregated, inverse, unique_labels).
+    numpy.ndarray or scipy.sparse.csr_matrix or tuple
+        The aggregated matrix, float64, with the groups in the order of their sorted labels.
+        With `return_inverse=True`, the tuple `(aggregated, inverse, labels)`: `labels` holds
+        the sorted labels, and `inverse` the index in `labels` of each element of `group_vec`,
+        as from [`numpy.unique`][numpy.unique].
+
+    Raises
+    ------
+    ValueError
+        If `dim` or `method` is not one of the choices; if the length of `group_vec` is not
+        the number of columns (`dim=1`) or rows (`dim=2`) of `X`; if `group_vec` contains
+        `None`, or `NaN` among numeric labels.
+
+    See Also
+    --------
+    - [`aggregate_anndata`][actionet.aggregate_anndata]: Aggregate the cells or genes of an
+      `AnnData`.
     """
     if dim not in (1, 2):
         raise ValueError("'dim' must be either 1 (columns) or 2 (rows).")
@@ -127,7 +135,7 @@ def _count_nonzero_grouped(
     todense: bool,
     return_inverse: bool = False,
 ) -> Union[np.ndarray, sp.spmatrix, tuple]:
-    """Count nonzero entries by group. Used by :func:`aggregate_anndata`."""
+    """Count nonzero entries by group. Used by `aggregate_anndata`."""
     if sp.issparse(X):
         if todense:
             X_bool = X.toarray() != 0
@@ -170,34 +178,65 @@ def aggregate_anndata(
     axis: int = 0,
     todense: bool = False,
 ) -> AnnData:
-    """Aggregate an AnnData object by groups defined in obs or var annotations.
+    """Aggregate the cells or genes of an `AnnData` by the groups of `obs` or `var` columns.
+
+    Computes statistics of each group (sums, means, variances, nonzero counts) and returns them
+    as the layers of a new `AnnData`, with one row (`axis=0`) or column (`axis=1`) per group.
 
     Parameters
     ----------
-    adata
-        Input AnnData object.
-    by
-        Column name(s) in obs (axis=0) or var (axis=1) to group by.
-        Multiple columns will be combined with '_'.
-    func
-        Aggregation function(s): 'sum', 'mean', 'var', or 'count_nonzero'.
-        If None, defaults to ['sum', 'mean', 'var', 'count_nonzero'].
-        If a single string, applies that function only.
-        If a list, applies all specified functions and stores in layers.
-    layer
-        Name of layer to aggregate. If None, uses .X.
-    min_count
-        Minimum count threshold.
-    axis
-        0 to aggregate observations (default), 1 to aggregate variables.
-    todense
-        If input matrix is sparse, convert to and return dense aggregation.
+    adata : AnnData
+        Cells x genes, in memory. Of a backed object, only layers and a dense `X` can be
+        aggregated; load a sparse `X` first with `adata.to_memory()`.
+    by : str or list of str
+        Column of `adata.obs` (`axis=0`) or `adata.var` (`axis=1`) that defines the groups.
+        With several columns, each combination of their values is a group, labeled by the
+        values joined with `"_"`. Values are compared as strings and must not be missing.
+    func : str or list of str or None
+        Statistics to compute, each stored in its own layer: `"sum"`, `"mean"`, `"var"` (the
+        sample variance, `ddof=1`, `0` for a group of one) and `"count_nonzero"` (the number
+        of nonzero entries; of a sparse matrix with `todense=False`, the stored entries).
+        `None` computes all four.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    min_count : int
+        Leave out the groups with fewer than `min_count` members, and print their labels.
+    axis : int
+        `0` aggregates cells (rows), `1` aggregates genes (columns).
+    todense : bool
+        Store dense layers for a sparse matrix. If `False`, a sparse matrix gives sparse (CSR)
+        layers and a dense one dense layers.
 
     Returns
     -------
     AnnData
-        Aggregated AnnData object with .X=None and all results stored as named
-        layers (one per func).
+        A new `AnnData` in memory, groups x genes (`axis=0`) or cells x groups (`axis=1`),
+        with the groups in the order of their sorted labels and `X` set to `None`:
+
+        - `layers[f]` for each `f` in `func`: the statistic, float64, sparse or dense (see
+          `todense`).
+        - `obs` (`axis=0`): indexed by the group labels, with the `by` columns and `n_obs`,
+          the number of cells of each group. `var` is a copy of `adata.var`.
+        - `var` (`axis=1`): the same for the groups of genes, with `n_var`. `obs` is a copy
+          of `adata.obs`.
+
+    Raises
+    ------
+    ValueError
+        If `func` holds an unknown statistic, or `axis` is not `0` or `1`.
+    KeyError
+        If a column of `by` is missing, or `layer` is not in `adata.layers`.
+
+    See Also
+    --------
+    - [`aggregate_matrix`][actionet.aggregate_matrix]: Aggregate the rows or columns of a matrix.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> pseudobulk = an.aggregate_anndata(adata, by="sample", func="sum")
+    >>> pseudobulk.layers["sum"]  # samples x genes
     """
     if func is None:
         func = ["sum", "mean", "var", "count_nonzero"]
@@ -311,30 +350,45 @@ def matrix_sums(
     nonzero: bool = False,
     chunk_size: int = 8192,
 ) -> Union[np.ndarray, np.floating, np.integer]:
-    """Compute sums or non-zero counts of the expression matrix.
+    """Compute the row, column or total sums, or nonzero counts, of `X` or a layer.
 
-    Works transparently for both in-memory (dense or sparse) and backed
-    (on-disk HDF5) AnnData objects.  Backed matrices are streamed in
-    constant-memory chunks rather than materialised wholesale.
+    Works on in-memory and backed objects alike; a backed `X` is read from its file in blocks
+    (see Notes).
 
     Parameters
     ----------
     adata : AnnData
-        Input AnnData object.
-    axis : {0, 1, None}, default=None
-        Axis along which to compute, following numpy conventions:
+        Cells x genes, in memory or backed.
+    axis : int or None
+        `1` gives one value per cell (row), `0` one per gene (column), and `None` the total of
+        the matrix.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    nonzero : bool
+        Count the nonzero entries instead of summing the values. Of a sparse matrix, the
+        stored entries are counted, explicit zeros included.
+    chunk_size : int
+        Largest number of rows in a block that is read at a time (see Notes).
 
-        - ``1`` — sum across columns, returning one value per row (per-cell).
-        - ``0`` — sum across rows, returning one value per column (per-gene).
-        - ``None`` — scalar global total over the entire matrix.
-    layer : str, optional
-        Layer to use.  If ``None`` (default), uses ``.X``.
-    nonzero : bool, default=False
-        If ``False``, compute the sum of all values (float64).
-        If ``True``, count the number of non-zero entries (int64) instead
-        of summing values.
-    chunk_size : int, default=8192
-        Number of rows per streaming chunk.
+    Returns
+    -------
+    numpy.ndarray or numpy.float64 or numpy.int64
+        The sums as float64, or the counts as int64: an array of length `adata.n_obs`
+        (`axis=1`) or `adata.n_vars` (`axis=0`), or a scalar (`axis=None`).
+
+    Raises
+    ------
+    ValueError
+        If `axis` is not `0`, `1` or `None`.
+    KeyError
+        If `layer` is not in `adata.layers`.
+
+    Notes
+    -----
+    The sums of a backed sparse `X` with `axis=1` or `None` are one pass over its file, in
+    small pieces. For the other results it is read in blocks of `chunk_size` rows; a CSC
+    matrix is then read whole for each block, and takes the memory of the whole matrix.
     """
     if axis not in (0, 1, None):
         raise ValueError("axis must be 0, 1, or None.")

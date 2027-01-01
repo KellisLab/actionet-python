@@ -1,8 +1,4 @@
-"""Cell-cell interaction network construction (HNSW-based).
-
-Provides :func:`build_network`, which constructs a cell-cell graph from
-archetype footprints (or any low-rank embedding in ``adata.obsm``).
-"""
+"""Construction of the cell network from a cells x features matrix (HNSW search)."""
 
 from typing import Literal, Optional
 
@@ -79,67 +75,103 @@ def build_network(
     deterministic: bool = False,
     verbose: bool = True,
 ) -> Optional[AnnData]:
-    """Build cell-cell interaction network from archetype footprints.
+    """Build the cell network from the archetype memberships of the cells.
 
-    The network is stored as a symmetric CSR matrix with float32 weights.
+    Each cell is joined to its nearest neighbors in `adata.obsm[obsm_key]`, found with an
+    approximate search (HNSW). Edge weights are similarities, larger for closer cells.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix with ACTION results.
-    obsm_key : str
-        Key in adata.obsm containing archetype matrix.
+        Cells x genes, in memory or backed.
     algorithm : str
-        Network construction algorithm.
+        Neighbors of each cell. `"k*nn"` keeps a number that adapts to the distances of the
+        nearest cells (adaptive k-nearest neighbors), among the
+        `k_max = min(n_cells - 1, 5 * round(sqrt(n_cells)))` nearest; `"knn"` keeps the `k`
+        nearest.
     distance_metric : str
-        Distance metric for similarity.
+        Distance between cells. `"jsd"`: the Jensen-Shannon distance, for memberships; each row
+        is clipped to [0, 1] and scaled to sum to 1, and edge weights are `1 -` the distance.
+        `"l2"`: the squared Euclidean distance. `"ip"`: `1 -` the inner product.
     density : float
-        Graph density factor (``algorithm="k*nn"`` only).
-    M : int or None
-        HNSW graph connectivity. ``None`` resolves to 16. Explicit values
-        must be at least 2.
-    ef_construction : int or None
-        HNSW index construction search breadth. ``None`` resolves to
-        ``max(200, 4 * k)`` for ``algorithm="knn"`` and ``max(200, kNN)`` for
-        ``algorithm="k*nn"``, where ``kNN = min(n - 1, 5 * round(sqrt(n)))``
-        is the adaptive query size. For ``"k*nn"``, explicit values are
-        floored at ``kNN``.
-    ef : int or None
-        HNSW query search breadth. ``None`` resolves to ``max(200, 5 * k)``
-        for ``algorithm="knn"`` and ``max(200, kNN)`` for ``algorithm="k*nn"``.
-        For ``"k*nn"``, explicit values are floored at ``kNN``.
-    k : int
-        Number of nearest neighbors (``algorithm="knn"`` only).
-    mutual_edges_only : bool
-        Only keep mutual nearest neighbors.
+        `"k*nn"` only: larger values keep more neighbors per cell, within the `k_max` nearest.
+        Must be positive.
     n_threads : int
-        Number of threads (0=auto).
+        Number of threads. `0` uses all OpenMP threads.
+    mutual_edges_only : bool
+        Keep only pairs of cells that are among each other's neighbors, weighted by the geometric
+        mean of their two similarities. If `False`, keep every pair: one found from both cells
+        gets the mean of the two similarities, one found from one cell half its similarity.
+    M : int or None
+        Number of links per cell in the search index; more find neighbors more accurately, at
+        the cost of time and memory. `None` uses `16`. At least `2`.
+    ef_construction : int or None
+        Breadth of the search while the index is built. `None` uses `max(200, 4 * k)` for
+        `"knn"` and `max(200, k_max)` for `"k*nn"`; with `"k*nn"`, smaller values are raised to
+        `k_max`.
+    ef : int or None
+        Breadth of the search for the neighbors of a cell. `None` uses `max(200, 5 * k)` for
+        `"knn"` and `max(200, k_max)` for `"k*nn"`; with `"k*nn"`, smaller values are raised to
+        `k_max`.
+    k : int
+        `"knn"` only: number of neighbors of each cell.
+    obsm_key : str
+        Key of the cells x features matrix in `adata.obsm`; by default the archetype memberships
+        from [`run_action`][actionet.run_action].
     key_added : str
-        Key to store network in ``adata.obsp``.
+        Key of the results (see Returns).
     inplace : bool
-        Modify in place or return a copy. ``False`` is not supported for backed
-        AnnData; use ``inplace=True`` or load into memory with
-        ``adata.to_memory()`` first.
+        Write the results into `adata`. If `False`, write them into a copy and return it; not
+        available for a backed `adata`.
     deterministic : bool
-        Give the same network for every number of threads and on every run. Cells
-        are then inserted into the search index on one thread, which takes as long
-        as with ``n_threads=1``; the search still uses all threads.
+        Give the same network for every number of threads and on every run (see Notes). Cells
+        are then added to the search index on one thread, which is slower; the search for
+        neighbors still runs on `n_threads`.
     verbose : bool
         Print progress messages.
 
     Returns
     -------
-    None or AnnData
-        ``None`` if ``inplace=True``; modified copy otherwise.
+    AnnData or None
+        A copy with the results if `inplace=False`, otherwise `None`. Results are written to:
+
+        - `adata.obsp[key_added]`: the network, a symmetric cells x cells
+          [`csr_matrix`][scipy.sparse.csr_matrix] of float32 weights, without self-loops.
+
+        For a backed `adata` the results are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
+
+    Raises
+    ------
+    ValueError
+        If `adata.obsm` has no `obsm_key`, or it holds NaN or infinite values; if `adata` is a
+        view of a backed object, or a backed `adata` was opened read-only; if `inplace=False`
+        for a backed `adata`.
+    RuntimeError
+        For an unknown `algorithm` or `distance_metric`.
+
+    See Also
+    --------
+    - [`run_action`][actionet.run_action]: Compute the archetype memberships that the network is
+      built from.
+    - [`cluster_network`][actionet.cluster_network]: Cluster the cells on the network.
+    - [`layout_network`][actionet.layout_network]: Lay out the network in 2D or 3D.
 
     Notes
     -----
-    With several threads, the search index depends on the order in which the threads
-    insert cells, so a few edges can differ between runs. ``n_threads=1`` and
-    ``deterministic=True`` avoid that. Networks can still differ slightly between
-    machines: the ``jsd`` distance uses the widest SIMD instructions of the CPU (see
-    ``actionet.build_info()["simd"]``), and C++ standard libraries draw different
-    random levels for the index.
+    With several threads, the search index depends on the order in which the threads add cells,
+    so a few edges can differ between runs on the same input; `deterministic=True` avoids that.
+    Networks can still differ slightly between machines: the `"jsd"` distance uses the widest
+    SIMD instructions of the CPU (`build_info()["simd"]["jsd"]`), and the index draws random
+    numbers from the C++ standard library.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> an.reduce_kernel(adata)
+    >>> an.run_action(adata)
+    >>> an.build_network(adata)
+    >>> adata.obsp["actionet"].shape  # cells x cells
     """
     from ..tools.anndata import require_copyable
     require_copyable(adata, inplace, "build_network")

@@ -39,31 +39,16 @@ from .persist import (
 from .checkpoint import checkpoint_backed, copy_h5_group
 from .subset import materialize_backed, subset_backed_inplace
 
+# The public names of actionet.io; the other imports above serve the rest of the package.
 __all__ = [
     "BackedFileLockError",
-    "CompressionPolicy",
     "HDF5RuntimeWarning",
     "LazyTransform",
-    "MatrixChunk",
-    "MatrixSource",
-    "apply_inmemory_updates",
     "checkpoint_backed",
-    "coerce_nullable_strings_for_write",
-    "copy_h5_group",
     "create_lazy_transform",
-    "format_compression_summary",
     "get_auto_persist",
-    "get_matrix_compression_policy",
-    "get_storage_metadata_from_adata",
-    "get_storage_metadata_from_matrix",
-    "is_backed_adata",
-    "is_compressed_storage",
-    "is_writable_backed",
     "materialize_backed",
     "open_backed_operator_for",
-    "persist_updates",
     "set_auto_persist",
-    "sparse_group_format",
     "subset_backed_inplace",
-    "write_sparse_csr_group_attrs",
 ]

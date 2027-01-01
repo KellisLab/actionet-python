@@ -1,8 +1,7 @@
 # Pipeline
 
-End-to-end orchestration of the ACTIONet workflow.
+Run the whole ACTIONet workflow in one call.
 
-::: actionet.pipeline
-    options:
-      members:
-        - run_actionet
+<!-- api-summary -->
+
+::: actionet.run_actionet

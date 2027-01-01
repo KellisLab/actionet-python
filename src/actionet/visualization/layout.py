@@ -252,52 +252,57 @@ def compute_node_colors(
     return_raw: bool = False,
     verbose: bool = True,
 ) -> Optional[Union[AnnData, np.ndarray]]:
-    """
-    Compute RGB colors for nodes based on their 3D embedding coordinates.
+    """Compute a color for every cell from its position in a 3D layout.
 
-    This function maps 3D coordinates to RGB colors using the Lab color space.
-    It performs SVD on the coordinates, normalizes the first 3 components, and
-    converts from Lab to RGB color space.
+    Cells close in the layout get similar colors: the layout is mapped to the Lab color space, and
+    from it to RGB. [`plot_umap`][actionet.plot_umap] colors the cells with them when it is given no
+    `color` (see its `color_slot`).
 
     Parameters
     ----------
-    obj
-        Annotated data matrix or matrix-like object (coerced to np.ndarray).
-    embedding_key : str, optional (default: "umap_3d_actionet")
-        Key in adata.obsm containing 3D embedding coordinates.
-    key_added : str, optional
-        Key in adata.obsm to store the computed colors.
-        If None, uses f"colors_{embedding_key}".
-    n_threads : int, optional (default: 1)
-        Number of threads to use.
-    return_raw : bool, optional (default: False)
-        If True, returns color array without adding it to adata.
-    verbose : bool, optional (default: True)
+    obj : AnnData or array_like of float
+        Cells x genes with the layout in `obsm`, in memory or backed; or the coordinates
+        themselves, cells x 3 or more.
+    embedding_key : str
+        Key of the layout in `obj.obsm`, cells x 3 or more; only for an `AnnData`. The default is
+        the 3D layout of [`run_actionet`][actionet.run_actionet].
+    key_added : str or None
+        Key of the colors in `obj.obsm`. `None` uses `f"colors_{embedding_key}"`; `plot_umap`
+        reads `"colors_actionet"`, the key that `run_actionet` writes.
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    return_raw : bool
+        Return the colors instead of writing them into `obj`.
+    verbose : bool
         Print progress messages.
 
     Returns
     -------
-    AnnData or np.ndarray
-        If ``return_raw=False`` and *obj* is an AnnData, returns *obj* with
-        colors added under ``obsm[key_added]``.  Otherwise returns the
-        ``(n_cells, 3)`` array of RGB colors directly.
+    AnnData or numpy.ndarray
+        For an `AnnData` without `return_raw`, `obj` itself, with the colors in
+        `obj.obsm[key_added]`: cells x 3, RGB values in [0, 1]. Otherwise the colors. For a
+        backed `obj` the results are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
 
     Raises
     ------
     ValueError
-        If embedding_key is not found in adata.obsm.
-    ValueError
-        If embedding has fewer than 3 dimensions.
+        If `embedding_key` is not in `obj.obsm`, or the layout has fewer than 3 columns; if `obj`
+        is a view of a backed object, or a backed `obj` was opened read-only.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
 
-    Notes
-    -----
-    The function requires at least 3D coordinates. RGB values are in range [0, 1].
+    See Also
+    --------
+    - [`layout_network`][actionet.layout_network]: Compute the layout.
+    - [`plot_umap`][actionet.plot_umap]: Plot the cells with their colors.
 
     Examples
     --------
     >>> import actionet as an
-    >>> adata = an.compute_node_colors(adata, embedding_key="X_umap_3d")
-    >>> print(adata.obsm['colors_X_umap_3d'])
+    >>> an.layout_network(adata, n_components=3, key_added="X_umap_3d")
+    >>> an.compute_node_colors(adata, embedding_key="X_umap_3d", key_added="colors_actionet")
+    >>> adata.obsm["colors_actionet"].shape  # cells x 3
     """
     is_anndata = False
     if isinstance(obj, AnnData):
@@ -321,7 +326,9 @@ def compute_node_colors(
             f"Embedding must have at least 3 dimensions, got {coordinates.shape[1]}"
         )
 
-    # Call C++ implementation
+    # The first three left singular vectors of the coordinates (not centered), z-scored, give
+    # a = 75 * z1, b = 75 * z2 and the lightness L = z3 rescaled to [25, 95]; Lab is converted
+    # to RGB and clipped to [0, 1]. Only the z-scores use the threads.
     colors = _core.compute_node_colors(coordinates, n_threads, verbose)
 
     if is_anndata and not return_raw:
