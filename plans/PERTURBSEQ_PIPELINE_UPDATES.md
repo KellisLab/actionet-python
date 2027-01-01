@@ -29,4 +29,8 @@ Not caused by this branch.
 
 ## Changed behavior to check
 
-Filled in as the changes land.
+- `annotate_cells`: `"labels"` holds `None` for cells without evidence for any cell type; they got
+  the first cell type of the marker table. `stages/cell_annotation.py:275-287` writes the labels to
+  `obs`. Check code after it that compares, groups by or exports the labels, and choose a name
+  such as `"Unknown"` if a string is needed: `pd.Series(labels).fillna("Unknown")`.
+- `cluster_network` warns for an asymmetric network. Networks from `build_network` are symmetric.

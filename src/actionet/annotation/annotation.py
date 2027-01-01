@@ -62,6 +62,56 @@ def _sparse_row_sum_sq(S) -> np.ndarray:
     return _sparse_row_sum_sq(csr_matrix(S))
 
 
+def _stored_group_names(labels, upper_sig, source: str) -> np.ndarray:
+    """Names of the columns of a specificity result: the groups of *labels*, in sorted order.
+
+    Raises if the result has another number of columns, and so belongs to other labels.
+    """
+    from pandas.api.types import is_integer_dtype
+
+    n_columns = np.asarray(upper_sig).shape[1]
+    names = _cluster_names_for_specificity_labels(labels)
+    if names.shape[0] == n_columns:
+        return names
+    # Specificity computed before integer labels were compacted has a column for each integer from
+    # 0 to the largest label. Only that layout is read with those integers as names: any other
+    # count of columns belongs to another clustering, whose columns would be given wrong names.
+    if is_integer_dtype(labels) and names.size > 0 and int(names.max()) + 1 == n_columns:
+        return np.arange(n_columns)
+    raise ValueError(
+        f"{source} has {names.shape[0]} clusters, but the specificity results have {n_columns} "
+        "columns. Pass the `specificity_key` of results computed for these labels."
+    )
+
+
+def _read_specificity(adata: AnnData, specificity_key: str) -> tuple[np.ndarray, np.ndarray]:
+    """The upper and lower scores that `compute_feature_specificity(key_added=...)` stored."""
+    keys = [f"{specificity_key}_{side}" for side in ("upper", "lower")]
+    if any(key not in adata.varm for key in keys):
+        raise ValueError(
+            f"Pre-computed specificity not found. Expected '{keys[0]}' and '{keys[1]}' "
+            f"in adata.varm. Available keys: {list(adata.varm.keys())}"
+        )
+    return np.asarray(adata.varm[keys[0]]), np.asarray(adata.varm[keys[1]])
+
+
+def _warn_lazy_transform_unused(lazy_transform) -> None:
+    if lazy_transform is not None:
+        warn(
+            "`lazy_transform` is ignored when `specificity_key` is provided "
+            "(feature specificity is read from adata.varm, not computed).",
+            UserWarning,
+        )
+
+
+def _best_names(names, scores: np.ndarray) -> np.ndarray:
+    """The name of the best-scoring column of each row, `None` where every score is 0."""
+    best = np.empty(scores.shape[0], dtype=object)
+    scored = scores.any(axis=1)
+    best[scored] = np.asarray(names, dtype=object)[np.argmax(scores[scored], axis=1)]
+    return best
+
+
 def find_markers(
     adata: AnnData,
     labels: Union[str, np.ndarray, pd.Series],
@@ -76,13 +126,14 @@ def find_markers(
     backed_chunk_size: int = 8192,
     lazy_transform: Optional[LazyTransform] = None,
     verbose: bool = True,
+    specificity_key: Optional[str] = None,
 ) -> Union[pd.DataFrame, Dict[str, np.ndarray]]:
     """Rank the marker genes of each group of cells.
 
     The specificity of each gene for each group is computed from the expression matrix, as in
     [`compute_feature_specificity`][actionet.compute_feature_specificity], and the marker score
-    of a gene is its upper score minus its lower score, `0` if negative. Results of
-    `compute_feature_specificity` stored in `adata` are not read, and `adata` is not changed.
+    of a gene is its upper score minus its lower score, `0` if negative. With `specificity_key`,
+    stored scores are used instead. `adata` is not changed.
 
     Parameters
     ----------
@@ -121,6 +172,11 @@ def find_markers(
         [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
     verbose : bool
         Print progress messages.
+    specificity_key : str or None
+        `key_added` of the results of
+        [`compute_feature_specificity`][actionet.compute_feature_specificity] for `labels`, to use
+        instead of computing them; `layer` and `lazy_transform` are then not used. `None` computes
+        them. Not available with `labels_use`.
 
     Returns
     -------
@@ -134,6 +190,7 @@ def find_markers(
     ------
     ValueError
         If `labels` is not a column of `adata.obs` or `features_use` not a column of `adata.var`; if
+        the results of `specificity_key` are missing or belong to other labels; if
         `adata` is a view of a backed object; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
@@ -168,6 +225,12 @@ def find_markers(
     # whether the original column was a pandas Categorical with a custom order.
     labels_arr = as_plain_labels(labels_arr)
 
+    if specificity_key is not None and labels_use is not None:
+        raise ValueError(
+            "`labels_use` needs its own specificity, because the scores depend on which cells are "
+            "labeled. Omit `specificity_key`, or select columns of the result instead."
+        )
+
     # Mask excluded observations in the label vector instead of subsetting
     # the AnnData.  The C++ specificity backend treats label=0 as
     # "unassigned" so masked-out cells contribute zero weight.
@@ -189,18 +252,24 @@ def find_markers(
 
     feature_labels = resolve_feature_space(adata, features_use).labels
 
-    raw = compute_feature_specificity(
-        adata,
-        labels_for_spec,
-        layer=layer,
-        n_threads=n_threads,
-        backed_chunk_size=backed_chunk_size,
-        return_raw=True,
-        lazy_transform=lazy_transform,
-        verbose=verbose,
-    )
-    upper_sig = raw["upper_significance"]
-    lower_sig = raw["lower_significance"]
+    if specificity_key is not None:
+        _warn_lazy_transform_unused(lazy_transform)
+        upper_sig, lower_sig = _read_specificity(adata, specificity_key)
+        source = f"Labels '{labels}'" if isinstance(labels, str) else "`labels`"
+        cluster_names = _stored_group_names(labels_arr, upper_sig, source)
+    else:
+        raw = compute_feature_specificity(
+            adata,
+            labels_for_spec,
+            layer=layer,
+            n_threads=n_threads,
+            backed_chunk_size=backed_chunk_size,
+            return_raw=True,
+            lazy_transform=lazy_transform,
+            verbose=verbose,
+        )
+        upper_sig = raw["upper_significance"]
+        lower_sig = raw["lower_significance"]
 
     # Compute feature specificity scores
     feat_spec = upper_sig - lower_sig
@@ -319,6 +388,8 @@ def annotate_cells(
         column of gene names per cell type (as from [`find_markers`][actionet.find_markers]), or
         an array, genes x cell types, whose nonzero entries mark the markers (cell types
         `"Label_0"`, `"Label_1"`, ...). Names not found in `features_use` are skipped.
+        `"CD8A+"` means `"CD8A"`; negative markers such as `"CD8A-"` are left out, with a
+        warning.
     method : str
         Score of a cell type. `"vision"`: the summed expression of its markers, standardized
         by the mean and variance of the cell's expression over all genes (as in VISION), then
@@ -368,10 +439,10 @@ def annotate_cells(
     Returns
     -------
     dict
-        - `"labels"`: the cell type of each cell, an array of names.
+        - `"labels"`: the cell type of each cell, an array of names, `None` where every score is
+          `0`.
         - `"confidence"`: the score of that cell type: its value in `"log_pvals"` with
-          `use_enrichment=True`, where `0` means that no cell type is enriched, and in
-          `"enrichment"` otherwise.
+          `use_enrichment=True`, and in `"enrichment"` otherwise.
         - `"enrichment"`: the scores, a DataFrame of cells x cell types indexed by
           `adata.obs_names`.
         - `"log_pvals"`: with `return_log_pvals=True`, the enrichment of each cell type among
@@ -391,7 +462,7 @@ def annotate_cells(
     Warns
     -----
     UserWarning
-        If a cell type has no marker among the genes.
+        If a cell type has no marker among the genes, or negative markers are left out.
 
     See Also
     --------
@@ -605,22 +676,19 @@ def annotate_cells(
     enrichment_arr = np.nan_to_num(marker_stats, nan=0.0, posinf=0.0, neginf=0.0)
 
     # Compute labels and confidence
-    celltype_arr = np.asarray(celltype_names)
     if use_enrichment:
         if _fused_log_pvals is not None:
             log_pvals = _fused_log_pvals
         else:
             log_pvals = _graph_label_enrichment(G, enrichment_arr, n_threads)
 
-        labels_idx = np.argmax(log_pvals, axis=1)
+        labels = _best_names(celltype_names, log_pvals)
         confidence = np.max(log_pvals, axis=1)
     else:
-        labels_idx = np.argmax(enrichment_arr, axis=1)
+        labels = _best_names(celltype_names, enrichment_arr)
         confidence = np.max(enrichment_arr, axis=1)
         if return_log_pvals:
             log_pvals = _graph_label_enrichment(G, enrichment_arr, n_threads)
-
-    labels = celltype_arr[labels_idx]
 
     enrichment = pd.DataFrame(
         enrichment_arr,
@@ -643,21 +711,12 @@ def annotate_cells(
 
     # Optional label propagation
     if use_lpa:
-        unique_labels, numeric_labels = np.unique(labels, return_inverse=True)
-        numeric_labels = numeric_labels.astype(np.float64)
+        from ..action.archetypes import _propagate_labels
 
-        corrected_numeric = _core.run_lpa(
-            G=G,
-            labels=numeric_labels,
-            lambda_param=1.0,
-            iters=3,
-            sig_threshold=3.0,
-            fixed_labels=None,
-            thread_no=n_threads,
-            verbose=verbose,
+        result["labels_corrected"] = labels if pd.isna(labels).all() else _propagate_labels(
+            G, labels, lambda_param=1.0, iterations=3, sig_threshold=3.0, fixed_labels=None,
+            n_threads=n_threads, verbose=verbose,
         )
-
-        result["labels_corrected"] = unique_labels[corrected_numeric.astype(np.intp)]
 
     return result
 
@@ -699,9 +758,8 @@ def _annotate_from_markers(
     log_pvals = _core.assess_enrichment(spec, marker_mat, n_threads)["logPvals"].T
     log_pvals = np.nan_to_num(log_pvals, nan=0.0, posinf=0.0, neginf=0.0)
 
-    labels_idx = np.argmax(log_pvals, axis=1)
     return {
-        "labels": np.array([celltype_names[i] for i in labels_idx]),
+        "labels": _best_names(celltype_names, log_pvals),
         "confidence": np.max(log_pvals, axis=1),
         "enrichment": log_pvals,
         row_names_key: row_names,
@@ -737,6 +795,8 @@ def annotate_clusters(
         column of gene names per cell type (as from [`find_markers`][actionet.find_markers]), or
         an array, genes x cell types, whose nonzero entries mark the markers (cell types
         `"Label_0"`, `"Label_1"`, ...). Names not found in `features_use` are skipped.
+        `"CD8A+"` means `"CD8A"`; negative markers such as `"CD8A-"` are left out, with a
+        warning.
     cluster_key : str
         Column of `adata.obs` with the cluster of each cell. Required, also with
         `specificity_key`: it names the clusters.
@@ -767,7 +827,8 @@ def annotate_clusters(
     Returns
     -------
     dict
-        - `"labels"`: the cell type of each cluster, an array of names.
+        - `"labels"`: the cell type of each cluster, an array of names, `None` where every score
+          is `0`.
         - `"confidence"`: the score of that cell type.
         - `"enrichment"`: the scores, `-log` p-values, an array of clusters x cell types.
         - `"cluster_names"`: the clusters in the order of the rows, their sorted labels;
@@ -786,8 +847,8 @@ def annotate_clusters(
     Warns
     -----
     UserWarning
-        If a cell type has no marker among the genes, or `lazy_transform` is given with
-        `specificity_key`.
+        If a cell type has no marker among the genes, negative markers are left out, or
+        `lazy_transform` is given with `specificity_key`.
 
     See Also
     --------
@@ -797,33 +858,13 @@ def annotate_clusters(
 
     Notes
     -----
-    A cell type with fewer than two markers among the genes scores `0` in every cluster. A
-    cluster in which no cell type scores above `0` is assigned the first cell type.
-
     For integer cluster labels, results of `specificity_key` with a column for each integer from
     `0` to the largest label are accepted as well; `"cluster_names"` then holds those integers.
     """
     # Check if we have pre-computed specificity or need to compute it
     if specificity_key is not None:
-        if lazy_transform is not None:
-            warn(
-                "`lazy_transform` is ignored when `specificity_key` is provided "
-                "(feature specificity is read from adata.varm, not computed).",
-                UserWarning,
-            )
-
-        # Use pre-computed feature specificity
-        upper_key = f"{specificity_key}_upper"
-        lower_key = f"{specificity_key}_lower"
-
-        if upper_key not in adata.varm or lower_key not in adata.varm:
-            raise ValueError(
-                f"Pre-computed specificity not found. Expected '{upper_key}' and '{lower_key}' "
-                f"in adata.varm. Available keys: {list(adata.varm.keys())}"
-            )
-
-        upper_sig = adata.varm[upper_key]
-        lower_sig = adata.varm[lower_key]
+        _warn_lazy_transform_unused(lazy_transform)
+        upper_sig, lower_sig = _read_specificity(adata, specificity_key)
 
         # For pre-computed specificity, we need cluster labels to determine cluster names
         if cluster_key not in adata.obs.columns:
@@ -859,28 +900,7 @@ def annotate_clusters(
     # Normalize cluster labels to plain array to ensure consistent ordering.
     cluster_labels = as_plain_labels(cluster_labels)
 
-    # Match the same label ordering logic used by compute_feature_specificity.
-    n_clusters = np.asarray(upper_sig).shape[1]
-    cluster_names = _cluster_names_for_specificity_labels(cluster_labels)
-    if cluster_names.shape[0] != n_clusters:
-        from pandas.api.types import is_integer_dtype
-
-        # Specificity computed before integer labels were compacted has a column for each
-        # integer from 0 to the largest label. Only that layout is read with those integers as
-        # names: any other count of columns belongs to another clustering, whose columns would
-        # be given the wrong clusters' names.
-        legacy_layout = (
-            is_integer_dtype(cluster_labels)
-            and cluster_names.size > 0
-            and int(cluster_names.max()) + 1 == n_clusters
-        )
-        if not legacy_layout:
-            raise ValueError(
-                f"Cluster key '{cluster_key}' has {cluster_names.shape[0]} clusters, but the "
-                f"specificity results have {n_clusters} columns. Pass the `specificity_key` of "
-                f"results computed for '{cluster_key}'."
-            )
-        cluster_names = np.arange(n_clusters)
+    cluster_names = _stored_group_names(cluster_labels, upper_sig, f"Cluster key '{cluster_key}'")
 
     return _annotate_from_markers(
         adata=adata,
@@ -900,7 +920,7 @@ def annotate_archetypes(
     markers: Optional[Union[Dict[str, List[str]], pd.DataFrame, np.ndarray]] = None,
     labels: Optional[Union[str, np.ndarray]] = None,
     scores: Optional[Union[str, np.ndarray]] = None,
-    archetype_slot: str = "H_merged",
+    archetype_slot: Optional[str] = None,
     specificity_key: Optional[str] = None,
     features_use: Optional[str] = None,
     layer: Optional[str] = None,
@@ -916,7 +936,7 @@ def annotate_archetypes(
     - `markers`: each cell type is scored in each archetype as in
       [`annotate_clusters`][actionet.annotate_clusters], from the scores of
       [`compute_archetype_feature_specificity`][actionet.compute_archetype_feature_specificity]
-      for `adata.obsm["archetype_footprint"]`.
+      for `adata.obsm[archetype_slot]`.
     - `labels` or `scores`: each label, or column of scores, is scored against the membership
       of the cells in each archetype, `adata.obsm[archetype_slot]`: the z-score of
       Chatterjee's xi correlation, `0` if negative, with the sign of the Pearson correlation.
@@ -933,15 +953,19 @@ def annotate_archetypes(
         column of gene names per cell type (as from [`find_markers`][actionet.find_markers]), or
         an array, genes x cell types, whose nonzero entries mark the markers (cell types
         `"Label_0"`, `"Label_1"`, ...). Names not found in `features_use` are skipped.
+        `"CD8A+"` means `"CD8A"`; negative markers such as `"CD8A-"` are left out, with a
+        warning.
     labels : str or array_like or None
         Label of each cell: a column of `adata.obs`, or an array of length `n_obs`.
     scores : str or numpy.ndarray or None
         Scores of the cells, cells x scores (or one score per cell): a key of `adata.obsm`, or
         the array. The columns are named `"S1"`, `"S2"`, ...
-    archetype_slot : str
+    archetype_slot : str or None
         Key of the membership of the cells in the archetypes in `adata.obsm`, cells x
-        archetypes, from [`run_action`][actionet.run_action]. Used only with `labels` or
-        `scores`.
+        archetypes. `None` uses `"archetype_footprint"` of
+        [`run_actionet`][actionet.run_actionet] with `markers`, and `"H_merged"` of
+        [`run_action`][actionet.run_action] with `labels` or `scores`. Not used with
+        `specificity_key`.
     specificity_key : str or None
         With `markers`, the `key_added` of the results of
         [`compute_archetype_feature_specificity`][actionet.compute_archetype_feature_specificity]
@@ -970,7 +994,8 @@ def annotate_archetypes(
     Returns
     -------
     dict
-        - `"labels"`: the cell type, label or score column of each archetype.
+        - `"labels"`: the cell type, label or score column of each archetype, `None` where every
+          score is `0`.
         - `"confidence"`: its score.
         - `"enrichment"`: the scores, an array of archetypes x cell types (in the order of
           `markers`), labels (sorted) or score columns.
@@ -980,8 +1005,7 @@ def annotate_archetypes(
     ------
     ValueError
         If not exactly one of `markers`, `labels` and `scores` is given; if a key is missing:
-        `labels` in `adata.obs`, `scores`, `archetype_slot` or `"archetype_footprint"` in
-        `adata.obsm`, or the results of `specificity_key` in `adata.varm`; with `markers`, if no
+        `labels` in `adata.obs`, `scores` or `archetype_slot` in `adata.obsm`, or the results of `specificity_key` in `adata.varm`; with `markers`, if no
         marker is among the genes, or, without `specificity_key`, `adata` is a view of a backed
         object; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
@@ -990,20 +1014,14 @@ def annotate_archetypes(
     Warns
     -----
     UserWarning
-        If a cell type has no marker among the genes, or `lazy_transform` is given with
-        `specificity_key`.
+        If a cell type has no marker among the genes, negative markers are left out, or
+        `lazy_transform` is given with `specificity_key`.
 
     See Also
     --------
     - [`annotate_clusters`][actionet.annotate_clusters]: Assign cell types to clusters.
     - [`compute_archetype_feature_specificity`][actionet.compute_archetype_feature_specificity]:
       Compute the specificity of the archetypes.
-
-    Notes
-    -----
-    With `markers`, a cell type with fewer than two markers among the genes scores `0` in
-    every archetype, and an archetype in which no cell type scores above `0` is assigned the
-    first cell type.
     """
     supplied = [x is not None for x in (markers, labels, scores)]
     if sum(supplied) != 1:
@@ -1032,11 +1050,9 @@ def annotate_archetypes(
             else:
                 lower_sig = None
         else:
-            # archetype_key keeps its default, obsm["archetype_footprint"] (the smoothed
-            # H_merged of run_actionet): archetype_slot is read only by the labels and scores
-            # modes below.
             spec_result = compute_archetype_feature_specificity(
                 adata,
+                archetype_slot or "archetype_footprint",
                 layer=layer,
                 n_threads=n_threads,
                 backed_chunk_size=backed_chunk_size,
@@ -1067,6 +1083,7 @@ def annotate_archetypes(
         )
 
     # -------- Labels / scores branches: continuous-H XICOR --------
+    archetype_slot = archetype_slot or "H_merged"
     if archetype_slot not in adata.obsm:
         raise ValueError(
             f"Archetype slot '{archetype_slot}' not found in adata.obsm. "
@@ -1140,9 +1157,8 @@ def annotate_archetypes(
         archetype_enrichment, nan=0.0, posinf=0.0, neginf=0.0
     )
 
-    labels_idx = np.argmax(archetype_enrichment, axis=1)
     confidence = np.max(archetype_enrichment, axis=1)
-    annot_labels = np.array([col_names[i] for i in labels_idx])
+    annot_labels = _best_names(col_names, archetype_enrichment)
 
     return {
         "labels": annot_labels,
@@ -1221,16 +1237,24 @@ def _encode_markers(
 
         rows: list = []
         cols: list = []
+        negative: dict = {}  # in order of appearance
         for j, gene_list in enumerate(marker_lists):
-            seen_genes: set = set()
+            seen: set = set()
             for gene in gene_list:
-                if gene in seen_genes:
-                    continue
-                seen_genes.add(gene)
                 idx = lookup.get(gene)
-                if idx is not None:
+                if idx is None and gene.endswith("+"):
+                    idx = lookup.get(gene[:-1])
+                elif idx is None and gene.endswith("-") and gene[:-1] in lookup:
+                    negative[gene] = None
+                if idx is not None and idx not in seen:
+                    seen.add(idx)
                     rows.append(idx)
                     cols.append(j)
+        if negative:
+            warn(
+                "Negative markers are not scored and were left out: " + ", ".join(negative),
+                UserWarning,
+            )
 
         n_labels = len(label_names)
         if rows:

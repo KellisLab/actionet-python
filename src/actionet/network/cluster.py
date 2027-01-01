@@ -8,6 +8,7 @@ from anndata import AnnData
 import numpy as np
 import scipy.sparse as sp
 
+from .._warnings import warn
 from ..io.persist import persist_updates
 
 
@@ -20,6 +21,33 @@ def _normalize_objective(objective_function: str) -> str:
     if _obj_lower == "cpm":
         return "CPM"
     raise ValueError("`objective_function` must be one of {'modularity', 'CPM'}")
+
+
+def _undirected(adjacency, label: str):
+    """The network, or for an asymmetric one the larger weight of each pair of cells, with a warning."""
+    if not sp.issparse(adjacency):
+        merged = np.maximum(adjacency, adjacency.T)
+        change, largest = np.max(merged - adjacency, initial=0.0), np.max(np.abs(adjacency), initial=0.0)
+    else:
+        transposed = adjacency.T.tocsr()
+        if (
+            np.array_equal(transposed.indptr, adjacency.indptr)
+            and np.array_equal(transposed.indices, adjacency.indices)
+            and np.array_equal(transposed.data, adjacency.data)
+        ):
+            return adjacency
+        merged = adjacency.maximum(transposed).tocsr()
+        difference = (merged - adjacency).tocsr()
+        change = np.max(difference.data, initial=0.0)
+        largest = np.max(np.abs(adjacency.data), initial=0.0)
+    if change <= 1e-6 * largest:  # rounding
+        return adjacency
+    warn(
+        f"{label} is not symmetric. It is clustered as an undirected network, with the larger weight "
+        "of each pair of cells.",
+        UserWarning,
+    )
+    return merged
 
 
 def _leiden_membership(
@@ -59,14 +87,9 @@ def _leiden_membership(
         adjacency = np.asarray(adjacency)
         if not np.isfinite(adjacency).all():
             raise ValueError(f"{label} contains non-finite edge weights.")
+    adjacency = _undirected(adjacency, label)
 
-    try:
-        import igraph
-    except ImportError as exc:  # pragma: no cover - optional dependency
-        raise ImportError(
-            "igraph is required for cluster_network(). "
-            "Install with `pip install igraph` or `conda install -c conda-forge python-igraph`."
-        ) from exc
+    import igraph  # takes long to import, and only this function needs it
 
     # Build the graph from COO edges rather than via Weighted_Adjacency, which
     # materialises a Python-level dense or slow COO roundtrip regardless of
@@ -170,7 +193,8 @@ def cluster_network(
         Smallest size of a cluster; the cells of smaller clusters get the label `0`.
     network_key : str
         Key of the cell network in `adata.obsp`, from [`build_network`][actionet.build_network].
-        It is read as undirected: only its upper triangle is used.
+        It is read as undirected: of an asymmetric network, the larger weight of each pair of
+        cells is used, with a warning.
     key_added : str or None
         Key of the results (see Returns). `None` uses `f"leiden_{network_key}"`.
     beta : float
@@ -203,6 +227,11 @@ def cluster_network(
         initial labels have missing values; for an unknown `objective_function`; if `adata` is a
         view of a backed object, or a backed `adata` was opened read-only; if `inplace=False`
         for a backed `adata`.
+
+    Warns
+    -----
+    UserWarning
+        If the network is not symmetric.
 
     See Also
     --------

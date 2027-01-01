@@ -214,6 +214,8 @@ NaN; R returns NaN for a constant column, Python divides by 1; R attaches the `s
 smaller than `min_size` become 0 and the rest are numbered by decreasing size. Python adds `beta`
 (R fixes 0.01), `random_state` and the `uns[f"{key_added}_params"]` record. R's
 `networkCentrality` requires `label_attr` for plain `"pagerank"`; Python does not.
+`"local_pagerank"` gives a cell the score of its own group; R takes the largest score over all
+groups, which for a cell between groups can be that of another group.
 
 `runACTIONet()` ends with `archetypeFeatureSpecificity` on `archetype_footprint` (layer
 `logcounts`); `run_actionet()` does not (`compute_archetype_feature_specificity` reads
@@ -321,3 +323,20 @@ started.
 - `annotate_archetypes(specificity_key=...)` takes the `key_added` of
   `compute_archetype_feature_specificity` (`"archetype"`, was `"archetype_feat_specificity"`).
 - Every function with `backed_write_chunk_size` accepts `None`, which means `16384`.
+- `run_label_propagation`: missing values and negative integers mark cells without a label. They
+  spread nothing and can receive a label. NaN was a label of its own.
+- `compute_network_centrality(algorithm="local_pagerank")` gives each cell the score of its own
+  group, not the largest over all groups. On the test atlases 1-11% of the cells change.
+- Plots with `color_type="auto"` give booleans, and integers with at most 100 distinct values, one
+  color per value instead of a gradient.
+- `find_markers(specificity_key=...)` reads stored specificity.
+- `annotate_archetypes` with `markers` reads `archetype_slot`, which it ignored. Its default is now
+  `None` (the footprint for `markers`, `H_merged` otherwise), which gives the same results.
+- `annotate_cells`, `annotate_clusters` and `annotate_archetypes` give `None` where no cell type
+  has evidence (every score is 0); they gave the first cell type. A cell type with one marker is
+  scored. `"CD8A+"` means `"CD8A"`, and negative markers (`"CD8A-"`) are left out with a warning.
+- `annotate_cells(method="actionet")` works on matrices with stored zeros; it failed with an
+  internal error.
+- `cluster_network` uses the larger weight of each pair of cells of an asymmetric network, with a
+  warning. It used the upper triangle only.
+- `compute_network_diffusion(approx=False)` stops at `tol`; it always ran `max_iter` steps.

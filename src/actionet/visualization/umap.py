@@ -67,6 +67,10 @@ def _warn_cmap_ignored(kind: str, cmap) -> None:
         )
 
 
+#: With `color_type="auto"`, integers with at most this many distinct values are labels.
+_MAX_INTEGER_CATEGORIES = 100
+
+
 def _classify_color_values(
     values: Union[np.ndarray, Sequence, pd.Series],
     force: Optional[Literal["categorical", "continuous"]] = None,
@@ -86,6 +90,13 @@ def _classify_color_values(
 
     if series.dtype.name == "category":
         return series, "categorical", list(series.cat.categories)
+
+    is_label = pd.api.types.is_bool_dtype(series) or (
+        pd.api.types.is_integer_dtype(series) and series.nunique() <= _MAX_INTEGER_CATEGORIES
+    )
+    if is_label:
+        categorical = series.astype("category")
+        return categorical, "categorical", list(categorical.cat.categories)
 
     if pd.api.types.is_numeric_dtype(series):
         return series.to_numpy(), "continuous", None
@@ -586,9 +597,9 @@ def plot_umap(
         Where a key `color` is looked up. A key of `adata.obsm` must hold cells x 3 RGB values.
     color_type : str
         One of `"auto"`, `"categorical"` or `"continuous"`.
-        One color per category, or a gradient. `"auto"` gives a gradient to numbers and booleans,
-        and categories to the rest; integer labels, such as `obs["assigned_archetype"]`, need
-        `"categorical"`.
+        One color per category, or a gradient. `"auto"` gives a gradient to numbers, except
+        integers with at most 100 distinct values, such as `obs["assigned_archetype"]`, and
+        categories to the rest.
     basis : str
         Key of the layout in `adata.obsm`; its first two columns are plotted. The default is the
         2D layout of [`run_actionet`][actionet.run_actionet];
@@ -693,7 +704,7 @@ def plot_umap(
     --------
     >>> import actionet as an
     >>> an.run_actionet(adata)
-    >>> an.plot_umap(adata, color="assigned_archetype", color_type="categorical")
+    >>> an.plot_umap(adata, color="assigned_archetype")
     """
 
     _validate_sampling_args(sampling, sample_n, tooltips)
@@ -876,9 +887,9 @@ def plot_umap_raster(
         Where a key `color` is looked up. A key of `adata.obsm` must hold cells x 3 RGB values.
     color_type : str
         One of `"auto"`, `"categorical"` or `"continuous"`.
-        One color per category, or a gradient. `"auto"` gives a gradient to numbers and booleans,
-        and categories to the rest; integer labels, such as `obs["assigned_archetype"]`, need
-        `"categorical"`.
+        One color per category, or a gradient. `"auto"` gives a gradient to numbers, except
+        integers with at most 100 distinct values, such as `obs["assigned_archetype"]`, and
+        categories to the rest.
     basis : str
         Key of the layout in `adata.obsm`; its first two columns are plotted. The default is the
         2D layout of [`run_actionet`][actionet.run_actionet];
@@ -1064,9 +1075,9 @@ def plot_umap_interactive(
         Where a key `color` is looked up. A key of `adata.obsm` must hold cells x 3 RGB values.
     color_type : str
         One of `"auto"`, `"categorical"` or `"continuous"`.
-        One color per category, or a gradient. `"auto"` gives a gradient to numbers and booleans,
-        and categories to the rest; integer labels, such as `obs["assigned_archetype"]`, need
-        `"categorical"`.
+        One color per category, or a gradient. `"auto"` gives a gradient to numbers, except
+        integers with at most 100 distinct values, such as `obs["assigned_archetype"]`, and
+        categories to the rest.
     basis : str
         Key of the layout in `adata.obsm`; its first two columns (three with `plot_3d`) are
         plotted. The default is the 2D layout of [`run_actionet`][actionet.run_actionet];

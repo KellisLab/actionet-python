@@ -120,8 +120,8 @@ def compute_network_centrality(
     -----
     `"local_coreness"` is the coreness of a cell in the network of its group alone, divided by
     the standard deviation of the coreness in that group. `"local_pagerank"` runs one PageRank
-    per group, restarted from the cells of the group and scaled to a maximum of 1; a cell gets
-    its highest score over all groups.
+    per group, restarted from the cells of the group and divided by its largest score; a cell
+    gets the score of its own group.
     """
     valid_algorithms = {"coreness", "pagerank", "local_coreness", "local_pagerank"}
     if algorithm not in valid_algorithms:
@@ -208,10 +208,11 @@ def compute_network_centrality(
             col_max = scores.max(axis=0)
             col_max[col_max == 0] = 1.0
             scores /= col_max
-            # The largest score over all groups, not that of the cell's own group (as in
-            # networkCentrality() of actionet-r).
-            centrality = scores.max(axis=1)
-            centrality[missing] = 0.0
+            # The score of the cell's own group. networkCentrality() of actionet-r takes the largest
+            # score over all groups.
+            centrality = np.zeros(n_cells, dtype=np.float64)
+            labeled = np.flatnonzero(~missing)
+            centrality[labeled] = scores[labeled, assignments[labeled]]
 
     centrality = centrality.ravel()
 

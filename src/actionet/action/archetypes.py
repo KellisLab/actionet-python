@@ -396,6 +396,33 @@ def _resolve_fixed_labels(
     return arr.astype(np.intp)
 
 
+def _unlabeled(labels) -> np.ndarray:
+    """Which labels mean "no label": missing values and negative integers, as for the specificity."""
+    series = pd.Series(labels)
+    missing = series.isna().to_numpy()
+    values = series.cat.categories if isinstance(series.dtype, pd.CategoricalDtype) else series
+    if pd.api.types.is_integer_dtype(values.dtype):
+        missing = missing | (series.astype(object).where(~missing, 0).to_numpy() < 0)
+    return missing
+
+
+def _propagate_labels(G, labels, *, lambda_param, iterations, sig_threshold, fixed_labels, n_threads, verbose):
+    """Label propagation on the values of *labels*; cells that stay unlabeled keep their value."""
+    unlabeled = _unlabeled(labels)
+    if unlabeled.all():
+        raise ValueError("No cell has a label: every value is missing or a negative integer.")
+    values = np.asarray(labels)
+    # The core propagates numeric codes, with -1 for no label.
+    categories, known = np.unique(values[~unlabeled], return_inverse=True)
+    codes = np.full(values.shape[0], -1.0)
+    codes[~unlabeled] = known
+    codes = _core.run_lpa(G, codes, lambda_param, iterations, sig_threshold, fixed_labels, n_threads, verbose)
+    propagated = values.copy()
+    labeled = codes >= 0
+    propagated[labeled] = categories[codes[labeled].astype(np.intp)]
+    return propagated
+
+
 def run_label_propagation(
     X: Union[AnnData, sp.spmatrix],
     initial_labels: Union[str, np.ndarray, pd.Series, List],
@@ -414,6 +441,7 @@ def run_label_propagation(
 
     In each iteration, every cell takes the label that is most enriched among its neighbors, if
     that enrichment is significant (`sig_threshold`). Cells in `fixed_labels` keep their label.
+    Cells without a label do not spread anything, but can receive a label.
 
     Parameters
     ----------
@@ -422,8 +450,8 @@ def run_label_propagation(
         network itself, cells x cells. For a network, the labels are returned, and `network_key`,
         `key_added`, `return_raw` and `inplace` are ignored.
     initial_labels : str or array_like
-        Labels to start from: a column of `X.obs`, or one label per cell. Every cell has a label:
-        NaN counts as a label of its own.
+        Labels to start from: a column of `X.obs`, or one label per cell. Missing values and
+        negative integers mark cells without a label.
     network_key : str
         Key of the cell network in `X.obsp`, from [`build_network`][actionet.build_network].
     lambda_param : float
@@ -452,15 +480,15 @@ def run_label_propagation(
     -------
     AnnData, numpy.ndarray or None
         With `return_raw=True`, or for a network `X`, the propagated labels, one per cell, with
-        the values of `initial_labels`. Otherwise they are written to `X.obs[key_added]`, and a
-        copy is returned if `inplace=False`, otherwise `None`. For a backed `X` the results are
-        also saved to its file, unless [`set_auto_persist`][actionet.set_auto_persist] is off.
+        the values of `initial_labels`; a cell that receives no label keeps its value. Otherwise
+        they are written to `X.obs[key_added]`, and a copy is returned if `inplace=False`,
+        otherwise `None`. For a backed `X` the results are also saved to its file, unless [`set_auto_persist`][actionet.set_auto_persist] is off.
 
     Raises
     ------
     ValueError
         If `X.obsp` has no `network_key`, or `X.obs` no column `initial_labels`; if the number of
-        labels is not the number of cells; if `X` is a view of a backed object, or a backed `X`
+        labels is not the number of cells, or no cell has a label; if `X` is a view of a backed object, or a backed `X`
         was opened read-only; if `inplace=False` for a backed `X`.
 
     See Also
@@ -488,22 +516,20 @@ def run_label_propagation(
     else:
         raw_labels = np.asarray(initial_labels)
 
-    # The core propagates numeric codes; they are decoded to the original labels on return.
-    categories, numeric_codes = np.unique(raw_labels, return_inverse=True)
-    numeric_codes = numeric_codes.astype(np.float64)
-
     if fixed_labels is not None:
         fixed_labels = _resolve_fixed_labels(fixed_labels, X if is_anndata else None)
 
-    new_codes = _core.run_lpa(
-        G, numeric_codes, lambda_param, iterations,
-        sig_threshold, fixed_labels, n_threads, verbose
+    new_labels = _propagate_labels(
+        G, raw_labels, lambda_param=lambda_param, iterations=iterations, sig_threshold=sig_threshold,
+        fixed_labels=fixed_labels, n_threads=n_threads, verbose=verbose,
     )
-
-    new_labels = categories[new_codes.astype(np.intp)]
 
     if not is_anndata or return_raw:
         return new_labels
+
+    dtype = getattr(raw_labels, "dtype", None)
+    if pd.api.types.is_extension_array_dtype(dtype) and pd.api.types.is_numeric_dtype(dtype):
+        new_labels = pd.array(new_labels, dtype=dtype)  # nullable integers, which h5ad files can hold
 
     adata = X if inplace else X.copy()
     persist_updates(adata, obs={key_added: new_labels})

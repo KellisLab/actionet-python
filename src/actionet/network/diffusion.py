@@ -50,10 +50,10 @@ def compute_network_diffusion(
         `False`, use the power iteration: each feature is first divided by the sum of its
         absolute values, and the result stays on that scale.
     max_iter : int
-        Number of diffusion steps. With `approx=True`, the largest number after the first;
-        diffusion stops earlier once a step changes the scores by less than `tol`.
+        Largest number of diffusion steps (with `approx=True`, after the first). Diffusion stops
+        earlier once a step changes the scores by less than `tol`.
     tol : float
-        Tolerance of the early stop (see `max_iter`); not used with `approx=False`.
+        Tolerance of the early stop (see `max_iter`).
     network_key : str
         Key of the cell network in `X.obsp`, from [`build_network`][actionet.build_network].
     key_added : str

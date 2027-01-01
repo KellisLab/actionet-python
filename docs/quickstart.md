@@ -38,12 +38,12 @@ markers = an.find_markers(adata, labels="assigned_archetype", top_genes=10)
 `assigned_archetype` holds, for every cell, the merged archetype that it belongs to most.
 
 ```python
-p = an.plot_umap(adata, basis="X_umap", color="assigned_archetype", color_type="categorical")
+p = an.plot_umap(adata, basis="X_umap", color="assigned_archetype")
 p.to_png("umap.png")  # in a notebook, `p` is shown by itself
 ```
 
-Archetype labels are integers, so `color_type="categorical"` asks for one color per archetype
-instead of a gradient.
+Integer labels with up to 100 distinct values get one color each; `color_type="continuous"`
+asks for a gradient instead.
 
 To keep the counts in `X`, write the normalized values to a layer with
 `an.normalize_anndata(adata, layer_added="logcounts")`, and pass `layer="logcounts"` to
