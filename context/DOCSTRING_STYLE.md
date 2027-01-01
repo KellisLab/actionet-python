@@ -230,18 +230,16 @@ seed : int
 
 Known differences, to describe in the function's own docstring rather than in the shared wording:
 
-- `backed_write_chunk_size`: the solvers use it only to decompress; some writers default to
-  `16384` and do not accept `None`.
+- `backed_write_chunk_size`: the solvers use it only to decompress.
 - `backed_chunk_size`: in `normalize_anndata` and `LazyTransform` it only sizes a pass for row
-  sums; the QC functions call it `chunk_size`.
+  sums.
 - `lazy_transform`: ignored in some modes (archetype modes of `impute_features` and
   `plot_feature_expression`, `annotate_archetypes` with labels or scores), with a warning in
   `annotate_clusters` and `annotate_archetypes` when `specificity_key` is given.
 - `inplace`: `apply_filter`, `filter_anndata`, `subset_anndata` and `normalize_anndata` return a
   new in-memory object with `inplace=False`, also for a backed `adata`; `return_raw=True`
   overrides `inplace`.
-- `layer`: `filter_anndata` and `compute_filter_masks` call it `layer_name`; in
-  `open_backed_operator_for` it is the layer in the file.
+- `layer`: in `open_backed_operator_for` it is the layer in the file.
 
 ## Example
 

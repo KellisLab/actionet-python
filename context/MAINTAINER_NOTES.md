@@ -197,7 +197,7 @@ of a dense matrix.
 `filterActionet` counts `X > 0`; `filter_anndata` counts stored entries (explicit zeros too). With
 `return_fil_ace=FALSE` R returns only the removed names, 1-based, as `cols_filtered` and
 `rows_filtered`; Python returns all of them with a mask, 0-based, as `fil_vars` and `fil_obs`. R
-calls the parameter `layer`, Python `layer_name`.
+and Python call the parameter `layer`.
 
 `_data/mito_features.csv` is `actionet-r`'s `mito_human_mouse_biomart_240924` (`R/sysdata.rda`,
 used by `.get_mito_feats()`). R's `getFeatureAbundance` treats a list that covers every feature as
@@ -278,8 +278,6 @@ started.
 - The modules `actionet/action/run_action.py` and `actionet/tools/scale.py` are now
   `_run_action.py` and `_scale.py`; `an.run_action` and `an.scale` are unchanged.
 - `HDF5RuntimeWarning` points to the installation docs instead of a README section.
-- `decompress_backed_storage(chunk_size=...)` is the former name of `backed_write_chunk_size`; it
-  still works and takes precedence.
 - Batch corrections solve the corrected matrix directly. Results differ from earlier versions,
   which updated the existing reduction and left removed batch directions in its last components,
   about one per batch.
@@ -312,3 +310,14 @@ started.
 - The specificity functions, `find_markers`, `annotate_clusters`, `annotate_archetypes` and the
   corrections have a `verbose` parameter. `aggregate_anndata(min_count=...)` warns about the groups
   it leaves out instead of printing them.
+- Renamed parameters, without aliases: `layer_name` is `layer` (`filter_anndata`,
+  `compute_filter_masks`); `chunk_size` is `backed_chunk_size` (`matrix_sums`,
+  `get_feature_abundance`, the violin plots, `open_backed_operator_for`) and
+  `backed_write_chunk_size` (`decompress_backed_storage`); `variance_floor` is `sigma_floor`
+  (`fit_guides_gmm`, `guide_call_gmm`, also in `"fit_params"`), because it bounds the standard
+  deviation. The C++ parameter is still `variance_floor`.
+- `aggregate_matrix(dim=1)` is `axis=1` and `dim=2` is `axis=0`, the axis that is aggregated, as in
+  `aggregate_anndata`. The default still aggregates columns.
+- `annotate_archetypes(specificity_key=...)` takes the `key_added` of
+  `compute_archetype_feature_specificity` (`"archetype"`, was `"archetype_feat_specificity"`).
+- Every function with `backed_write_chunk_size` accepts `None`, which means `16384`.
