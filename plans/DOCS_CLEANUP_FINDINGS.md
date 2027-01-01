@@ -19,6 +19,8 @@ a regression test in `tests/`.
   `basis="umap_2d_actionet"` (written by `run_actionet`), while `layout_network` writes
   `obsm["X_umap"]`. `compute_node_colors` writes `colors_{embedding_key}`, while `plot_umap`'s
   `color_slot` reads `colors_actionet`. (PL rewrites `layout_network`.)
+  **Deferred** to plan PL (`plans/core_cleanup/PL_umap_layout.md`), which owns `layout_network`
+  and the layout steps of `run_actionet`; its plan does not list the mismatch yet.
 - **`apply_filter` misreads integer arrays when backed**: `np.where(mask)` makes `[0, 1, 2]` keep rows
   1 and 2; in memory they are indexed. A too-short mask is accepted when backed.
   **Fixed:** when backed, integer arrays are positions, as in memory, and a mask of the wrong
@@ -30,6 +32,8 @@ a regression test in `tests/`.
   each integer from 0 to the largest label (the uncompacted layout, where those names are right);
   test `tests/test_annotate_clusters.py`.
 - **`run_label_propagation` has no "unlabeled" value**: NaN becomes a label of its own and spreads.
+  **Deferred:** a user decision on which values mean "unlabeled" (the core takes `-1`), since it
+  changes the public behavior.
 - **`aggregate_anndata` fails on a backed sparse `X`.** **Fixed:** the matrix of a backed object
   is read into memory once, after the groups are known; test `tests/test_aggregate_anndata.py`.
 - **`guide_call_gmm(result_mode="auto")`** without given thresholds returns the fits but reports
