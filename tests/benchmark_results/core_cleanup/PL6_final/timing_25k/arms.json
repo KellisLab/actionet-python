@@ -1,0 +1,18 @@
+{
+  "arms": [
+    {
+      "name": "uwot",
+      "engine": "uwot",
+      "layout_kwargs": {}
+    },
+    {
+      "name": "actionet",
+      "engine": "actionet",
+      "layout_kwargs": {}
+    }
+  ],
+  "max_load": 4.0,
+  "reps": 2,
+  "env": {},
+  "order": "A B per repeat; the first arm is the base"
+}
