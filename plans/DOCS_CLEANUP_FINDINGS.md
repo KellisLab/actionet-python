@@ -30,7 +30,8 @@ a regression test in `tests/`.
   each integer from 0 to the largest label (the uncompacted layout, where those names are right);
   test `tests/test_annotate_clusters.py`.
 - **`run_label_propagation` has no "unlabeled" value**: NaN becomes a label of its own and spreads.
-- **`aggregate_anndata` fails on a backed sparse `X`.**
+- **`aggregate_anndata` fails on a backed sparse `X`.** **Fixed:** the matrix of a backed object
+  is read into memory once, after the groups are known; test `tests/test_aggregate_anndata.py`.
 - **`guide_call_gmm(result_mode="auto")`** without given thresholds returns the fits but reports
   `metadata["result_mode"] == "simple"`.
 - **`plot_umap_interactive` with RGB colors** (the default after `run_actionet`) makes one trace per
@@ -41,7 +42,7 @@ a regression test in `tests/`.
 - reduce_kernel_from_svd: a shape mismatch raises a C++ RuntimeError ("applyKernelPostSVD: B.n_rows != U.n_rows"), not ValueError; has no allow_compressed.
 - All-zero matrix: RuntimeError naming an internal function ("computeKernelPerturbationTerms: mean vector has zero norm").
 - Negative max_iter accepted and stored as given; backed_n_threads=None raises TypeError; run_svd ignores layer for a matrix input.
-- aggregate_anndata fails on a backed X.
+- aggregate_anndata fails on a backed X. **Fixed** (see Most important).
 - set_auto_persist(view, False) has no effect (read, not run).
 - create_lazy_transform(key_added=...) does not save to the file, though its docstring says it can be recreated after reopening.
 - Eight references to the nonexistent module actionet.lazy_transform (annotation.py, specificity.py, imputation.py, feature_expression.py).
@@ -76,7 +77,7 @@ a regression test in `tests/`.
 - annotation.py:400 has an unprofessional comment ("generally disgusting").
 
 ## All findings: utilities group
-- aggregate_anndata fails on a backed sparse X (sum/mean/var: ValueError from np.asarray on _CSRDataset; count_nonzero: IndexError).
+- aggregate_anndata fails on a backed sparse X (sum/mean/var: ValueError from np.asarray on _CSRDataset; count_nonzero: IndexError). **Fixed** (see Most important).
 - Bare KeyError('name') for a missing layer (aggregate_anndata, anndata_to_matrix) and a missing `by` column.
 - pandas 3: NaN in group labels raises TypeError in np.unique (aggregate_anndata via astype(str); aggregate_matrix for NaN in string/object/Categorical labels). Under pandas 2 NaN became a group "nan".
 - count_nonzero: sparse with todense=False counts stored entries (explicit zeros too), todense=True counts true nonzeros; matrix_sums(nonzero=True) counts stored entries.

@@ -2,11 +2,13 @@
 
 from typing import Literal, Optional, Union
 
+import h5py
 import numpy as np
 import scipy.sparse as sp
 from anndata import AnnData
 
 from .. import _core
+from ..io.backed_adapter import is_file_handle
 
 
 def _check_group_vec_missing(group_vec: np.ndarray) -> None:
@@ -17,6 +19,18 @@ def _check_group_vec_missing(group_vec: np.ndarray) -> None:
     elif group_vec.dtype == object:
         if any(val is None for val in group_vec):
             raise ValueError("NA values in group_vec.")
+
+
+def _matrix_in_memory(adata: AnnData, layer: Optional[str]):
+    """`X` or a layer as an array: the grouped statistics of the C++ core take arrays only.
+
+    A backed `X` (or a layer that is a handle into the file) is read once, whole, instead of
+    once per statistic (dense) or not at all (anndata's sparse datasets are not arrays).
+    """
+    X = adata.layers[layer] if layer is not None else adata.X
+    if is_file_handle(X):
+        X = X[()] if isinstance(X, h5py.Dataset) else X.to_memory()
+    return X
 
 
 def _as_csr_sorted(X: sp.spmatrix) -> sp.csr_matrix:
@@ -186,8 +200,8 @@ def aggregate_anndata(
     Parameters
     ----------
     adata : AnnData
-        Cells x genes, in memory. Of a backed object, only layers and a dense `X` can be
-        aggregated; load a sparse `X` first with `adata.to_memory()`.
+        Cells x genes, in memory or backed. The matrix of a backed object is read into memory
+        whole.
     by : str or list of str
         Column of `adata.obs` (`axis=0`) or `adata.var` (`axis=1`) that defines the groups.
         With several columns, each combination of their values is a group, labeled by the
@@ -263,7 +277,6 @@ def aggregate_anndata(
     if axis not in (0, 1):
         raise ValueError("axis must be 0 (obs) or 1 (var)")
 
-    X = adata.layers[layer] if layer is not None else adata.X
     metadata_df = adata.obs if axis == 0 else adata.var
 
     if len(by) == 1:
@@ -288,11 +301,13 @@ def aggregate_anndata(
                 adata = adata[axis_mask, :]
             else:
                 adata = adata[:, axis_mask]
-            X = adata.layers[layer] if layer is not None else adata.X
             metadata_df = adata.obs if axis == 0 else adata.var
             group_labels = (metadata_df[by[0]].astype(str) if len(by) == 1
                             else metadata_df[by].astype(str).agg("_".join, axis=1))
             group_labels = group_labels.values
+
+    # Read once the groups are known: of a backed object, a view reads only the rows kept.
+    X = _matrix_in_memory(adata, layer)
 
     unique_labels, inverse = np.unique(group_labels, return_inverse=True)
     group_counts = np.bincount(inverse, minlength=len(unique_labels))

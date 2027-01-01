@@ -294,3 +294,4 @@ started.
 - `annotate_clusters` raises when the specificity results of `specificity_key` do not match the
   clusters, for integer labels as well (it named the columns 0..n-1). It still reads the layout of
   uncompacted integer labels, a column for every integer from 0 to the largest label.
+- `aggregate_anndata` works on a backed sparse `X`, which it reads into memory.
