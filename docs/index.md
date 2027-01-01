@@ -36,6 +36,9 @@ documented in their own repositories.
 
 If you use ACTIONet, please cite:
 
-Mohammadi S, Davila-Velderrain J, Kellis M. A multiresolution framework to characterize
-single-cell state landscapes. *Nature Communications* 11, 5399 (2020).
-[doi:10.1038/s41467-020-18416-6](https://doi.org/10.1038/s41467-020-18416-6)
+- Mohammadi S, Davila-Velderrain J, Kellis M. A multiresolution framework to characterize
+  single-cell state landscapes. *Nature Communications* 11, 5399 (2020).
+  [doi:10.1038/s41467-020-18416-6](https://doi.org/10.1038/s41467-020-18416-6)
+- Mohammadi S, Ravindra V, Gleich DF, Grama A. A geometric approach to characterize the
+  functional identity of single cells. *Nature Communications* 9, 1516 (2018).
+  [doi:10.1038/s41467-018-03933-2](https://doi.org/10.1038/s41467-018-03933-2)
