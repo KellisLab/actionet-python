@@ -684,8 +684,21 @@ python tests/core_cleanup/perf_baseline.py --steps layout --datasets scale_25k,s
 
 ## Results
 
-To be filled in as the steps land: the sources the implementer consulted, the independence scan
-result, the gate numbers, deviations and follow-ups.
+The numbers are in [RESULTS.md](RESULTS.md), "PL - A second layout engine beside uwot"; the evidence is under
+`tests/benchmark_results/core_cleanup/` (`PL_reference/`, `PL_gate/` with its addendum, `PL6_final/`).
+
+### Stage 1 in short (macOS, 2027-01-01)
+
+- **PL.5 gate:** passed (18 of 18 quality rows, no slower than uwot at 1, 4 and 14 threads, 1.8 GB against 11.7 GB at 200k,
+  bitwise across thread counts, uwot unchanged); independence scan clean; clean code review's findings fixed; figures signed off
+  for internal use.
+- **PL.6:** the defaults above ("PL.6 defaults"), spec revision 4, goldens `layout_actionet` and `colors_actionet`, the
+  `layout_network` docstring, draft D24 entries, the R notes, [PL_FIELD_TESTS.md](PL_FIELD_TESTS.md). The gate on the final
+  engine passes again (smallest slack +0.0090).
+- **Open in Stage 1:** the push of both branches (needs approval) and the Linux check.
+- **Follow-ups (not blocking):** balance of the pass-B schedule; scratch memory for layouts of other than 2 or 3 dimensions;
+  in-place speed (only if field tests use it); the portable tier of the new goldens after the Linux check; a `.gitignore`
+  exception for `tests/benchmark_results/` (results are added with `-f`).
 
 ### PL.3/PL.4 implementer: sources consulted
 
