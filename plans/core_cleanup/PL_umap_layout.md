@@ -68,6 +68,12 @@ Line numbers below were taken at parent `2c7c20d` and libactionet `ccd4325`. Re-
 - **D15** (pip-h5py CI leg) and **D17** (oriented color SVD): approved. Each lands on its own on
   `dev-core-cleanup`, not on the feature branch.
 - **D24:** this restructuring, in [X_decisions_docs_r_coordination.md](X_decisions_docs_r_coordination.md), X.1.4.
+- **The spec's open questions** (after both spec reviews; spec §2.5):
+  - Q1: batch attraction factor 2 by default, the balance of umap-learn and of the in-place mode. PL.5
+    also measures factor 1, through the private benchmark switch `ACTIONET_LAYOUT_ATTRACTION_SCALE`,
+    which goes once PL.5 fixes the value.
+  - Q2: `largevis` as the spec has it: clip 4, uniform negatives, γ = `repulsion_strength`.
+  - Q3-Q9: accepted as the spec wrote them.
 
 ## What changed on 2026-12-31
 
