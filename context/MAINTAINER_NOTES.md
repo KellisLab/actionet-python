@@ -123,8 +123,8 @@ arguments as given: `method`, `n_components`, `spread`, `min_dist`, `n_epochs`, 
 `repulsion_strength`, `negative_sample_rate`, `batch`, `a`, `b`, `opt_method`, `alpha`, `beta1`,
 `beta2`, `eps`, `seed`. uwot adds `approx_pow`, `pcg_rand`, `rng_type` and `grain_size`. The new
 engine adds the values it used: `resolved_n_epochs`, `resolved_alpha`, `resolved_a` and
-`resolved_b` (not for `largevis`), and `opt_method` as the optimizer that ran (`"adam"` in batch
-mode, `"sgd"` with `batch=False`).
+`resolved_b` (not for `largevis`), and `resolved_opt_method`, the optimizer that ran (`"adam"` in
+batch mode, `"sgd"` with `batch=False`); `opt_method` stays as given.
 
 The record of `run_action`, `uns["action_params"]`: `k_min`, `k_max` (as given, `-1` included),
 `k_max_effective` (the value used), `max_iter`, `tolerance`, `specificity_threshold`,
