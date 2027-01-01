@@ -598,3 +598,47 @@ python tests/core_cleanup/perf_baseline.py --steps layout --datasets scale_25k,s
 
 To be filled in as the steps land: the sources the implementer consulted, the independence scan
 result, the gate numbers, deviations and follow-ups.
+
+### PL.3/PL.4 implementer: sources consulted
+
+The implementer (clean room, `feature/umap-layout-impl`, 2026-12-31) worked from the signed-off spec
+(revision 2) and ACTIONet's own files. No licensing-scope file, glue file or git history of them was
+opened, searched or listed; every search named allowed files only.
+
+- **Web:** none. No uwot, umappp, umap-learn or LargeVis source, paper or page was fetched. The
+  constants, formulas and test vectors come from the spec, which cites them. umap-learn's source was not
+  used, so Stage 3 owes it no credit for this code.
+- **Spec and plans:** `plans/core_cleanup/PL_umap_layout_spec.md` (all of it);
+  `plans/core_cleanup/PL_umap_layout.md` (all of it). The technical review was not read.
+- **Project rules:** `AGENTS.md`; `context/AGENT_PLAYBOOK.md`; `context/PROJECT_CONTEXT.md`;
+  `context/DECISIONS.md` (the headings, and "Graph weights are float32", "Network determinism",
+  "Portable build defaults", "Thread count follows the OpenMP runtime", the four subsections of
+  "Parallel execution and the Python/C++ boundary", "Parameter records in `uns`", "Backward
+  compatibility", "Agent behavior"). `DOCSTRING_STYLE.md`, `DATA_CONTRACTS.md` and `MAINTAINER_NOTES.md`
+  are not on this branch.
+- **libactionet:** `include/core/{execution_policy, parallel, threads, checks, views, views_arma}.hpp`;
+  `src/network/network_measures.cpp`; `include/kernels/sparse_kernels.hpp` (lines 1-120);
+  `src/kernels/sparse_kernels.cpp` (lines 600-740 and 850-910: `dispatch`, `overlaps`,
+  `check_indptr_ends`, `check_sparse_input`, `fill_other_format`, `other_format`);
+  `include/libactionet.hpp`; `include/libactionet_config.hpp` (lines 1-120);
+  `include/visualization/color_map.hpp` and `src/visualization/color_map.cpp` (lines 1-40, for the file
+  style); `include/utils_internal/utils_decomp.hpp` (lines 1-30, 85-110) and
+  `src/utils_internal/utils_decomp.cpp` (`fill_standard_normal`, `randNorm`); `CMakeLists.txt` (a grep
+  for the options, the source globs and the compile flags); `tests/CMakeLists.txt`;
+  `tests/test_common.hpp`; `tests/test_views.cpp` (its `throws_invalid_argument` helper and `main`);
+  `tests/test_decomp_utils.cpp` (its includes).
+- **actionet-python:** `src/actionet/bindings/{wp_utils.h, wp_network.cpp, _core.cpp}`;
+  `src/actionet/bindings/wp_visualization.cpp` as it is now (after `b842715`; no history);
+  `src/actionet/bindings/wp_build_info.cpp` (lines 470-500); `src/actionet/bindings/wp_utils.cpp`
+  (`dense_view_of`, `as_float64`, `as_array_2d`, `hold_materialized`, `held_dense_any`, `held_dense`,
+  `held_dense_f`, the start of `held_sparse`); the parent `CMakeLists.txt` (lines 108-132 and a grep);
+  `src/actionet/visualization/{layout.py, _layout_actionet.py, __init__.py}`; `src/actionet/pipeline.py`
+  (the imports, the signature and docstring of `run_actionet`, steps 1-6); `src/actionet/tools/scale.py`;
+  `tests/conftest.py`; parts of `tests/test_parallel_safety.py` (`_interrupt_latency`, its constants,
+  `_big_graph`), `tests/test_const_inputs.py` (lines 1-121), `tests/test_network_robustness.py` (`_adata`,
+  `pipeline_input`, the two silence tests) and `tests/backed/test_run_actionet_persist.py` (lines 1-80);
+  `pyproject.toml` (a grep for the markers); `tests/benchmark_layout_quality.py` (`--help`, `_run_main`);
+  `tests/benchmark_results/core_cleanup/PL_reference/summary.md` (uwot's black-box numbers);
+  `tests/core_cleanup/tolerances.yaml` (a grep for `layout`).
+- **Not read:** `tests/test_layout_network_uwot_options.py`, and every file that the clean room's sparse
+  patterns leave out.
