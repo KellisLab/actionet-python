@@ -11,6 +11,7 @@ import itertools
 import anndata as ad
 import numpy as np
 import pytest
+import scipy.sparse as sp
 
 import actionet as an
 
@@ -116,3 +117,16 @@ def test_default_key_is_the_one_plot_umap_reads():
 def test_fewer_than_three_columns_raise():
     with pytest.raises(ValueError, match="at least 3 dimensions"):
         _colors(_layout(0)[:, :2])
+
+
+@pytest.mark.parametrize("make", ["csr_matrix", "csr_array", "csc_array"])
+def test_sparse_coordinates(make):
+    """Sparse arrays too, which are no `spmatrix`, and sparse values in `obsm`."""
+    coordinates = np.random.default_rng(0).normal(size=(40, 3))
+    sparse = getattr(sp, make)(coordinates)
+    expected = an.compute_node_colors(coordinates, verbose=False)
+    np.testing.assert_array_equal(an.compute_node_colors(sparse, verbose=False), expected)
+    adata = ad.AnnData(np.ones((40, 2), dtype=np.float32))
+    adata.obsm["X"] = sparse
+    colors = an.compute_node_colors(adata, embedding_key="X", return_raw=True, verbose=False)
+    np.testing.assert_array_equal(colors, expected)

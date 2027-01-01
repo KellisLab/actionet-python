@@ -495,10 +495,8 @@ def compute_node_colors(
             )
         coordinates = obj.obsm[embedding_key]
     else:
-        if isinstance(obj, sp.spmatrix):
-            coordinates = obj.toarray()
-        else:
-            coordinates = np.asarray(obj)
+        coordinates = obj
+    coordinates = coordinates.toarray() if sp.issparse(coordinates) else np.asarray(coordinates)
 
     if coordinates.shape[1] < 3:
         raise ValueError(
