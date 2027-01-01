@@ -257,10 +257,10 @@ def layout_network(
             f"must be >= n_components ({n_components})"
         )
 
-    # Ensure initial_coords is float64 and C-contiguous (binding accepts double)
-    initial_coords = np.ascontiguousarray(initial_coords, dtype=np.float64)
-
+    resolved = {}
     if engine == "uwot":
+        # Ensure initial_coords is float64 and C-contiguous (binding accepts double)
+        initial_coords = np.ascontiguousarray(initial_coords, dtype=np.float64)
         coords = _core.layout_network(
             G=G,
             initial_coords=initial_coords,
@@ -291,9 +291,10 @@ def layout_network(
             aj=aj_arr,
         )
     else:
-        coords = _layout_actionet.compute_layout(
+        # The new engine reads float32 or float64 and any strides, so the init is passed as it is.
+        coords, resolved = _layout_actionet.compute_layout(
             G,
-            initial_coords,
+            np.asarray(initial_coords),
             method=method,
             n_components=n_components,
             spread=spread,
@@ -341,6 +342,9 @@ def layout_network(
     }
     if engine == "uwot":
         params.update({"pcg_rand": bool(pcg_rand), "rng_type": rng_value, "grain_size": int(grain_size)})
+    # The new engine also reports the values it used: resolved_n_epochs, resolved_alpha and, except for
+    # largevis, resolved_a and resolved_b.
+    params.update(resolved)
 
     if not inplace:
         adata = adata.copy()

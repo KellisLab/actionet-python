@@ -21,11 +21,21 @@ def check_arguments(
     ai: Any,
     aj: Any,
 ) -> None:
-    """Validate the arguments that only the uwot engine uses (PL.4: warn and ignore; reject leopold)."""
+    """Check the arguments that the uwot engine alone uses (spec §15.2).
+
+    `layout_network` validates `method` against both engines' methods first; `rng_type` is validated
+    only on the uwot path, so this function checks its type and value itself before warning.
+    """
 
 
-def compute_layout(G: Any, initial_coords: np.ndarray, **params: Any) -> np.ndarray:
-    """Compute the layout with the new engine and return a cells x n_components float64 array."""
+def compute_layout(G: Any, initial_coords: np.ndarray, **params: Any) -> tuple[np.ndarray, dict]:
+    """Compute the layout with the new engine.
+
+    `initial_coords` is passed as `layout_network` found it (any float dtype and strides; at least
+    `n_components` columns). Returns the cells x n_components float64 coordinates, and the values the
+    engine used as a dict of scalars with the keys `resolved_n_epochs`, `resolved_alpha` and, except for
+    largevis, `resolved_a` and `resolved_b`; `layout_network` adds them to `uns[f"{key_added}_params"]`.
+    """
     raise NotImplementedError(
         "The layout engine 'actionet' is not implemented yet on this branch (phase PL, PL.4)."
     )
