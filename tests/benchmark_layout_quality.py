@@ -45,6 +45,16 @@ Both engines on the same inputs (PL.5)::
     python tests/benchmark_layout_quality.py --engines uwot,actionet --out <results dir> \\
         --coords-dir data/pl_gate --cache-dir data/pl_reference_cache
 
+The PL.5 gate (commands in ``tests/benchmark_results/core_cleanup/PL_gate/README.md``) also uses:
+
+- ``--reference DIR``: compare with the uwot runs of another results directory (``PL_reference``);
+- ``--layout-kwargs JSON`` and ``--set-env KEY=VALUE``: a variant (other ``layout_network`` arguments, or
+  a private switch such as ``ACTIONET_LAYOUT_ATTRACTION_SCALE``) in its own ``--out``;
+- ``--timing``: seed 0, the arms (``--engines`` or ``--timing-arms``) back to back in each repeat, with
+  the load average and the cores other processes keep busy recorded, and loaded pairs repeated;
+- ``--step-size --observer BIN``: per-epoch step sizes from ``PL_gate/step_size_observer.cpp``;
+- ``--figures --reference-coords DIR``: side-by-side PNGs of uwot and actionet.
+
 The a/b reference grid only::
 
     python tests/benchmark_layout_quality.py --ab-grid
@@ -358,13 +368,35 @@ def _prepare_main(dataset: str, cache_dir: str, threads: int) -> None:
     write_json(out / "prep.json", info)
 
 
-def child_env(threads: int) -> Dict[str, str]:
+PRIVATE_ENV_VARS = ("ACTIONET_LAYOUT_ENGINE", "ACTIONET_LAYOUT_ATTRACTION_SCALE")
+
+
+def child_env(threads: int, extra: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
+    """The parent's environment with the thread variables set; the private layout switches come only from ``extra``."""
     env = dict(os.environ)
     for k in THREAD_ENV_VARS:
         env[k] = str(int(threads))
-    env.pop("ACTIONET_LAYOUT_ENGINE", None)  # the engine is chosen by the argument
+    for k in PRIVATE_ENV_VARS:  # the engine is chosen by the argument; switches are set per run (--set-env)
+        env.pop(k, None)
+    env.update(extra or {})
     env["PYTHONUNBUFFERED"] = "1"
     return env
+
+
+def _busy_cpu_s() -> Optional[float]:
+    """CPU seconds the whole machine has been busy (all cores), or None without psutil."""
+    try:
+        import psutil
+
+        t = psutil.cpu_times()
+        return float(sum(getattr(t, f) for f in ("user", "nice", "system", "irq", "softirq", "steal") if hasattr(t, f)))
+    except Exception:
+        return None
+
+
+def _children_cpu_s() -> float:
+    ru = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return float(ru.ru_utime + ru.ru_stime)
 
 
 def ensure_cache(dataset: str, cache_root: Path, threads: int, refresh: bool, log_dir: Path,
@@ -457,7 +489,7 @@ def _run_main(cfg_json: str) -> None:
             with StageProfiler(key) as prof:
                 an.layout_network(adata, network_key=NETWORK_KEY, initial_coords=init, n_components=dims,
                                   n_epochs=n_epochs, seed=seed, n_threads=threads, verbose=False,
-                                  key_added=key, **LAYOUT_KWARGS, **extra)
+                                  key_added=key, **cfg.get("layout_kwargs", LAYOUT_KWARGS), **extra)
             coords = np.asarray(adata.obsm[key])
             path = Path(cfg["coords"][str(dims)])
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -507,21 +539,28 @@ def coords_path(coords_root: Path, dataset: str, engine: str, threads: int, seed
 
 def run_one(dataset: str, engine: str, threads: int, seed: int, dims: Sequence[int], epochs: int,
             cache_dir: Path, coords_root: Path, out_dir: Path, probe: Mapping[str, Any],
-            prep: Mapping[str, Any], timeout_s: float, force: bool) -> Dict[str, Any]:
+            prep: Mapping[str, Any], timeout_s: float, force: bool,
+            layout_extra: Optional[Mapping[str, Any]] = None,
+            env_extra: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
     tag = run_tag(dataset, engine, threads, seed)
     run_file = out_dir / "runs" / f"{tag}.json"
+    layout_kwargs = {**LAYOUT_KWARGS, **(layout_extra or {})}
+    env_extra = dict(env_extra or {})
     if run_file.exists() and not force:
         old = json.loads(run_file.read_text())
         same = (old.get("status") == "ok" and old.get("epochs") == epochs
                 and sorted(int(d) for d in old.get("dims", {})) == sorted(dims)
                 and old.get("inputs_sha256") == prep.get("sha256")
+                and old.get("layout_kwargs") == layout_kwargs
+                and old.get("child_env_extra", {}) == env_extra
                 and all(coords_path(coords_root, dataset, engine, threads, seed, d).exists() for d in dims))
         if same:
             print(f"[layout-quality] {tag}: done before; reusing (use --force to rerun)", flush=True)
             return old
     base: Dict[str, Any] = {
         "format_version": FORMAT_VERSION, "dataset": dataset, "engine": engine, "threads": threads,
-        "seed": seed, "epochs": epochs, "epochs_3d": epochs // 2, "layout_kwargs": dict(LAYOUT_KWARGS),
+        "seed": seed, "epochs": epochs, "epochs_3d": epochs // 2, "layout_kwargs": layout_kwargs,
+        "child_env_extra": env_extra,
         "sample": None, "inputs_sha256": prep.get("sha256"), "label_key": prep.get("label_key"),
         "n_obs": prep.get("n_obs"), "started_utc": utc_now(), "loadavg_start": _loadavg(),
     }
@@ -536,21 +575,27 @@ def run_one(dataset: str, engine: str, threads: int, seed: int, dims: Sequence[i
     cfg = {
         "tag": tag, "engine": engine, "pass_engine": bool(probe["has_engine_param"]), "threads": threads,
         "seed": seed, "epochs": epochs, "dims": sorted(dims), "cache_dir": str(cache_dir),
-        "result_file": str(result_file),
+        "result_file": str(result_file), "layout_kwargs": layout_kwargs,
         "coords": {str(d): str(coords_path(coords_root, dataset, engine, threads, seed, d)) for d in dims},
     }
     log_path = coords_root / "logs" / f"{tag}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     cmd = [sys.executable, str(Path(__file__).resolve()), "_run", json.dumps(cfg)]
     t0 = time.perf_counter()
+    busy0, kids0 = _busy_cpu_s(), _children_cpu_s()
     status = None
     try:
         with open(log_path, "w") as log:
-            proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=child_env(threads),
+            proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=child_env(threads, env_extra),
                                   cwd=str(REPO_ROOT), timeout=timeout_s)
         rc = proc.returncode
     except subprocess.TimeoutExpired:
         rc, status = None, "timeout"
+    wall = time.perf_counter() - t0
+    busy1, kids1 = _busy_cpu_s(), _children_cpu_s()
+    if busy0 is not None and busy1 is not None and wall > 0:
+        # Cores kept busy by everything except this run's child, averaged over the child's wall time.
+        base["external_busy_cores"] = round(max(0.0, (busy1 - busy0) - (kids1 - kids0)) / wall, 2)
     child = json.loads(result_file.read_text()) if result_file.exists() else {}
     result_file.unlink(missing_ok=True)
     base.update(child)
@@ -564,7 +609,8 @@ def run_one(dataset: str, engine: str, threads: int, seed: int, dims: Sequence[i
     base["loadavg_end"] = _loadavg()
     write_json(run_file, base)
     walls = " ".join(f"{d}D {r['wall_s']:.2f}s/{r['peak_rss_mb']:.0f}MB" for d, r in sorted(base.get("dims", {}).items()))
-    print(f"[layout-quality] {tag}: {base['status']} {walls}", flush=True)
+    print(f"[layout-quality] {tag}: {base['status']} {walls} load={base['loadavg_end']} "
+          f"external={base.get('external_busy_cores')}", flush=True)
     return base
 
 
@@ -764,11 +810,10 @@ def load_runs(out_dir: Path) -> List[Dict[str, Any]]:
     return [json.loads(p.read_text()) for p in sorted((out_dir / "runs").glob("*.json"))]
 
 
-def summarize(out_dir: Path, coords_root: Path, max_coords_kb: float = 1024) -> Dict[str, Any]:
-    runs = load_runs(out_dir)
-    ok = [r for r in runs if r.get("status") == "ok"]
-    groups: Dict[Tuple[str, str, int, int], List[Dict[str, Any]]] = {}
-    pooled: Dict[Tuple[str, str, int], List[Dict[str, Any]]] = {}
+def aggregate_runs(ok: Sequence[Mapping[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Per-thread rows and rows pooled over threads and seeds, per (dataset, engine, dims)."""
+    groups: Dict[Tuple[str, str, int, int], List[Tuple[Mapping[str, Any], Mapping[str, Any]]]] = {}
+    pooled: Dict[Tuple[str, str, int], List[Tuple[Mapping[str, Any], Mapping[str, Any]]]] = {}
     for r in ok:
         for dims, row in r["dims"].items():
             groups.setdefault((r["dataset"], r["engine"], int(dims), int(r["threads"])), []).append((r, row))
@@ -792,14 +837,17 @@ def summarize(out_dir: Path, coords_root: Path, max_coords_kb: float = 1024) -> 
         pooled_rows.append({"dataset": ds, "engine": eng, "dims": dims,
                             "threads": sorted({r["threads"] for r, _ in items}),
                             "seeds": sorted({r["seed"] for r, _ in items}), **agg(items)})
+    return rows, pooled_rows
 
-    # Determinism: the same seed across thread counts.
+
+def determinism_rows(ok: Sequence[Mapping[str, Any]], coords_root: Path) -> List[Dict[str, Any]]:
+    """Whether the same seed gives the same bytes at every thread count."""
     det: Dict[Tuple[str, str, int, int], Dict[int, Tuple[str, Path]]] = {}
     for r in ok:
         for dims, row in r["dims"].items():
             det.setdefault((r["dataset"], r["engine"], int(r["seed"]), int(dims)), {})[int(r["threads"])] = (
                 row["coords_sha256"], coords_path(coords_root, r["dataset"], r["engine"], r["threads"], r["seed"], int(dims)))
-    det_rows = []
+    out = []
     for (ds, eng, seed, dims), by_thr in sorted(det.items(), key=lambda kv: (_ds_order(kv[0][0]), kv[0][1:])):
         thr = sorted(by_thr)
         shas = {t: by_thr[t][0] for t in thr}
@@ -816,7 +864,174 @@ def summarize(out_dir: Path, coords_root: Path, max_coords_kb: float = 1024) -> 
                     str(t): float(np.max(np.abs(np.load(by_thr[t][1]) - base))) for t in thr[1:]}
             except OSError as exc:
                 row["error"] = str(exc)
-        det_rows.append(row)
+        out.append(row)
+    return out
+
+
+def reference_check(ok: Sequence[Mapping[str, Any]], ref_ok: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """Per dataset: do the runs and the reference runs share the inputs, the metric sample and k?"""
+    out = []
+    for ds in sorted({r["dataset"] for r in ok}, key=_ds_order):
+        mine = [r for r in ok if r["dataset"] == ds]
+        theirs = [r for r in ref_ok if r["dataset"] == ds]
+        if not theirs:
+            out.append({"dataset": ds, "reference_runs": 0})
+            continue
+
+        def keyset(runs, fn):
+            return {json.dumps(fn(r), sort_keys=True, default=_json_default) for r in runs}
+
+        inputs = keyset(mine, lambda r: r.get("inputs_sha256")) | keyset(theirs, lambda r: r.get("inputs_sha256"))
+        sample = keyset(mine, lambda r: (r.get("sample") or {}).get("indices_sha256")) | \
+            keyset(theirs, lambda r: (r.get("sample") or {}).get("indices_sha256"))
+        k = keyset(mine, lambda r: r.get("k")) | keyset(theirs, lambda r: r.get("k"))
+        out.append({"dataset": ds, "reference_runs": len(theirs), "same_inputs": len(inputs) == 1,
+                    "same_sample": len(sample) == 1, "same_k": len(k) == 1})
+    return out
+
+
+def _load_ok(out_dir: Path, engine: Optional[str] = None) -> List[Dict[str, Any]]:
+    if not (out_dir / "runs").is_dir():
+        return []
+    return [r for r in load_runs(out_dir) if r.get("status") == "ok" and (engine is None or r["engine"] == engine)]
+
+
+def variant_rows(out_dir: Path, baseline_pooled: Sequence[Mapping[str, Any]],
+                 uwot_pooled: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """Each ``variants/<name>`` run set, pooled, against uwot and against the default actionet runs."""
+    out = []
+    vroot = out_dir / "variants"
+    if not vroot.is_dir():
+        return out
+    base = {(r["dataset"], r["dims"]): r for r in baseline_pooled if r["engine"] == "actionet"}
+    for vdir in sorted(p for p in vroot.iterdir() if p.is_dir()):
+        ok = _load_ok(vdir)
+        if not ok:
+            continue
+        _, pooled = aggregate_runs(ok)
+        in_dir_uwot = {(r["dataset"], r["dims"]): r for r in pooled if r["engine"] == "uwot"}
+        ref_uwot = {(r["dataset"], r["dims"]): r for r in uwot_pooled}
+        meta = ok[0]
+        desc = {"layout_kwargs": {k: v for k, v in meta.get("layout_kwargs", {}).items() if k not in LAYOUT_KWARGS
+                                  or LAYOUT_KWARGS[k] != v},
+                "env": meta.get("child_env_extra", {})}
+        for r in pooled:
+            key = (r["dataset"], r["dims"])
+            u = in_dir_uwot.get(key) if r["engine"] != "uwot" else None
+            u_source = "variant" if u is not None else "reference"
+            if u is None and r["engine"] != "uwot":
+                u = ref_uwot.get(key)
+            row: Dict[str, Any] = {"variant": vdir.name, "engine": r["engine"], "dataset": r["dataset"],
+                                   "dims": r["dims"], "threads": r["threads"], "seeds": r["seeds"], **desc,
+                                   "uwot_source": u_source if u is not None else None}
+            for name in QUALITY_METRICS:
+                row[name] = r[name]
+                if u is not None and u[name]["mean"] is not None and r[name]["mean"] is not None:
+                    margin = max(0.01, 2.0 * (u[name]["sd"] or 0.0))
+                    row[f"{name}_uwot"] = u[name]["mean"]
+                    row[f"{name}_vs_uwot_pass"] = bool(r[name]["mean"] >= u[name]["mean"] - margin)
+                b = base.get(key)
+                if r["engine"] == "actionet" and b is not None and b[name]["mean"] is not None and r[name]["mean"] is not None:
+                    row[f"{name}_default"] = b[name]["mean"]
+            row["wall_s"] = r["wall_s"]
+            out.append(row)
+    return out
+
+
+def timing_rows(out_dir: Path) -> Dict[str, Any]:
+    """Interleaved timing sets ``timing*/rep<r>/<arm>/runs``: medians per arm, and the pair log."""
+    sets: Dict[str, Any] = {}
+    for tdir in sorted(p for p in out_dir.iterdir() if p.is_dir() and p.name.startswith("timing")):
+        runs = []
+        for f in sorted(tdir.glob("rep*/*/runs/*.json")):
+            r = json.loads(f.read_text())
+            if r.get("status") != "ok":
+                continue
+            r["_arm"] = f.parent.parent.name
+            r["_rep"] = int(f.parent.parent.parent.name[3:])
+            runs.append(r)
+        groups: Dict[Tuple[str, int, int, str], List[Mapping[str, Any]]] = {}
+        for r in runs:
+            for dims, row in r["dims"].items():
+                groups.setdefault((r["dataset"], int(r["threads"]), int(dims), r["_arm"]), []).append({**row, "_run": r})
+        rows = []
+        for (ds, thr, dims, arm), items in sorted(groups.items(), key=lambda kv: (_ds_order(kv[0][0]), kv[0][1:])):
+            walls = [x["wall_s"] for x in items]
+            first = items[0]["_run"]
+            rows.append({"dataset": ds, "threads": thr, "dims": dims, "arm": arm, "n": len(walls),
+                         "engine": first["engine"],
+                         "default_layout": first.get("layout_kwargs") == LAYOUT_KWARGS and not first.get("child_env_extra"),
+                         "wall_s": walls, "median_s": float(np.median(walls)),
+                         "peak_rss_mb_median": float(np.median([x["peak_rss_mb"] for x in items])),
+                         "external_busy_cores": [x["_run"].get("external_busy_cores") for x in items],
+                         "loadavg_start": [x["_run"].get("loadavg_start") for x in items],
+                         "coords_sha256": sorted({x["coords_sha256"] for x in items})})
+        attempts = []
+        log = tdir / "attempts.jsonl"
+        if log.exists():
+            attempts = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+        arms = sorted({r["_arm"] for r in runs})
+        meta_path = tdir / "arms.json"
+        if meta_path.exists():
+            listed = [a["name"] for a in json.loads(meta_path.read_text())["arms"]]
+            arms = [a for a in listed if a in arms] + [a for a in arms if a not in listed]
+        sets[tdir.name] = {"arms": arms, "rows": rows, "attempts": attempts}
+    return sets
+
+
+def timing_comparisons(tset: Mapping[str, Any], base_arm: str) -> List[Dict[str, Any]]:
+    by = {(r["dataset"], r["threads"], r["dims"], r["arm"]): r for r in tset["rows"]}
+    out = []
+    for (ds, thr, dims, arm), r in sorted(by.items(), key=lambda kv: (_ds_order(kv[0][0]), kv[0][1:])):
+        if arm == base_arm or (ds, thr, dims, base_arm) not in by:
+            continue
+        b = by[(ds, thr, dims, base_arm)]
+        out.append({"dataset": ds, "threads": thr, "dims": dims, "arm": arm, "base_arm": base_arm,
+                    "base_median_s": b["median_s"], "median_s": r["median_s"], "ratio": r["median_s"] / b["median_s"],
+                    "pass": bool(r["median_s"] <= b["median_s"]),
+                    "base_peak_rss_mb": b["peak_rss_mb_median"], "peak_rss_mb": r["peak_rss_mb_median"]})
+    return out
+
+
+def step_size_rows(out_dir: Path) -> List[Dict[str, Any]]:
+    out = []
+    sdir = out_dir / "step_size"
+    if not sdir.is_dir():
+        return out
+    for f in sorted(sdir.glob("*.json")):
+        d = json.loads(f.read_text())
+        ep = d["epochs"]
+        n = len(ep)
+        picks = {"first": 0, "middle": n // 2, "last": n - 1}
+        row = {"file": f.name, "dataset": d.get("dataset"), "mode": d["mode"], "alpha0": d["alpha0"],
+               "n_epochs": d["n_epochs"], "threads": d["threads"], "seed": d["seed"],
+               "replay_vs_engine_mismatches": d["replay_vs_engine_mismatches"], "engine_ok": d["engine_ok"],
+               "replay_finite": d["replay_finite"],
+               "max_over_epochs": {"max_rel": max(e["max_rel"] for e in ep), "p99_rel": max(e["p99_rel"] for e in ep),
+                                   "epoch_of_max": max(ep, key=lambda e: e["max_rel"])["epoch"]}}
+        for name, i in picks.items():
+            row[name] = {"epoch": ep[i]["epoch"], "max_rel": ep[i]["max_rel"], "p99_rel": ep[i]["p99_rel"]}
+        metrics = d.get("metrics")
+        if metrics:
+            row["metrics"] = metrics
+        out.append(row)
+    return out
+
+
+def summarize(out_dir: Path, coords_root: Path, max_coords_kb: float = 1024,
+              reference: Optional[Path] = None) -> Dict[str, Any]:
+    runs = load_runs(out_dir) if (out_dir / "runs").is_dir() else []
+    ok = [r for r in runs if r.get("status") == "ok"]
+    rows, pooled_rows = aggregate_runs(ok)
+    det_rows = determinism_rows(ok, coords_root)
+    ref_ok = _load_ok(reference, "uwot") if reference is not None else []
+    ref_rows, ref_pooled = aggregate_runs(ref_ok)
+    for r in ref_rows + ref_pooled:
+        r["source"] = "reference"
+    has_uwot = any(r["engine"] == "uwot" for r in ok)
+    gate_pooled = pooled_rows + ([] if has_uwot else ref_pooled)
+    gate_per_thread = rows + ([] if has_uwot else ref_rows)
+    uwot_pooled = [r for r in gate_pooled if r["engine"] == "uwot"]
 
     summary: Dict[str, Any] = {
         "format_version": FORMAT_VERSION,
@@ -827,13 +1042,38 @@ def summarize(out_dir: Path, coords_root: Path, max_coords_kb: float = 1024) -> 
         "skipped": sorted({(r["engine"], r.get("note", "")) for r in runs if r.get("status") == "skipped"}),
         "failed": [{"tag": run_tag(r["dataset"], r["engine"], r["threads"], r["seed"]), "status": r.get("status"),
                     "error": r.get("error")} for r in runs if r.get("status") not in ("ok", "skipped")],
+        "reference": str(reference) if reference is not None else None,
+        "reference_check": reference_check(ok, ref_ok) if reference is not None else [],
         "rows": rows,
         "pooled": pooled_rows,
+        "reference_rows": ref_rows,
+        "reference_pooled": ref_pooled,
         "determinism": det_rows,
-        "gate": gate_rows(pooled_rows, rows),
+        "gate": gate_rows(gate_pooled, gate_per_thread),
         "samples": {r["dataset"]: r.get("sample") for r in ok},
         "inputs_sha256": {r["dataset"]: r.get("inputs_sha256") for r in ok},
+        "timing": timing_rows(out_dir),
+        "variants": variant_rows(out_dir, pooled_rows, uwot_pooled),
+        "step_size": step_size_rows(out_dir),
     }
+    # The timing runs of the default layout must give the bytes of the quality runs (actionet) and of the
+    # reference runs (uwot, the T0 check of the engine that PL leaves unchanged).
+    known: Dict[Tuple[str, str, int, int, int], Tuple[str, str]] = {}
+    for src, runs_ in (("reference", ref_ok), ("quality run", ok)):
+        for r in runs_:
+            for dims, row in r["dims"].items():
+                if r.get("layout_kwargs", LAYOUT_KWARGS) == LAYOUT_KWARGS and not r.get("child_env_extra"):
+                    known[(r["dataset"], r["engine"], int(r["threads"]), int(r["seed"]), int(dims))] = (src, row["coords_sha256"])
+    for tset in summary["timing"].values():
+        for row in tset["rows"]:
+            hit = known.get((row["dataset"], row["engine"], row["threads"], 0, row["dims"])) if row["default_layout"] else None
+            if hit is not None:
+                row["same_bytes_as"] = hit[0]
+                row["same_bytes"] = row["coords_sha256"] == [hit[1]]
+    for name, tset in summary["timing"].items():
+        arms = tset["arms"]
+        base_arm = arms[0] if arms else None  # the first arm run (uwot in the engine timing)
+        tset["comparisons"] = timing_comparisons(tset, base_arm) if base_arm else []
     write_sha256sums(ok, coords_root, out_dir)
     summary["coords_in_results"] = export_small_coords(ok, coords_root, out_dir, max_coords_kb)
     write_json(out_dir / "summary.json", summary)
@@ -868,7 +1108,7 @@ def gate_rows(pooled_rows: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[s
             margin = max(0.01, 2.0 * (us or 0.0))
             out.append({"check": "quality", "dataset": r["dataset"], "dims": r["dims"], "engine": r["engine"],
                         "metric": name, "uwot_mean": um, "uwot_sd": us, "new_mean": nm, "margin": margin,
-                        "pass": bool(nm >= um - margin)})
+                        "slack": nm - (um - margin), "pass": bool(nm >= um - margin)})
     ref_t = {(r["dataset"], r["dims"], r["threads"]): r for r in rows if r["engine"] == "uwot"}
     for r in rows:
         key = (r["dataset"], r["dims"], r["threads"])
@@ -922,8 +1162,10 @@ def render_markdown(s: Mapping[str, Any]) -> str:
         lines += ["Failed: " + "; ".join(f"`{f['tag']}` {f['status']}: {f['error']}" for f in s["failed"]), ""]
     lines += ["## Per thread count", ""]
     body = []
-    for r in s["rows"]:
-        body.append([r["dataset"], r["engine"], f"{r['dims']}D", r["threads"], len(r["seeds"]),
+    for r in sorted(list(s["rows"]) + list(s.get("reference_rows") or []),
+                    key=lambda r: (_ds_order(r["dataset"]), r["dims"], r["threads"], r["engine"])):
+        body.append([r["dataset"], r["engine"] + (" (ref)" if r.get("source") == "reference" else ""),
+                     f"{r['dims']}D", r["threads"], len(r["seeds"]),
                      _fmt_ms(r["neighborhood_preservation"], 4), _fmt_ms(r["label_purity"], 4),
                      _fmt_ms(r["trustworthiness"], 4), _fmt_ms(r["procrustes_error"], 3),
                      _fmt_ms(r["wall_s"], 2), _fmt_ms(r["peak_rss_mb"], 0)])
@@ -931,8 +1173,10 @@ def render_markdown(s: Mapping[str, Any]) -> str:
                      "trustworthiness", "Procrustes vs seed 0", "wall s", "dRSS MB"], body)
     lines += ["", "## Pooled over thread counts and seeds", ""]
     body = []
-    for r in s["pooled"]:
-        body.append([r["dataset"], r["engine"], f"{r['dims']}D", ",".join(map(str, r["threads"])),
+    for r in sorted(list(s["pooled"]) + list(s.get("reference_pooled") or []),
+                    key=lambda r: (_ds_order(r["dataset"]), r["dims"], r["engine"])):
+        body.append([r["dataset"], r["engine"] + (" (ref)" if r.get("source") == "reference" else ""),
+                     f"{r['dims']}D", ",".join(map(str, r["threads"])),
                      r["neighborhood_preservation"]["n"],
                      _fmt_ms(r["neighborhood_preservation"], 4), _fmt_ms(r["label_purity"], 4),
                      _fmt_ms(r["trustworthiness"], 4)])
@@ -951,10 +1195,18 @@ def render_markdown(s: Mapping[str, Any]) -> str:
     if s["gate"]:
         lines += ["", "## PL.5 checks against uwot", ""]
         q = [r for r in s["gate"] if r["check"] == "quality"]
-        lines += _table(["dataset", "dims", "engine", "metric", "uwot", "new", "margin", "pass"],
+        lines += ["Quality: new mean >= uwot mean - margin, margin = max(0.01, 2 x uwot's sd); slack = new mean - "
+                  "(uwot mean - margin). Pooled over thread counts and seeds.", ""]
+        lines += _table(["dataset", "dims", "engine", "metric", "uwot", "new", "new - uwot", "margin", "slack", "pass"],
                         [[r["dataset"], f"{r['dims']}D", r["engine"], r["metric"],
-                          f"{r['uwot_mean']:.4f} ± {r['uwot_sd']:.4f}", f"{r['new_mean']:.4f}", f"{r['margin']:.4f}",
+                          f"{r['uwot_mean']:.4f} ± {r['uwot_sd']:.4f}", f"{r['new_mean']:.4f}",
+                          f"{r['new_mean'] - r['uwot_mean']:+.4f}", f"{r['margin']:.4f}", f"{r['slack']:+.4f}",
                           "yes" if r["pass"] else "NO"] for r in q])
+        if q:
+            worst = min(q, key=lambda r: r["slack"])
+            lines += ["", f"{sum(r['pass'] for r in q)} of {len(q)} quality rows pass; the smallest slack is "
+                      f"{worst['slack']:+.4f} ({worst['dataset']} {worst['dims']}D {worst['metric']})."]
+        lines += ["", "Wall time of the quality runs (not interleaved; see the interleaved timing for the check):"]
         w = [r for r in s["gate"] if r["check"] == "wall_time"]
         lines += [""]
         lines += _table(["dataset", "dims", "threads", "engine", "uwot s", "new s", "ratio", "pass",
@@ -962,8 +1214,92 @@ def render_markdown(s: Mapping[str, Any]) -> str:
                         [[r["dataset"], f"{r['dims']}D", r["threads"], r["engine"], f"{r['uwot_mean_s']:.2f}",
                           f"{r['new_mean_s']:.2f}", f"{r['ratio']:.2f}", "yes" if r["pass"] else "NO",
                           f"{r['uwot_peak_rss_mb']:.0f}", f"{r['new_peak_rss_mb']:.0f}"] for r in w])
+    lines += _render_extra(s)
     lines.append("")
     return "\n".join(lines)
+
+
+def _render_extra(s: Mapping[str, Any]) -> List[str]:
+    """Sections for the reference check, interleaved timing, variants and step sizes (PL.5)."""
+    lines: List[str] = []
+    if s.get("reference_check"):
+        lines += ["", "## Inputs shared with the reference", "",
+                  f"Reference runs: `{s['reference']}` (uwot)."]
+        lines += [""] + _table(["dataset", "reference runs", "same inputs (SHA-256)", "same metric sample", "same k"],
+                               [[r["dataset"], r["reference_runs"], _yn(r.get("same_inputs")), _yn(r.get("same_sample")),
+                                 _yn(r.get("same_k"))] for r in s["reference_check"]])
+    for name, tset in (s.get("timing") or {}).items():
+        lines += ["", f"## Interleaved timing (`{name}`)", "",
+                  "Seed 0; the arms alternate within each repeat (A B A B). Median of the repeats of the "
+                  "`layout_network` call. External load is the average number of cores kept busy by other "
+                  "processes during the run."]
+        body = []
+        for r in tset["rows"]:
+            ext = [x for x in r["external_busy_cores"] if x is not None]
+            same = "-" if "same_bytes" not in r else (f"{_yn(r['same_bytes'])} ({r['same_bytes_as']})")
+            body.append([r["dataset"], r["threads"], f"{r['dims']}D", r["arm"], r["n"],
+                         ", ".join(f"{w:.2f}" for w in r["wall_s"]), f"{r['median_s']:.2f}",
+                         f"{r['peak_rss_mb_median']:.0f}", f"{max(ext):.1f}" if ext else "-", same])
+        lines += [""] + _table(["dataset", "threads", "dims", "arm", "runs", "wall s", "median s", "dRSS MB",
+                                "max external cores", "same bytes as"], body)
+        comps = tset.get("comparisons") or []
+        if comps:
+            lines += [""] + _table(["dataset", "threads", "dims", "arm", f"{comps[0]['base_arm']} median s", "median s",
+                                    "ratio", f"no slower than {comps[0]['base_arm']}", f"{comps[0]['base_arm']} dRSS MB",
+                                    "dRSS MB"],
+                                   [[c["dataset"], c["threads"], f"{c['dims']}D", c["arm"], f"{c['base_median_s']:.2f}",
+                                     f"{c['median_s']:.2f}", f"{c['ratio']:.2f}", "yes" if c["pass"] else "NO",
+                                     f"{c['base_peak_rss_mb']:.0f}", f"{c['peak_rss_mb']:.0f}"] for c in comps])
+        att = tset.get("attempts") or []
+        repeated = [a for a in att if not a.get("accepted")]
+        if att:
+            lines += ["", f"Pairs: {len(att)} attempts, {len(repeated)} repeated because of external load."]
+    if s.get("variants"):
+        lines += ["", "## Variants (pooled over the seeds run)", "",
+                  "Against uwot (in the same variant set, else the uwot reference) with the PL.5 margin, and the "
+                  "default actionet runs (`default`)."]
+        body = []
+        for r in s["variants"]:
+            change = ", ".join(f"{k}={v}" for k, v in {**r["layout_kwargs"], **r["env"]}.items()) or "-"
+            cells = [r["variant"], change, r["engine"], r["dataset"], f"{r['dims']}D", len(r["seeds"])]
+            for name in QUALITY_METRICS:
+                val = _fmt_ms(r[name], 4)
+                extra = []
+                if f"{name}_uwot" in r:
+                    extra.append(f"uwot {r[name + '_uwot']:.4f}{'' if r[name + '_vs_uwot_pass'] else ' FAIL'}")
+                if f"{name}_default" in r:
+                    extra.append(f"default {r[name + '_default']:.4f}")
+                cells.append(val + (f" ({'; '.join(extra)})" if extra else ""))
+            cells.append(_fmt_ms(r["wall_s"], 2))
+            body.append(cells)
+        lines += [""] + _table(["variant", "change", "engine", "dataset", "dims", "seeds", "neighborhood pres.",
+                                "label purity", "trustworthiness", "wall s"], body)
+    if s.get("step_size"):
+        lines += ["", "## Step sizes per epoch (§16.3)", "",
+                  "|y_after - y_before| per coordinate over the layout's per-axis standard deviation before the "
+                  "step: maximum and 99th percentile, at the first, middle and last epochs, and the largest over "
+                  "all epochs. The replay uses the engine's own stages; `replay = engine` says whether it gives "
+                  "the engine's bytes."]
+        body = []
+        for r in s["step_size"]:
+            cells = [r["dataset"], r["mode"], f"{r['alpha0']:g}", r["threads"]]
+            for name in ("first", "middle", "last"):
+                cells.append(f"{r[name]['max_rel']:.3g} / {r[name]['p99_rel']:.3g}")
+            cells.append(f"{r['max_over_epochs']['max_rel']:.3g} (epoch {r['max_over_epochs']['epoch_of_max']}) / "
+                         f"{r['max_over_epochs']['p99_rel']:.3g}")
+            cells.append("yes" if r["replay_vs_engine_mismatches"] == 0 else f"no ({r['replay_vs_engine_mismatches']})")
+            m = r.get("metrics") or {}
+            cells.append(" / ".join(f"{m[k]:.4f}" for k in QUALITY_METRICS if m.get(k) is not None) or "-")
+            body.append(cells)
+        lines += [""] + _table(["dataset", "mode", "alpha0", "threads", "first max / p99", "middle max / p99",
+                                "last max / p99", "all epochs max / p99", "replay = engine",
+                                "np / lp / tw of the result"], body)
+    return lines
+
+
+def _yn(v: Any) -> str:
+    return "-" if v is None else ("yes" if v else "NO")
+
 
 
 def export_small_coords(ok_runs: Sequence[Mapping[str, Any]], coords_root: Path, out_dir: Path,
@@ -1007,14 +1343,16 @@ def export_small_coords(ok_runs: Sequence[Mapping[str, Any]], coords_root: Path,
 
 
 def write_sha256sums(ok_runs: Sequence[Mapping[str, Any]], coords_root: Path, out_dir: Path) -> None:
+    """SHA-256 of every coordinate file under ``coords_root`` (runs, timing and variants; not the observer inputs)."""
+    skip = {"_tmp", "logs", "step_size_inputs", "_mpl"}
     entries = []
-    for r in ok_runs:
-        for dims, row in r["dims"].items():
-            rel = coords_path(coords_root, r["dataset"], r["engine"], r["threads"], r["seed"], int(dims)).relative_to(coords_root)
-            entries.append((str(rel), row["coords_sha256"]))
-    entries.sort()
-    text = "".join(f"{sha}  {rel}\n" for rel, sha in entries)
-    (out_dir / "SHA256SUMS").write_text(text)
+    if coords_root.is_dir():
+        for path in sorted(coords_root.rglob("*.npy")):
+            rel = path.relative_to(coords_root)
+            if skip & set(rel.parts) or path.is_symlink():
+                continue
+            entries.append((str(rel), sha256_file(path)))
+    (out_dir / "SHA256SUMS").write_text("".join(f"{sha}  {rel}\n" for rel, sha in entries))
 
 
 # ---------------------------------------------------------------------------
@@ -1070,6 +1408,185 @@ def write_ab_grid(out_dir: Path) -> Path:
 
 
 # ---------------------------------------------------------------------------
+# Interleaved timing, step sizes and figures (PL.5)
+# ---------------------------------------------------------------------------
+
+
+def wait_for_quiet(max_load: float, wait_max_s: float, poll_s: float = 15.0) -> Dict[str, Any]:
+    """Wait until the 1-minute load average is at most ``max_load`` (or ``wait_max_s`` has passed)."""
+    t0 = time.time()
+    la = _loadavg()
+    while la is not None and la[0] > max_load and time.time() - t0 < wait_max_s:
+        time.sleep(poll_s)
+        la = _loadavg()
+    return {"waited_s": round(time.time() - t0, 1), "loadavg": la, "quiet": la is None or la[0] <= max_load}
+
+
+def run_timing(datasets: Sequence[str], threads: Sequence[int], arms: Sequence[Mapping[str, Any]], reps: int,
+               dims: Sequence[int], epochs: int, cache_root: Path, coords_root: Path, out_dir: Path,
+               probe: Mapping[str, Any], prep_threads: int, timeout_s: float, max_load: float, wait_max_s: float,
+               retries: int, env_extra: Mapping[str, str]) -> None:
+    """Seed 0; per (dataset, threads) and repeat, the arms run back to back (A B, then A B again).
+
+    Before each pair the 1-minute load average must fall to ``max_load`` (at most ``wait_max_s``). A pair
+    during which other processes kept more than ``max_load`` cores busy is repeated, up to ``retries``
+    times; every attempt is logged in ``attempts.jsonl``.
+    """
+    log_path = out_dir / "attempts.jsonl"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    write_json(out_dir / "arms.json", {"arms": list(arms), "max_load": max_load, "reps": reps,
+                                       "env": dict(env_extra), "order": "A B per repeat; the first arm is the base"})
+    for ds in datasets:
+        prep = ensure_cache(ds, cache_root, prep_threads, False, coords_root / "logs", timeout_s)
+        for thr in threads:
+            for rep in range(reps):
+                for attempt in range(retries + 1):
+                    quiet = wait_for_quiet(max_load, wait_max_s)
+                    results: Dict[str, Dict[str, Any]] = {}
+                    for arm in arms:
+                        name = arm["name"]
+                        results[name] = run_one(
+                            ds, arm["engine"], thr, 0, dims, epochs, cache_root / ds,
+                            coords_root / f"rep{rep}" / name, out_dir / f"rep{rep}" / name, probe, prep, timeout_s,
+                            True, arm.get("layout_kwargs"), {**env_extra, **arm.get("env", {})})
+                    ext = {n: r.get("external_busy_cores") for n, r in results.items()}
+                    failed = [n for n, r in results.items() if r.get("status") != "ok"]
+                    loaded = [n for n, e in ext.items() if e is not None and e > max_load]
+                    accepted = bool(failed) or not loaded or attempt == retries
+                    entry = {"dataset": ds, "threads": thr, "rep": rep, "attempt": attempt, "before": quiet,
+                             "external_busy_cores": ext, "failed": failed, "accepted": accepted,
+                             "loadavg_end": {n: r.get("loadavg_end") for n, r in results.items()},
+                             "wall_s": {n: {d: row.get("wall_s") for d, row in r.get("dims", {}).items()}
+                                        for n, r in results.items()},
+                             "utc": utc_now()}
+                    with open(log_path, "a") as fh:
+                        fh.write(json.dumps(entry, default=_json_default) + "\n")
+                    if accepted:
+                        break
+                    print(f"[layout-quality] timing {ds} t{thr} rep{rep}: external load {ext}; repeating the pair",
+                          flush=True)
+
+
+def _parse_modes(value: str) -> List[Tuple[str, float]]:
+    out = []
+    for item in _str_list(value):
+        mode, _, alpha = item.partition("@")
+        if mode not in ("adam", "sgd", "inplace"):
+            raise ValueError(f"step-size mode must be adam, sgd or inplace (optionally @alpha), got {item!r}")
+        out.append((mode, float(alpha) if alpha else -1.0))
+    return out
+
+
+def run_step_size(datasets: Sequence[str], cache_root: Path, coords_root: Path, out_dir: Path, observer: Path,
+                  modes: Sequence[Tuple[str, float]], epochs: int, seed: int, threads: int,
+                  timeout_s: float) -> None:
+    """Run the step-size observer (PL_gate/step_size_observer.cpp) on each dataset's 2D pipeline init."""
+    import scipy.sparse as sp
+
+    import actionet as an
+
+    for ds in datasets:
+        d = cache_root / ds
+        G = sp.load_npz(d / "graph.npz").tocsr()
+        F = np.load(d / "footprint.npy")
+        init = np.ascontiguousarray(np.asarray(an.scale(F.copy()))[:, :2], dtype=np.float64)
+        inp = coords_root / "step_size_inputs" / ds
+        inp.mkdir(parents=True, exist_ok=True)
+        if G.indptr.dtype != np.int32 or G.indices.dtype != np.int32:
+            raise ValueError(f"{ds}: the observer reads int32 CSR indices")
+        (inp / "meta.txt").write_text(f"{G.shape[0]} 2 {G.nnz}\n")
+        G.indptr.astype(np.int32).tofile(inp / "indptr.i32")
+        G.indices.astype(np.int32).tofile(inp / "indices.i32")
+        G.data.astype(np.float32).tofile(inp / "data.f32")
+        init.tofile(inp / "init.f64")
+        for mode, alpha in modes:
+            tag = f"{ds}__{mode}" + ("" if alpha < 0 else f"__alpha{alpha:g}")
+            target = out_dir / "step_size" / f"{tag}.json"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            cmd = [str(observer), str(inp), mode, str(epochs), str(seed), str(threads), repr(alpha), str(target)]
+            t0 = time.perf_counter()
+            proc = subprocess.run(cmd, capture_output=True, text=True, env=child_env(threads), timeout=timeout_s)
+            if proc.returncode != 0:
+                raise RuntimeError(f"observer failed for {tag}: {proc.stderr.strip()}")
+            doc = json.loads(target.read_text())
+            doc.update(dataset=ds, wall_s=round(time.perf_counter() - t0, 2), observer=observer.name,
+                       inputs_sha256=json.loads((d / "prep.json").read_text()).get("sha256"))
+            write_json(target, doc)
+            print(f"[layout-quality] step sizes {tag}: {proc.stdout.strip()}", flush=True)
+
+
+def _save_png_small(fig, target: Path, dpi: int) -> None:
+    """Save as a palette PNG (256 colors; scatter plots lose nothing visible) to keep the file small."""
+    import io
+
+    buf = io.BytesIO()
+    fig.savefig(buf, dpi=dpi, format="png")
+    try:
+        from PIL import Image
+
+        buf.seek(0)
+        Image.open(buf).convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT).save(
+            target, format="PNG", optimize=True)
+    except ImportError:
+        target.write_bytes(buf.getvalue())
+
+
+def make_figures(datasets: Sequence[str], cache_root: Path, reference_coords: Path, coords_root: Path,
+                 out_dir: Path, threads: int, seed: int, max_points: int = 60000) -> List[str]:
+    """Side-by-side PNGs of uwot (reference coordinates) and actionet, colored by the label key."""
+    os.environ.setdefault("MPLCONFIGDIR", str(coords_root / "_mpl"))
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig_dir = out_dir / "figures"
+    fig_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for ds in datasets:
+        prep = json.loads((cache_root / ds / "prep.json").read_text())
+        codes = np.load(cache_root / ds / "labels.npy")
+        cats = prep["label_categories"]
+        n = codes.size
+        order = np.random.default_rng(0).permutation(n)[:min(n, max_points)]  # fixed subset, random draw order
+        cmap = plt.get_cmap("tab20")
+        colors = np.array([cmap(c % 20) if c >= 0 else (0.6, 0.6, 0.6, 1.0) for c in codes[order]])
+        size = 4.0 if order.size <= 10000 else (1.0 if order.size <= 30000 else 0.3)
+        coords = {}
+        for dims in (2, 3):
+            for eng, root in (("uwot", reference_coords), ("actionet", coords_root)):
+                path = coords_path(root, ds, eng, threads, seed, dims)
+                coords[(eng, dims)] = np.load(path) if path.exists() else None
+        handles = [plt.Line2D([], [], marker="o", linestyle="", markersize=4, color=cmap(i % 20), label=str(c))
+                   for i, c in enumerate(cats)]
+        note = f"{order.size:,} of {n:,} cells" if order.size < n else f"{n:,} cells"
+        for dims, panels in ((2, [(0, 1)]), (3, [(0, 1), (0, 2)])):
+            nrow = len(panels)
+            fig, axes = plt.subplots(nrow, 2, figsize=(11, 5.2 * nrow), squeeze=False)
+            for col, eng in enumerate(("uwot", "actionet")):
+                Y = coords[(eng, dims)]
+                for row, (a, b) in enumerate(panels):
+                    ax = axes[row][col]
+                    if Y is None:
+                        ax.set_axis_off()
+                        continue
+                    ax.scatter(Y[order, a], Y[order, b], c=colors, s=size, linewidths=0, rasterized=True)
+                    ax.set_title(f"{eng}, {dims}D, axes {a + 1} and {b + 1}", fontsize=10)
+                    ax.set_xticks([])
+                    ax.set_yticks([])
+                    ax.set_aspect("equal", adjustable="datalim")
+            fig.suptitle(f"{ds}: seed {seed}, {threads} threads, colored by {prep['label_key']} ({note})", fontsize=11)
+            fig.legend(handles=handles, loc="center right", fontsize=7, frameon=False, markerscale=1.2)
+            fig.tight_layout(rect=(0, 0, 0.88, 0.97))
+            target = fig_dir / f"{ds}_{dims}d.png"
+            _save_png_small(fig, target, dpi=90)
+            plt.close(fig)
+            written.append(target.name)
+            print(f"[layout-quality] figure {target} ({target.stat().st_size / 1024:.0f} KB)", flush=True)
+    return written
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -1113,6 +1630,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--summarize-only", action="store_true", help="rebuild summary.{json,md} and SHA256SUMS")
     p.add_argument("--max-coords-kb", type=float, default=1024,
                    help="also write coords_<dataset>.npz to --out when it fits in this many KiB (0: never)")
+    p.add_argument("--reference", type=Path, default=None,
+                   help="results directory whose uwot runs the summary compares against (e.g. PL_reference)")
+    p.add_argument("--layout-kwargs", default="{}", help="JSON of extra layout_network arguments (a variant)")
+    p.add_argument("--set-env", action="append", default=[], metavar="KEY=VALUE",
+                   help="environment of the child runs, e.g. ACTIONET_LAYOUT_ATTRACTION_SCALE=1 (repeatable)")
+    p.add_argument("--timing", action="store_true",
+                   help="interleaved timing: seed 0, the arms alternate within each repeat (see --timing-arms)")
+    p.add_argument("--timing-name", default="timing", help="subdirectory of --out and --coords-dir for --timing")
+    p.add_argument("--timing-arms", default=None,
+                   help='JSON list of {"name", "engine", "layout_kwargs", "env"}; default: one arm per --engines')
+    p.add_argument("--timing-reps", type=int, default=2)
+    p.add_argument("--max-load", type=float, default=4.0,
+                   help="--timing: wait for this 1-minute load average before a pair; repeat a pair when other "
+                        "processes kept more cores busy")
+    p.add_argument("--load-wait-max", type=float, default=1200, help="--timing: longest wait for a quiet machine (s)")
+    p.add_argument("--pair-retries", type=int, default=2, help="--timing: repeats of a loaded pair")
+    p.add_argument("--step-size", action="store_true", help="run the step-size observer (--observer) on --datasets")
+    p.add_argument("--observer", type=Path, default=None, help="step_size_observer binary")
+    p.add_argument("--step-modes", default="adam,sgd,inplace", help="adam, sgd, inplace, each optionally @alpha")
+    p.add_argument("--figures", action="store_true", help="side-by-side PNGs of uwot and actionet into --out/figures")
+    p.add_argument("--reference-coords", type=Path, default=None, help="--figures: coordinates of the uwot runs")
+    p.add_argument("--figure-threads", type=int, default=14)
     args = p.parse_args(argv)
 
     out_dir: Path = args.out
@@ -1122,7 +1661,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"[layout-quality] wrote {path}", flush=True)
         return 0
     if args.summarize_only:
-        summarize(out_dir, args.coords_dir, args.max_coords_kb)
+        summarize(out_dir, args.coords_dir, args.max_coords_kb, args.reference)
         print(f"[layout-quality] wrote {out_dir / 'summary.md'}", flush=True)
         return 0
 
@@ -1142,8 +1681,38 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if 0 not in seeds:
         print("[layout-quality] note: seed 0 is not in --seeds; Procrustes errors need its runs", flush=True)
 
+    layout_extra = json.loads(args.layout_kwargs)
+    env_extra = {}
+    for item in args.set_env:
+        key, sep, value = item.partition("=")
+        if not sep:
+            p.error(f"--set-env needs KEY=VALUE, got {item!r}")
+        env_extra[key] = value
+    if args.figures:
+        if args.reference_coords is None:
+            p.error("--figures needs --reference-coords")
+        make_figures(datasets, args.cache_dir, args.reference_coords, args.coords_dir, out_dir, args.figure_threads, 0)
+        return 0
+    if args.step_size:
+        if args.observer is None:
+            p.error("--step-size needs --observer")
+        run_step_size(datasets, args.cache_dir, args.coords_dir, out_dir, args.observer.resolve(),
+                      _parse_modes(args.step_modes), args.epochs, seeds[0], threads[0], args.timeout)
+        return 0
+
     probe = engine_probe()
     print(f"[layout-quality] engine probe: {probe}", flush=True)
+    if args.timing:
+        arms = json.loads(args.timing_arms) if args.timing_arms else [{"name": e, "engine": e} for e in engines]
+        for arm in arms:
+            if arm.get("engine") not in ENGINES or not arm.get("name"):
+                p.error(f"bad timing arm {arm!r}")
+            arm.setdefault("layout_kwargs", layout_extra)
+        run_timing(datasets, threads, arms, args.timing_reps, dims, args.epochs, args.cache_dir,
+                   args.coords_dir / args.timing_name, out_dir / args.timing_name, probe, args.prep_threads,
+                   args.timeout, args.max_load, args.load_wait_max, args.pair_retries, env_extra)
+        summarize(out_dir, args.coords_dir, args.max_coords_kb, args.reference)
+        return 0
     log_dir = args.coords_dir / "logs"
     done: List[str] = []
     for ds in datasets:
@@ -1156,10 +1725,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             for thr in threads:
                 for seed in seeds:
                     run_one(ds, eng, thr, seed, dims, args.epochs, args.cache_dir / ds, args.coords_dir, out_dir,
-                            probe, prep, args.timeout, args.force)
+                            probe, prep, args.timeout, args.force, layout_extra, env_extra)
         update_metrics(ds, args.cache_dir / ds, args.coords_dir, out_dir, args.sample, args.k)
         done.append(ds)
-    summarize(out_dir, args.coords_dir, args.max_coords_kb)
+    summarize(out_dir, args.coords_dir, args.max_coords_kb, args.reference)
     print(f"[layout-quality] datasets done: {done}; wrote {out_dir / 'summary.md'}", flush=True)
     return 0
 
