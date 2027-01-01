@@ -10,8 +10,9 @@ rather than materialised wholesale.
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Iterator, Optional, Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 import scipy.sparse as sp
@@ -76,10 +77,10 @@ def read_columns(
     *,
     context: str,
     chunk_size: int = 8192,
-    lazy_transform: Optional[LazyTransform] = None,
-    n_threads: Optional[int] = None,
+    lazy_transform: LazyTransform | None = None,
+    n_threads: int | None = None,
     prefer_sparse: bool = False,
-    row_indices: Optional[Sequence[int]] = None,
+    row_indices: Sequence[int] | None = None,
 ):
     """Columns of a matrix, in memory or backed, in the order of *indices*.
 
@@ -108,7 +109,7 @@ def read_columns(
     if col_arr.ndim != 1:
         raise ValueError(f"{context}: indices must be a 1D sequence")
 
-    row_arr: Optional[np.ndarray] = None
+    row_arr: np.ndarray | None = None
     if row_indices is not None:
         row_arr = np.asarray(row_indices, dtype=np.int64)
         if row_arr.ndim != 1:
@@ -202,7 +203,7 @@ class MatrixSource:
         Whether the underlying matrix is sparse (or sparse-on-disk).
     """
 
-    def __init__(self, adata: AnnData, layer: Optional[str] = None):
+    def __init__(self, adata: AnnData, layer: str | None = None):
         self.adata = adata
         self.layer = layer
         self.is_backed = bool(getattr(adata, "isbacked", False))
@@ -276,7 +277,7 @@ class MatrixSource:
         self,
         start: int,
         end: int,
-        col_indices: Optional[Sequence[int]] = None,
+        col_indices: Sequence[int] | None = None,
     ):
         """Return rows ``[start, end)`` and optionally subset columns.
 
@@ -298,7 +299,7 @@ class MatrixSource:
     def iter_row_chunks(
         self,
         chunk_size: int = 8192,
-        col_indices: Optional[Sequence[int]] = None,
+        col_indices: Sequence[int] | None = None,
     ) -> Iterator[MatrixChunk]:
         """Iterate over contiguous row chunks of the matrix.
 
@@ -322,7 +323,7 @@ class MatrixSource:
         self,
         row_indices: Sequence[int],
         chunk_size: int = 8192,
-        col_indices: Optional[Sequence[int]] = None,
+        col_indices: Sequence[int] | None = None,
     ) -> Iterator[tuple[np.ndarray, object]]:
         """Iterate over chunks of explicitly selected rows.
 
@@ -367,7 +368,7 @@ class MatrixSource:
             return h5file["X"]
         return h5file["layers"][self.layer]
 
-    def backed_sparse_format(self) -> Optional[str]:
+    def backed_sparse_format(self) -> str | None:
         """Return ``'csr'`` or ``'csc'`` for backed sparse storage when known."""
         if not (self.is_backed and self.is_sparse):
             return None
@@ -384,7 +385,7 @@ class MatrixSource:
     # Aggregations
     # ------------------------------------------------------------------
 
-    def _backed_sparse_row_sums(self) -> Optional[np.ndarray]:
+    def _backed_sparse_row_sums(self) -> np.ndarray | None:
         """Row sums of a whole backed sparse matrix, or ``None`` if not possible here.
 
         Reads each stored value once, in pieces of ``_ROW_SUM_BUFFER_BYTES``:
@@ -481,8 +482,8 @@ class MatrixSource:
     def row_sums(
         self,
         chunk_size: int = 8192,
-        col_indices: Optional[Sequence[int]] = None,
-        row_indices: Optional[Sequence[int]] = None,
+        col_indices: Sequence[int] | None = None,
+        row_indices: Sequence[int] | None = None,
     ) -> np.ndarray:
         """Return per-row sums as a 1-D float64 array.
 
@@ -530,8 +531,8 @@ class MatrixSource:
     def col_sums(
         self,
         chunk_size: int = 8192,
-        col_indices: Optional[Sequence[int]] = None,
-        row_indices: Optional[Sequence[int]] = None,
+        col_indices: Sequence[int] | None = None,
+        row_indices: Sequence[int] | None = None,
     ) -> np.ndarray:
         """Return per-column sums as a 1-D float64 array.
 
@@ -569,8 +570,8 @@ class MatrixSource:
     def nnz_row_counts(
         self,
         chunk_size: int = 8192,
-        col_indices: Optional[Sequence[int]] = None,
-        row_indices: Optional[Sequence[int]] = None,
+        col_indices: Sequence[int] | None = None,
+        row_indices: Sequence[int] | None = None,
     ) -> np.ndarray:
         """Count non-zero entries per row (int64)."""
         if row_indices is None:
@@ -602,8 +603,8 @@ class MatrixSource:
     def nnz_col_counts(
         self,
         chunk_size: int = 8192,
-        col_indices: Optional[Sequence[int]] = None,
-        row_indices: Optional[Sequence[int]] = None,
+        col_indices: Sequence[int] | None = None,
+        row_indices: Sequence[int] | None = None,
     ) -> np.ndarray:
         """Count non-zero entries per column (int64)."""
         if col_indices is None:

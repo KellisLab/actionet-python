@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 import scipy.sparse as sp
@@ -76,9 +76,9 @@ class LazyTransform:
         adata: AnnData,
         *,
         target_sum: float = 1e4,
-        log_base: Optional[float] = None,
+        log_base: float | None = None,
         pseudocount: float = 1.0,
-        key: Optional[str] = None,
+        key: str | None = None,
         backed_chunk_size: int = 8192,
         validation_samples: int = 16,
     ) -> None:
@@ -140,9 +140,9 @@ def create_lazy_transform(
     adata: AnnData,
     *,
     target_sum: float = 1e4,
-    log_base: Optional[float] = None,
+    log_base: float | None = None,
     pseudocount: float = 1.0,
-    key_added: Optional[str] = None,
+    key_added: str | None = None,
     backed_chunk_size: int = 8192,
     validation_samples: int = 16,
 ) -> LazyTransform:
@@ -237,10 +237,10 @@ def create_lazy_transform(
 
 
 def _validate_lazy_transform(
-    lazy_transform: Optional["LazyTransform"],
+    lazy_transform: LazyTransform | None,
     *,
-    layer: Optional[str],
-    source: "MatrixSource",
+    layer: str | None,
+    source: MatrixSource,
 ) -> None:
     """Consolidated pre-flight validation for a :class:`LazyTransform` argument.
 
@@ -281,7 +281,7 @@ def _validate_lazy_transform(
 def _validate_lazy_transform_params(
     *,
     target_sum: float,
-    log_base: Optional[float],
+    log_base: float | None,
     pseudocount: float,
 ) -> None:
     if target_sum <= 0:
@@ -292,7 +292,7 @@ def _validate_lazy_transform_params(
         raise ValueError("A lazy transform supports only `pseudocount=1`.")
 
 
-def _matrix_nnz(source: MatrixSource) -> Optional[int]:
+def _matrix_nnz(source: MatrixSource) -> int | None:
     matrix = source.matrix
 
     if sp.issparse(matrix):
@@ -353,7 +353,7 @@ def _sample_row_indices(n_obs: int, max_samples: int = 16) -> np.ndarray:
 
 
 def _lazy_params_for_metadata(
-    lazy_transform: Optional[LazyTransform],
+    lazy_transform: LazyTransform | None,
 ) -> dict[str, Any]:
     if lazy_transform is None:
         return {"lazy_logcounts": False}
@@ -381,8 +381,8 @@ def _lazy_params_for_metadata(
 def _resolve_lazy_backed_transform(
     source: MatrixSource,
     *,
-    lazy_transform: Optional[LazyTransform],
-) -> tuple[Optional[np.ndarray], bool, float]:
+    lazy_transform: LazyTransform | None,
+) -> tuple[np.ndarray | None, bool, float]:
     """Validate a pre-resolved :class:`LazyTransform` against the current source.
 
     Callers must already have called :func:`_validate_lazy_transform`

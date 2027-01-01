@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 from anndata import AnnData
 
 from .._warnings import warn

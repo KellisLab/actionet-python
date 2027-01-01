@@ -9,22 +9,25 @@ import contextlib
 import logging
 import os
 import shutil
-from typing import Any, Iterator, Optional, Union
+from collections.abc import Iterator
+from typing import Any
 
 import numpy as np
 import scipy.sparse as sp
 from anndata import AnnData
 
-from .._warnings import warn
 from .. import _core
+from .._warnings import warn
+from ..io._resident import format_bytes, normalize_resident, resolve_resident_budget
+from ..io.backed_adapter import BackedAnnDataAdapter
+from ..io.chunking import (
+    DEFAULT_BACKED_READ_CHUNK_SIZE,
+    resolve_backed_write_chunk_size,
+)
 from ..io.compression import (
     format_compression_summary,
     get_storage_metadata_from_adata,
     is_compressed_storage,
-)
-from ..io.chunking import (
-    DEFAULT_BACKED_READ_CHUNK_SIZE,
-    resolve_backed_write_chunk_size,
 )
 from ..io.lazy_transform import (
     LazyTransform,
@@ -32,8 +35,6 @@ from ..io.lazy_transform import (
     _resolve_lazy_backed_transform,
     _validate_lazy_transform,
 )
-from ..io._resident import format_bytes, normalize_resident, resolve_resident_budget
-from ..io.backed_adapter import BackedAnnDataAdapter
 from ..io.matrix_source import MatrixSource
 from ..io.object_writer import write_plain_matrix
 from ..io.operator import open_backed_operator_for, reject_backed_view
@@ -60,7 +61,7 @@ def _svd_diagnostics(result: dict) -> dict:
     }
 
 
-def _lazy_solver_params(lazy_transform: Optional[LazyTransform]) -> dict:
+def _lazy_solver_params(lazy_transform: LazyTransform | None) -> dict:
     """Lazy-transform provenance of a solve, for ``uns``; only log transforms are recorded."""
     logged = lazy_transform is not None and lazy_transform._apply_log1p
     return _lazy_params_for_metadata(lazy_transform if logged else None)
@@ -77,7 +78,7 @@ def _warn_if_not_converged(diagnostics: dict, *, context: str) -> None:
     )
 
 
-def _normalize_algorithm(algorithm: Optional[str], *, context: str) -> str:
+def _normalize_algorithm(algorithm: str | None, *, context: str) -> str:
     if algorithm is None:
         return "auto"
     if not isinstance(algorithm, str):
@@ -147,8 +148,8 @@ def _select_svd_algorithm_backed(algorithm: str, verbose: bool = True) -> int:
 
 
 def _select_svd_algorithm(
-    source: Optional[MatrixSource],
-    S: Union[np.ndarray, sp.spmatrix],
+    source: MatrixSource | None,
+    S: np.ndarray | sp.spmatrix,
     algorithm: str,
     verbose: bool = True,
 ) -> int:
@@ -163,7 +164,7 @@ def _select_svd_algorithm(
     return _select_svd_algorithm_inmemory(S, algorithm, verbose)
 
 
-def _chunk_target_bytes(backed_target_chunk_mb: Optional[float]) -> int:
+def _chunk_target_bytes(backed_target_chunk_mb: float | None) -> int:
     if backed_target_chunk_mb is None:
         return 0
     target = float(backed_target_chunk_mb)
@@ -172,7 +173,7 @@ def _chunk_target_bytes(backed_target_chunk_mb: Optional[float]) -> int:
     return int(target * 1024 * 1024)
 
 
-def _resident_budget_bytes(backed_resident_budget_mb: Optional[float]) -> Optional[int]:
+def _resident_budget_bytes(backed_resident_budget_mb: float | None) -> int | None:
     if backed_resident_budget_mb is None:
         return None
     budget = float(backed_resident_budget_mb)
@@ -181,7 +182,7 @@ def _resident_budget_bytes(backed_resident_budget_mb: Optional[float]) -> Option
     return int(budget * 1024 * 1024)
 
 
-def _check_backed_resident(backed_resident: Any, backed_resident_budget_mb: Optional[float]) -> None:
+def _check_backed_resident(backed_resident: Any, backed_resident_budget_mb: float | None) -> None:
     """Raise ``ValueError`` for invalid ``backed_resident`` options; in-memory inputs ignore valid ones."""
     normalize_resident(backed_resident, name="backed_resident")
     _resident_budget_bytes(backed_resident_budget_mb)
@@ -209,12 +210,12 @@ def _resident_message(context: str, op: Any, mode: Any, budget: int) -> str:
 def _maybe_decompress_backed_path(
     adata: AnnData,
     *,
-    layer: Optional[str],
+    layer: str | None,
     allow_compressed: bool,
     write_chunk_size: int,
     verbose: bool,
     context: str,
-) -> Optional[str]:
+) -> str | None:
     if allow_compressed:
         return None
 
@@ -248,7 +249,7 @@ def _maybe_decompress_backed_path(
     return temp_path
 
 
-def _decoded_bytes(adata: AnnData, layer: Optional[str]) -> int:
+def _decoded_bytes(adata: AnnData, layer: str | None) -> int:
     """Bytes of a backed matrix without compression."""
     node = BackedAnnDataAdapter(adata).file_handle["X" if layer is None else f"layers/{layer}"]
     datasets = [node[name] for name in node] if hasattr(node, "keys") else [node]
@@ -261,17 +262,17 @@ def _open_solver_operator(
     source: MatrixSource,
     *,
     context: str,
-    lazy_transform: Optional[LazyTransform],
+    lazy_transform: LazyTransform | None,
     chunk_size: int,
     write_chunk_size: int,
     allow_compressed: bool,
-    target_chunk_mb: Optional[float] = None,
+    target_chunk_mb: float | None = None,
     n_threads: int = 0,
     verbose: bool = False,
     resident: Any = "auto",
-    resident_budget_mb: Optional[float] = None,
-    fuse_normal: Optional[bool] = None,
-    prefetch: Optional[bool] = None,
+    resident_budget_mb: float | None = None,
+    fuse_normal: bool | None = None,
+    prefetch: bool | None = None,
 ) -> Iterator[Any]:
     """Operator over the backed matrix of ``source``, set up for a solve.
 
@@ -302,7 +303,7 @@ def _open_solver_operator(
     )
     io_target_chunk_bytes = _chunk_target_bytes(target_chunk_mb)
 
-    temp_path: Optional[str] = None
+    temp_path: str | None = None
     try:
         temp_path = _maybe_decompress_backed_path(
             adata,
@@ -340,22 +341,22 @@ def _open_solver_operator(
 
 
 def run_svd(
-    X: Union[AnnData, np.ndarray, sp.spmatrix],
+    X: AnnData | np.ndarray | sp.spmatrix,
     n_components: int = 30,
-    algorithm: Optional[str] = "auto",
+    algorithm: str | None = "auto",
     max_iter: int = 0,
     seed: int = 0,
     verbose: bool = True,
     return_operator_compatible: bool = True,
     backed_chunk_size: int = DEFAULT_BACKED_READ_CHUNK_SIZE,
-    layer: Optional[str] = None,
+    layer: str | None = None,
     allow_compressed: bool = False,
-    backed_target_chunk_mb: Optional[float] = None,
+    backed_target_chunk_mb: float | None = None,
     backed_n_threads: int = 0,
-    lazy_transform: Optional[LazyTransform] = None,
-    backed_write_chunk_size: Optional[int] = None,
-    backed_resident: Union[bool, str] = "auto",
-    backed_resident_budget_mb: Optional[float] = None,
+    lazy_transform: LazyTransform | None = None,
+    backed_write_chunk_size: int | None = None,
+    backed_resident: bool | str = "auto",
+    backed_resident_budget_mb: float | None = None,
 ) -> dict:
     """Compute the truncated SVD of a cells x genes matrix.
 
@@ -460,7 +461,7 @@ def run_svd(
     algorithm_name = _normalize_algorithm(algorithm, context="algorithm")
 
     is_backed_anndata = isinstance(X, AnnData) and bool(getattr(X, "isbacked", False))
-    source_ctx: Optional[MatrixSource] = (
+    source_ctx: MatrixSource | None = (
         MatrixSource(X, layer=layer) if isinstance(X, AnnData) else None
     )
 

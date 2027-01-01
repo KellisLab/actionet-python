@@ -1,6 +1,7 @@
 """Batch and basal-expression corrections of kernel reductions."""
 
-from typing import Any, Callable, Optional, Sequence, Union
+from collections.abc import Callable, Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -32,18 +33,18 @@ from ._batch_design import (
     _RANK_REL_TOL,
     _SHARE_FACTOR,
     _SHARE_THRESHOLD_CAP,
-    _WithinGroupDesign,
     _batch_confounding,
     _batch_design,
     _coerce_depth,
-    _dominated_groups,
     _dominance_thresholds,
+    _dominated_groups,
     _factorize_labels,
     _group_means,
     _group_sums,
     _obs_labels,
     _strata_codes,
     _strata_keys,
+    _WithinGroupDesign,
     build_batch_design,
     estimate_batch_groups,
 )
@@ -70,7 +71,7 @@ def _load_reduction_state(adata: AnnData, reduction_key: str) -> tuple[np.ndarra
     return old_S_r, old_U, old_A, old_B, old_sigma
 
 
-def _matrix_name(layer: Optional[str]) -> str:
+def _matrix_name(layer: str | None) -> str:
     return "adata.X" if layer is None else f"adata.layers['{layer}']"
 
 
@@ -81,17 +82,17 @@ def _solve_correction(
     directions: Callable[[Any], np.ndarray],
     *,
     reduction_key: str,
-    layer: Optional[str],
+    layer: str | None,
     context: str,
-    lazy_transform: Optional[LazyTransform],
+    lazy_transform: LazyTransform | None,
     backed_chunk_size: int,
-    svd_algorithm: Optional[str],
+    svd_algorithm: str | None,
     max_iter: int,
     seed: int,
     allow_compressed: bool,
     backed_n_threads: int,
     backed_resident: Any = "auto",
-    backed_resident_budget_mb: Optional[float] = None,
+    backed_resident_budget_mb: float | None = None,
     verbose: bool = True,
 ) -> tuple[dict, dict[str, Any]]:
     """Remove ``directions(S)`` (genes x q) from the reduction *state* of the matrix ``S``.
@@ -157,29 +158,29 @@ def _solve_correction(
 
 def correct_batch_effect(
     adata: AnnData,
-    batch_key: Optional[str] = None,
-    design: Optional[np.ndarray] = None,
+    batch_key: str | None = None,
+    design: np.ndarray | None = None,
     reduction_key: str = "action",
-    layer: Optional[str] = None,
+    layer: str | None = None,
     corrected_suffix: str = "corrected",
     inplace: bool = True,
     backed_chunk_size: int = 8192,
-    lazy_transform: Optional[LazyTransform] = None,
-    groups: Optional[Union[str, np.ndarray]] = None,
-    strata_key: Optional[Union[str, Sequence[str]]] = None,
-    depth: Optional[Union[str, np.ndarray]] = None,
-    max_batch_frac: Optional[float] = 0.3,
-    group_kwargs: Optional[dict] = None,
+    lazy_transform: LazyTransform | None = None,
+    groups: str | np.ndarray | None = None,
+    strata_key: str | Sequence[str] | None = None,
+    depth: str | np.ndarray | None = None,
+    max_batch_frac: float | None = 0.3,
+    group_kwargs: dict | None = None,
     decorrelate_from_reduction: bool = False,
-    svd_algorithm: Optional[str] = "auto",
+    svd_algorithm: str | None = "auto",
     max_iter: int = 0,
     seed: int = 0,
     allow_compressed: bool = False,
     backed_n_threads: int = 0,
-    backed_resident: Union[bool, str] = "auto",
-    backed_resident_budget_mb: Optional[float] = None,
+    backed_resident: bool | str = "auto",
+    backed_resident_budget_mb: float | None = None,
     verbose: bool = True,
-) -> Optional[AnnData]:
+) -> AnnData | None:
     """Remove batch effects from a kernel reduction.
 
     The gene-space directions `S' D` of a design `D` (cells x covariates) are removed from the
@@ -367,7 +368,7 @@ def correct_batch_effect(
     state = _load_reduction_state(adata, reduction_key)
 
     # directions(S) is S' D, the gene-space directions of the design.
-    design_info: Optional[dict[str, Any]] = None
+    design_info: dict[str, Any] | None = None
     if grouped:
         within_groups, design_info = _batch_design(
             adata,
@@ -475,22 +476,22 @@ def correct_batch_effect(
 
 def correct_basal_expression(
     adata: AnnData,
-    basal_genes: Union[str, Sequence[str], np.ndarray],
+    basal_genes: str | Sequence[str] | np.ndarray,
     reduction_key: str = "action",
-    layer: Optional[str] = None,
+    layer: str | None = None,
     corrected_key: str = "action_basal_corrected",
     inplace: bool = True,
     backed_chunk_size: int = 8192,
-    lazy_transform: Optional[LazyTransform] = None,
-    svd_algorithm: Optional[str] = "auto",
+    lazy_transform: LazyTransform | None = None,
+    svd_algorithm: str | None = "auto",
     max_iter: int = 0,
     seed: int = 0,
     allow_compressed: bool = False,
     backed_n_threads: int = 0,
-    backed_resident: Union[bool, str] = "auto",
-    backed_resident_budget_mb: Optional[float] = None,
+    backed_resident: bool | str = "auto",
+    backed_resident_budget_mb: float | None = None,
     verbose: bool = True,
-) -> Optional[AnnData]:
+) -> AnnData | None:
     """Remove the basal expression of a set of genes from a kernel reduction.
 
     One gene-space direction, that of the total expression of `basal_genes`, is removed from the
@@ -675,8 +676,8 @@ __all__ = [
     "_batch_confounding",
     "_batch_design",
     "_coerce_depth",
-    "_dominated_groups",
     "_dominance_thresholds",
+    "_dominated_groups",
     "_factorize_labels",
     "_group_means",
     "_group_sums",

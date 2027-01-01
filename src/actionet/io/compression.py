@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Sequence
+from typing import Any
 
 import numpy as np
 from anndata import AnnData
 
 
-def _dataset_compression_info(dataset: Any) -> Dict[str, Any]:
+def _dataset_compression_info(dataset: Any) -> dict[str, Any]:
     """Return compression metadata for an h5py-like dataset."""
     raw_codec = getattr(dataset, "compression", None)
     codec = raw_codec.decode("utf-8", errors="ignore") if isinstance(raw_codec, bytes) else raw_codec
@@ -27,7 +28,7 @@ def _is_sparse_group(node: Any) -> bool:
     return {"data", "indices", "indptr"}.issubset(keys)
 
 
-def sparse_group_format(group: Any) -> Optional[str]:
+def sparse_group_format(group: Any) -> str | None:
     """Return ``'csr'`` or ``'csc'`` when *group* has a recognizable encoding.
 
     Inspects the ``encoding-type`` attribute (h5py or zarr-style) and returns
@@ -50,7 +51,7 @@ def sparse_group_format(group: Any) -> Optional[str]:
     return None
 
 
-def _normalize_matrix_key(matrix_key: Optional[str], fallback: str = "X") -> str:
+def _normalize_matrix_key(matrix_key: str | None, fallback: str = "X") -> str:
     if matrix_key:
         return matrix_key
     return fallback
@@ -59,9 +60,9 @@ def _normalize_matrix_key(matrix_key: Optional[str], fallback: str = "X") -> str
 def get_storage_metadata_from_matrix(
     matrix: Any,
     *,
-    matrix_key: Optional[str] = None,
-    filename: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
+    matrix_key: str | None = None,
+    filename: str | None = None,
+) -> dict[str, Any] | None:
     """Inspect backed storage metadata for a matrix-like object.
 
     Parameters
@@ -124,8 +125,8 @@ def get_storage_metadata_from_matrix(
 def get_storage_metadata_from_adata(
     adata: AnnData,
     *,
-    layer: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
+    layer: str | None = None,
+) -> dict[str, Any] | None:
     """Inspect backed storage metadata for ``adata.X`` or a backed layer."""
     if not bool(getattr(adata, "isbacked", False) and getattr(adata, "filename", None)):
         return None
@@ -139,7 +140,7 @@ def get_storage_metadata_from_adata(
     )
 
 
-def is_compressed_storage(metadata: Optional[Dict[str, Any]]) -> bool:
+def is_compressed_storage(metadata: dict[str, Any] | None) -> bool:
     """Return True when any dataset in *metadata* uses compression."""
     if not metadata:
         return False
@@ -147,7 +148,7 @@ def is_compressed_storage(metadata: Optional[Dict[str, Any]]) -> bool:
     return any(details.get("compression") is not None for details in datasets.values())
 
 
-def format_compression_summary(metadata: Optional[Dict[str, Any]]) -> str:
+def format_compression_summary(metadata: dict[str, Any] | None) -> str:
     """Format dataset compression codecs for warnings and logs."""
     if not metadata:
         return "unknown"
@@ -163,7 +164,7 @@ def format_compression_summary(metadata: Optional[Dict[str, Any]]) -> str:
     return ", ".join(parts)
 
 
-def get_matrix_compression_policy(matrix: Any) -> Optional[Dict[str, Any]]:
+def get_matrix_compression_policy(matrix: Any) -> dict[str, Any] | None:
     """Return compression policy used by the backed matrix datasets.
 
     Returns ``None`` for in-memory matrices or when compression metadata is
@@ -185,11 +186,11 @@ def get_matrix_compression_policy(matrix: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def _spec_to_create_kwargs(spec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _spec_to_create_kwargs(spec: dict[str, Any] | None) -> dict[str, Any]:
     """Translate a single dataset compression spec into h5py create kwargs."""
     if not spec:
         return {}
-    kwargs: Dict[str, Any] = {}
+    kwargs: dict[str, Any] = {}
     codec = spec.get("compression")
     if codec is not None:
         kwargs["compression"] = codec
@@ -232,14 +233,14 @@ class CompressionPolicy:
     """
 
     is_sparse: bool = False
-    datasets: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    datasets: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
-    def empty(cls) -> "CompressionPolicy":
+    def empty(cls) -> CompressionPolicy:
         return cls(is_sparse=False, datasets={})
 
     @classmethod
-    def from_matrix(cls, matrix: Any) -> "CompressionPolicy":
+    def from_matrix(cls, matrix: Any) -> CompressionPolicy:
         """Build a policy by inspecting a backed matrix (returns empty for in-memory)."""
         raw = get_matrix_compression_policy(matrix)
         if raw is None:
@@ -247,7 +248,7 @@ class CompressionPolicy:
         return cls.from_dict(raw)
 
     @classmethod
-    def from_dict(cls, raw: Optional[Dict[str, Any]]) -> "CompressionPolicy":
+    def from_dict(cls, raw: dict[str, Any] | None) -> CompressionPolicy:
         """Build a policy from its dict representation.
 
         Accepts the ``{"is_sparse": bool, "datasets": {...}}`` form used
@@ -261,7 +262,7 @@ class CompressionPolicy:
             datasets=dict(raw.get("datasets", {}) or {}),
         )
 
-    def dense_kwargs(self) -> Dict[str, Any]:
+    def dense_kwargs(self) -> dict[str, Any]:
         """Return h5py create-dataset kwargs for a dense write.
 
         The first dataset entry is used (matching prior behaviour for
@@ -271,7 +272,7 @@ class CompressionPolicy:
             return {}
         return _spec_to_create_kwargs(next(iter(self.datasets.values())))
 
-    def sparse_kwargs(self, name: str) -> Dict[str, Any]:
+    def sparse_kwargs(self, name: str) -> dict[str, Any]:
         """Return h5py create-dataset kwargs for a sparse component dataset.
 
         ``name`` should be one of ``"data"``, ``"indices"``, ``"indptr"``.

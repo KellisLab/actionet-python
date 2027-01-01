@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Optional, Sequence, Union
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
 from anndata import AnnData
 
-from .._warnings import warn
 from .._keys import missing_key
+from .._warnings import warn
 from .utils import (
     apply_point_order,
     build_discrete_color_map,
@@ -28,17 +29,17 @@ class _PreparedUmapContext:
     """Common UMAP plot inputs shared by lets-plot and raster renderers."""
 
     coords: np.ndarray
-    values: Optional[Union[np.ndarray, pd.Series]]
+    values: np.ndarray | pd.Series | None
     kind: Literal["none", "rgb", "categorical", "continuous"]
-    categories: Optional[list[str]]
+    categories: list[str] | None
     alpha_values: np.ndarray
     alpha_is_array: bool
-    alpha_arg: Optional[float]
+    alpha_arg: float | None
     width_px: float
     height_px: float
 
 
-def _prepare_alpha(alpha: Union[float, Sequence[float]], n_obs: int) -> np.ndarray:
+def _prepare_alpha(alpha: float | Sequence[float], n_obs: int) -> np.ndarray:
     """Return per-point alpha values, validating length for vectors."""
     if isinstance(alpha, (list, tuple, np.ndarray, pd.Series)):
         values = np.asarray(alpha)
@@ -72,9 +73,9 @@ _MAX_INTEGER_CATEGORIES = 100
 
 
 def _classify_color_values(
-    values: Union[np.ndarray, Sequence, pd.Series],
-    force: Optional[Literal["categorical", "continuous"]] = None,
-) -> tuple[Union[np.ndarray, pd.Series], Literal["rgb", "categorical", "continuous"], Optional[list[str]]]:
+    values: np.ndarray | Sequence | pd.Series,
+    force: Literal["categorical", "continuous"] | None = None,
+) -> tuple[np.ndarray | pd.Series, Literal["rgb", "categorical", "continuous"], list[str] | None]:
     arr = np.asarray(values)
     if arr.ndim == 2 and arr.shape[1] == 3:
         return arr, "rgb", None
@@ -113,11 +114,11 @@ def _classify_color_values(
 def _resolve_color_input(
     adata: AnnData,
     *,
-    color: Optional[Union[str, Sequence, np.ndarray, pd.Series]],
-    color_source: Optional[Literal["obs", "obsm"]],
-    color_slot: Optional[str],
-    color_type: Optional[Literal["auto", "categorical", "continuous"]] = "auto",
-) -> tuple[Optional[Union[np.ndarray, pd.Series]], Literal["none", "rgb", "categorical", "continuous"], Optional[list[str]]]:
+    color: str | Sequence | np.ndarray | pd.Series | None,
+    color_source: Literal["obs", "obsm"] | None,
+    color_slot: str | None,
+    color_type: Literal["auto", "categorical", "continuous"] | None = "auto",
+) -> tuple[np.ndarray | pd.Series | None, Literal["none", "rgb", "categorical", "continuous"], list[str] | None]:
     force = None if (color_type is None or color_type == "auto") else color_type
     if isinstance(color, str):
         if color_source is None:
@@ -150,20 +151,20 @@ def _resolve_color_input(
 def _prepare_umap_context(
     adata: AnnData,
     *,
-    color: Optional[Union[str, Sequence, np.ndarray, pd.Series]],
-    color_source: Optional[Literal["obs", "obsm"]],
-    color_type: Optional[Literal["auto", "categorical", "continuous"]],
+    color: str | Sequence | np.ndarray | pd.Series | None,
+    color_source: Literal["obs", "obsm"] | None,
+    color_type: Literal["auto", "categorical", "continuous"] | None,
     basis: str,
-    alpha: Union[float, Sequence[float]],
+    alpha: float | Sequence[float],
     fig_dpi: float,
     fig_size: tuple[float, float],
-    trans_attr: Optional[Union[str, Sequence[float], np.ndarray]],
+    trans_attr: str | Sequence[float] | np.ndarray | None,
     trans_fac: float,
     trans_th: float,
-    color_slot: Optional[str],
+    color_slot: str | None,
     n_dims: Literal[2, 3] = 2,
-    fallback_basis: Optional[str] = None,
-    alpha_reduction: Optional[Literal["mean"]] = None,
+    fallback_basis: str | None = None,
+    alpha_reduction: Literal["mean"] | None = None,
 ) -> _PreparedUmapContext:
     coords = resolve_embedding(adata, basis, n_dims=n_dims, fallback_basis=fallback_basis)
     values, kind, categories = _resolve_color_input(
@@ -207,10 +208,10 @@ def _build_base_frame(ctx: _PreparedUmapContext) -> pd.DataFrame:
 
 
 def _prepare_categorical_payload(
-    values: Union[np.ndarray, pd.Series, Sequence],
+    values: np.ndarray | pd.Series | Sequence,
     *,
-    categories: Optional[Sequence[str]],
-    palette: Optional[Union[str, Sequence[str], dict]],
+    categories: Sequence[str] | None,
+    palette: str | Sequence[str] | dict | None,
     na_color: str,
 ) -> tuple[pd.Series, np.ndarray, list[str], dict[str, str]]:
     series = pd.Series(values).astype("category")
@@ -244,10 +245,10 @@ def _compute_label_positions(
 
 
 def _prepare_continuous_values(
-    values: Union[np.ndarray, Sequence, pd.Series],
+    values: np.ndarray | Sequence | pd.Series,
     *,
-    vmin: Optional[float],
-    vmax: Optional[float],
+    vmin: float | None,
+    vmax: float | None,
 ) -> np.ndarray:
     arr = np.asarray(values, dtype=float)
     if vmin is not None:
@@ -257,7 +258,7 @@ def _prepare_continuous_values(
     return arr
 
 
-def _prepare_rgb_values(values: Union[np.ndarray, pd.Series, Sequence]) -> list[str]:
+def _prepare_rgb_values(values: np.ndarray | pd.Series | Sequence) -> list[str]:
     arr = np.asarray(values)
     if arr.ndim == 2 and arr.shape[1] == 3:
         return ensure_rgb_hex(arr)
@@ -266,7 +267,7 @@ def _prepare_rgb_values(values: Union[np.ndarray, pd.Series, Sequence]) -> list[
 
 def _validate_sampling_args(
     sampling: Literal["none", "random"],
-    sample_n: Optional[int],
+    sample_n: int | None,
     tooltips: Literal["none", "default"],
 ) -> None:
     if sampling not in {"none", "random"}:
@@ -283,9 +284,9 @@ def _validate_sampling_args(
 def _point_render_kwargs(
     *,
     size: float,
-    alpha_arg: Optional[float],
+    alpha_arg: float | None,
     sampling: Literal["none", "random"],
-    sample_n: Optional[int],
+    sample_n: int | None,
     sampling_seed: int,
     tooltips: Literal["none", "default"],
     sampling_random,
@@ -311,11 +312,11 @@ def _mpl_to_rgba_array():
 
 
 def _rgba_values(
-    colors: Union[str, Sequence[str], np.ndarray],
+    colors: str | Sequence[str] | np.ndarray,
     *,
     n_obs: int,
-    alpha_values: Optional[np.ndarray],
-    alpha_arg: Optional[float],
+    alpha_values: np.ndarray | None,
+    alpha_arg: float | None,
 ) -> np.ndarray:
     to_rgba_array = _mpl_to_rgba_array()
     if isinstance(colors, str):
@@ -331,7 +332,7 @@ def _rgba_values(
     return rgba
 
 
-def _style_raster_axes(ax, *, title: Optional[str]) -> None:
+def _style_raster_axes(ax, *, title: str | None) -> None:
     ax.set_aspect("auto")
     ax.set_xticks([])
     ax.set_yticks([])
@@ -350,14 +351,14 @@ def _render_umap_raster(
     ax,
     ctx: _PreparedUmapContext,
     *,
-    cmap: Optional[Union[str, Sequence[str]]],
-    palette: Optional[Union[str, Sequence[str], dict]],
+    cmap: str | Sequence[str] | None,
+    palette: str | Sequence[str] | dict | None,
     size: float,
     legend: bool,
-    title: Optional[str],
-    vmin: Optional[float],
-    vmax: Optional[float],
-    order: Optional[Union[str, Sequence[int]]],
+    title: str | None,
+    vmin: float | None,
+    vmax: float | None,
+    order: str | Sequence[int] | None,
     na_color: str,
     hide_na: bool,
     text_labels: bool,
@@ -548,32 +549,32 @@ def _render_umap_raster(
 
 def plot_umap(
     adata: AnnData,
-    color: Optional[Union[str, Sequence, np.ndarray, pd.Series]] = None,
-    color_source: Optional[Literal["obs", "obsm"]] = "obs",
-    color_type: Optional[Literal["auto", "categorical", "continuous"]] = "auto",
+    color: str | Sequence | np.ndarray | pd.Series | None = None,
+    color_source: Literal["obs", "obsm"] | None = "obs",
+    color_type: Literal["auto", "categorical", "continuous"] | None = "auto",
     basis: str = "umap_2d_actionet",
-    cmap: Optional[Union[str, Sequence[str]]] = "magma",
-    palette: Optional[Union[str, Sequence[str], dict]] = "tab20",
+    cmap: str | Sequence[str] | None = "magma",
+    palette: str | Sequence[str] | dict | None = "tab20",
     size: float = 1.5,
-    alpha: Union[float, Sequence[float]] = 1,
+    alpha: float | Sequence[float] = 1,
     legend: bool = True,
     fig_size: tuple[float, float] = (6, 5),
     fig_dpi: float = 100.0,
-    title: Optional[str] = None,
-    vmin: Optional[float] = None,
-    vmax: Optional[float] = None,
-    order: Optional[Union[str, Sequence[int]]] = None,
+    title: str | None = None,
+    vmin: float | None = None,
+    vmax: float | None = None,
+    order: str | Sequence[int] | None = None,
     na_color: str = "#cccccc",
-    trans_attr: Optional[Union[str, Sequence[float], np.ndarray]] = None,
+    trans_attr: str | Sequence[float] | np.ndarray | None = None,
     trans_fac: float = 3.0,
     trans_th: float = -0.5,
     hide_na: bool = False,
-    color_slot: Optional[str] = "colors_actionet",
+    color_slot: str | None = "colors_actionet",
     text_labels: bool = False,
     text_label_size: float = 9.0,
     nudge_text: bool = False,
     sampling: Literal["none", "random"] = "none",
-    sample_n: Optional[int] = None,
+    sample_n: int | None = None,
     sampling_seed: int = 37,
     tooltips: Literal["none", "default"] = "none",
 ) -> Any:
@@ -757,7 +758,7 @@ def plot_umap(
         sampling_random=sampling_random,
     )
 
-    def _base_aes(color_key: Optional[str] = None):
+    def _base_aes(color_key: str | None = None):
         mapping_kwargs = {}
         if color_key is not None:
             mapping_kwargs["color"] = color_key
@@ -843,27 +844,27 @@ def plot_umap(
 
 def plot_umap_raster(
     adata: AnnData,
-    color: Optional[Union[str, Sequence, np.ndarray, pd.Series]] = None,
-    color_source: Optional[Literal["obs", "obsm"]] = "obs",
-    color_type: Optional[Literal["auto", "categorical", "continuous"]] = "auto",
+    color: str | Sequence | np.ndarray | pd.Series | None = None,
+    color_source: Literal["obs", "obsm"] | None = "obs",
+    color_type: Literal["auto", "categorical", "continuous"] | None = "auto",
     basis: str = "umap_2d_actionet",
-    cmap: Optional[Union[str, Sequence[str]]] = "magma",
-    palette: Optional[Union[str, Sequence[str], dict]] = "tab20",
+    cmap: str | Sequence[str] | None = "magma",
+    palette: str | Sequence[str] | dict | None = "tab20",
     size: float = 1.5,
-    alpha: Union[float, Sequence[float]] = 1,
+    alpha: float | Sequence[float] = 1,
     legend: bool = True,
     fig_size: tuple[float, float] = (6, 5),
     fig_dpi: float = 100.0,
-    title: Optional[str] = None,
-    vmin: Optional[float] = None,
-    vmax: Optional[float] = None,
-    order: Optional[Union[str, Sequence[int]]] = None,
+    title: str | None = None,
+    vmin: float | None = None,
+    vmax: float | None = None,
+    order: str | Sequence[int] | None = None,
     na_color: str = "#cccccc",
-    trans_attr: Optional[Union[str, Sequence[float], np.ndarray]] = None,
+    trans_attr: str | Sequence[float] | np.ndarray | None = None,
     trans_fac: float = 3.0,
     trans_th: float = -0.5,
     hide_na: bool = False,
-    color_slot: Optional[str] = "colors_actionet",
+    color_slot: str | None = "colors_actionet",
     text_labels: bool = False,
     text_label_size: float = 9.0,
     nudge_text: bool = False,
@@ -1037,24 +1038,24 @@ def plot_umap_raster(
 
 def plot_umap_interactive(
     adata: AnnData,
-    color: Optional[Union[str, Sequence, np.ndarray, pd.Series]] = None,
-    color_source: Optional[Literal["obs", "obsm"]] = "obs",
-    color_type: Optional[Literal["auto", "categorical", "continuous"]] = "auto",
+    color: str | Sequence | np.ndarray | pd.Series | None = None,
+    color_source: Literal["obs", "obsm"] | None = "obs",
+    color_type: Literal["auto", "categorical", "continuous"] | None = "auto",
     basis: str = "umap_2d_actionet",
-    cmap: Optional[Union[str, Sequence[str]]] = "magma",
-    palette: Optional[Union[str, Sequence[str], dict]] = "tab20",
+    cmap: str | Sequence[str] | None = "magma",
+    palette: str | Sequence[str] | dict | None = "tab20",
     size: float = 3,
-    alpha: Union[float, Sequence[float]] = 1,
+    alpha: float | Sequence[float] = 1,
     legend: bool = True,
-    hover_text: Optional[Union[str, Sequence, np.ndarray, pd.Series]] = None,
-    title: Optional[str] = None,
-    fig_size: tuple[Optional[int], Optional[int]] = (None, None),
-    vmin: Optional[float] = None,
-    vmax: Optional[float] = None,
+    hover_text: str | Sequence | np.ndarray | pd.Series | None = None,
+    title: str | None = None,
+    fig_size: tuple[int | None, int | None] = (None, None),
+    vmin: float | None = None,
+    vmax: float | None = None,
     na_color: str = "#cccccc",
     hide_na: bool = False,
-    color_slot: Optional[str] = "colors_actionet",
-    trans_attr: Optional[Union[str, Sequence[float], np.ndarray]] = None,
+    color_slot: str | None = "colors_actionet",
+    trans_attr: str | Sequence[float] | np.ndarray | None = None,
     trans_fac: float = 3.0,
     trans_th: float = -0.5,
     plot_3d: bool = False,

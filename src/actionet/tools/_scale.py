@@ -1,15 +1,15 @@
 """Matrix scaling: `scale` centers and scales columns, `l1_norm_scale` normalizes L1 norms."""
 
-from typing import Literal, Union
+from typing import Literal
 
 import numpy as np
 import scipy.sparse as sp
 
 
 def l1_norm_scale(
-    X: Union[np.ndarray, sp.spmatrix],
+    X: np.ndarray | sp.spmatrix,
     axis: Literal[0, 1] = 1,
-) -> Union[np.ndarray, sp.spmatrix]:
+) -> np.ndarray | sp.spmatrix:
     """Scale the rows or columns of a matrix to have L1 norm 1.
 
     Parameters
@@ -45,8 +45,8 @@ def l1_norm_scale(
 
 def scale(
     X,
-    center: Union[bool, np.ndarray] = True,
-    scale: Union[bool, np.ndarray] = True,
+    center: bool | np.ndarray = True,
+    scale: bool | np.ndarray = True,
 ) -> np.ndarray:
     """Center and scale the columns of a matrix.
 

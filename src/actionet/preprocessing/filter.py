@@ -2,8 +2,8 @@
 
 import contextlib
 import os
+from collections.abc import Callable
 from functools import partial
-from typing import Callable, Union
 
 import anndata as ad
 import numpy as np
@@ -11,16 +11,6 @@ import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
 
-from ..io.persist import is_backed_adata
-from ..io.python_writers import _adaptive_sparse_chunk_size
-from ..io.subset import (
-    _normalize_index_array,
-    _warn_if_duplicates,
-    resolve_view,
-    rewrite_selection,
-    subset_backed_inplace,
-)
-from ..io.matrix_source import MatrixSource
 from ..io.backed_adapter import (
     BackedAnnDataAdapter,
     BackedMatrixLocation,
@@ -28,14 +18,24 @@ from ..io.backed_adapter import (
     backed_view_selection,
     init_from_inmemory,
 )
-from ..io.native_h5ad import backed_io_engine, native_matrix_info, read_natively, report_fallback
-from ..io.object_writer import write_object
-from ..io.operator import _backed_group_path, open_backed_operator_for
-from ..io.rewrite import run_rewrite, scratch_file
 from ..io.chunking import (
     DEFAULT_BACKED_READ_CHUNK_SIZE,
     resolve_backed_write_chunk_size,
     resolve_write_chunk_size,
+)
+from ..io.matrix_source import MatrixSource
+from ..io.native_h5ad import backed_io_engine, native_matrix_info, read_natively, report_fallback
+from ..io.object_writer import write_object
+from ..io.operator import _backed_group_path, open_backed_operator_for
+from ..io.persist import is_backed_adata
+from ..io.python_writers import _adaptive_sparse_chunk_size
+from ..io.rewrite import run_rewrite, scratch_file
+from ..io.subset import (
+    _normalize_index_array,
+    _warn_if_duplicates,
+    resolve_view,
+    rewrite_selection,
+    subset_backed_inplace,
 )
 
 
@@ -125,7 +125,7 @@ def _iterate_filter(
     stats: _FilterStats,
     shape: tuple[int, int],
     *,
-    min_cells_per_feat: int | float | None,
+    min_cells_per_feat: float | None,
     min_feats_per_cell: int | None,
     min_umis_per_cell: int | None,
     max_umis_per_cell: int | None,
@@ -236,7 +236,7 @@ def compute_filter_masks(
     adata: AnnData,
     layer: str | None = None,
     *,
-    min_cells_per_feat: int | float | None = None,
+    min_cells_per_feat: float | None = None,
     min_feats_per_cell: int | None = None,
     min_umis_per_cell: int | None = None,
     max_umis_per_cell: int | None = None,
@@ -611,7 +611,7 @@ def apply_filter(
 def filter_anndata(
     adata: AnnData,
     layer: str | None = None,
-    min_cells_per_feat: int | float | None = None,
+    min_cells_per_feat: float | None = None,
     min_feats_per_cell: int | None = None,
     min_umis_per_cell: int | None = None,
     max_umis_per_cell: int | None = None,
@@ -619,7 +619,7 @@ def filter_anndata(
     filter_adata: bool = True,
     backed_chunk_size: int = DEFAULT_BACKED_READ_CHUNK_SIZE,
     backed_write_chunk_size: int | None = None,
-) -> Union[AnnData, dict, None]:
+) -> AnnData | dict | None:
     """Remove the cells and genes that fail quality thresholds.
 
     All thresholds are applied together, then again to the cells and genes that passed, until an

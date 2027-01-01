@@ -1,6 +1,5 @@
 """Helpers that take matrices, networks and arguments from an `AnnData` for the C++ core."""
 
-from typing import Optional, Union
 
 import h5py
 import numpy as np
@@ -8,15 +7,15 @@ import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
 
-from .._warnings import warn
 from .._keys import missing_key
+from .._warnings import warn
 
 
 def anndata_to_matrix(
     adata: AnnData,
-    layer: Optional[str] = None,
+    layer: str | None = None,
     transpose: bool = False,
-) -> Union[np.ndarray, sp.spmatrix]:
+) -> np.ndarray | sp.spmatrix:
     """Return `X` or a layer of an `AnnData`, cells x genes.
 
     Parameters

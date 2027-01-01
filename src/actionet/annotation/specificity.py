@@ -2,22 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Optional, Union
-
 import numpy as np
 import scipy.sparse as sp
 from anndata import AnnData
 
 from .. import _core
 from ..io.chunking import validate_chunk_size
-from ..io.persist import persist_updates
-from ..io.matrix_source import MatrixSource
-from ..tools.anndata import anndata_to_matrix, as_plain_labels, label_array, require_copyable
-from ..io.operator import open_backed_operator_for
 from ..io.lazy_transform import (
     LazyTransform,
     _validate_lazy_transform,
 )
+from ..io.matrix_source import MatrixSource
+from ..io.operator import open_backed_operator_for
+from ..io.persist import persist_updates
+from ..tools.anndata import anndata_to_matrix, as_plain_labels, label_array, require_copyable
 
 
 def _run_specificity_backed(
@@ -25,10 +23,10 @@ def _run_specificity_backed(
     *,
     chunk_size: int,
     n_threads: int,
-    lazy_transform: Optional[LazyTransform],
+    lazy_transform: LazyTransform | None,
     verbose: bool,
-    H: Optional[np.ndarray] = None,
-    labels_int: Optional[np.ndarray] = None,
+    H: np.ndarray | None = None,
+    labels_int: np.ndarray | None = None,
 ) -> dict:
     """Specificity over the file of ``source``: for a membership matrix ``H``, or for labels."""
     kind = "sparse" if source.is_sparse else "dense"
@@ -122,16 +120,16 @@ def _cluster_names_for_specificity_labels(labels_arr: np.ndarray) -> np.ndarray:
 
 def compute_feature_specificity(
     adata: AnnData,
-    labels: Union[str, np.ndarray],
-    layer: Optional[str] = None,
+    labels: str | np.ndarray,
+    layer: str | None = None,
     n_threads: int = 0,
     key_added: str = "specificity",
     inplace: bool = True,
     backed_chunk_size: int = 8192,
     return_raw: bool = False,
-    lazy_transform: Optional[LazyTransform] = None,
+    lazy_transform: LazyTransform | None = None,
     verbose: bool = True,
-) -> Optional[Union[AnnData, dict]]:
+) -> AnnData | dict | None:
     """Score how specifically each gene is expressed in each group of cells.
 
     Each gene gets two scores per group, `-log10` p-values from a Bernstein bound: the upper
@@ -268,16 +266,16 @@ def compute_feature_specificity(
 
 def compute_archetype_feature_specificity(
     adata: AnnData,
-    archetype_key: Union[str, np.ndarray] = "archetype_footprint",
-    layer: Optional[str] = None,
+    archetype_key: str | np.ndarray = "archetype_footprint",
+    layer: str | None = None,
     n_threads: int = 0,
     key_added: str = "archetype",
     inplace: bool = True,
     backed_chunk_size: int = 8192,
     return_raw: bool = False,
-    lazy_transform: Optional[LazyTransform] = None,
+    lazy_transform: LazyTransform | None = None,
     verbose: bool = True,
-) -> Optional[Union[AnnData, dict]]:
+) -> AnnData | dict | None:
     """Score how specifically each gene is expressed in each archetype.
 
     The scores of [`compute_feature_specificity`][actionet.compute_feature_specificity], with

@@ -4,20 +4,20 @@ from __future__ import annotations
 
 import contextlib
 import time
-from typing import Any, Generator, Optional
+from collections.abc import Generator
+from typing import Any
 
 import numpy as np
 from anndata import AnnData
 
-from .._warnings import warn
 from .._core import BackedFileLockError
+from .._warnings import warn
 from ._hdf5_runtime import check_hdf5_runtime
 from ._resident import check_resident_arguments, resolve_resident_budget
-
 from .chunking import validate_chunk_size
 
 
-def _backed_group_path(layer: Optional[str]) -> str:
+def _backed_group_path(layer: str | None) -> str:
     return "/X" if layer is None else f"/layers/{layer}"
 
 
@@ -36,7 +36,7 @@ def _flush_backed_handle(adata: AnnData, *, context: str) -> None:
     BackedAnnDataAdapter(adata).flush(context=context)
 
 
-def _release_backed_handle(adata: Optional[AnnData], *, context: str) -> Optional[str]:
+def _release_backed_handle(adata: AnnData | None, *, context: str) -> str | None:
     """Flush and close AnnData's h5py file manager, returning the prior file mode.
 
     On network filesystems (NFS/GPFS/Lustre) HDF5's in-process reconciliation
@@ -60,7 +60,7 @@ def _release_backed_handle(adata: Optional[AnnData], *, context: str) -> Optiona
 
 
 def _restore_backed_handle(
-    adata: Optional[AnnData], saved_mode: Optional[str], *, context: str
+    adata: AnnData | None, saved_mode: str | None, *, context: str
 ) -> None:
     """Re-open AnnData's h5py handle in the mode captured by :func:`_release_backed_handle`.
 
@@ -87,14 +87,14 @@ def _create_backed_operator(
     file_path: str,
     group_path: str,
     chunk_size: int,
-    row_scale_factors: Optional[np.ndarray] = None,
+    row_scale_factors: np.ndarray | None = None,
     apply_log1p: bool = False,
     log_scale: float = 1.0,
-    io_target_chunk_bytes: Optional[int] = None,
-    n_threads: Optional[int] = None,
-    resident_budget_bytes: Optional[int] = None,
-    fuse_normal: Optional[bool] = None,
-    prefetch: Optional[bool] = None,
+    io_target_chunk_bytes: int | None = None,
+    n_threads: int | None = None,
+    resident_budget_bytes: int | None = None,
+    fuse_normal: bool | None = None,
+    prefetch: bool | None = None,
 ):
     from .. import _core
 
@@ -141,21 +141,21 @@ def _close_backed_operator(op: Any) -> None:
 @contextlib.contextmanager
 def _open_backed_operator(
     *,
-    adata: Optional[AnnData],
+    adata: AnnData | None,
     file_path: str,
     group_path: str,
     context: str,
     chunk_size: int,
-    row_scale_factors: Optional[np.ndarray] = None,
+    row_scale_factors: np.ndarray | None = None,
     apply_log1p: bool = False,
     log_scale: float = 1.0,
-    io_target_chunk_bytes: Optional[int] = None,
-    n_threads: Optional[int] = None,
+    io_target_chunk_bytes: int | None = None,
+    n_threads: int | None = None,
     retry_attempts: int = 3,
     retry_backoff_seconds: float = 0.25,
     resident_budget_bytes: int = 0,
-    fuse_normal: Optional[bool] = None,
-    prefetch: Optional[bool] = None,
+    fuse_normal: bool | None = None,
+    prefetch: bool | None = None,
 ) -> Generator[Any, None, None]:
     """Open a read-only backed operator for the given HDF5 path.
 
@@ -264,22 +264,22 @@ def reject_backed_view(adata: AnnData, *, context: str) -> None:
 def open_backed_operator_for(
     adata: AnnData,
     *,
-    layer: Optional[str],
+    layer: str | None,
     context: str,
     backed_chunk_size: int,
-    lazy_transform: Optional[Any] = None,
-    row_scale_factors: Optional[np.ndarray] = None,
+    lazy_transform: Any | None = None,
+    row_scale_factors: np.ndarray | None = None,
     apply_log1p: bool = False,
     log_scale: float = 1.0,
-    file_path: Optional[str] = None,
-    io_target_chunk_bytes: Optional[int] = None,
-    n_threads: Optional[int] = None,
+    file_path: str | None = None,
+    io_target_chunk_bytes: int | None = None,
+    n_threads: int | None = None,
     retry_attempts: int = 3,
     retry_backoff_seconds: float = 0.25,
     resident: Any = False,
-    resident_budget_bytes: Optional[int] = None,
-    fuse_normal: Optional[bool] = None,
-    prefetch: Optional[bool] = None,
+    resident_budget_bytes: int | None = None,
+    fuse_normal: bool | None = None,
+    prefetch: bool | None = None,
 ) -> Generator[Any, None, None]:
     """Open a native operator on the backed `X`, or a layer, of `adata`, for a `with` block.
 
@@ -374,8 +374,8 @@ def open_backed_operator_for(
     check_resident_arguments(resident, resident_budget_bytes)
 
     if lazy_transform is not None:
-        from .matrix_source import MatrixSource
         from .lazy_transform import _resolve_lazy_backed_transform
+        from .matrix_source import MatrixSource
 
         row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
             MatrixSource(adata, layer=layer),

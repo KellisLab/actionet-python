@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Mapping, Optional, Sequence, Union
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 import pandas as pd
 from anndata import AnnData
 
 from .._warnings import warn
-
 
 _DEFAULT_DISCRETE = [
     "#1f77b4",
@@ -164,7 +163,7 @@ def _is_array_like(value: object) -> bool:
     return isinstance(value, (list, tuple, np.ndarray, pd.Series))
 
 
-def _to_numpy_1d(values: Union[Sequence, np.ndarray, pd.Series]) -> np.ndarray:
+def _to_numpy_1d(values: Sequence | np.ndarray | pd.Series) -> np.ndarray:
     """Coerce a 1D sequence or Series into a NumPy array."""
     if isinstance(values, pd.Series):
         return values.to_numpy()
@@ -187,7 +186,7 @@ def resolve_embedding(
     basis: str,
     *,
     n_dims: int = 2,
-    fallback_basis: Optional[str] = None,
+    fallback_basis: str | None = None,
 ) -> np.ndarray:
     """Return coordinates from ``adata.obsm`` for the given basis.
 
@@ -225,7 +224,7 @@ def resolve_embedding(
 
 def build_discrete_color_map(
     categories: Sequence,
-    palette: Optional[Union[str, Sequence[str], Mapping[object, str]]],
+    palette: str | Sequence[str] | Mapping[object, str] | None,
 ) -> dict:
     """Return a category-to-color map from a palette name, list, or dict."""
     if palette is None:
@@ -252,7 +251,7 @@ def build_discrete_color_map(
     return {cat: colors[i] for i, cat in enumerate(categories)}
 
 
-def normalize_cmap_spec(cmap: Optional[Union[str, Sequence[str]]]) -> list[str]:
+def normalize_cmap_spec(cmap: str | Sequence[str] | None) -> list[str]:
     """Return a list of colors for a named or explicit continuous palette.
 
     Resolution order for string names:
@@ -302,7 +301,7 @@ def sort_categories(categories: Sequence) -> list:
     na_labels = [c for c in categories if pd.isna(c) or str(c).strip().upper() == "NA"]
     non_na = [c for c in categories if c not in na_labels]
 
-    def _try_float(v) -> Optional[float]:
+    def _try_float(v) -> float | None:
         try:
             f = float(v)
             return f if np.isfinite(f) else None
@@ -321,8 +320,8 @@ def sort_categories(categories: Sequence) -> list:
 
 def apply_point_order(
     df: pd.DataFrame,
-    order: Optional[Union[str, Sequence[int]]],
-    values: Optional[np.ndarray] = None,
+    order: str | Sequence[int] | None,
+    values: np.ndarray | None = None,
 ) -> pd.DataFrame:
     """Order rows for overplotting control (random, sort, or explicit indices)."""
     if order is None:
@@ -342,7 +341,7 @@ def apply_point_order(
 
 def resolve_numeric_vector(
     adata: AnnData,
-    values: Union[str, Sequence, np.ndarray],
+    values: str | Sequence | np.ndarray,
     name: str,
 ) -> np.ndarray:
     """Resolve a numeric vector from adata.obs or a supplied array-like."""
@@ -426,7 +425,7 @@ def register_figure_display_formatter() -> bool:
     except ImportError:
         return False
 
-    def _figure_to_png(fig: "Figure") -> Optional[bytes]:
+    def _figure_to_png(fig: Figure) -> bytes | None:
         import io
 
         if fig.canvas is None or not isinstance(fig.canvas, FigureCanvasAgg):
@@ -435,7 +434,7 @@ def register_figure_display_formatter() -> bool:
         fig.savefig(buf, format="png", dpi=fig.dpi, facecolor=fig.get_facecolor())
         return buf.getvalue()
 
-    def _figure_to_svg(fig: "Figure") -> Optional[str]:
+    def _figure_to_svg(fig: Figure) -> str | None:
         import io
 
         if fig.canvas is None or not isinstance(fig.canvas, FigureCanvasAgg):

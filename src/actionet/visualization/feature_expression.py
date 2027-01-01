@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Literal, Optional, Sequence, Union
+from collections.abc import Iterable, Sequence
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -10,9 +11,9 @@ import scipy.sparse as sp
 from anndata import AnnData
 
 from .._feature_lookup import FeatureSpace, resolve_feature_space
-from ..network import impute_features
-from ..io.matrix_source import MatrixSource, read_columns
 from ..io.lazy_transform import LazyTransform, _validate_lazy_transform
+from ..io.matrix_source import MatrixSource, read_columns
+from ..network import impute_features
 from .umap import (
     _prepare_umap_context,
     _render_umap_raster,
@@ -21,7 +22,7 @@ from .umap import (
 )
 
 
-def _flatten_features(features: Union[str, Sequence[Union[str, Iterable[str]]]]) -> list[str]:
+def _flatten_features(features: str | Sequence[str | Iterable[str]]) -> list[str]:
     if isinstance(features, (str, bytes)) or not isinstance(features, Iterable):
         return [str(features)]
     out: list[str] = []
@@ -33,17 +34,17 @@ def _flatten_features(features: Union[str, Sequence[Union[str, Iterable[str]]]])
     return out
 
 
-def _resolve_feature_labels(adata: AnnData, features_use: Optional[str]) -> np.ndarray:
+def _resolve_feature_labels(adata: AnnData, features_use: str | None) -> np.ndarray:
     return resolve_feature_space(adata, features_use).labels
 
 
 def _select_features(
     adata: AnnData,
-    features: Union[str, Sequence[Union[str, Iterable[str]]]],
-    features_use: Optional[str],
+    features: str | Sequence[str | Iterable[str]],
+    features_use: str | None,
     sort_features: bool,
     *,
-    space: Optional[FeatureSpace] = None,
+    space: FeatureSpace | None = None,
 ) -> list[str]:
     if space is None:
         space = resolve_feature_space(adata, features_use, context="plot_feature_expression")
@@ -58,13 +59,13 @@ def _select_features(
 def _extract_expression(
     adata: AnnData,
     features: Sequence[str],
-    features_use: Optional[str],
-    layer: Optional[str],
-    lazy_transform: Optional[LazyTransform] = None,
+    features_use: str | None,
+    layer: str | None,
+    lazy_transform: LazyTransform | None = None,
     backed_chunk_size: int = 8192,
     n_threads: int = 0,
     *,
-    space: Optional[FeatureSpace] = None,
+    space: FeatureSpace | None = None,
 ) -> pd.DataFrame:
     source = MatrixSource(adata, layer=layer)
     _validate_lazy_transform(lazy_transform, layer=layer, source=source)
@@ -97,18 +98,18 @@ def _grid_shape(n_plots: int) -> tuple[int, int]:
 
 def _resolve_feature_profile(
     adata: AnnData,
-    features: Union[str, Sequence[Union[str, Iterable[str]]]],
-    features_use: Optional[str],
+    features: str | Sequence[str | Iterable[str]],
+    features_use: str | None,
     method: Literal["diffusion", "pca", "archetypes", "none"],
     alpha: float,
-    layer: Optional[str],
+    layer: str | None,
     network_key: str,
     sort_features: bool,
     archetype_profile_key: str,
     archetype_matrix_key: str,
     n_threads: int,
     backed_chunk_size: int,
-    lazy_transform: Optional[LazyTransform],
+    lazy_transform: LazyTransform | None,
 ) -> pd.DataFrame:
     """Resolve the feature set and compute the per-cell expression profile.
 
@@ -196,15 +197,15 @@ def _render_feature_expression(
 
 def plot_feature_expression(
     adata: AnnData,
-    features: Union[str, Sequence[Union[str, Iterable[str]]]],
-    features_use: Optional[str] = None,
+    features: str | Sequence[str | Iterable[str]],
+    features_use: str | None = None,
     method: Literal["diffusion", "pca", "archetypes", "none"] = "diffusion",
     alpha: float = 0.9,
-    layer: Optional[str] = None,
-    trans_attr: Optional[Union[str, Sequence, np.ndarray]] = None,
+    layer: str | None = None,
+    trans_attr: str | Sequence | np.ndarray | None = None,
     trans_th: float = -0.5,
     trans_fac: float = 3.0,
-    cmap: Union[str, Sequence[str]] = "magma",
+    cmap: str | Sequence[str] = "magma",
     size: float = 1.0,
     network_key: str = "actionet",
     basis: str = "umap_2d_actionet",
@@ -215,8 +216,8 @@ def plot_feature_expression(
     archetype_matrix_key: str = "H_merged",
     n_threads: int = 0,
     backed_chunk_size: int = 8192,
-    lazy_transform: Optional[LazyTransform] = None,
-) -> Union[Any, dict[str, Any]]:
+    lazy_transform: LazyTransform | None = None,
+) -> Any | dict[str, Any]:
     """Plot the expression of features on the 2D layout, one lets-plot figure per feature.
 
     The expression is imputed first (see `method`), which smooths out dropouts. Each feature is
@@ -367,15 +368,15 @@ def plot_feature_expression(
 
 def plot_feature_expression_raster(
     adata: AnnData,
-    features: Union[str, Sequence[Union[str, Iterable[str]]]],
-    features_use: Optional[str] = None,
+    features: str | Sequence[str | Iterable[str]],
+    features_use: str | None = None,
     method: Literal["diffusion", "pca", "archetypes", "none"] = "diffusion",
     alpha: float = 0.9,
-    layer: Optional[str] = None,
-    trans_attr: Optional[Union[str, Sequence, np.ndarray]] = None,
+    layer: str | None = None,
+    trans_attr: str | Sequence | np.ndarray | None = None,
     trans_th: float = -0.5,
     trans_fac: float = 3.0,
-    cmap: Union[str, Sequence[str]] = "magma",
+    cmap: str | Sequence[str] = "magma",
     size: float = 1.0,
     network_key: str = "actionet",
     basis: str = "umap_2d_actionet",
@@ -386,8 +387,8 @@ def plot_feature_expression_raster(
     archetype_matrix_key: str = "H_merged",
     n_threads: int = 0,
     backed_chunk_size: int = 8192,
-    lazy_transform: Optional[LazyTransform] = None,
-) -> Union[Any, dict[str, Any]]:
+    lazy_transform: LazyTransform | None = None,
+) -> Any | dict[str, Any]:
     """Plot the expression of features on the 2D layout, one matplotlib figure per feature.
 
     Same as [`plot_feature_expression`][actionet.plot_feature_expression], drawn with matplotlib

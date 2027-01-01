@@ -4,21 +4,21 @@ Wraps the C++ reduce_kernel primitive for both in-memory and backed
 inputs, with optional lazy transforms and precomputed SVDs.
 """
 
-from typing import Literal, Optional, Union
+from typing import Literal
 
 import numpy as np
 from anndata import AnnData
 
-from .._warnings import warn
 from .. import _core
 from .._reduction_params import load_reduction_params, reduction_params_key
-from ..io.lazy_transform import (
-    LazyTransform,
-    _validate_lazy_transform,
-)
+from .._warnings import warn
 from ..io.chunking import (
     DEFAULT_BACKED_READ_CHUNK_SIZE,
     resolve_backed_write_chunk_size,
+)
+from ..io.lazy_transform import (
+    LazyTransform,
+    _validate_lazy_transform,
 )
 from ..io.matrix_source import MatrixSource
 from ..io.persist import persist_updates
@@ -47,23 +47,23 @@ def _check_svd_result(svd_result) -> None:
 def reduce_kernel(
     adata: AnnData,
     n_components: int = 30,
-    layer: Optional[str] = None,
+    layer: str | None = None,
     key_added: str = "action",
-    svd_algorithm: Optional[str] = "auto",
+    svd_algorithm: str | None = "auto",
     max_iter: int = 0,
     seed: int = 0,
     verbose: bool = True,
-    precomputed_svd: Optional[dict] = None,
+    precomputed_svd: dict | None = None,
     backed_chunk_size: int = DEFAULT_BACKED_READ_CHUNK_SIZE,
     allow_compressed: bool = False,
     inplace: bool = True,
-    backed_target_chunk_mb: Optional[float] = None,
+    backed_target_chunk_mb: float | None = None,
     backed_n_threads: int = 0,
-    lazy_transform: Optional[LazyTransform] = None,
-    backed_write_chunk_size: Optional[int] = None,
-    backed_resident: Union[bool, str] = "auto",
-    backed_resident_budget_mb: Optional[float] = None,
-) -> Optional[AnnData]:
+    lazy_transform: LazyTransform | None = None,
+    backed_write_chunk_size: int | None = None,
+    backed_resident: bool | str = "auto",
+    backed_resident_budget_mb: float | None = None,
+) -> AnnData | None:
     """Compute the kernel reduction of a cells x genes matrix.
 
     The reduction is the truncated SVD of the matrix after the mean gene profile is projected out
@@ -297,18 +297,18 @@ def reduce_kernel(
 def reduce_kernel_from_svd(
     adata: AnnData,
     svd_result: dict,
-    layer: Optional[str] = None,
+    layer: str | None = None,
     key_added: str = "action",
     verbose: bool = True,
     backed_chunk_size: int = DEFAULT_BACKED_READ_CHUNK_SIZE,
     inplace: bool = True,
-    lazy_transform: Optional[LazyTransform] = None,
-    backed_target_chunk_mb: Optional[float] = None,
+    lazy_transform: LazyTransform | None = None,
+    backed_target_chunk_mb: float | None = None,
     backed_n_threads: int = 0,
-    backed_write_chunk_size: Optional[int] = None,
-    backed_resident: Union[bool, str] = "auto",
-    backed_resident_budget_mb: Optional[float] = None,
-) -> Optional[AnnData]:
+    backed_write_chunk_size: int | None = None,
+    backed_resident: bool | str = "auto",
+    backed_resident_budget_mb: float | None = None,
+) -> AnnData | None:
     """Compute the kernel reduction of a cells x genes matrix from its truncated SVD.
 
     The same as [`reduce_kernel`][actionet.reduce_kernel] with `precomputed_svd=svd_result`: the
@@ -406,11 +406,11 @@ def smooth_kernel(
     reduction_key: str = "action",
     alpha: float = 0.85,
     max_iter: int = 5,
-    norm_method: Union[int, Literal["pagerank", "pagerank_sym"]] = "pagerank",
+    norm_method: int | Literal["pagerank", "pagerank_sym"] = "pagerank",
     n_threads: int = 0,
     key_added: str = "action_smoothed",
     return_raw: bool = False,
-) -> Union[AnnData, dict]:
+) -> AnnData | dict:
     """Smooth the cell factors of a kernel reduction over the cell network.
 
     The centering of [`reduce_kernel`][actionet.reduce_kernel] is undone first; batch and basal

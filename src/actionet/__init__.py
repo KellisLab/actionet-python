@@ -10,7 +10,7 @@ The public API is defined by ``__all__`` below.  Everything else is
 implementation detail and may change without notice.
 """
 
-from importlib.metadata import version, PackageNotFoundError
+from importlib.metadata import PackageNotFoundError, version
 
 try:
     __version__ = version("actionet")

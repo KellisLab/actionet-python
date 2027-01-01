@@ -1,6 +1,6 @@
 """Diffusion of scores over the cell network."""
 
-from typing import Literal, Optional, Union
+from typing import Literal
 
 import numpy as np
 import scipy.sparse as sp
@@ -11,9 +11,9 @@ from ..io.persist import persist_updates
 
 
 def compute_network_diffusion(
-    X: Union[AnnData, sp.spmatrix],
-    scores: Union[str, np.ndarray],
-    norm_method: Union[int, Literal["pagerank", "pagerank_sym"]] = "pagerank",
+    X: AnnData | sp.spmatrix,
+    scores: str | np.ndarray,
+    norm_method: int | Literal["pagerank", "pagerank_sym"] = "pagerank",
     alpha: float = 0.85,
     n_threads: int = 0,
     approx: bool = True,
@@ -23,7 +23,7 @@ def compute_network_diffusion(
     key_added: str = "diffused",
     return_raw: bool = False,
     inplace: bool = True,
-) -> Optional[Union[AnnData, np.ndarray]]:
+) -> AnnData | np.ndarray | None:
     """Diffuse scores of the cells over the cell network.
 
     Diffusion smooths the scores: each cell moves toward the scores of its neighbors. The result

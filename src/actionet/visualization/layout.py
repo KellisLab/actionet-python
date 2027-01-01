@@ -1,14 +1,15 @@
 """Network layout and node color visualization functions."""
 
 import os
-from typing import Literal, Optional, Union
+from typing import Literal
+
 import numpy as np
 from anndata import AnnData
 from scipy import sparse as sp
 
 from .. import _core
-from ..io.persist import persist_updates
 from ..decomposition import run_svd
+from ..io.persist import persist_updates
 
 # Layout engines: "uwot" (the default while it exists; compiled in unless libactionet is built with
 # LIBACTIONET_WITH_UWOT=OFF) and "actionet" (the independent engine of phase PL). The private switch
@@ -21,7 +22,7 @@ def _uwot_available() -> bool:
     return hasattr(_core, "layout_network")
 
 
-def resolve_layout_engine(engine: Optional[str] = None) -> str:
+def resolve_layout_engine(engine: str | None = None) -> str:
     """Return the layout engine to use: `engine`, else `ACTIONET_LAYOUT_ENGINE`, else the default.
 
     The default is `"uwot"` when the build has it, otherwise `"actionet"`. The environment value is
@@ -49,8 +50,8 @@ def resolve_layout_engine(engine: Optional[str] = None) -> str:
 def layout_network(
     adata: AnnData,
     network_key: str = "actionet",
-    initial_coords: Optional[Union[str, np.ndarray]] = None,
-    layer: Optional[str] = None,
+    initial_coords: str | np.ndarray | None = None,
+    layer: str | None = None,
     method: Literal["umap", "tumap", "largevis", "leopold", "leopold2"] = "umap",
     n_components: int = 2,
     spread: float = 1.0,
@@ -61,7 +62,7 @@ def layout_network(
     negative_sample_rate: float = 3.0,
     approx_pow: bool = True,
     pcg_rand: bool = True,
-    rng_type: Optional[str] = None,
+    rng_type: str | None = None,
     batch: bool = True,
     grain_size: int = 1,
     a: float = 0.0,
@@ -71,15 +72,15 @@ def layout_network(
     beta1: float = 0.5,
     beta2: float = 0.9,
     eps: float = 1e-7,
-    ai: Optional[np.ndarray] = None,
-    aj: Optional[np.ndarray] = None,
+    ai: np.ndarray | None = None,
+    aj: np.ndarray | None = None,
     seed: int = 0,
     n_threads: int = 0,
     verbose: bool = True,
-    key_added: Optional[str] = None,
+    key_added: str | None = None,
     inplace: bool = True,
-    engine: Optional[Literal["uwot", "actionet"]] = None,
-) -> Optional[AnnData]:
+    engine: Literal["uwot", "actionet"] | None = None,
+) -> AnnData | None:
     """Compute a 2D or 3D layout of the cell network with UMAP.
 
     Cells that are close in the network `adata.obsp[network_key]` are placed close together. The
@@ -242,7 +243,7 @@ def layout_network(
                     f"Invalid `rng_type` '{rng_type}'. Must be one of {sorted(valid_rng)}."
                 )
 
-        def _coerce_optional_vector(values: Optional[np.ndarray], name: str) -> Optional[np.ndarray]:
+        def _coerce_optional_vector(values: np.ndarray | None, name: str) -> np.ndarray | None:
             if values is None:
                 return None
             arr = np.asarray(values, dtype=np.float64).reshape(-1)
@@ -423,13 +424,13 @@ def layout_network(
 
 
 def compute_node_colors(
-    obj: Union[AnnData, np.ndarray, sp.spmatrix],
+    obj: AnnData | np.ndarray | sp.spmatrix,
     embedding_key: str = "umap_3d_actionet",
-    key_added: Optional[str] = "colors_actionet",
+    key_added: str | None = "colors_actionet",
     n_threads: int = 1,
     return_raw: bool = False,
     verbose: bool = True,
-) -> Optional[Union[AnnData, np.ndarray]]:
+) -> AnnData | np.ndarray | None:
     """Compute a color for every cell from its position in a 3D layout.
 
     Cells close in the layout get similar colors: the layout is mapped to the Lab color space, and

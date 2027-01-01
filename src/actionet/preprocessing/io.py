@@ -10,13 +10,12 @@ from scipy.io import mmread
 from scipy.sparse import csr_matrix
 
 from .._keys import missing_key
+from ..io.backed_adapter import BackedAnnDataAdapter, attach_values
 from ..io.chunking import (
     resolve_write_chunk_size,
 )
-from ..io.backed_adapter import BackedAnnDataAdapter, attach_values
 from ..io.object_writer import is_filtered
 from ..io.rewrite import run_rewrite
-
 from .filter import filter_anndata
 
 

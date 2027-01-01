@@ -1,18 +1,20 @@
 """Imputation of feature expression from the cell network or the archetypes."""
 
-from typing import Optional, Union, List, Literal
+from typing import Literal
+
 import numpy as np
+import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
-import pandas as pd
+
 from .. import _core
 from .._progress import report_progress
-from ..io.matrix_source import MatrixSource, read_columns
+from ..decomposition import smooth_kernel
 from ..io.lazy_transform import (
     LazyTransform,
     _validate_lazy_transform,
 )
-from ..decomposition import smooth_kernel
+from ..io.matrix_source import MatrixSource, read_columns
 
 # Features diffused together. Diffusion holds about five dense arrays of this width.
 _FEATURE_BATCH = 64
@@ -36,23 +38,23 @@ def _rescale(imputed: np.ndarray, original_max: np.ndarray) -> np.ndarray:
 
 def impute_features(
     adata: AnnData,
-    features: Union[str, List[str], np.ndarray],
+    features: str | list[str] | np.ndarray,
     method: Literal["diffusion", "pca", "archetypes"] = "diffusion",
-    features_use: Optional[str] = None,
+    features_use: str | None = None,
     # --- network-diffusion params (method="diffusion" or "pca") ---
     network_key: str = "actionet",
-    layer: Optional[str] = None,
+    layer: str | None = None,
     reduction_key: str = "action",
     alpha: float = 0.85,
     max_iter: int = 5,
-    norm_method: Union[int, Literal["pagerank", "pagerank_sym"]] = "pagerank_sym",
+    norm_method: int | Literal["pagerank", "pagerank_sym"] = "pagerank_sym",
     # --- archetype params (method="archetypes") ---
     archetype_profile_key: str = "archetype_feat_profile",
     archetype_matrix_key: str = "H_merged",
     # --- common ---
     n_threads: int = 0,
     backed_chunk_size: int = 8192,
-    lazy_transform: Optional[LazyTransform] = None,
+    lazy_transform: LazyTransform | None = None,
     verbose: bool = True,
 ) -> pd.DataFrame:
     """Impute the expression of features from the cell network or the archetypes.

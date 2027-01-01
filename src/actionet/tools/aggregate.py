@@ -1,6 +1,6 @@
 """Grouped sums, means and variances of matrices and `AnnData` objects, and matrix sums."""
 
-from typing import Literal, Optional, Union
+from typing import Literal
 
 import h5py
 import numpy as np
@@ -9,9 +9,9 @@ import scipy.sparse as sp
 from anndata import AnnData
 from anndata.utils import make_index_unique
 
-from .._warnings import warn
 from .. import _core
 from .._keys import missing_key
+from .._warnings import warn
 from ..io.backed_adapter import is_file_handle
 from .anndata import label_array
 
@@ -49,7 +49,7 @@ def _group_labels(frame: pd.DataFrame, by: list[str], where: str) -> np.ndarray:
     return joined[codes]
 
 
-def _matrix_in_memory(adata: AnnData, layer: Optional[str]):
+def _matrix_in_memory(adata: AnnData, layer: str | None):
     """`X` or a layer as an array: the grouped statistics of the C++ core take arrays only.
 
     A backed `X` (or a layer that is a handle into the file) is read once, whole, instead of
@@ -71,13 +71,13 @@ def _as_csr_sorted(X: sp.spmatrix) -> sp.csr_matrix:
 
 
 def aggregate_matrix(
-    X: Union[np.ndarray, sp.spmatrix],
-    group_vec: Union[np.ndarray, list],
+    X: np.ndarray | sp.spmatrix,
+    group_vec: np.ndarray | list,
     axis: int = 1,
     method: Literal["sum", "mean", "var"] = "sum",
     return_sparse: bool = False,
     return_inverse: bool = False,
-) -> Union[np.ndarray, sp.spmatrix, tuple]:
+) -> np.ndarray | sp.spmatrix | tuple:
     """Compute the sum, mean or variance of each group of rows or columns of a matrix.
 
     Parameters
@@ -171,12 +171,12 @@ def aggregate_matrix(
 
 
 def _count_nonzero_grouped(
-    X: Union[np.ndarray, sp.spmatrix],
+    X: np.ndarray | sp.spmatrix,
     group_labels: np.ndarray,
     axis: int,
     todense: bool,
     return_inverse: bool = False,
-) -> Union[np.ndarray, sp.spmatrix, tuple]:
+) -> np.ndarray | sp.spmatrix | tuple:
     """Count nonzero entries by group. Used by `aggregate_anndata`."""
     if sp.issparse(X):
         if todense:
@@ -213,9 +213,9 @@ def _count_nonzero_grouped(
 
 def aggregate_anndata(
     adata: AnnData,
-    by: Union[str, list[str]],
-    func: Union[str, list, None] = None,
-    layer: Optional[str] = None,
+    by: str | list[str],
+    func: str | list | None = None,
+    layer: str | None = None,
     min_count: int = 0,
     axis: int = 0,
     todense: bool = False,
@@ -394,11 +394,11 @@ def aggregate_anndata(
 
 def matrix_sums(
     adata: AnnData,
-    axis: Optional[int] = None,
-    layer: Optional[str] = None,
+    axis: int | None = None,
+    layer: str | None = None,
     nonzero: bool = False,
     backed_chunk_size: int = 8192,
-) -> Union[np.ndarray, np.floating, np.integer]:
+) -> np.ndarray | np.floating | np.integer:
     """Compute the row, column or total sums, or nonzero counts, of `X` or a layer.
 
     Works on in-memory and backed objects alike; a backed `X` is read from its file in blocks

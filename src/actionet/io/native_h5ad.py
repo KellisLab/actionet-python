@@ -14,11 +14,9 @@ import numpy as np
 
 from .. import _core
 from .._core import BackedFileLockError
-
 from ._hdf5_runtime import check_hdf5_runtime
 from ._resident import memory_state
 from .backed_adapter import BackedAnnDataAdapter, BackedMatrixLocation
-
 
 _T = TypeVar("_T")
 NativeEngine = Literal["auto", "native", "python"]

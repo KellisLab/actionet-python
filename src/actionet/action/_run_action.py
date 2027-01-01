@@ -1,6 +1,6 @@
 """ACTION archetypal analysis wrapper."""
 
-from typing import Optional
+
 import numpy as np
 from anndata import AnnData
 
@@ -25,7 +25,7 @@ def run_action(
     return_c_matrices: bool = True,
     inplace: bool = True,
     verbose: bool = True,
-) -> Optional[AnnData]:
+) -> AnnData | None:
     """Find the archetypes of a kernel reduction and assign each cell to one.
 
     Archetypal analysis is run for every number of archetypes k from `k_min` to `k_max`. The

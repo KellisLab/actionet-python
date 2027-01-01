@@ -1,12 +1,12 @@
 """Clustering helpers and high-level clustering APIs."""
 
-from contextlib import contextmanager
 import random
-from typing import Literal, Optional, Union
+from contextlib import contextmanager
+from typing import Literal
 
-from anndata import AnnData
 import numpy as np
 import scipy.sparse as sp
+from anndata import AnnData
 
 from .._warnings import warn
 from ..io.persist import persist_updates
@@ -55,13 +55,13 @@ def _leiden_membership(
     *,
     objective: str = "modularity",
     resolution_parameter: float = 1.0,
-    initial_membership: Optional[np.ndarray] = None,
+    initial_membership: np.ndarray | None = None,
     n_iterations: int = 3,
     min_size: int = 3,
     beta: float = 0.01,
-    random_state: Optional[int] = 0,
+    random_state: int | None = 0,
     label: str = "Network",
-) -> tuple[np.ndarray, Optional[float]]:
+) -> tuple[np.ndarray, float | None]:
     """Run Leiden on a square adjacency matrix.
 
     Returns cluster labels relabelled by decreasing size starting at 1, with
@@ -156,16 +156,16 @@ def cluster_network(
     adata: AnnData,
     objective_function: Literal["modularity", "CPM", "cpm"] = "modularity",
     resolution_parameter: float = 1.0,
-    initial_membership: Optional[Union[str, np.ndarray]] = None,
+    initial_membership: str | np.ndarray | None = None,
     n_iterations: int = 3,
     min_size: int = 3,
     network_key: str = "actionet",
-    key_added: Optional[str] = None,
+    key_added: str | None = None,
     beta: float = 0.01,
-    random_state: Optional[int] = 0,
+    random_state: int | None = 0,
     return_raw: bool = False,
     inplace: bool = True,
-) -> Optional[Union[AnnData, np.ndarray]]:
+) -> AnnData | np.ndarray | None:
     """Cluster the cells on the cell network with the Leiden algorithm.
 
     Leiden (igraph) runs on the edge weights of `adata.obsp[network_key]`. Clusters are numbered
@@ -263,7 +263,7 @@ def cluster_network(
     objective = _normalize_objective(objective_function)
 
     # --- Encode initial membership ---
-    init_membership: Optional[np.ndarray] = None
+    init_membership: np.ndarray | None = None
     if initial_membership is not None:
         if isinstance(initial_membership, str):
             if initial_membership not in adata.obs:

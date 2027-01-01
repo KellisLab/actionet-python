@@ -9,7 +9,7 @@ settings in ``uns[f"{key}_reduction_params"]``. Earlier versions, and
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Optional
+from typing import Any
 
 from anndata import AnnData
 
@@ -19,7 +19,7 @@ def reduction_params_key(key: str) -> str:
     return f"{key}_reduction_params"
 
 
-def legacy_reduction_params(adata: AnnData, key: str) -> Optional[Mapping[str, Any]]:
+def legacy_reduction_params(adata: AnnData, key: str) -> Mapping[str, Any] | None:
     """The record of reduction *key* under its old name, or None.
 
     Only a mapping with ``sigma`` is a reduction record: the old name is also

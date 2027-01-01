@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, Optional, Sequence, Union
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -12,8 +13,8 @@ from anndata import AnnData
 from .utils import build_discrete_color_map, sort_categories
 
 if TYPE_CHECKING:
-    from ..io.matrix_source import MatrixSource
     from ..io.lazy_transform import LazyTransform
+    from ..io.matrix_source import MatrixSource
 
 
 # ---------------------------------------------------------------------------
@@ -109,9 +110,9 @@ def get_mito_feats(
 
 def _resolve_feature_indices(
     adata: AnnData,
-    features: Union[str, Sequence[str], None],
-    features_use: Optional[str] = None,
-) -> Optional[np.ndarray]:
+    features: str | Sequence[str] | None,
+    features_use: str | None = None,
+) -> np.ndarray | None:
     """Return column indices for ``features``, or ``None`` when ``features="all"``.
 
     Parameters
@@ -191,17 +192,17 @@ def _apply_lazy_transform_to_block(
 
 def get_feature_abundance(
     adata: AnnData,
-    features: Union[str, Sequence[str]] = "all",
+    features: str | Sequence[str] = "all",
     *,
-    features_use: Optional[str] = None,
+    features_use: str | None = None,
     nonzero: bool = False,
     metric: Literal["counts", "fraction", "percent", "ratio"] = "counts",
-    layer: Optional[str] = None,
-    lazy_transform: Optional["LazyTransform"] = None,
-    groupby: Optional[str] = None,
-    groups_use: Optional[Sequence[str]] = None,
+    layer: str | None = None,
+    lazy_transform: LazyTransform | None = None,
+    groupby: str | None = None,
+    groups_use: Sequence[str] | None = None,
     backed_chunk_size: int = 8192,
-) -> Union[np.ndarray, dict[str, np.ndarray]]:
+) -> np.ndarray | dict[str, np.ndarray]:
     """Compute a statistic of a set of features in every cell, such as its fraction of the counts.
 
     The matrix is read in blocks of rows, so a backed `adata` is not loaded into memory; it may be
@@ -263,8 +264,8 @@ def get_feature_abundance(
     >>> mito = an.get_mito_feats(species="human")
     >>> adata.obs["pct_mito"] = an.get_feature_abundance(adata, mito, metric="percent")
     """
+    from ..io.lazy_transform import _resolve_lazy_backed_transform, _validate_lazy_transform
     from ..io.matrix_source import MatrixSource
-    from ..io.lazy_transform import _validate_lazy_transform, _resolve_lazy_backed_transform
 
     if isinstance(features, str) and features == "all" and metric != "counts":
         raise ValueError(
@@ -278,7 +279,7 @@ def get_feature_abundance(
     col_indices = _resolve_feature_indices(adata, features, features_use=features_use)
 
     # Resolve lazy transform scales (None if not used)
-    row_scale_factors: Optional[np.ndarray] = None
+    row_scale_factors: np.ndarray | None = None
     apply_log1p = False
     log_scale = 1.0
     if lazy_transform is not None:
@@ -360,11 +361,11 @@ def get_feature_abundance(
 
 
 def _streaming_row_sums(
-    source: "MatrixSource",
+    source: MatrixSource,
     *,
-    col_indices: Optional[np.ndarray],
+    col_indices: np.ndarray | None,
     nonzero: bool,
-    row_scale_factors: Optional[np.ndarray],
+    row_scale_factors: np.ndarray | None,
     apply_log1p: bool,
     log_scale: float,
     backed_chunk_size: int,
@@ -414,7 +415,7 @@ def _streaming_row_sums(
 # ---------------------------------------------------------------------------
 
 def _resolve_group_labels(
-    adata: AnnData, groupby: Optional[str]
+    adata: AnnData, groupby: str | None
 ) -> tuple[pd.Series, list[str]]:
     if groupby is None:
         labels = pd.Series(["all"] * adata.n_obs)
@@ -430,7 +431,7 @@ def _resolve_group_labels(
 
 
 def _resolve_values(
-    adata: AnnData, key: Union[str, Sequence, np.ndarray, pd.Series]
+    adata: AnnData, key: str | Sequence | np.ndarray | pd.Series
 ) -> np.ndarray:
     if isinstance(key, str):
         if key not in adata.obs:
@@ -443,8 +444,8 @@ def _resolve_values(
 
 
 def _normalize_keys(
-    keys: Union[str, Sequence[Union[str, Sequence, np.ndarray, pd.Series]], np.ndarray, pd.Series]
-) -> list[Union[str, Sequence, np.ndarray, pd.Series]]:
+    keys: str | Sequence[str | Sequence | np.ndarray | pd.Series] | np.ndarray | pd.Series
+) -> list[str | Sequence | np.ndarray | pd.Series]:
     if isinstance(keys, str):
         return [keys]
     if isinstance(keys, (np.ndarray, pd.Series)):
@@ -501,19 +502,19 @@ def _apply_log_transform(values: np.ndarray, log_trans: str) -> np.ndarray:
 def _compute_violin_data(
     adata: AnnData,
     *,
-    features: Union[str, Sequence[str], None],
-    groupby: Optional[str],
-    features_use: Optional[str],
+    features: str | Sequence[str] | None,
+    groupby: str | None,
+    features_use: str | None,
     metric: Literal["counts", "fraction", "percent", "ratio"],
     nonzero: bool,
     log_trans: Literal["none", "log", "log2", "log10"],
-    layer: Optional[str],
-    lazy_transform: Optional["LazyTransform"],
-    groups_use: Optional[Sequence[str]],
+    layer: str | None,
+    lazy_transform: LazyTransform | None,
+    groups_use: Sequence[str] | None,
     backed_chunk_size: int,
-    keys: Optional[Union[str, Sequence[Union[str, Sequence, np.ndarray, pd.Series]], np.ndarray, pd.Series]],
-    y_label: Optional[str],
-) -> Union[list[tuple[pd.Series, np.ndarray, list[str], str]], None]:
+    keys: str | Sequence[str | Sequence | np.ndarray | pd.Series] | np.ndarray | pd.Series | None,
+    y_label: str | None,
+) -> list[tuple[pd.Series, np.ndarray, list[str], str]] | None:
     """Compute violin data, returning a list of (labels, values, categories, y_label) tuples.
 
     Returns None when ``keys`` contains multiple entries (caller must recurse).
@@ -540,7 +541,7 @@ def _compute_violin_data(
         return [(labels, per_cell, categories, eff_y)]
 
     # On-the-fly computation path
-    eff_features: Union[str, Sequence[str]] = "all" if features is None else features
+    eff_features: str | Sequence[str] = "all" if features is None else features
 
     abundance = get_feature_abundance(
         adata,
@@ -592,23 +593,23 @@ def _compute_violin_data(
 def plot_qc_violin(
     adata: AnnData,
     # --- on-the-fly computation path (mirrors R plotFeatureDist) ---
-    features: Union[str, Sequence[str], None] = None,
-    groupby: Optional[str] = None,
-    features_use: Optional[str] = None,
+    features: str | Sequence[str] | None = None,
+    groupby: str | None = None,
+    features_use: str | None = None,
     metric: Literal["counts", "fraction", "percent", "ratio"] = "counts",
     nonzero: bool = False,
     log_trans: Literal["none", "log", "log2", "log10"] = "none",
-    layer: Optional[str] = None,
-    lazy_transform: Optional["LazyTransform"] = None,
-    groups_use: Optional[Sequence[str]] = None,
+    layer: str | None = None,
+    lazy_transform: LazyTransform | None = None,
+    groups_use: Sequence[str] | None = None,
     backed_chunk_size: int = 8192,
     # --- precomputed path (legacy / fast path) ---
-    keys: Optional[Union[str, Sequence[Union[str, Sequence, np.ndarray, pd.Series]], np.ndarray, pd.Series]] = None,
+    keys: str | Sequence[str | Sequence | np.ndarray | pd.Series] | np.ndarray | pd.Series | None = None,
     # --- visual options ---
-    palette: Optional[Union[str, Sequence[str], dict]] = None,
-    title: Optional[str] = None,
-    x_label: Optional[str] = None,
-    y_label: Optional[str] = None,
+    palette: str | Sequence[str] | dict | None = None,
+    title: str | None = None,
+    x_label: str | None = None,
+    y_label: str | None = None,
     fig_size: tuple[float, float] = (6, 4),
     fig_dpi: float = 100.0,
     boxplot: bool = True,
@@ -772,9 +773,9 @@ def _build_violin_plot(
     values: np.ndarray,
     categories: list[str],
     palette,
-    title: Optional[str],
-    x_label: Optional[str],
-    y_label: Optional[str],
+    title: str | None,
+    x_label: str | None,
+    y_label: str | None,
     fig_size: tuple[float, float],
     fig_dpi: float,
     boxplot: bool,
@@ -839,21 +840,21 @@ def _plot_mito_common(
     backend,
     *,
     adata: AnnData,
-    groupby: Optional[str],
+    groupby: str | None,
     id_type: Literal["gene_name", "ensembl_id"],
     species: Literal["hsapiens", "mmusculus", "human", "mouse"],
     protein_coding: bool,
-    features_use: Optional[str],
+    features_use: str | None,
     metric: Literal["counts", "fraction", "percent", "ratio"],
     log_trans: Literal["none", "log", "log2", "log10"],
-    layer: Optional[str],
-    lazy_transform: Optional["LazyTransform"],
-    groups_use: Optional[Sequence[str]],
+    layer: str | None,
+    lazy_transform: LazyTransform | None,
+    groups_use: Sequence[str] | None,
     backed_chunk_size: int,
-    palette: Optional[Union[str, Sequence[str], dict]],
-    title: Optional[str],
-    x_label: Optional[str],
-    y_label: Optional[str],
+    palette: str | Sequence[str] | dict | None,
+    title: str | None,
+    x_label: str | None,
+    y_label: str | None,
     fig_size: tuple[float, float],
     fig_dpi: float,
     boxplot: bool,
@@ -904,21 +905,21 @@ def _plot_mito_common(
 
 def plot_mito_violin(
     adata: AnnData,
-    groupby: Optional[str] = None,
+    groupby: str | None = None,
     id_type: Literal["gene_name", "ensembl_id"] = "gene_name",
     species: Literal["hsapiens", "mmusculus", "human", "mouse"] = "hsapiens",
     protein_coding: bool = False,
-    features_use: Optional[str] = None,
+    features_use: str | None = None,
     metric: Literal["counts", "fraction", "percent", "ratio"] = "fraction",
     log_trans: Literal["none", "log", "log2", "log10"] = "none",
-    layer: Optional[str] = None,
-    lazy_transform: Optional["LazyTransform"] = None,
-    groups_use: Optional[Sequence[str]] = None,
+    layer: str | None = None,
+    lazy_transform: LazyTransform | None = None,
+    groups_use: Sequence[str] | None = None,
     backed_chunk_size: int = 8192,
-    palette: Optional[Union[str, Sequence[str], dict]] = None,
-    title: Optional[str] = None,
-    x_label: Optional[str] = None,
-    y_label: Optional[str] = None,
+    palette: str | Sequence[str] | dict | None = None,
+    title: str | None = None,
+    x_label: str | None = None,
+    y_label: str | None = None,
     fig_size: tuple[float, float] = (6, 4),
     fig_dpi: float = 100.0,
     boxplot: bool = True,
@@ -1069,15 +1070,15 @@ def _build_violin_raster(
     values: np.ndarray,
     categories: list[str],
     palette,
-    title: Optional[str],
-    x_label: Optional[str],
-    y_label: Optional[str],
+    title: str | None,
+    x_label: str | None,
+    y_label: str | None,
     fig_size: tuple[float, float],
     fig_dpi: float,
     boxplot: bool,
     legend: bool,
     kde_points: int,
-    bw_method: Optional[Union[str, float]],
+    bw_method: str | float | None,
 ) -> Any:
     """Render a violin plot as a rasterized matplotlib figure.
 
@@ -1209,30 +1210,30 @@ def _build_violin_raster(
 def plot_qc_violin_raster(
     adata: AnnData,
     # --- on-the-fly computation path ---
-    features: Union[str, Sequence[str], None] = None,
-    groupby: Optional[str] = None,
-    features_use: Optional[str] = None,
+    features: str | Sequence[str] | None = None,
+    groupby: str | None = None,
+    features_use: str | None = None,
     metric: Literal["counts", "fraction", "percent", "ratio"] = "counts",
     nonzero: bool = False,
     log_trans: Literal["none", "log", "log2", "log10"] = "none",
-    layer: Optional[str] = None,
-    lazy_transform: Optional["LazyTransform"] = None,
-    groups_use: Optional[Sequence[str]] = None,
+    layer: str | None = None,
+    lazy_transform: LazyTransform | None = None,
+    groups_use: Sequence[str] | None = None,
     backed_chunk_size: int = 8192,
     # --- precomputed path ---
-    keys: Optional[Union[str, Sequence[Union[str, Sequence, np.ndarray, pd.Series]], np.ndarray, pd.Series]] = None,
+    keys: str | Sequence[str | Sequence | np.ndarray | pd.Series] | np.ndarray | pd.Series | None = None,
     # --- visual options ---
-    palette: Optional[Union[str, Sequence[str], dict]] = None,
-    title: Optional[str] = None,
-    x_label: Optional[str] = None,
-    y_label: Optional[str] = None,
+    palette: str | Sequence[str] | dict | None = None,
+    title: str | None = None,
+    x_label: str | None = None,
+    y_label: str | None = None,
     fig_size: tuple[float, float] = (6, 4),
     fig_dpi: float = 100.0,
     boxplot: bool = True,
     legend: bool = False,
     # --- raster-specific options ---
     kde_points: int = 512,
-    bw_method: Optional[Union[str, float]] = None,
+    bw_method: str | float | None = None,
 ) -> Any:
     """Plot the distribution of a per-cell statistic as violins, one per group, with matplotlib.
 
@@ -1391,27 +1392,27 @@ def plot_qc_violin_raster(
 
 def plot_mito_violin_raster(
     adata: AnnData,
-    groupby: Optional[str] = None,
+    groupby: str | None = None,
     id_type: Literal["gene_name", "ensembl_id"] = "gene_name",
     species: Literal["hsapiens", "mmusculus", "human", "mouse"] = "hsapiens",
     protein_coding: bool = False,
-    features_use: Optional[str] = None,
+    features_use: str | None = None,
     metric: Literal["counts", "fraction", "percent", "ratio"] = "fraction",
     log_trans: Literal["none", "log", "log2", "log10"] = "none",
-    layer: Optional[str] = None,
-    lazy_transform: Optional["LazyTransform"] = None,
-    groups_use: Optional[Sequence[str]] = None,
+    layer: str | None = None,
+    lazy_transform: LazyTransform | None = None,
+    groups_use: Sequence[str] | None = None,
     backed_chunk_size: int = 8192,
-    palette: Optional[Union[str, Sequence[str], dict]] = None,
-    title: Optional[str] = None,
-    x_label: Optional[str] = None,
-    y_label: Optional[str] = None,
+    palette: str | Sequence[str] | dict | None = None,
+    title: str | None = None,
+    x_label: str | None = None,
+    y_label: str | None = None,
     fig_size: tuple[float, float] = (6, 4),
     fig_dpi: float = 100.0,
     boxplot: bool = True,
     legend: bool = False,
     kde_points: int = 512,
-    bw_method: Optional[Union[str, float]] = None,
+    bw_method: str | float | None = None,
 ) -> Any:
     """Plot the mitochondrial fraction, or another statistic, as violins, with matplotlib.
 

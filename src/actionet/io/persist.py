@@ -16,7 +16,8 @@ it (normalization, decompression, subsets).
 from __future__ import annotations
 
 import weakref
-from typing import Any, Mapping, MutableMapping
+from collections.abc import Mapping, MutableMapping
+from typing import Any
 
 from anndata import AnnData
 

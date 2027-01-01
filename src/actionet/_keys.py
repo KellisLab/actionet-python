@@ -1,6 +1,6 @@
 """The error for a key that an `AnnData` does not have."""
 
-from typing import Iterable
+from collections.abc import Iterable
 
 
 def missing_key(kind: str, key, where: str, available: Iterable) -> ValueError:

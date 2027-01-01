@@ -1,23 +1,24 @@
 """Marker detection and annotation functions."""
 
-from typing import Optional, Union, Literal, Dict, List
+from typing import Literal
+
 import numpy as np
 import pandas as pd
 from anndata import AnnData
+from scipy.sparse import csc_matrix, csr_matrix, issparse
 from scipy.stats import rankdata
-from scipy.sparse import issparse, csr_matrix, csc_matrix
 
+from .. import _core
 from .._warnings import warn
+from ..io.lazy_transform import LazyTransform, _validate_lazy_transform
+from ..io.matrix_source import MatrixSource, read_columns
+from ..io.operator import open_backed_operator_for
+from ..tools.anndata import as_plain_labels, label_array
 from .specificity import (
     _cluster_names_for_specificity_labels,
     compute_archetype_feature_specificity,
     compute_feature_specificity,
 )
-from ..io.lazy_transform import LazyTransform, _validate_lazy_transform
-from ..io.operator import open_backed_operator_for
-from .. import _core
-from ..io.matrix_source import MatrixSource, read_columns
-from ..tools.anndata import as_plain_labels, label_array
 
 
 def _graph_label_enrichment(G, enrichment_arr: np.ndarray, n_threads: int) -> np.ndarray:
@@ -114,20 +115,20 @@ def _best_names(names, scores: np.ndarray) -> np.ndarray:
 
 def find_markers(
     adata: AnnData,
-    labels: Union[str, np.ndarray, pd.Series],
-    labels_use: Optional[List[str]] = None,
-    top_genes: Optional[int] = 50,
-    features_use: Optional[str] = None,
-    features_keep: Optional[Union[str, List[str], np.ndarray, pd.Series]] = None,
-    layer: Optional[str] = None,
+    labels: str | np.ndarray | pd.Series,
+    labels_use: list[str] | None = None,
+    top_genes: int | None = 50,
+    features_use: str | None = None,
+    features_keep: str | list[str] | np.ndarray | pd.Series | None = None,
+    layer: str | None = None,
     n_threads: int = 0,
     result: Literal["table", "ranks", "scores"] = "table",
     return_type: Literal["dataframe", "dict"] = "dataframe",
     backed_chunk_size: int = 8192,
-    lazy_transform: Optional[LazyTransform] = None,
+    lazy_transform: LazyTransform | None = None,
     verbose: bool = True,
-    specificity_key: Optional[str] = None,
-) -> Union[pd.DataFrame, Dict[str, np.ndarray]]:
+    specificity_key: str | None = None,
+) -> pd.DataFrame | dict[str, np.ndarray]:
     """Rank the marker genes of each group of cells.
 
     The specificity of each gene for each group is computed from the expression matrix, as in
@@ -354,10 +355,10 @@ def find_markers(
 
 def annotate_cells(
     adata: AnnData,
-    markers: Union[Dict[str, List[str]], pd.DataFrame, np.ndarray],
+    markers: dict[str, list[str]] | pd.DataFrame | np.ndarray,
     method: Literal["vision", "actionet"] = "vision",
-    features_use: Optional[str] = None,
-    layer: Optional[str] = None,
+    features_use: str | None = None,
+    layer: str | None = None,
     network_key: str = "actionet",
     norm_method: Literal["pagerank", "pagerank_sym"] = "pagerank",
     alpha: float = 0.85,
@@ -369,9 +370,9 @@ def annotate_cells(
     return_log_pvals: bool = False,
     n_threads: int = 0,
     backed_chunk_size: int = 8192,
-    lazy_transform: Optional[LazyTransform] = None,
+    lazy_transform: LazyTransform | None = None,
     verbose: bool = True,
-) -> Dict[str, np.ndarray]:
+) -> dict[str, np.ndarray]:
     """Assign each cell a cell type from marker genes.
 
     Each cell gets a score for each cell type from the expression of the cell type's markers,
@@ -720,15 +721,15 @@ def annotate_cells(
 def _annotate_from_markers(
     *,
     adata: AnnData,
-    markers: Union[Dict[str, List[str]], pd.DataFrame, np.ndarray],
-    features_use: Optional[str],
+    markers: dict[str, list[str]] | pd.DataFrame | np.ndarray,
+    features_use: str | None,
     n_threads: int,
     spec_upper: np.ndarray,
-    spec_lower: Optional[np.ndarray],
+    spec_lower: np.ndarray | None,
     row_names: np.ndarray,
     row_names_key: str,
     context: str,
-) -> Dict[str, np.ndarray]:
+) -> dict[str, np.ndarray]:
     """Shared marker-mode enrichment pipeline.
 
     Used by both :func:`annotate_clusters` and the marker branch of
@@ -764,16 +765,16 @@ def _annotate_from_markers(
 
 def annotate_clusters(
     adata: AnnData,
-    markers: Union[Dict[str, List[str]], pd.DataFrame, np.ndarray],
+    markers: dict[str, list[str]] | pd.DataFrame | np.ndarray,
     cluster_key: str = None,
-    specificity_key: Optional[str] = None,
-    features_use: Optional[str] = None,
-    layer: Optional[str] = None,
+    specificity_key: str | None = None,
+    features_use: str | None = None,
+    layer: str | None = None,
     n_threads: int = 0,
     backed_chunk_size: int = 8192,
-    lazy_transform: Optional[LazyTransform] = None,
+    lazy_transform: LazyTransform | None = None,
     verbose: bool = True,
-) -> Dict[str, np.ndarray]:
+) -> dict[str, np.ndarray]:
     """Assign each cluster a cell type from marker genes.
 
     The marker score of a gene in a cluster is its upper minus its lower specificity score,
@@ -913,18 +914,18 @@ def annotate_clusters(
 
 def annotate_archetypes(
     adata: AnnData,
-    markers: Optional[Union[Dict[str, List[str]], pd.DataFrame, np.ndarray]] = None,
-    labels: Optional[Union[str, np.ndarray]] = None,
-    scores: Optional[Union[str, np.ndarray]] = None,
-    archetype_slot: Optional[str] = None,
-    specificity_key: Optional[str] = None,
-    features_use: Optional[str] = None,
-    layer: Optional[str] = None,
+    markers: dict[str, list[str]] | pd.DataFrame | np.ndarray | None = None,
+    labels: str | np.ndarray | None = None,
+    scores: str | np.ndarray | None = None,
+    archetype_slot: str | None = None,
+    specificity_key: str | None = None,
+    features_use: str | None = None,
+    layer: str | None = None,
     n_threads: int = 0,
     backed_chunk_size: int = 8192,
-    lazy_transform: Optional[LazyTransform] = None,
+    lazy_transform: LazyTransform | None = None,
     verbose: bool = True,
-) -> Dict[str, np.ndarray]:
+) -> dict[str, np.ndarray]:
     """Assign each archetype a cell type from marker genes, cell labels or cell scores.
 
     Exactly one of `markers`, `labels` and `scores` is given:
@@ -1165,9 +1166,9 @@ def annotate_archetypes(
 
 
 def _encode_markers(
-    markers: Union[Dict[str, List[str]], pd.DataFrame, np.ndarray],
+    markers: dict[str, list[str]] | pd.DataFrame | np.ndarray,
     feature_set: np.ndarray,
-) -> tuple[csr_matrix, List[str]]:
+) -> tuple[csr_matrix, list[str]]:
     """
     Encode marker genes into a sparse binary feature x celltype matrix.
 

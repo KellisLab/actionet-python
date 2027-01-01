@@ -50,7 +50,7 @@ class FileFingerprint:
     mtime_ns: int
 
     @classmethod
-    def capture(cls, path: str) -> "FileFingerprint":
+    def capture(cls, path: str) -> FileFingerprint:
         stat = os.stat(path)
         return cls(
             inode=int(stat.st_ino),
@@ -89,7 +89,7 @@ class RewriteTransaction:
         os.close(fd)
         self._committed = False
 
-    def __enter__(self) -> "RewriteTransaction":
+    def __enter__(self) -> RewriteTransaction:
         return self
 
     def clone_source(self) -> bool:

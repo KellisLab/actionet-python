@@ -51,7 +51,8 @@ import numbers
 import os
 import re
 import sys
-from typing import Any, Callable, NamedTuple, Optional, Union
+from collections.abc import Callable
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -68,10 +69,10 @@ _UNLIMITED_BYTES = 1 << 60
 # Parents to visit above the process's cgroup, at most.
 _MAX_CGROUP_DEPTH = 64
 
-ReadText = Callable[[str], Optional[str]]
+ReadText = Callable[[str], str | None]
 
 
-def _read_text(path: str) -> Optional[str]:
+def _read_text(path: str) -> str | None:
     """Contents of a small text file, or None if it cannot be read."""
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
@@ -80,7 +81,7 @@ def _read_text(path: str) -> Optional[str]:
         return None
 
 
-def _parse_meminfo(text: Optional[str]) -> dict[str, int]:
+def _parse_meminfo(text: str | None) -> dict[str, int]:
     """``/proc/meminfo`` as bytes per field."""
     fields: dict[str, int] = {}
     for line in (text or "").splitlines():
@@ -98,7 +99,7 @@ def _parse_meminfo(text: Optional[str]) -> dict[str, int]:
     return fields
 
 
-def _parse_limit(text: Optional[str]) -> Optional[int]:
+def _parse_limit(text: str | None) -> int | None:
     """A cgroup limit in bytes, or None for "max", no file, or a value that means no limit."""
     if text is None:
         return None
@@ -114,7 +115,7 @@ def _parse_limit(text: Optional[str]) -> Optional[int]:
     return limit
 
 
-def _parse_count(text: Optional[str]) -> Optional[int]:
+def _parse_count(text: str | None) -> int | None:
     if text is None:
         return None
     try:
@@ -124,7 +125,7 @@ def _parse_count(text: Optional[str]) -> Optional[int]:
     return value if value >= 0 else None
 
 
-def _parse_stat(text: Optional[str]) -> dict[str, int]:
+def _parse_stat(text: str | None) -> dict[str, int]:
     """``memory.stat``: one ``name value`` pair per line."""
     fields: dict[str, int] = {}
     for line in (text or "").splitlines():
@@ -152,7 +153,7 @@ class _CgroupMount(NamedTuple):
     mount_point: str
 
 
-def _cgroup_mounts(mountinfo: Optional[str]) -> list[_CgroupMount]:
+def _cgroup_mounts(mountinfo: str | None) -> list[_CgroupMount]:
     """The cgroup v2 mounts and the v1 mounts of the memory controller."""
     mounts: list[_CgroupMount] = []
     for line in (mountinfo or "").splitlines():
@@ -174,7 +175,7 @@ def _cgroup_mounts(mountinfo: Optional[str]) -> list[_CgroupMount]:
     return mounts
 
 
-def _own_cgroups(proc_cgroup: Optional[str]) -> dict[int, str]:
+def _own_cgroups(proc_cgroup: str | None) -> dict[int, str]:
     """The process's cgroup path per hierarchy kind: ``{2: path}`` and/or ``{1: path}`` (memory controller)."""
     paths: dict[int, str] = {}
     for line in (proc_cgroup or "").splitlines():
@@ -220,7 +221,7 @@ class CgroupLimit(NamedTuple):
     """One cgroup with a memory limit: the limit, and what is left of it now (None: unknown)."""
 
     limit: int
-    available: Optional[int]
+    available: int | None
     directory: str
 
 
@@ -268,7 +269,7 @@ def cgroup_memory_limits(read_text: ReadText = _read_text) -> list[CgroupLimit]:
     return limits
 
 
-def _windows_memory() -> Optional[tuple[int, int]]:
+def _windows_memory() -> tuple[int, int] | None:
     """``(physical, available)`` bytes from ``GlobalMemoryStatusEx``, or None."""
     try:
         import ctypes
@@ -295,7 +296,7 @@ def _windows_memory() -> Optional[tuple[int, int]]:
         return None
 
 
-def _psutil_memory() -> Optional[tuple[int, int]]:
+def _psutil_memory() -> tuple[int, int] | None:
     """``(physical, available)`` bytes from psutil, or None when it is not installed."""
     try:
         import psutil
@@ -306,7 +307,7 @@ def _psutil_memory() -> Optional[tuple[int, int]]:
         return None
 
 
-def _sysconf_physical() -> Optional[int]:
+def _sysconf_physical() -> int | None:
     try:
         pages = os.sysconf("SC_PHYS_PAGES")
         page_size = os.sysconf("SC_PAGE_SIZE")
@@ -317,7 +318,7 @@ def _sysconf_physical() -> Optional[int]:
     return int(pages) * int(page_size)
 
 
-def _fallback_memory() -> tuple[Optional[int], Optional[int]]:
+def _fallback_memory() -> tuple[int | None, int | None]:
     """``(physical, available)`` on a platform without ``/proc/meminfo``; either can be None."""
     if sys.platform == "win32":
         found = _windows_memory()
@@ -329,7 +330,7 @@ def _fallback_memory() -> tuple[Optional[int], Optional[int]]:
     return _sysconf_physical(), None
 
 
-def _address_space() -> Optional[tuple[int, Optional[int]]]:
+def _address_space() -> tuple[int, int | None] | None:
     """``(limit, used)`` bytes of address space when the process has an ``RLIMIT_AS``, else None.
 
     ``used`` is None when the size of the process cannot be read.
@@ -357,26 +358,26 @@ class MemoryState(NamedTuple):
     """What the budget is computed from, in bytes. None: unknown."""
 
     #: Physical memory of the machine.
-    physical: Optional[int]
+    physical: int | None
     #: The smallest of the physical memory, the cgroup limits and the address-space limit.
-    limit: Optional[int]
+    limit: int | None
     #: Memory that can be taken now without swapping, within those limits.
-    available: Optional[int]
+    available: int | None
     #: The smallest cgroup limit, if there is one.
-    cgroup_limit: Optional[int]
+    cgroup_limit: int | None
     #: ``RLIMIT_AS`` of the process, if it has one.
-    address_space_limit: Optional[int] = None
+    address_space_limit: int | None = None
 
 
 def memory_state(
     read_text: ReadText = _read_text,
-    fallback: Callable[[], tuple[Optional[int], Optional[int]]] = _fallback_memory,
-    address_space: Callable[[], Optional[tuple[int, Optional[int]]]] = _address_space,
+    fallback: Callable[[], tuple[int | None, int | None]] = _fallback_memory,
+    address_space: Callable[[], tuple[int, int | None] | None] = _address_space,
 ) -> MemoryState:
     """Memory limit and available memory of this process."""
     meminfo = _parse_meminfo(read_text("/proc/meminfo"))
-    physical: Optional[int] = meminfo.get("MemTotal")
-    available: Optional[int] = meminfo.get("MemAvailable")
+    physical: int | None = meminfo.get("MemTotal")
+    available: int | None = meminfo.get("MemAvailable")
     if physical is None:
         physical, available = fallback()
     elif available is None:
@@ -405,7 +406,7 @@ def memory_state(
                        address_space_limit=address_space_limit)
 
 
-def default_resident_budget_bytes(state: Optional[MemoryState] = None) -> int:
+def default_resident_budget_bytes(state: MemoryState | None = None) -> int:
     """The default budget: ``min(0.25 * limit, 0.5 * available)``, in bytes.
 
     Without a known limit it is 0. Without a known available memory it is a
@@ -421,7 +422,7 @@ def default_resident_budget_bytes(state: Optional[MemoryState] = None) -> int:
     return int(budget)
 
 
-def normalize_resident(resident: Any, *, name: str = "resident") -> Union[bool, str]:
+def normalize_resident(resident: Any, *, name: str = "resident") -> bool | str:
     """``False``, ``True`` or ``"auto"``; anything else raises ``ValueError``."""
     if isinstance(resident, (bool, np.bool_)):
         return bool(resident)
@@ -430,7 +431,7 @@ def normalize_resident(resident: Any, *, name: str = "resident") -> Union[bool, 
     raise ValueError(f"`{name}` must be True, False or 'auto', got {resident!r}")
 
 
-def _normalize_budget_bytes(resident_budget_bytes: Any, *, name: str) -> Optional[int]:
+def _normalize_budget_bytes(resident_budget_bytes: Any, *, name: str) -> int | None:
     if resident_budget_bytes is None:
         return None
     if isinstance(resident_budget_bytes, (bool, np.bool_)) or not isinstance(resident_budget_bytes, numbers.Integral):
@@ -449,9 +450,9 @@ def check_resident_arguments(resident: Any, resident_budget_bytes: Any = None) -
 
 def resolve_resident_budget(
     resident: Any = "auto",
-    resident_budget_bytes: Optional[int] = None,
+    resident_budget_bytes: int | None = None,
     *,
-    state: Optional[MemoryState] = None,
+    state: MemoryState | None = None,
 ) -> int:
     """Bytes of decoded blocks an operator may keep, for ``_core.create_backed_operator``.
 

@@ -1,7 +1,8 @@
 """Main ACTIONet pipeline functions."""
 
 import operator
-from typing import Optional, Literal
+from typing import Literal
+
 import numpy as np
 from anndata import AnnData
 
@@ -9,18 +10,6 @@ from ._progress import report_progress
 from .action import (
     run_action,
 )
-from .visualization import (
-    compute_node_colors,
-    layout_network,
-)
-from .visualization.layout import resolve_layout_engine
-from .network import (
-    build_network,
-    compute_network_centrality,
-    compute_network_diffusion,
-)
-from .tools import scale
-from .tools.anndata import require_copyable
 from .io.checkpoint import checkpoint_backed
 from .io.persist import (
     get_auto_persist,
@@ -28,8 +17,18 @@ from .io.persist import (
     is_writable_backed,
     set_auto_persist,
 )
-
-
+from .network import (
+    build_network,
+    compute_network_centrality,
+    compute_network_diffusion,
+)
+from .tools import scale
+from .tools.anndata import require_copyable
+from .visualization import (
+    compute_node_colors,
+    layout_network,
+)
+from .visualization.layout import resolve_layout_engine
 
 # run_actionet's layout methods; leopold and leopold2 need per-cell coefficients it does not pass.
 _LAYOUT_METHODS = ("umap", "tumap", "largevis")
@@ -53,9 +52,9 @@ def run_actionet(
     network_metric: Literal["jsd", "l2", "ip"] = "jsd",
     network_algorithm: Literal["k*nn", "knn"] = "k*nn",
     network_density: float = 1.0,
-    network_M: Optional[int] = None,
-    network_ef_construction: Optional[int] = None,
-    network_ef: Optional[int] = None,
+    network_M: int | None = None,
+    network_ef_construction: int | None = None,
+    network_ef: int | None = None,
     network_k: int = 100,
     mutual_edges_only: bool = True,
     layout_method: Literal["umap", "tumap", "largevis"] = "umap",
@@ -70,8 +69,8 @@ def run_actionet(
     inplace: bool = True,
     network_deterministic: bool = False,
     verbose: bool = True,
-    layout_engine: Optional[Literal["uwot", "actionet"]] = None,
-) -> Optional[AnnData]:
+    layout_engine: Literal["uwot", "actionet"] | None = None,
+) -> AnnData | None:
     """Run the ACTIONet workflow on a kernel reduction: archetypes, cell network and layouts.
 
     The steps run in this order, each with the settings below:

@@ -233,8 +233,8 @@ def backed_view_selection(
 
     return (
         parent,
-        _indices(getattr(adata, "_oidx"), parent.n_obs),
-        _indices(getattr(adata, "_vidx"), parent.n_vars),
+        _indices(adata._oidx, parent.n_obs),
+        _indices(adata._vidx, parent.n_vars),
     )
 
 

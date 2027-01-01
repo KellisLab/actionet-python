@@ -1,6 +1,6 @@
 """Construction of the cell network from a cells x features matrix (HNSW search)."""
 
-from typing import Literal, Optional
+from typing import Literal
 
 import numpy as np
 import scipy.sparse as sp
@@ -10,7 +10,7 @@ from .. import _core
 from ..io.persist import persist_updates
 
 
-def _check_hnsw_param(name: str, value) -> Optional[int]:
+def _check_hnsw_param(name: str, value) -> int | None:
     if value is None:
         return None
     if isinstance(value, (bool, np.bool_)):
@@ -32,9 +32,9 @@ def _build_network_matrix(
     density: float = 1.0,
     n_threads: int = 0,
     mutual_edges_only: bool = True,
-    M: Optional[int] = None,
-    ef_construction: Optional[int] = None,
-    ef: Optional[int] = None,
+    M: int | None = None,
+    ef_construction: int | None = None,
+    ef: int | None = None,
     k: int = 10,
     deterministic: bool = False,
     verbose: bool = True,
@@ -66,16 +66,16 @@ def build_network(
     density: float = 1.0,
     n_threads: int = 0,
     mutual_edges_only: bool = True,
-    M: Optional[int] = None,
-    ef_construction: Optional[int] = None,
-    ef: Optional[int] = None,
+    M: int | None = None,
+    ef_construction: int | None = None,
+    ef: int | None = None,
     k: int = 10,
     obsm_key: str = "H_stacked",
     key_added: str = "actionet",
     inplace: bool = True,
     deterministic: bool = False,
     verbose: bool = True,
-) -> Optional[AnnData]:
+) -> AnnData | None:
     """Build the cell network from the archetype memberships of the cells.
 
     Each cell is joined to its nearest neighbors in `adata.obsm[obsm_key]`, found with an

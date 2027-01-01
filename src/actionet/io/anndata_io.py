@@ -1,8 +1,8 @@
 """Collect the annotations of an AnnData object, and check them before they are written."""
 
+import h5py
 import numpy as np
 import pandas as pd
-import h5py
 from scipy import sparse
 
 from .._warnings import warn
@@ -11,7 +11,6 @@ from .backed_adapter import is_file_handle
 
 class ValidationError(Exception):
     """Raised when data validation fails."""
-    pass
 
 
 def copy_h5_attrs(src, dst) -> None:

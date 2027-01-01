@@ -1,6 +1,5 @@
 """Total-count normalization for AnnData (in-memory and backed)."""
 
-from typing import Optional
 
 import h5py
 import numpy as np
@@ -24,7 +23,6 @@ from ..io.native_h5ad import (
 )
 from ..io.rewrite import run_rewrite
 
-
 #: Stored entries that the Python engine normalizes at a time.
 _ENTRIES_PER_PIECE = 1 << 24
 
@@ -47,7 +45,7 @@ def normalize_anndata(
     adata: AnnData,
     target_sum: float = 1e4,
     log_transform: bool = True,
-    log_base: Optional[float] = None,
+    log_base: float | None = None,
     pseudocount: float = 1.0,
     layer: str | None = None,
     backed_chunk_size: int = DEFAULT_BACKED_READ_CHUNK_SIZE,
@@ -55,7 +53,7 @@ def normalize_anndata(
     inplace: bool = True,
     layer_added: str | None = None,
     backed_write_chunk_size: int | None = None,
-) -> Optional[AnnData]:
+) -> AnnData | None:
     """Scale every cell to the same total count, then log-transform the values.
 
     Each value is divided by the total of its cell and multiplied by `target_sum`; a cell whose
@@ -192,7 +190,7 @@ def normalize_anndata(
     return adata
 
 
-def _apply_log_transform(arr, pseudocount: float, log_scale: Optional[float]) -> None:
+def _apply_log_transform(arr, pseudocount: float, log_scale: float | None) -> None:
     """In-place log transform: ``log(arr + pseudocount) / log(base)``.
 
     With a *pseudocount* of 1.0 (the default) it is ``np.log1p``, exact for small values. Zeros stay
@@ -212,7 +210,7 @@ def _normalize_matrix_in_memory(
     matrix,
     target_sum: float,
     log_transform: bool,
-    log_base: Optional[float],
+    log_base: float | None,
     pseudocount: float = 1.0,
 ):
     """Return a normalized in-memory copy of ``matrix``.
@@ -307,7 +305,7 @@ def _normalize_backed(
     *,
     target_sum: float,
     log_transform: bool,
-    log_base: Optional[float],
+    log_base: float | None,
     pseudocount: float,
     layer_added: str | None,
     read_chunk_size: int,

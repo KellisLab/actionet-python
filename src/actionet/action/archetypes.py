@@ -1,13 +1,13 @@
 """The steps of ACTION, and label propagation and centrality on the cell network."""
 
-from typing import Optional, List, Union
+
 import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
 
-from .._warnings import warn
 from .. import _core
+from .._warnings import warn
 from ..io.persist import persist_updates
 
 
@@ -361,8 +361,8 @@ def run_spa(
 
 
 def _resolve_fixed_labels(
-    fixed_labels: Union[np.ndarray, pd.Series, pd.Index, List],
-    adata: Optional[AnnData],
+    fixed_labels: np.ndarray | pd.Series | pd.Index | list,
+    adata: AnnData | None,
 ) -> np.ndarray:
     """Normalize fixed_labels to a 0-indexed integer position array."""
     arr = np.asarray(fixed_labels)
@@ -424,19 +424,19 @@ def _propagate_labels(G, labels, *, lambda_param, iterations, sig_threshold, fix
 
 
 def run_label_propagation(
-    X: Union[AnnData, sp.spmatrix],
-    initial_labels: Union[str, np.ndarray, pd.Series, List],
+    X: AnnData | sp.spmatrix,
+    initial_labels: str | np.ndarray | pd.Series | list,
     network_key: str = "actionet",
     lambda_param: float = 1.0,
     iterations: int = 3,
     sig_threshold: float = 3.0,
-    fixed_labels: Optional[Union[np.ndarray, pd.Series, pd.Index, List]] = None,
+    fixed_labels: np.ndarray | pd.Series | pd.Index | list | None = None,
     n_threads: int = 0,
     key_added: str = "propagated_labels",
     return_raw: bool = False,
     inplace: bool = True,
     verbose: bool = True,
-) -> Optional[Union[AnnData, np.ndarray]]:
+) -> AnnData | np.ndarray | None:
     """Propagate cell labels over the cell network.
 
     In each iteration, every cell takes the label that is most enriched among its neighbors, if
@@ -541,7 +541,7 @@ def run_label_propagation(
 
 def compute_archetype_centrality(
     adata: AnnData,
-    assignments: Union[str, np.ndarray],
+    assignments: str | np.ndarray,
     network_key: str = "actionet",
     key_added: str = "centrality",
     n_threads: int = 0,

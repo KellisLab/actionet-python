@@ -8,8 +8,8 @@ produce identical index mappings.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
@@ -70,7 +70,7 @@ def build_first_occurrence_lookup(labels: Sequence) -> dict:
 
 def resolve_feature_space(
     adata: AnnData,
-    features_use: Optional[str] = None,
+    features_use: str | None = None,
     *,
     context: str = "",
 ) -> FeatureSpace:
@@ -129,18 +129,18 @@ def resolve_feature_space(
 class ResolvedFeatures:
     """Result of matching requested feature names against a FeatureSpace."""
 
-    matched_names: List[str]
+    matched_names: list[str]
     """Feature names that were found, in first-request order (deduplicated)."""
 
     matched_indices: np.ndarray
     """Corresponding column indices (int64), same length as *matched_names*."""
 
-    missing_names: List[str]
+    missing_names: list[str]
     """Requested names that were not found."""
 
 
 def resolve_requested_features(
-    requested: Union[str, Sequence[str]],
+    requested: str | Sequence[str],
     space: FeatureSpace,
     *,
     context: str = "",

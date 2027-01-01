@@ -1,18 +1,18 @@
 """Network centrality measures (coreness, PageRank, and label-aware variants)."""
 
-from typing import Literal, Optional, Tuple, Union
+from typing import Literal
 
 import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
 
-from .._warnings import warn
 from .. import _core
+from .._warnings import warn
 from ..io.persist import persist_updates
 
 
-def _encode_labels(raw_labels, n_cells: int) -> Tuple[np.ndarray, np.ndarray, int]:
+def _encode_labels(raw_labels, n_cells: int) -> tuple[np.ndarray, np.ndarray, int]:
     """Encode labels as dense group codes ``0..n_groups-1``.
 
     Cells with a missing label get the sentinel code ``n_groups``. Returns
@@ -39,18 +39,18 @@ def _encode_labels(raw_labels, n_cells: int) -> Tuple[np.ndarray, np.ndarray, in
 
 
 def compute_network_centrality(
-    X: Union[AnnData, sp.spmatrix],
+    X: AnnData | sp.spmatrix,
     algorithm: Literal["coreness", "pagerank", "local_coreness", "local_pagerank"] = "coreness",
-    labels: Union[str, np.ndarray, None] = None,
+    labels: str | np.ndarray | None = None,
     alpha: float = 0.9,
     max_iter: int = 5,
     tol: float = 1e-8,
     n_threads: int = 0,
     network_key: str = "actionet",
-    key_added: Optional[str] = None,
+    key_added: str | None = None,
     return_raw: bool = False,
     inplace: bool = True,
-) -> Optional[Union[AnnData, np.ndarray]]:
+) -> AnnData | np.ndarray | None:
     """Score the centrality of each cell in the cell network.
 
     Parameters
@@ -150,8 +150,8 @@ def compute_network_centrality(
                 f"'labels' is required when algorithm='{algorithm}'."
             )
 
-    assignments: Optional[np.ndarray] = None
-    missing: Optional[np.ndarray] = None
+    assignments: np.ndarray | None = None
+    missing: np.ndarray | None = None
     n_groups = 0
     if labels is not None:
         if isinstance(labels, str):

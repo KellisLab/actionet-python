@@ -7,8 +7,9 @@ thresholds post-hoc without refitting.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal, Optional, Sequence, Union
+from typing import Any, Literal, Union
 
 import numpy as np
 import pandas as pd
@@ -17,9 +18,8 @@ from anndata import AnnData
 
 from .. import _core
 from ..io.matrix_source import MatrixSource
-from .anndata import anndata_to_matrix
 from ..io.operator import open_backed_operator_for
-
+from .anndata import anndata_to_matrix
 
 ArrayLike1D = Union[np.ndarray, Sequence[float]]
 ThresholdMethod = Literal["quantile", "equal_density", "valley"]
@@ -32,11 +32,11 @@ class _ResolvedInput:
     kind: Literal["sparse", "operator"]
     data: Any
     n_guides: int
-    guide_names: Optional[np.ndarray]
+    guide_names: np.ndarray | None
     _exit_stack: list = field(default_factory=list, repr=False)
 
 
-def _as_float64_1d(x: ArrayLike1D, *, name: str, expected_len: Optional[int] = None) -> np.ndarray:
+def _as_float64_1d(x: ArrayLike1D, *, name: str, expected_len: int | None = None) -> np.ndarray:
     """Coerce *x* to a contiguous float64 1-D array, optionally length-checked."""
     arr = np.asarray(x, dtype=np.float64).reshape(-1)
     if expected_len is not None and arr.size != expected_len:
@@ -72,13 +72,13 @@ def _fit_uses_log10p1(fits: dict) -> bool:
 
 
 def _resolve_input(
-    X: Union[AnnData, sp.spmatrix, np.ndarray, Any],
+    X: AnnData | sp.spmatrix | np.ndarray | Any,
     *,
-    layer: Optional[str],
+    layer: str | None,
     backed_chunk_size: int,
     n_threads: int,
     context: str,
-    guide_names: Optional[Sequence[str]] = None,
+    guide_names: Sequence[str] | None = None,
 ) -> _ResolvedInput:
     """Normalise heterogeneous input into a ``_ResolvedInput``.
 
@@ -302,10 +302,10 @@ def _dress_fit_result(
 
 
 def fit_guides_gmm(
-    X: Union[AnnData, sp.spmatrix, np.ndarray, Any],
+    X: AnnData | sp.spmatrix | np.ndarray | Any,
     *,
-    layer: Optional[str] = None,
-    guide_names: Optional[Sequence[str]] = None,
+    layer: str | None = None,
+    guide_names: Sequence[str] | None = None,
     min_points: int = 5,
     min_counts: float = 10.0,
     n_init: int = 8,
@@ -651,16 +651,16 @@ def sweep_guide_thresholds(
 
 
 def guide_call_gmm(
-    X: Union[AnnData, sp.spmatrix, np.ndarray, Any],
+    X: AnnData | sp.spmatrix | np.ndarray | Any,
     *,
-    layer: Optional[str] = None,
-    guide_names: Optional[Sequence[str]] = None,
+    layer: str | None = None,
+    guide_names: Sequence[str] | None = None,
     method: ThresholdMethod = "quantile",
     bg_quantile: float = 0.99,
     fg_quantile: float = 0.01,
     valley_grid_size: int = 256,
-    background_thresholds: Optional[ArrayLike1D] = None,
-    foreground_thresholds: Optional[ArrayLike1D] = None,
+    background_thresholds: ArrayLike1D | None = None,
+    foreground_thresholds: ArrayLike1D | None = None,
     threshold_scale: ThresholdScale = "raw",
     result_mode: ResultMode = "auto",
     return_fits: bool = False,
@@ -797,9 +797,9 @@ def guide_call_gmm(
         given = {"background": background_thresholds, "foreground": foreground_thresholds}
         explicit_thresholds = all(values is not None for values in given.values())
 
-        bg_raw: Optional[np.ndarray] = None
-        fg_raw: Optional[np.ndarray] = None
-        threshold_table: Optional[pd.DataFrame] = None
+        bg_raw: np.ndarray | None = None
+        fg_raw: np.ndarray | None = None
+        threshold_table: pd.DataFrame | None = None
 
         if threshold_scale not in ("raw", "transformed"):
             raise ValueError("threshold_scale must be 'raw' or 'transformed'")
@@ -817,7 +817,7 @@ def guide_call_gmm(
         if explicit_thresholds and mode in {"auto", "simple"} and not return_fits:
             needs_fit = False
 
-        fits: Optional[dict] = None
+        fits: dict | None = None
         if needs_fit:
             raw_fits = _fit_from_resolved(
                 resolved,

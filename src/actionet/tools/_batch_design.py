@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Optional, Sequence, Union
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
 import scipy.linalg
 from anndata import AnnData
 
-from .._warnings import warn
 from .. import _core
+from .._warnings import warn
 from ..io.persist import persist_updates
 
 # Matches kRankRelTol in libactionet utils_decomp.hpp.
@@ -64,7 +65,7 @@ def _obs_labels(adata: AnnData, key: str, param: str) -> tuple[np.ndarray, np.nd
     return _factorize_labels(adata.obs[key], f"adata.obs['{key}']", adata.n_obs)
 
 
-def _strata_keys(strata_key: Optional[Union[str, Sequence[str]]]) -> Optional[list[str]]:
+def _strata_keys(strata_key: str | Sequence[str] | None) -> list[str] | None:
     if strata_key is None:
         return None
     keys = [strata_key] if isinstance(strata_key, str) else list(strata_key)
@@ -83,7 +84,7 @@ def _strata_codes(adata: AnnData, keys: list[str]) -> tuple[np.ndarray, int]:
     return codes, int(codes.max()) + 1
 
 
-def _coerce_depth(depth: Union[str, np.ndarray, pd.Series], adata: AnnData) -> np.ndarray:
+def _coerce_depth(depth: str | np.ndarray | pd.Series, adata: AnnData) -> np.ndarray:
     """Validate and convert *depth* (obs column name or 1D/(n, 1) array-like) to finite float64."""
     n = adata.n_obs
     if isinstance(depth, str):
@@ -113,7 +114,7 @@ def _coerce_depth(depth: Union[str, np.ndarray, pd.Series], adata: AnnData) -> n
     return depth_values
 
 
-def _dominance_thresholds(max_batch_frac: Optional[float], batch_sizes: np.ndarray) -> np.ndarray:
+def _dominance_thresholds(max_batch_frac: float | None, batch_sizes: np.ndarray) -> np.ndarray:
     """Fraction of a group above which each batch dominates it.
 
     ``max_batch_frac`` (0.3 if None), but at least 1.5 times the share of the batch in all cells
@@ -178,8 +179,8 @@ class _WithinGroupDesign:
     batch: np.ndarray  # batch code per cell
     group: np.ndarray  # group code per cell
     batch_frac: np.ndarray  # share of each batch in each group (groups x batches)
-    depth: Optional[np.ndarray] = None  # per cell, centred within groups
-    basis: Optional[np.ndarray] = None  # orthonormal columns (cells x r)
+    depth: np.ndarray | None = None  # per cell, centred within groups
+    basis: np.ndarray | None = None  # orthonormal columns (cells x r)
 
     @property
     def n_columns(self) -> int:
@@ -229,8 +230,8 @@ def estimate_batch_groups(
     resolution: float = 0.05,
     distance_metric: Literal["l2", "ip", "jsd"] = "l2",
     n_threads: int = 0,
-    random_state: Optional[int] = 0,
-    key_added: Optional[str] = None,
+    random_state: int | None = 0,
+    key_added: str | None = None,
     verbose: bool = False,
 ) -> np.ndarray:
     """Estimate coarse groups of cells for a batch correction within groups.
@@ -326,13 +327,13 @@ def estimate_batch_groups(
 def _batch_design(
     adata: AnnData,
     batch_key: str,
-    groups: Optional[Union[str, np.ndarray]] = None,
-    strata_key: Optional[Union[str, Sequence[str]]] = None,
-    depth: Optional[Union[str, np.ndarray]] = None,
-    max_batch_frac: Optional[float] = 0.3,
+    groups: str | np.ndarray | None = None,
+    strata_key: str | Sequence[str] | None = None,
+    depth: str | np.ndarray | None = None,
+    max_batch_frac: float | None = 0.3,
     reduction_key: str = "action",
     decorrelate_from_reduction: bool = False,
-    group_kwargs: Optional[dict] = None,
+    group_kwargs: dict | None = None,
     *,
     _persist_group_key: bool = True,
 ) -> tuple[_WithinGroupDesign, dict[str, Any]]:
@@ -356,7 +357,7 @@ def _batch_design(
     thresholds = _dominance_thresholds(max_batch_frac, np.bincount(b_codes, minlength=n_batches))
 
     # --- Resolve cluster labels ---
-    deferred_group_key: Optional[tuple[str, np.ndarray]] = None
+    deferred_group_key: tuple[str, np.ndarray] | None = None
     if groups is None:
         groups_source = "none"
         c_codes = np.zeros(n, dtype=np.int64)
@@ -381,7 +382,7 @@ def _batch_design(
     n_clusters = c_names.shape[0]
 
     # --- Check that clusters cut across batches (before strata, which batches may nest in) ---
-    confounding: Optional[dict[str, Any]] = None
+    confounding: dict[str, Any] | None = None
     if n_clusters > 1:
         counts = np.bincount(c_codes * n_batches + b_codes, minlength=n_clusters * n_batches)
         counts = counts.reshape(n_clusters, n_batches)
@@ -440,7 +441,7 @@ def _batch_design(
     g_sizes = np.bincount(g_codes, minlength=n_groups).astype(float)
 
     # --- Batch one-hots (and optional depth) centred within groups ---
-    depth_values: Optional[np.ndarray] = None
+    depth_values: np.ndarray | None = None
     if depth is not None:
         depth_values = _coerce_depth(depth, adata)
 
@@ -455,7 +456,7 @@ def _batch_design(
     # direction and the mean expression, which both track depth. This is the constraint of the
     # original prototype design (context/DECISIONS.md, "Orthogonalization basis and within-group
     # designs").
-    basis: Optional[np.ndarray] = None
+    basis: np.ndarray | None = None
     if decorrelate_from_reduction:
         b_key = f"{reduction_key}_B"
         if b_key not in adata.obsm:
@@ -483,14 +484,14 @@ def _batch_design(
 def build_batch_design(
     adata: AnnData,
     batch_key: str,
-    groups: Optional[Union[str, np.ndarray]] = None,
-    strata_key: Optional[Union[str, Sequence[str]]] = None,
-    depth: Optional[Union[str, np.ndarray]] = None,
-    max_batch_frac: Optional[float] = 0.3,
+    groups: str | np.ndarray | None = None,
+    strata_key: str | Sequence[str] | None = None,
+    depth: str | np.ndarray | None = None,
+    max_batch_frac: float | None = 0.3,
     reduction_key: str = "action",
     decorrelate_from_reduction: bool = False,
-    group_kwargs: Optional[dict] = None,
-    key_added: Optional[str] = None,
+    group_kwargs: dict | None = None,
+    key_added: str | None = None,
 ) -> np.ndarray:
     """Build a design matrix that compares batches only within groups of cells.
 
