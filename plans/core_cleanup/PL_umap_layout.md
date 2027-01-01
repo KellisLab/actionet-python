@@ -112,8 +112,8 @@ Files removed in Stage 3, all under `src/libactionet/`:
   `include/visualization/OptimizerArgs.hpp`.
 - `src/visualization/find_ab.cpp` and `include/visualization/find_ab.hpp`, from umappp, which is
   itself a port of uwot.
-- **Added 2026-12-31:** `_EXCLUDE/extra/visualization_ext.cc`. It uses `uwot::Coords`. It is tracked
-  but not built.
+- **Added 2026-12-31:** `_EXCLUDE/extra/visualization_ext.cc` and its header `visualization_ext.h`.
+  The `.cc` uses `uwot::Coords`. Both are tracked but not built. The clean room leaves out all of `_EXCLUDE/`.
 - `include/extern/pcg/`. Only `_uwot_rng.hpp` uses it. Its `vendor/vendored.toml` entry goes with the
   files, and so does the entry of `uwot`.
 
