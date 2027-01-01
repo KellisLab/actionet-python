@@ -4,12 +4,17 @@ Found while the docstrings were rewritten from the code (branch `docs-cleanup`, 
 fixed: the cleanup changed only docstrings and comments. The docstrings describe the code as it
 is, so fixing an item below may need a docstring update too.
 
+Items marked **Fixed** or **Deferred** below were handled after the cleanup, one commit each, with
+a regression test in `tests/`.
+
 ## Most important
 
 - **Stale `LazyTransform` applied silently (correctness).** A transform used once, then `X`
   normalized in place (same shape, dtype and number of values): the next use applies the old row
   scales without an error (reproduced). The fingerprint holds only path, shape, dtype and nnz, and
   the sampled row sums are checked only on first use (`_validated`).
+  **Fixed:** the sampled row sums are checked on every use (`_validated` is gone); test
+  `tests/backed/test_lazy_transform_cache.py::test_lazy_transform_refuses_x_normalized_in_place_after_use`.
 - **Default keys disagree.** `plot_umap*` and `plot_feature_expression*` default to
   `basis="umap_2d_actionet"` (written by `run_actionet`), while `layout_network` writes
   `obsm["X_umap"]`. `compute_node_colors` writes `colors_{embedding_key}`, while `plot_umap`'s
@@ -87,7 +92,7 @@ is, so fixing an item below may need a docstring update too.
 - network/__init__.py module docstring: "Python mirror of libactionet's C++ network/ module".
 
 ## All findings: io group
-- BUG (correctness): a stale LazyTransform can be applied silently. Used once, then X normalized in place (same shape, dtype, nnz): the next use applies the old row scales without error (reproduced). The fingerprint holds only path, shape, dtype, nnz, and the sampled sums are checked only on first use (_validated).
+- BUG (correctness): a stale LazyTransform can be applied silently. Used once, then X normalized in place (same shape, dtype, nnz): the next use applies the old row scales without error (reproduced). The fingerprint holds only path, shape, dtype, nnz, and the sampled sums are checked only on first use (_validated). **Fixed** (see Most important).
 - set_auto_persist on a view does nothing, silently (stores the view's id; get_auto_persist looks up the parent).
 - create_lazy_transform accepts a view of a backed object; every consumer then rejects it.
 - Lazy parameter errors name old parameters (lazy_target_sum, lazy_log_base, lazy_pseudocount, "lazy_logcounts=True", "Stage-1 lazy logcounts").

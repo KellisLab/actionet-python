@@ -44,8 +44,8 @@ class LazyTransform:
         Largest number of rows read at a time to sum the cells of a dense matrix. A sparse
         matrix is summed in one pass over its stored values.
     validation_samples : int
-        Number of cells, evenly spaced, whose sums are checked against the file the first time
-        the transform is used.
+        Number of cells, evenly spaced, whose sums are checked against the file each time the
+        transform is used.
 
     Attributes
     ----------
@@ -65,10 +65,10 @@ class LazyTransform:
     ([lazy transforms][lazy-transforms]).
 
     A transform belongs to the matrix it was created for. A function that uses it raises
-    `ValueError` for the matrix of another file, or if the matrix now has another shape, dtype
-    or number of stored values (after a subset, for example). Changed values are detected only
-    the first time the transform is used: create a new one after `X` changed, for example by
-    [`normalize_anndata`][actionet.normalize_anndata].
+    `ValueError` for the matrix of another file, if the matrix now has another shape, dtype or
+    number of stored values (after a subset, for example), or if the sums of the sampled cells
+    changed (after [`normalize_anndata`][actionet.normalize_anndata], for example). A change of
+    other cells only is not detected: create a new transform after `X` changed.
     """
 
     def __init__(
@@ -129,8 +129,6 @@ class LazyTransform:
         self.validation_row_indices = np.ascontiguousarray(sample_indices, dtype=np.int64)
         self.validation_row_sums = np.ascontiguousarray(sample_row_sums, dtype=np.float64)
 
-        self._validated = False
-
 
 def create_lazy_transform(
     adata: AnnData,
@@ -168,8 +166,8 @@ def create_lazy_transform(
         Largest number of rows read at a time to sum the cells of a dense matrix. A sparse
         matrix is summed in one pass over its stored values.
     validation_samples : int
-        Number of cells, evenly spaced, whose sums are checked against the file the first time
-        the transform is used.
+        Number of cells, evenly spaced, whose sums are checked against the file each time the
+        transform is used.
 
     Returns
     -------
@@ -193,10 +191,10 @@ def create_lazy_transform(
     Notes
     -----
     A transform belongs to the matrix it was created for. A function that uses it raises
-    `ValueError` for the matrix of another file, or if the matrix now has another shape, dtype
-    or number of stored values (after a subset, for example). Changed values are detected only
-    the first time the transform is used: create a new one after `X` changed, for example by
-    [`normalize_anndata`][actionet.normalize_anndata].
+    `ValueError` for the matrix of another file, if the matrix now has another shape, dtype or
+    number of stored values (after a subset, for example), or if the sums of the sampled cells
+    changed (after [`normalize_anndata`][actionet.normalize_anndata], for example). A change of
+    other cells only is not detected: create a new transform after `X` changed.
 
     The transform is not saved: in a new session, create it again, with the arguments recorded
     in `adata.uns[key_added]`.
@@ -439,25 +437,23 @@ def _resolve_lazy_backed_transform(
             "Recreate the lazy transform."
         )
 
-    # The sampled row sums are compared once per transform. A later change of the values that
-    # keeps shape, dtype and nnz (normalize_anndata in place) passes the fingerprint and is not
-    # detected.
-    if not lazy_transform._validated:
-        indices = np.asarray(lazy_transform.validation_row_indices, dtype=np.int64)
-        expected = np.asarray(lazy_transform.validation_row_sums, dtype=np.float64)
-        if indices.size != expected.size:
+    # The sampled row sums are compared on every use: a change of the values that keeps shape,
+    # dtype and nnz (normalize_anndata in place) passes the fingerprint, and the stale row scales
+    # would be applied without an error. Reading the sampled rows costs little next to a solve.
+    indices = np.asarray(lazy_transform.validation_row_indices, dtype=np.int64)
+    expected = np.asarray(lazy_transform.validation_row_sums, dtype=np.float64)
+    if indices.size != expected.size:
+        raise ValueError(
+            "Lazy transform validation state is corrupt (sample index/row-sum size mismatch). "
+            "Recreate the lazy transform."
+        )
+    if indices.size > 0:
+        observed = source.row_sums(row_indices=indices)
+        if not np.allclose(observed, expected, rtol=1e-8, atol=1e-8):
             raise ValueError(
-                "Lazy transform validation state is corrupt (sample index/row-sum size mismatch). "
-                "Recreate the lazy transform."
+                "Lazy transform validation failed: sampled source rows changed since "
+                "transform initialization. Recreate the lazy transform."
             )
-        if indices.size > 0:
-            observed = source.row_sums(row_indices=indices)
-            if not np.allclose(observed, expected, rtol=1e-8, atol=1e-8):
-                raise ValueError(
-                    "Lazy transform validation failed: sampled source rows changed since "
-                    "transform initialization. Recreate the lazy transform."
-                )
-        lazy_transform._validated = True
 
     return (
         np.ascontiguousarray(row_scale_factors, dtype=np.float64),

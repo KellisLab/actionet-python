@@ -287,3 +287,5 @@ started.
 - Integer cluster labels are compacted: specificity has one column per distinct non-negative
   label, in ascending order, and `annotate_clusters` returns those labels as `cluster_names`.
   Earlier versions had a column for every integer from 0 to the largest label.
+- A `LazyTransform` checks the sums of its sampled cells on every use, not only the first: after
+  `X` is normalized in place, the next use raises `ValueError` instead of applying the old scales.
