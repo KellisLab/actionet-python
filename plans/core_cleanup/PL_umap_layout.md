@@ -1,5 +1,10 @@
 # PL - An independent UMAP layout beside uwot (feature branch; uwot removed later)
 
+**Status (2027-01-01):** Stage 1 near its end. The PL.5 gate passed on macOS and the maintainer
+signed off on internal use (2027-01-01); PL.6 is in progress, with the defaults decided after the
+gate ("PL.6 defaults"). Open in Stage 1: the Linux check ([PL_LINUX_CHECK.md](linux_mkl/PL_LINUX_CHECK.md)),
+which needs the branch pushed.
+
 **Status (2026-12-31):** Stage 1 started. On 2026-12-31 the user restructured PL from a replacement
 into a feature. The new engine is built on its own branch and runs beside uwot. uwot stays intact, is
 the default, and is removed only after the new engine has been used in real work. The branch is for
@@ -71,9 +76,50 @@ Line numbers below were taken at parent `2c7c20d` and libactionet `ccd4325`. Re-
 - **The spec's open questions** (after both spec reviews; spec §2.5):
   - Q1: batch attraction factor 2 by default, the balance of umap-learn and of the in-place mode. PL.5
     also measures factor 1, through the private benchmark switch `ACTIONET_LAYOUT_ATTRACTION_SCALE`,
-    which goes once PL.5 fixes the value.
+    which goes once PL.5 fixes the value. **Fixed at 2** after the gate (2027-01-01); the switch is
+    removed in PL.6.
   - Q2: `largevis` as the spec has it: clip 4, uniform negatives, γ = `repulsion_strength`.
   - Q3-Q9: accepted as the spec wrote them.
+
+### PL.6 defaults (user, 2027-01-01)
+
+Decided after the PL.5 gate and its addendum (`tests/benchmark_results/core_cleanup/PL_gate/`,
+`addendum/README.md`). The engine changes come from a clean-room agent, with spec revision 4.
+
+- **Attraction factor 2**, fixed; `ACTIONET_LAYOUT_ATTRACTION_SCALE` is removed. Factor 2 stays within
+  0.0023 of uwot in every gate row; factor 1 passes too but with less slack (+0.0064 against +0.0094).
+- **No batch SGD.** Batch mode uses Adam; `opt_method="sgd"` with `batch=True` raises `ValueError` with
+  the new engine. At the default step batch SGD fails every gate row, in both engines (25k 2D label
+  purity 0.557 and 0.556 against 0.994); at a step of 0.01 it reaches 0.971 and 0.972; it is no faster
+  than Adam (interleaved timing within noise). uwot keeps it until Stage 3.
+- **`approx_pow` has no effect** with the new engine: it always computes the power exactly (no
+  consistent speed difference, quality within 0.0005; spec §5.5). The keyword stays for uwot and for
+  callers that pass it (the Perturb-seq pipeline); it is recorded for uwot only. At removal it
+  becomes a deprecated no-op.
+- **In-place mode stays an opt-in** (`batch=False`, SGD). Against uwot's in-place mode it is at least as
+  good (neighborhood preservation clearly higher) and 1.2-1.4x slower at 14 threads, the one
+  configuration where the new engine is slower. Its speed is not worked on unless field tests use it;
+  whether it survives Stage 3 depends on that.
+- **`run_actionet` runs 200 epochs with the new engine** (`layout_epochs=None`: 200 in 2D, 100 in 3D);
+  uwot keeps 100 and 50, so its layouts do not change. In batch mode each cell moves once per epoch:
+  at 200k cells 100 epochs leave the 2D layout unconverged in both engines (label purity 0.960 against
+  0.998 at 200), and 200 epochs beat 100 on every dataset and metric, while 500 add little (measured on
+  the new engine, 14 threads, seeds 0-2):
+
+  | 2D epochs | small_full NP / trust. | 25k NP / purity | 200k purity / trust. | 200k wall s (seed 0) |
+  |---|---|---|---|---|
+  | 100 | 0.2524 / 0.9635 | 0.1483 / 0.9937 | 0.9602 / 0.9486 | 25.6 |
+  | 200 | 0.2665 / 0.9673 | 0.1572 / 0.9971 | 0.9978 / 0.9697 | 51.6 |
+  | 500 | 0.2691 / 0.9674 | 0.1620 / 0.9973 | 0.9983 / 0.9707 | 152.7 (under load) |
+
+  The atlas (1.48M cells) is measured at 200 and 400 epochs in the Linux check before the default is
+  final for very large data.
+- **Default keys** (user, 2027-01-01, on `dev-core-cleanup`): `layout_network` writes
+  `f"{method}_{n_components}d_{network_key}"` and `compute_node_colors` `"colors_actionet"`, the keys of
+  `run_actionet` and the plots (`context/DECISIONS.md`, "Default layout and color keys are those of
+  `run_actionet`").
+- `run_actionet` checks its layout arguments before step 1, and its 3D layout gets at least one epoch
+  (two docs-cleanup findings).
 
 ## What changed on 2026-12-31
 
@@ -267,13 +313,20 @@ The docs cleanup (branch `docs-cleanup`) rewrote every public docstring except t
   `key_added=None` and its `key_added` docstring entry, and a parameter record in `uns` uses the
   resolved key (`context/DECISIONS.md`, "Default layout and color keys are those of `run_actionet`").
 - `run_actionet(layout_epochs=1)` gives the 3D layout `layout_epochs // 2 = 0` epochs, which the core
-  reads as automatic (500 or 200), more than the 2D layout gets.
+  reads as automatic (500 or 200), more than the 2D layout gets. **Fixed** in PL.6: the 3D layout gets
+  `max(1, layout_epochs // 2)`, and `0` stays automatic for both.
 - `run_actionet` checks `layout_method` and a one-column `layout_init_key` only at step 5, after
-  the earlier steps have written their results.
+  the earlier steps have written their results. **Fixed** in PL.6: `layout_method`, `layout_epochs`,
+  `layout_engine` and the shape of `layout_init_key` are checked before step 1
+  (`tests/test_run_actionet_layout.py`).
 - `layout_network` prints "Optimization finished" whatever `verbose` is (P6.9 covers the C++ side).
-- `plot_feature_expression`'s 3D fallback is hard-coded to `obsm["umap_3d_actionet"]`.
+  The new engine prints nothing with `verbose=False`; uwot's message stays until Stage 3.
+- `plot_feature_expression`'s 3D fallback is hard-coded to `obsm["umap_3d_actionet"]` (it is
+  `plot_umap_interactive`'s). **Resolved** by the default keys: it is the default key of
+  `layout_network(n_components=3)`.
 - The comment before `_core.compute_node_colors` in `src/actionet/visualization/layout.py` describes
   the mapping to Lab; after D17 it should say that the singular vectors are oriented first.
+  **Fixed** by the docs cleanup.
 
 ---
 
@@ -543,12 +596,17 @@ first run.
 
 ### PL.6 Ready for internal testing
 
+- **Engine changes from the gate** ("PL.6 defaults"): a clean-room agent removes the attraction switch,
+  the approximate power and batch SGD, with spec revision 4; `run_actionet`'s epochs and argument
+  checks, the docstrings and the records are the orchestrator's.
 - **Goldens.** New `layout_actionet` and `colors_actionet` steps in the harness:
   - in `STEPS`, `IN_MEMORY_STEPS`, `STEP_FUNCS` and `perf_baseline.STEP_VARIANTS` (`perf_baseline.py:77`
     asserts that the last two agree);
-  - with their own obsm keys;
-  - a golden for `synthetic_small`, at T2 across platforms;
-  - a check that batch output is equal at 1 and 4 threads.
+  - the run_actionet recipe with the new engine and its default epochs (200 / 100), in a state of
+    their own, so the uwot `colors` step never sees them;
+  - a golden for `synthetic_small`. Its layout values are gated (`gate_layout_values`): T0 on the
+    golden's machine; `soft:T2` across platforms until the Linux check has measured them;
+  - a check that batch output is equal at 1 and 4 threads (`test_goldens.py`).
 - **Records:** a draft entry in both `DECISIONS.md` files, `RESULTS.md`, and the R notes in
   `src/libactionet/TODO.md`.
 - **Docs.** The `layout_network` docstring (which the docs cleanup left to PL), and the layout

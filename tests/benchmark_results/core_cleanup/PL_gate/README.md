@@ -56,7 +56,9 @@ python $B --figures --datasets small_full,scale_subset_25k,scale_subset_200k --o
 python $B --summarize-only --out $G --coords-dir data/pl_gate --reference $REF
 ```
 
-**The step-size observer** is `step_size_observer.cpp`. The engine has no per-epoch hook, so this small
+**The step-size observer** is `step_size_observer.cpp`. It replays the engine of the gate (libactionet `30586c1`); PL.6
+removed batch SGD (`sgd_pass`) and the approximate power, so it no longer compiles against later engines, and the `sgd`
+step modes and batch-SGD variants of the commands below apply to the gate's engine only. The engine has no per-epoch hook, so this small
 program replays `layoutUmap`'s epoch loop with the engine's own internal stages: `prepare_edges`,
 `batch_gradient`, `adam_pass` / `sgd_pass` and `inplace_epoch`, from `_umap_engine.hpp`. After each epoch
 it records the step statistics. It then runs `layoutUmap` on the same inputs and compares the bytes, and
