@@ -188,6 +188,26 @@ In `pipeline.py`, PL touches only the two layout steps.
 - P6.12 (color orientation) moved to PL.6 on 2026-12-26; its evidence is in P6. If D17 is approved, regenerate the `colors`
   goldens once, in PL.6.
 
+## Work taken over from the docs cleanup (2026-12-31)
+
+The docs cleanup (branch `docs-cleanup`) rewrote every public docstring except that of
+`layout_network`, which PL replaces. Its findings that belong to the layout
+(`plans/DOCS_CLEANUP_FINDINGS.md`):
+
+- **Default keys disagree** (user-visible). `layout_network` writes `obsm["X_umap"]` by default, but
+  `plot_umap*` and `plot_feature_expression*` read `basis="umap_2d_actionet"`, which only
+  `run_actionet` writes. `compute_node_colors` writes `obsm[f"colors_{embedding_key}"]`, but
+  `plot_umap` reads `color_slot="colors_actionet"`. PL.4 decides one set of defaults (it changes
+  output keys, so it needs the user's approval) and updates those docstrings.
+- `run_actionet(layout_epochs=1)` gives the 3D layout `layout_epochs // 2 = 0` epochs, which the core
+  reads as automatic (500 or 200), more than the 2D layout gets.
+- `run_actionet` checks `layout_method` and a one-column `layout_init_key` only at step 5, after
+  the earlier steps have written their results.
+- `layout_network` prints "Optimization finished" whatever `verbose` is (P6.9 covers the C++ side).
+- `plot_feature_expression`'s 3D fallback is hard-coded to `obsm["umap_3d_actionet"]`.
+- The comment before `_core.compute_node_colors` in `src/actionet/visualization/layout.py` describes
+  the mapping to Lab; after D17 it should say that the singular vectors are oriented first.
+
 ---
 
 ## Design
@@ -456,7 +476,9 @@ python tests/core_cleanup/perf_baseline.py --steps layout --datasets scale_25k,s
     no-op).
 - `src/libactionet/TODO.md`, R follow-ups: the new `layoutNetwork` overload and `UmapLayoutParams`, the
   removed methods and parameters, the deprecations, and the new layout outputs in R.
-- `docs/api/visualization.md` renders the `layout_network` docstring; check that it renders cleanly.
+- The `layout_network` docstring, and the layout parameters of `run_actionet`, follow
+  `context/DOCSTRING_STYLE.md` (the reference is `src/actionet/decomposition/kernel.py`).
+  `mkdocs build --strict` checks them (`docs/hooks/check_docstrings.py`).
 - `plans/core_cleanup/RESULTS.md`: PL's gate numbers, tiers and perf deltas.
 
 ## Risks

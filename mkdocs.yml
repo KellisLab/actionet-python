@@ -6,6 +6,18 @@ repo_name: KellisLab/actionet-python
 edit_uri: edit/dev/docs/
 
 docs_dir: docs
+exclude_docs: |
+  hooks/
+
+# Pages that link to a missing page or anchor fail `mkdocs build --strict`.
+validation:
+  omitted_files: warn
+  absolute_links: info
+  unrecognized_links: warn
+  anchors: warn
+
+hooks:
+  - docs/hooks/api_reference.py
 
 theme:
   name: material
@@ -40,13 +52,13 @@ markdown_extensions:
   - admonition
   - attr_list
   - md_in_html
+  - tables
   - toc:
       permalink: true
   - pymdownx.details
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.inlinehilite
-  - pymdownx.snippets
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
@@ -57,40 +69,60 @@ markdown_extensions:
 
 plugins:
   - search
+  - autorefs
   - mkdocstrings:
       default_handler: python
       handlers:
         python:
           paths: [src]
+          inventories:
+            - https://docs.python.org/3/objects.inv
+            - https://numpy.org/doc/stable/objects.inv
+            - https://docs.scipy.org/doc/scipy/objects.inv
+            - https://pandas.pydata.org/docs/objects.inv
+            - https://anndata.readthedocs.io/en/stable/objects.inv
+            - https://docs.h5py.org/en/stable/objects.inv
+            - https://matplotlib.org/stable/objects.inv
           options:
             docstring_style: numpy
-            show_source: true
+            docstring_section_style: list
+            merge_init_into_class: true
+            filters: ["!^_"]
+            heading_level: 2
+            members_order: source
             show_root_heading: true
             show_root_full_path: false
-            show_signature_annotations: true
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            show_source: false
             separate_signature: true
-            members_order: source
-            filters:
-              - "!^_"
-            merge_init_into_class: true
-            heading_level: 2
+            show_signature_annotations: true
+            signature_crossrefs: true
+            modernize_annotations: true
+            line_length: 88
 
 nav:
   - Home: index.md
+  - Installation: installation.md
+  - Quick start: quickstart.md
   - Architecture: architecture.md
   - Guides:
-      - Guide calling: guide_calling.md
-      - Batch correction benchmark: batch_correction_benchmark.md
-  - API Reference:
-      - Overview: api/index.md
+      - Backed mode: guides/backed_mode.md
+      - Batch correction: guides/batch_correction.md
+      - Guide calling: guides/guide_calling.md
+  - API reference:
+      - api/index.md
       - Pipeline: api/pipeline.md
-      - Action: api/action.md
+      - Preprocessing: api/preprocessing.md
       - Decomposition: api/decomposition.md
+      - ACTION: api/action.md
       - Network: api/network.md
       - Annotation: api/annotation.md
-      - Preprocessing: api/preprocessing.md
-      - Visualization: api/visualization.md
-      - Tools: api/tools.md
       - Batch correction: api/batch_correction.md
       - Guide calling: api/guide_calling.md
-      - I/O and backed persistence: api/io.md
+      - Visualization: api/visualization.md
+      - I/O and backed mode: api/io.md
+      - Utilities: api/tools.md
+  - Benchmarks:
+      - SVD algorithms: svd_algorithm_benchmark.md
+      - Batch correction: batch_correction_benchmark.md

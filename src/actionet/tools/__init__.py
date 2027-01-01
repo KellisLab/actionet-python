@@ -3,7 +3,7 @@
 This subpackage collects the "everyday" helpers used across the rest
 of ACTIONet:
 
-- :mod:`scale` — :func:`scale`, :func:`l1_norm_scale`.
+- `_scale`: `scale`, `l1_norm_scale`.
 - :mod:`aggregate` — :func:`aggregate_matrix`, :func:`aggregate_anndata`,
   :func:`matrix_sums`.
 - :mod:`anndata` — :func:`anndata_to_matrix`, :func:`resolve_network`,
@@ -15,6 +15,7 @@ of ACTIONet:
   within-group batch designs.
 """
 
+from ._scale import l1_norm_scale, scale
 from .aggregate import aggregate_anndata, aggregate_matrix, matrix_sums
 from .anndata import (
     anndata_to_matrix,
@@ -34,7 +35,6 @@ from .guide_calling import (
     guide_call_gmm,
     sweep_guide_thresholds,
 )
-from .scale import l1_norm_scale, scale
 
 __all__ = [
     "aggregate_anndata",

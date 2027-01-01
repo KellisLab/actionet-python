@@ -40,43 +40,43 @@ def get_mito_feats(
     species: Literal["hsapiens", "mmusculus", "human", "mouse"] = "hsapiens",
     protein_coding: bool = False,
 ) -> list[str]:
-    """Return bundled mitochondrial feature names for a target organism.
+    """Return the mitochondrial genes of human or mouse.
 
-    The feature table is sourced from the ``mito_human_mouse_biomart_240924``
-    dataset in the R ``actionet`` package and covers all annotated mitochondrial
-    transcripts: protein-coding genes, Mt_tRNA, and Mt_rRNA.
+    The 37 genes of the mitochondrial genome in the Ensembl annotation: 13 protein-coding, 22 tRNA
+    and 2 rRNA genes, from a table that comes with the package.
 
     Parameters
     ----------
-    id_type
-        Which identifier column to return:
-
-        - ``"gene_name"`` (default) — HGNC / MGI gene symbols
-          (e.g. ``MT-ND1`` for human, ``mt-Nd1`` for mouse).
-        - ``"ensembl_id"`` — Ensembl stable gene IDs.
-    species
-        Target organism.  Accepts ``"hsapiens"``/``"human"`` or
-        ``"mmusculus"``/``"mouse"``.
-    protein_coding
-        If ``True``, restrict to protein-coding features only (excludes
-        Mt_tRNA and Mt_rRNA).
+    id_type : str
+        One of `"gene_name"` or `"ensembl_id"`.
+        Identifiers: gene symbols (`MT-ND1` in human, `mt-Nd1` in mouse) or Ensembl gene IDs.
+    species : str
+        One of `"hsapiens"`, `"mmusculus"`, `"human"` or `"mouse"`.
+        Organism.
+    protein_coding : bool
+        Return only the 13 protein-coding genes.
 
     Returns
     -------
     list of str
-        Feature identifiers, in the same order as the bundled table.
+        The identifiers of the genes.
 
     Raises
     ------
     ValueError
-        On unrecognised ``id_type`` or ``species``.
+        For an unknown `id_type` or `species`.
+
+    See Also
+    --------
+    - [`get_feature_abundance`][actionet.get_feature_abundance]: The fraction of counts of the genes
+      in every cell.
+    - [`plot_mito_violin`][actionet.plot_mito_violin]: Plot that fraction.
 
     Examples
     --------
-    >>> from actionet.visualization.qc import get_mito_feats
-    >>> get_mito_feats()                          # human gene symbols
-    >>> get_mito_feats("ensembl_id", "mouse")     # mouse Ensembl IDs
-    >>> get_mito_feats(protein_coding=True)        # protein-coding only
+    >>> import actionet as an
+    >>> an.get_mito_feats(species="mouse", protein_coding=True)[:2]
+    ['mt-Nd1', 'mt-Nd2']
     """
     id_type_lower = id_type.lower()
     if id_type_lower not in _ID_TYPE_COLUMNS:
@@ -93,6 +93,7 @@ def get_mito_feats(
 
     from .._data import load_mito_features
 
+    # The table `mito_human_mouse_biomart_240924` of actionet-r (R/sysdata.rda), as a CSV.
     df = load_mito_features()
     mask = df["species"] == canonical_species
     if protein_coding:
@@ -193,62 +194,66 @@ def get_feature_abundance(
     groups_use: Optional[Sequence[str]] = None,
     chunk_size: int = 8192,
 ) -> Union[np.ndarray, dict[str, np.ndarray]]:
-    """Compute per-cell feature abundance metrics, streaming over backed data.
+    """Compute a statistic of a set of features in every cell, such as its fraction of the counts.
 
-    This is the Python equivalent of the R ``getFeatureAbundance()`` function.
-    It supports in-memory and backed AnnData objects without materialising the
-    full matrix.  When ``lazy_transform`` is provided the raw counts are
-    normalized on-the-fly (identical to the transform used for SVD / ACTION).
+    The matrix is read in blocks of rows, so a backed `adata` is not loaded into memory; it may be
+    opened read-only.
 
     Parameters
     ----------
-    adata
-        AnnData object.
-    features
-        ``"all"`` to use all features, or a list of feature names to subset.
-        When ``features="all"`` only the ``"counts"`` metric is valid (total UMI
-        per cell), matching R semantics.
-    features_use
-        Column of ``adata.var`` whose values are used as feature labels when
-        matching ``features``.  ``None`` (default) matches against
-        ``adata.var_names`` (the index).  Useful when ``var_names`` are
-        numeric IDs but a ``"gene_name"`` or ``"ensembl_id"`` column holds the
-        human-readable labels.
-    nonzero
-        If ``True``, binarise the matrix before aggregating so that the result
-        is the number (or fraction) of *detected* features per cell.
-    metric
-        Aggregation metric:
-
-        - ``"counts"`` — raw sum per cell over selected features.
-        - ``"fraction"`` — sum over selected features divided by total UMI.
-        - ``"percent"`` — 100 × fraction.
-        - ``"ratio"`` — selected sum / (total sum − selected sum).
-    layer
-        Layer to read from.  ``None`` uses ``adata.X``.  Mutually exclusive
-        with ``lazy_transform``.
-    lazy_transform
-        Pre-initialized :class:`~actionet.LazyTransform` for on-the-fly
-        normalization of backed ``.X``.  Mutually exclusive with ``layer``.
-    groupby
-        ``adata.obs`` column used to split output by group.  When ``None``
-        a single array is returned; when set a ``dict[group_name, array]``
-        is returned.
-    groups_use
-        Subset of group labels to include (only used when ``groupby`` is set).
-    chunk_size
-        Rows per streaming chunk (backed data).
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    features : str or list of str
+        Names of the features, or `"all"` (with `metric="counts"` only). Names that are not found
+        are left out.
+    features_use : str or None
+        Column of `adata.var` with the names that `features` are matched against. `None` uses
+        `adata.var_names`.
+    nonzero : bool
+        Count the nonzero values instead of summing them.
+    metric : str
+        Statistic of every cell: the sum over `features` (`"counts"`), its fraction of the sum over
+        all features (`"fraction"`, or `"percent"`), or its ratio to the sum over the other
+        features (`"ratio"`). Cells with a zero denominator get 0.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+        The statistic is then computed from the normalized values.
+    groupby : str or None
+        Column of `adata.obs` with groups of cells. `None` returns the values of all cells in one
+        array.
+    groups_use : list of str or None
+        Groups of `groupby` to return. `None` returns all.
+    chunk_size : int
+        Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
+        `chunk_size` x genes values of 8 bytes.
 
     Returns
     -------
-    ndarray or dict of ndarray
-        Per-cell abundance values (length = ``adata.n_obs`` or subset per
-        group), dtype float64.
+    numpy.ndarray or dict
+        The statistic of every cell (`float64`). With `groupby`, a dict from group to the values of
+        its cells, the groups in the order in which they first appear.
 
     Raises
     ------
     ValueError
-        On parameter conflicts or missing keys.
+        If `features="all"` with a `metric` other than `"counts"`, no feature is found, or `groupby`
+        is not in `adata.obs`; if `lazy_transform` is given with `layer` or for an in-memory
+        `adata`.
+
+    See Also
+    --------
+    - [`get_mito_feats`][actionet.get_mito_feats]: The mitochondrial genes.
+    - [`plot_qc_violin`][actionet.plot_qc_violin]: Plot the statistic by group.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> mito = an.get_mito_feats(species="human")
+    >>> adata.obs["pct_mito"] = an.get_feature_abundance(adata, mito, metric="percent")
     """
     from ..io.matrix_source import MatrixSource
     from ..io.lazy_transform import _validate_lazy_transform, _resolve_lazy_backed_transform
@@ -459,6 +464,7 @@ def _dispatch_multi_keys(
 def _apply_log_transform(values: np.ndarray, log_trans: str) -> np.ndarray:
     if log_trans == "none":
         return values
+    # Zeros become 1 (and so plot as 0), as in R's plotFeatureDist.
     safe = values.copy()
     safe[safe == 0] = 1
     if log_trans == "log":
@@ -590,111 +596,101 @@ def plot_qc_violin(
     boxplot: bool = True,
     legend: bool = False,
 ):
-    """Plot QC violin distributions for per-cell metrics.
+    """Plot the distribution of a per-cell statistic as violins, one per group, with lets-plot.
 
-    Two usage modes are supported:
-
-    **On-the-fly mode** — compute feature distributions directly from the
-    expression matrix without pre-computing anything.  Works on both in-memory
-    and backed (read-only) AnnData objects.  Use this when you have not already
-    stored QC metrics in ``adata.obs``.
-
-    **Precomputed mode** — ``keys`` points to existing columns in ``adata.obs``
-    (or raw arrays).  Use this when QC stats have already been computed and
-    stored.
+    The statistic is computed from the matrix by
+    [`get_feature_abundance`][actionet.get_feature_abundance] (by default the total counts), or
+    read from `adata.obs` with `keys`. The matrix is only read, so a backed `adata` may be opened
+    read-only. Needs the [`plotting` extra][plotting] (`pip install ".[plotting]"`).
 
     Parameters
     ----------
-    adata
-        AnnData object.
-    features
-        *On-the-fly mode only.*  Features to aggregate over.  ``"all"`` uses
-        every feature (only valid for ``metric="counts"``); a list of feature
-        names restricts aggregation to that subset.  When ``None`` and no
-        ``keys`` are given, ``"all"`` is assumed.
-    groupby
-        ``adata.obs`` column used to split violins by group.  ``None`` plots
-        a single ``"all"`` violin.
-    features_use
-        Column of ``adata.var`` whose values are matched against ``features``.
-        ``None`` (default) uses ``adata.var_names`` (the index).  Set this
-        when ``var_names`` are numeric/Ensembl IDs but ``features`` contains
-        gene symbols stored in a ``adata.var`` column (or vice versa).
-    metric
-        Aggregation metric for on-the-fly computation:
-
-        - ``"counts"`` — raw sum per cell over selected features (total UMI).
-        - ``"fraction"`` — feature sum / total UMI.
-        - ``"percent"`` — 100 × fraction.
-        - ``"ratio"`` — feature sum / (total − feature sum).
-    nonzero
-        Binarise the matrix before aggregating so the result measures the
-        number/fraction of *detected* (non-zero) features.
-    log_trans
-        Log transform applied to the plotted values:
-        ``"none"``, ``"log"``, ``"log2"``, or ``"log10"``.
-        When ``log_trans != "none"`` zeros are replaced with 1 before taking
-        the logarithm (matching R behaviour).
-    layer
-        Layer to read from.  ``None`` uses ``adata.X``.  Mutually exclusive
-        with ``lazy_transform``.
-    lazy_transform
-        Pre-initialized :class:`~actionet.LazyTransform` for on-the-fly
-        normalization of a backed ``.X`` (library-size scaling + log1p).
-        Mutually exclusive with ``layer``.
-    groups_use
-        Subset of group labels to include in the plot.  ``None`` includes all.
-    chunk_size
-        Streaming chunk size (rows) for backed data.
-    keys
-        *Precomputed mode.*  A key or list of keys in ``adata.obs``, or raw
-        per-cell arrays.  When provided, ``features``, ``layer``,
-        ``lazy_transform``, ``metric``, and ``nonzero`` are ignored.
-        If multiple keys are given a ``dict`` of plots is returned.
-    palette
-        Discrete palette name, list of colors, or ``dict`` mapping group label
-        to color.
-    title
-        Optional plot title.
-    x_label
-        X-axis label.  Defaults to blank.
-    y_label
-        Y-axis label.  Defaults to the key name or metric string.
-    fig_size
-        Figure size in inches ``(width, height)``.
-    fig_dpi
-        DPI used to convert ``fig_size`` to pixel dimensions for lets-plot.
-    boxplot
-        Overlay a miniature boxplot inside each violin.
-    legend
-        Show the fill legend.
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    features : str or list of str or None
+        Names of the features, or `"all"` (with `metric="counts"` only). Names that are not found
+        are left out. `None` uses `"all"`.
+    groupby : str or None
+        Column of `adata.obs` with groups of cells, one violin each, in numeric order if the groups
+        are numbers and in alphabetical order otherwise. `None` draws one violin of all cells.
+    features_use : str or None
+        Column of `adata.var` with the names that `features` are matched against. `None` uses
+        `adata.var_names`.
+    metric : str
+        Statistic of every cell: the sum over `features` (`"counts"`), its fraction of the sum over
+        all features (`"fraction"`, or `"percent"`), or its ratio to the sum over the other
+        features (`"ratio"`). Cells with a zero denominator get 0.
+    nonzero : bool
+        Count the nonzero values instead of summing them.
+    log_trans : str
+        One of `"none"`, `"log"`, `"log2"` or `"log10"`.
+        Logarithm of the plotted values. Zeros are replaced by 1 first, and so are plotted as 0.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+        The statistic is then computed from the normalized values.
+    groups_use : list of str or None
+        Groups of `groupby` to plot. `None` plots all.
+    chunk_size : int
+        Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
+        `chunk_size` x genes values of 8 bytes.
+    keys : str or array_like of float or list of str or None
+        Values to plot instead: a column of `adata.obs`, or one value per cell. A list of columns
+        gives one figure each. `features`, `features_use`, `metric`, `nonzero`, `layer`,
+        `lazy_transform` and `chunk_size` are then not used.
+    palette : str or list of str or dict or None
+        Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
+        dict from category to color. A short list is repeated; categories missing from a dict, and
+        other names, get the colors of `"tab20"`. `None` uses `"tab20"`.
+    title : str or None
+        Title of the figure. `None` for no title.
+    x_label : str or None
+        Label of the x axis. `None` for no label.
+    y_label : str or None
+        Label of the y axis. `None` uses the column of `keys` (`"value"` for an array), or the
+        metric, such as `"fraction"` or `"log10(counts)"`.
+    fig_size : tuple of float
+        Size of the figure in inches, (width, height).
+    fig_dpi : float
+        Dots per inch; the figure is `fig_size` times `fig_dpi` pixels.
+    boxplot : bool
+        Draw a box plot inside every violin.
+    legend : bool
+        Show the legend.
 
     Returns
     -------
-    lets_plot.PlotSpec or dict
-        A single lets-plot object, or a ``dict`` keyed by ``keys`` when
-        multiple keys are provided.
+    lets_plot.plot.core.PlotSpec or dict
+        The lets-plot figure; with several `keys`, a dict from key to figure. A notebook shows it;
+        `to_png(path)` and `to_pdf(path)` save it.
+
+    Raises
+    ------
+    ValueError
+        If `groupby` or a key is not in `adata.obs`, or no feature is found; if `features` is
+        `"all"` with a `metric` other than `"counts"`; if `lazy_transform` is given with `layer` or
+        for an in-memory `adata`.
+    ImportError
+        If lets-plot is not installed.
+
+    Warns
+    -----
+    UserWarning
+        If `palette` has fewer colors than there are groups (colors repeat).
+
+    See Also
+    --------
+    - [`plot_qc_violin_raster`][actionet.plot_qc_violin_raster]: The same plot with matplotlib.
+    - [`plot_mito_violin`][actionet.plot_mito_violin]: The mitochondrial fraction.
+    - [`get_feature_abundance`][actionet.get_feature_abundance]: The statistic itself.
 
     Examples
     --------
-    On-the-fly, all cells, total UMI:
-
-    >>> act.plot_qc_violin(adata)
-
-    Mitochondrial fraction by cluster (backed, read-only):
-
-    >>> lt = act.create_lazy_transform(adata)
-    >>> act.plot_qc_violin(
-    ...     adata,
-    ...     features=mito_genes,
-    ...     metric="fraction",
-    ...     groupby="cluster",
-    ...     lazy_transform=lt,
-    ... )
-
-    Using pre-stored QC metrics:
-
-    >>> act.plot_qc_violin(adata, keys=["n_counts", "pct_mito"], groupby="batch")
+    >>> import actionet as an
+    >>> an.plot_qc_violin(adata, groupby="assigned_archetype", log_trans="log10")
     """
     multi = _dispatch_multi_keys(
         plot_qc_violin,
@@ -910,102 +906,98 @@ def plot_mito_violin(
     boxplot: bool = True,
     legend: bool = False,
 ):
-    """Plot mitochondrial transcript distribution as a violin plot.
+    """Plot the mitochondrial fraction, or another statistic, as violins, with lets-plot.
 
-    A convenience shim over :func:`plot_qc_violin` that automatically
-    resolves mitochondrial feature names from the bundled reference table
-    (``mito_human_mouse_biomart_240924``), identical to the R
-    ``plotMitoDist()`` function.
+    Same as [`plot_qc_violin`][actionet.plot_qc_violin], with the mitochondrial genes of
+    [`get_mito_feats`][actionet.get_mito_feats] as `features`. The matrix is only read, so a backed
+    `adata` may be opened read-only. Needs the [`plotting` extra][plotting]
+    (`pip install ".[plotting]"`).
 
     Parameters
     ----------
-    adata
-        AnnData object.
-    groupby
-        ``adata.obs`` column used to split violins by group.
-    id_type
-        Feature identifier type used to match ``adata.var_names``:
-
-        - ``"gene_name"`` (default) — HGNC/MGI gene symbols.
-        - ``"ensembl_id"`` — Ensembl stable gene IDs.
-    species
-        Target organism: ``"hsapiens"``/``"human"`` or
-        ``"mmusculus"``/``"mouse"``.
-    protein_coding
-        If ``True``, restrict to protein-coding mitochondrial genes only
-        (excludes Mt_tRNA and Mt_rRNA entries).
-    features_use
-        Column of ``adata.var`` whose values are matched against the resolved
-        mitochondrial feature names.  ``None`` (default) matches against
-        ``adata.var_names``.  Must be consistent with ``id_type``: use
-        ``features_use="gene_name"`` when ``var_names`` are Ensembl IDs but a
-        gene-symbol column exists, or ``features_use="ensembl_id"`` for the
-        reverse.
-    metric
-        Aggregation metric.  Defaults to ``"fraction"`` (mitochondrial
-        fraction of total UMI), matching R default behaviour.
-
-        - ``"counts"`` — raw mito UMI sum per cell.
-        - ``"fraction"`` — mito sum / total UMI.
-        - ``"percent"`` — 100 × fraction.
-        - ``"ratio"`` — mito sum / (total − mito sum).
-    log_trans
-        Log transform applied to the plotted values.
-    layer
-        Layer to read from.  ``None`` uses ``adata.X``.
-    lazy_transform
-        Pre-initialized :class:`~actionet.LazyTransform` for on-the-fly
-        normalization of backed ``.X``.
-    groups_use
-        Subset of group labels to include.
-    chunk_size
-        Streaming chunk size for backed data.
-    palette
-        Discrete palette name, list of colors, or ``dict``.
-    title
-        Plot title.  Defaults to ``"Mitochondrial features (<metric>)"``.
-    x_label
-        X-axis label.
-    y_label
-        Y-axis label.  Defaults to the metric string.
-    fig_size
-        Figure size ``(width, height)`` in inches.
-    fig_dpi
-        DPI used to convert ``fig_size`` to pixels for lets-plot.
-    boxplot
-        Overlay a miniature boxplot inside each violin.
-    legend
-        Show the fill legend.
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    groupby : str or None
+        Column of `adata.obs` with groups of cells, one violin each, in numeric order if the groups
+        are numbers and in alphabetical order otherwise. `None` draws one violin of all cells.
+    id_type : str
+        One of `"gene_name"` or `"ensembl_id"`.
+        Identifiers of the genes, matched against `features_use`: gene symbols (`MT-ND1` in human,
+        `mt-Nd1` in mouse) or Ensembl gene IDs.
+    species : str
+        One of `"hsapiens"`, `"mmusculus"`, `"human"` or `"mouse"`.
+        Organism.
+    protein_coding : bool
+        Use only the 13 protein-coding genes, not the tRNA and rRNA genes.
+    features_use : str or None
+        Column of `adata.var` with the names that the genes are matched against. `None` uses
+        `adata.var_names`.
+    metric : str
+        Statistic of every cell: the sum over the genes (`"counts"`), its fraction of the sum over
+        all features (`"fraction"`, or `"percent"`), or its ratio to the sum over the other
+        features (`"ratio"`). Cells with a zero denominator get 0.
+    log_trans : str
+        One of `"none"`, `"log"`, `"log2"` or `"log10"`.
+        Logarithm of the plotted values. Zeros are replaced by 1 first, and so are plotted as 0.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+        The statistic is then computed from the normalized values.
+    groups_use : list of str or None
+        Groups of `groupby` to plot. `None` plots all.
+    chunk_size : int
+        Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
+        `chunk_size` x genes values of 8 bytes.
+    palette : str or list of str or dict or None
+        Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
+        dict from category to color. A short list is repeated; categories missing from a dict, and
+        other names, get the colors of `"tab20"`. `None` uses `"tab20"`.
+    title : str or None
+        Title of the figure. `None` uses `"Mitochondrial features (<metric>)"`.
+    x_label : str or None
+        Label of the x axis. `None` for no label.
+    y_label : str or None
+        Label of the y axis. `None` uses the metric, such as `"fraction"` or `"log10(fraction)"`.
+    fig_size : tuple of float
+        Size of the figure in inches, (width, height).
+    fig_dpi : float
+        Dots per inch; the figure is `fig_size` times `fig_dpi` pixels.
+    boxplot : bool
+        Draw a box plot inside every violin.
+    legend : bool
+        Show the legend.
 
     Returns
     -------
-    lets_plot.PlotSpec
-        A single violin plot.
+    lets_plot.plot.core.PlotSpec
+        The lets-plot figure. A notebook shows it; `to_png(path)` and `to_pdf(path)` save it.
+
+    Raises
+    ------
+    ValueError
+        If `groupby` is not in `adata.obs`, or none of the genes is found (see `id_type` and
+        `features_use`); if `lazy_transform` is given with `layer` or for an in-memory `adata`.
+    ImportError
+        If lets-plot is not installed.
+
+    Warns
+    -----
+    UserWarning
+        If `palette` has fewer colors than there are groups (colors repeat).
+
+    See Also
+    --------
+    - [`plot_mito_violin_raster`][actionet.plot_mito_violin_raster]: The same plot with matplotlib.
+    - [`get_mito_feats`][actionet.get_mito_feats]: The mitochondrial genes.
+    - [`get_feature_abundance`][actionet.get_feature_abundance]: The statistic itself.
 
     Examples
     --------
-    Mitochondrial fraction by cluster, in-memory:
-
-    >>> act.plot_mito_violin(adata, groupby="cluster")
-
-    Mitochondrial percent from backed h5ad with lazy normalization:
-
-    >>> lt = act.create_lazy_transform(adata)
-    >>> act.plot_mito_violin(
-    ...     adata,
-    ...     groupby="cluster",
-    ...     metric="percent",
-    ...     lazy_transform=lt,
-    ... )
-
-    Protein-coding mito genes only (mouse, Ensembl IDs):
-
-    >>> act.plot_mito_violin(
-    ...     adata,
-    ...     id_type="ensembl_id",
-    ...     species="mouse",
-    ...     protein_coding=True,
-    ... )
+    >>> import actionet as an
+    >>> an.plot_mito_violin(adata, groupby="assigned_archetype", species="mouse")
     """
     return _plot_mito_common(
         plot_qc_violin,
@@ -1224,97 +1216,104 @@ def plot_qc_violin_raster(
     kde_points: int = 512,
     bw_method: Optional[Union[str, float]] = None,
 ) -> Any:
-    """Plot QC violin distributions using a fast matplotlib raster backend.
+    """Plot the distribution of a per-cell statistic as violins, one per group, with matplotlib.
 
-    Functionally identical to :func:`plot_qc_violin` but renders via
-    ``scipy.stats.gaussian_kde`` + matplotlib Agg instead of lets-plot.  The
-    entire computation happens in-process — there is no JSON serialisation or
-    IPC to a rendering kernel — making it 10–100× faster for datasets with
-    100 k–1 M observations.
+    Same as [`plot_qc_violin`][actionet.plot_qc_violin], drawn with matplotlib. Every violin is a
+    Gaussian kernel density estimate of the values of its group (`scipy.stats.gaussian_kde`);
+    values that are not finite are left out. Needs the [`plotting` extra][plotting]
+    (`pip install ".[plotting]"`).
 
     Parameters
     ----------
-    adata
-        AnnData object.
-    features
-        *On-the-fly mode only.*  Features to aggregate over.  ``"all"`` uses
-        every feature (only valid for ``metric="counts"``); a list of feature
-        names restricts aggregation to that subset.  When ``None`` and no
-        ``keys`` are given, ``"all"`` is assumed.
-    groupby
-        ``adata.obs`` column used to split violins by group.  ``None`` plots
-        a single ``"all"`` violin.
-    features_use
-        Column of ``adata.var`` whose values are matched against ``features``.
-        ``None`` (default) uses ``adata.var_names``.
-    metric
-        Aggregation metric: ``"counts"``, ``"fraction"``, ``"percent"``, or
-        ``"ratio"``.
-    nonzero
-        Binarise the matrix before aggregating.
-    log_trans
-        Log transform applied to the plotted values: ``"none"``, ``"log"``,
-        ``"log2"``, or ``"log10"``.
-    layer
-        Layer to read from.  ``None`` uses ``adata.X``.
-    lazy_transform
-        Pre-initialized :class:`~actionet.LazyTransform` for on-the-fly
-        normalization of backed ``.X``.
-    groups_use
-        Subset of group labels to include.
-    chunk_size
-        Streaming chunk size (rows) for backed data.
-    keys
-        *Precomputed mode.*  Key(s) in ``adata.obs`` or raw per-cell arrays.
-        If multiple keys are provided a ``dict`` of figures is returned.
-    palette
-        Discrete palette name, list of colors, or ``dict`` mapping group label
-        to color.
-    title
-        Optional plot title.
-    x_label
-        X-axis label.  Defaults to blank.
-    y_label
-        Y-axis label.  Defaults to the key name or metric string.
-    fig_size
-        Figure size in inches ``(width, height)``.
-    fig_dpi
-        Figure DPI.
-    boxplot
-        Overlay a compact boxplot inside each violin.
-    legend
-        Show the fill legend.
-    kde_points
-        Number of evaluation points for the KDE curve (default 512).
-    bw_method
-        Bandwidth selection method passed to ``scipy.stats.gaussian_kde``.
-        ``None`` uses Scott's rule.  Accepts ``"scott"``, ``"silverman"``, or
-        a scalar bandwidth factor.
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    features : str or list of str or None
+        Names of the features, or `"all"` (with `metric="counts"` only). Names that are not found
+        are left out. `None` uses `"all"`.
+    groupby : str or None
+        Column of `adata.obs` with groups of cells, one violin each, in numeric order if the groups
+        are numbers and in alphabetical order otherwise. `None` draws one violin of all cells.
+    features_use : str or None
+        Column of `adata.var` with the names that `features` are matched against. `None` uses
+        `adata.var_names`.
+    metric : str
+        Statistic of every cell: the sum over `features` (`"counts"`), its fraction of the sum over
+        all features (`"fraction"`, or `"percent"`), or its ratio to the sum over the other
+        features (`"ratio"`). Cells with a zero denominator get 0.
+    nonzero : bool
+        Count the nonzero values instead of summing them.
+    log_trans : str
+        One of `"none"`, `"log"`, `"log2"` or `"log10"`.
+        Logarithm of the plotted values. Zeros are replaced by 1 first, and so are plotted as 0.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+        The statistic is then computed from the normalized values.
+    groups_use : list of str or None
+        Groups of `groupby` to plot. `None` plots all.
+    chunk_size : int
+        Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
+        `chunk_size` x genes values of 8 bytes.
+    keys : str or array_like of float or list of str or None
+        Values to plot instead: a column of `adata.obs`, or one value per cell. A list of columns
+        gives one figure each. `features`, `features_use`, `metric`, `nonzero`, `layer`,
+        `lazy_transform` and `chunk_size` are then not used.
+    palette : str or list of str or dict or None
+        Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
+        dict from category to color. A short list is repeated; categories missing from a dict, and
+        other names, get the colors of `"tab20"`. `None` uses `"tab20"`.
+    title : str or None
+        Title of the figure. `None` for no title.
+    x_label : str or None
+        Label of the x axis. `None` for no label.
+    y_label : str or None
+        Label of the y axis. `None` uses the column of `keys` (`"value"` for an array), or the
+        metric, such as `"fraction"` or `"log10(counts)"`.
+    fig_size : tuple of float
+        Size of the figure in inches, (width, height).
+    fig_dpi : float
+        Dots per inch; the figure is `fig_size` times `fig_dpi` pixels.
+    boxplot : bool
+        Draw a box plot inside every violin.
+    legend : bool
+        Show the legend.
+    kde_points : int
+        Number of values at which every density is evaluated.
+    bw_method : str or float or None
+        Bandwidth of the densities: `"scott"`, `"silverman"` or a factor, as in
+        `scipy.stats.gaussian_kde`. `None` uses `"scott"`.
 
     Returns
     -------
     matplotlib.figure.Figure or dict
-        A single raster figure, or a ``dict`` keyed by ``keys`` when multiple
-        keys are provided.
+        The figure; with several `keys`, a dict from key to figure.
 
-    Examples
+    Raises
+    ------
+    ValueError
+        If `groupby` or a key is not in `adata.obs`, or no feature is found; if `features` is
+        `"all"` with a `metric` other than `"counts"`; if `lazy_transform` is given with `layer` or
+        for an in-memory `adata`.
+    ImportError
+        If matplotlib is not installed.
+
+    Warns
+    -----
+    UserWarning
+        If `palette` has fewer colors than there are groups (colors repeat).
+
+    See Also
     --------
-    On-the-fly, all cells, total UMI:
+    - [`plot_qc_violin`][actionet.plot_qc_violin]: The same plot with lets-plot.
+    - [`plot_mito_violin_raster`][actionet.plot_mito_violin_raster]: The mitochondrial fraction.
 
-    >>> act.plot_qc_violin_raster(adata)
-
-    Mitochondrial fraction by cluster (backed, 1 M cells):
-
-    >>> act.plot_qc_violin_raster(
-    ...     adata,
-    ...     features=mito_genes,
-    ...     metric="fraction",
-    ...     groupby="cluster",
-    ... )
-
-    Using pre-stored QC metrics:
-
-    >>> act.plot_qc_violin_raster(adata, keys=["n_counts", "pct_mito"], groupby="batch")
+    Notes
+    -----
+    The figure is not managed by pyplot: a notebook shows it when a cell returns it, and
+    `fig.savefig(path)` saves it; `plt.show()` does not show it.
     """
     multi = _dispatch_multi_keys(
         plot_qc_violin_raster,
@@ -1396,71 +1395,100 @@ def plot_mito_violin_raster(
     kde_points: int = 512,
     bw_method: Optional[Union[str, float]] = None,
 ) -> Any:
-    """Plot mitochondrial transcript distribution as a raster violin plot.
+    """Plot the mitochondrial fraction, or another statistic, as violins, with matplotlib.
 
-    A convenience shim over :func:`plot_qc_violin_raster` that automatically
-    resolves mitochondrial feature names from the bundled reference table,
-    identical to :func:`plot_mito_violin` but using the fast matplotlib Agg
-    backend.
+    Same as [`plot_mito_violin`][actionet.plot_mito_violin], drawn with matplotlib by
+    [`plot_qc_violin_raster`][actionet.plot_qc_violin_raster]. Needs the
+    [`plotting` extra][plotting] (`pip install ".[plotting]"`).
 
     Parameters
     ----------
-    adata
-        AnnData object.
-    groupby
-        ``adata.obs`` column used to split violins by group.
-    id_type
-        Feature identifier type: ``"gene_name"`` or ``"ensembl_id"``.
-    species
-        Target organism: ``"hsapiens"``/``"human"`` or
-        ``"mmusculus"``/``"mouse"``.
-    protein_coding
-        Restrict to protein-coding mitochondrial genes only.
-    features_use
-        Column of ``adata.var`` whose values are matched against the resolved
-        mitochondrial feature names.
-    metric
-        Aggregation metric.  Defaults to ``"fraction"``.
-    log_trans
-        Log transform applied to the plotted values.
-    layer
-        Layer to read from.  ``None`` uses ``adata.X``.
-    lazy_transform
-        Pre-initialized :class:`~actionet.LazyTransform` for on-the-fly
-        normalization of backed ``.X``.
-    groups_use
-        Subset of group labels to include.
-    chunk_size
-        Streaming chunk size for backed data.
-    palette
-        Discrete palette name, list of colors, or ``dict``.
-    title
-        Plot title.  Defaults to ``"Mitochondrial features (<metric>)"``.
-    x_label
-        X-axis label.
-    y_label
-        Y-axis label.  Defaults to the metric string.
-    fig_size
-        Figure size ``(width, height)`` in inches.
-    fig_dpi
-        Figure DPI.
-    boxplot
-        Overlay a compact boxplot inside each violin.
-    legend
-        Show the fill legend.
-    kde_points
-        Number of KDE evaluation points (default 512).
-    bw_method
-        Bandwidth selection for ``scipy.stats.gaussian_kde``.
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    groupby : str or None
+        Column of `adata.obs` with groups of cells, one violin each, in numeric order if the groups
+        are numbers and in alphabetical order otherwise. `None` draws one violin of all cells.
+    id_type : str
+        One of `"gene_name"` or `"ensembl_id"`.
+        Identifiers of the genes, matched against `features_use`: gene symbols (`MT-ND1` in human,
+        `mt-Nd1` in mouse) or Ensembl gene IDs.
+    species : str
+        One of `"hsapiens"`, `"mmusculus"`, `"human"` or `"mouse"`.
+        Organism.
+    protein_coding : bool
+        Use only the 13 protein-coding genes, not the tRNA and rRNA genes.
+    features_use : str or None
+        Column of `adata.var` with the names that the genes are matched against. `None` uses
+        `adata.var_names`.
+    metric : str
+        Statistic of every cell: the sum over the genes (`"counts"`), its fraction of the sum over
+        all features (`"fraction"`, or `"percent"`), or its ratio to the sum over the other
+        features (`"ratio"`). Cells with a zero denominator get 0.
+    log_trans : str
+        One of `"none"`, `"log"`, `"log2"` or `"log10"`.
+        Logarithm of the plotted values. Zeros are replaced by 1 first, and so are plotted as 0.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+        The statistic is then computed from the normalized values.
+    groups_use : list of str or None
+        Groups of `groupby` to plot. `None` plots all.
+    chunk_size : int
+        Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
+        `chunk_size` x genes values of 8 bytes.
+    palette : str or list of str or dict or None
+        Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
+        dict from category to color. A short list is repeated; categories missing from a dict, and
+        other names, get the colors of `"tab20"`. `None` uses `"tab20"`.
+    title : str or None
+        Title of the figure. `None` uses `"Mitochondrial features (<metric>)"`.
+    x_label : str or None
+        Label of the x axis. `None` for no label.
+    y_label : str or None
+        Label of the y axis. `None` uses the metric, such as `"fraction"` or `"log10(fraction)"`.
+    fig_size : tuple of float
+        Size of the figure in inches, (width, height).
+    fig_dpi : float
+        Dots per inch; the figure is `fig_size` times `fig_dpi` pixels.
+    boxplot : bool
+        Draw a box plot inside every violin.
+    legend : bool
+        Show the legend.
+    kde_points : int
+        Number of values at which every density is evaluated.
+    bw_method : str or float or None
+        Bandwidth of the densities: `"scott"`, `"silverman"` or a factor, as in
+        `scipy.stats.gaussian_kde`. `None` uses `"scott"`.
 
     Returns
     -------
     matplotlib.figure.Figure
-        A single raster violin figure.
+        The figure.
 
-    Examples
+    Raises
+    ------
+    ValueError
+        If `groupby` is not in `adata.obs`, or none of the genes is found (see `id_type` and
+        `features_use`); if `lazy_transform` is given with `layer` or for an in-memory `adata`.
+    ImportError
+        If matplotlib is not installed.
+
+    Warns
+    -----
+    UserWarning
+        If `palette` has fewer colors than there are groups (colors repeat).
+
+    See Also
     --------
-    >>> act.plot_mito_violin_raster(adata, groupby="cluster")
+    - [`plot_mito_violin`][actionet.plot_mito_violin]: The same plot with lets-plot.
+
+    Notes
+    -----
+    The figure is not managed by pyplot: a notebook shows it when a cell returns it, and
+    `fig.savefig(path)` saves it; `plt.show()` does not show it.
     """
     return _plot_mito_common(
         plot_qc_violin_raster,

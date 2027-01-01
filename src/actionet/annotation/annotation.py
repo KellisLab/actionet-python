@@ -76,72 +76,84 @@ def find_markers(
     backed_chunk_size: int = 8192,
     lazy_transform: Optional[LazyTransform] = None,
 ) -> Union[pd.DataFrame, Dict[str, np.ndarray]]:
-    """
-    Find marker genes for each cluster/group.
+    """Rank the marker genes of each group of cells.
 
-    This function identifies marker genes by computing feature specificity scores
-    for each cluster and returning the top genes, their ranks, or raw scores.
+    The specificity of each gene for each group is computed from the expression matrix, as in
+    [`compute_feature_specificity`][actionet.compute_feature_specificity], and the marker score
+    of a gene is its upper score minus its lower score, `0` if negative. Results of
+    `compute_feature_specificity` stored in `adata` are not read, and `adata` is not changed.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix.
-    labels : str or np.ndarray
-        Either a key in adata.obs containing cluster labels, or an array of labels.
-    labels_use : list of str, optional
-        Subset of labels to use. If None, uses all labels.
-    top_genes : int, optional (default: 50)
-        Number of top genes to return per cluster. Only used when result="table".
-        If None, returns all genes.
-    features_use : str, optional
-        Column name in adata.var to extract feature labels from.
-        If None (default), uses adata.var_names.
-    features_keep : str or list of str, optional
-        Additional whitelist filtering applied to the features_use set. Can be:
-        - None: no additional filtering
-        - str: column name in adata.var containing boolean/categorical values
-        - list: explicit list of feature labels to keep
-    layer : str, optional
-        Layer in AnnData to use for computation. If None, uses adata.X.
-    n_threads : int, optional (default: 0)
-        Number of threads for computation. 0 means auto.
-    result : {"table", "ranks", "scores"}, optional (default: "table")
-        Type of result to return:
-        - "table": Returns top marker gene names for each cluster
-        - "ranks": Returns rank of each gene within each cluster (1=best)
-        - "scores": Returns raw specificity scores
-    return_type : {"dataframe", "dict"}, optional (default: "dataframe")
-        Return format:
-        - "dataframe": pandas DataFrame
-        - "dict": Dictionary with cluster names as keys
-    backed_chunk_size : int, optional (default: 8192)
-        Number of rows per chunk when streaming backed AnnData.
-        Ignored for in-memory objects.
-    lazy_transform : LazyTransform, optional
-        Pre-built lazy logcount transform for backed AnnData inputs.
-        When provided, the backed operator applies per-row normalization
-        and log1p on-the-fly without requiring a persisted ``logcounts``
-        layer.  Only valid when ``layer=None`` and the input is backed.
-        Create with :func:`~actionet.lazy_transform.create_lazy_transform`.
+        Cells x genes, in memory or backed.
+    labels : str or array_like
+        Group of each cell: a column of `adata.obs`, or an array of length `n_obs`. Missing
+        values and negative integers mark cells that belong to no group.
+    labels_use : list or None
+        Groups to find markers for, against all cells: the cells of the other groups belong to
+        no group, but are not removed. `None` uses every group.
+    top_genes : int or None
+        Number of markers per group with `result="table"`. `None` lists every gene.
+    features_use : str or None
+        Column of `adata.var` with the gene names to return. `None` uses `adata.var_names`.
+    features_keep : str or array_like or None
+        Genes to keep: the name of a boolean column of `adata.var`, a boolean mask, or a list
+        of names in `features_use`. Ranks are among the kept genes. `None` keeps every gene.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    result : str
+        `"table"`: the best markers of each group; `"ranks"`: the rank of every gene in each
+        group, `1` for the best, tied genes sharing the largest of their ranks; `"scores"`:
+        the marker scores.
+    return_type : str
+        One of `"dataframe"` or `"dict"`.
+        Return a DataFrame, or a dict with an entry per group.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
 
     Returns
     -------
-    pd.DataFrame or dict
-        Marker genes, ranks, or scores for each cluster.
-        - If result="table" and return_type="dataframe": DataFrame with top genes as rows
-        - If result="table" and return_type="dict": Dict with cluster names as keys, gene lists as values
-        - If result="ranks" or "scores": features × clusters matrix
+    pandas.DataFrame or dict
+        With `result="table"`, a DataFrame with a column per group that lists its best
+        markers, best first, or a dict of arrays of names. Otherwise a DataFrame of genes x
+        groups, or a dict of Series indexed by gene name. The groups are in the sorted order
+        of their labels.
+
+    Raises
+    ------
+    ValueError
+        If `labels` is not a column of `adata.obs` or `features_use` not a column of
+        `adata.var`; if `adata` is a view of a backed object.
+    KeyError
+        If `layer` is not in `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    See Also
+    --------
+    - [`compute_feature_specificity`][actionet.compute_feature_specificity]: Store the specificity
+      scores in `adata`.
+    - [`annotate_clusters`][actionet.annotate_clusters]: Assign cell types to the groups from known
+      markers.
+
+    Notes
+    -----
+    Matrices with negative values are scored as in
+    [`compute_feature_specificity`][actionet.compute_feature_specificity] (see its Notes).
 
     Examples
     --------
-    >>> # Get top 50 marker genes per cluster
-    >>> markers = find_markers(adata, "clusters")
-
-    >>> # Get ranks for all genes
-    >>> ranks = find_markers(adata, "clusters", result="ranks", top_genes=None)
-
-    >>> # Get as dictionary
-    >>> markers_dict = find_markers(adata, "clusters", return_type="dict")
+    >>> import actionet as an
+    >>> markers = an.find_markers(adata, labels="leiden", top_genes=10)
+    >>> markers.columns  # the clusters; each column lists its 10 best markers
     """
     # Extract labels
     if isinstance(labels, str):
@@ -290,95 +302,102 @@ def annotate_cells(
     lazy_transform: Optional[LazyTransform] = None,
     verbose: bool = True,
 ) -> Dict[str, np.ndarray]:
-    """
-    Infer cell annotations from imputed gene expression for all cells.
+    """Assign each cell a cell type from marker genes.
 
-    This function takes marker genes, encodes them into a binary matrix, and uses
-    graph-based gene expression imputation to compute enrichment scores for each
-    cell type. It then assigns labels based on the highest enrichment.
+    Each cell gets a score for each cell type from the expression of the cell type's markers,
+    smoothed over the cell network. Each cell is then assigned the cell type whose scores are most
+    enriched among its neighbors in the network, or, with `use_enrichment=False`, the cell type
+    with its highest score. `adata` is not changed.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix.
-    markers : dict, DataFrame, or ndarray
-        Marker genes specification. Can be:
-        - dict: Keys are cell types, values are lists of marker genes (with optional +/- suffix)
-        - DataFrame: Wide format with columns as cell types, values as gene names (as returned by find_markers)
-        - ndarray: Binary/weighted matrix (features × cell types)
-    method : {"vision", "actionet"}, optional (default: "vision")
-        Method for computing feature statistics.
-    features_use : str, optional
-        Column name in adata.var containing feature labels matching markers.
-        If None, uses adata.var_names.
-    layer : str, optional
-        Layer to use for expression data. If None, uses adata.X.
-    network_key : str, optional (default: "actionet")
-        Key in adata.obsp containing the cell-cell network graph.
-    norm_method : {"pagerank", "pagerank_sym"}, optional (default: "pagerank")
-        Graph normalization method.
-    alpha : float, optional (default: 0.85)
-        Random-walk parameter for gene imputation (damping factor).
-    max_it : int, optional (default: 5)
-        Maximum iterations for imputation.
-    approx : bool, optional (default: True)
-        Use approximate computation.
-    ignore_baseline : bool, optional (default: False)
-        Ignore baseline in actionet method.
-    use_enrichment : bool, optional (default: True)
-        Use graph-based label enrichment for final assignment.
-    use_lpa : bool, optional (default: False)
-        Apply label propagation algorithm to correct labels.
-    return_log_pvals : bool, optional (default: False)
-        If True, include the raw graph-enriched log p-value matrix in the
-        result under the key ``"log_pvals"``.
-    n_threads : int, optional (default: 0)
-        Number of threads (0 = auto).
-    backed_chunk_size : int, optional (default: 8192)
-        Number of rows per chunk when streaming backed AnnData.
-        Ignored for in-memory objects.
-    lazy_transform : LazyTransform, optional
-        Pre-built lazy logcount transform for backed AnnData inputs.
-        Applied for both ``method="vision"`` and ``method="actionet"`` when the
-        input is backed.
-        When provided, the backed operator applies per-row normalization
-        and log1p on-the-fly without requiring a persisted ``logcounts``
-        layer.  Only valid when ``layer=None``.
-        Create with :func:`~actionet.lazy_transform.create_lazy_transform`.
-    verbose : bool, optional (default: True)
-        Print progress messages when ``use_lpa=True``.
+        Cells x genes, in memory or backed.
+    markers : dict or pandas.DataFrame or numpy.ndarray
+        Marker genes of each cell type: a dict of cell type to gene names, a DataFrame with a
+        column of gene names per cell type (as from [`find_markers`][actionet.find_markers]), or
+        an array, genes x cell types, whose nonzero entries mark the markers (cell types
+        `"Label_0"`, `"Label_1"`, ...). Names not found in `features_use` are skipped.
+    method : str
+        Score of a cell type. `"vision"`: the summed expression of its markers, standardized
+        by the mean and variance of the cell's expression over all genes (as in VISION), then
+        smoothed over the network. `"actionet"`: the expression of each marker diffused over
+        the network and compared with the diffusion of a constant, summed over the markers.
+    features_use : str or None
+        Column of `adata.var` with the gene names that `markers` uses. `None` uses
+        `adata.var_names`.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    network_key : str
+        Key of the cell network in `adata.obsp`, from [`build_network`][actionet.build_network].
+    norm_method : str or int
+        Normalization of the network: `"pagerank"` (`0`) by column sums, `1` by row sums, and
+        `"pagerank_sym"` (`2`) by the square roots of both.
+    alpha : float
+        Damping factor of the diffusion, in [0, 1]. `0` turns the smoothing off; larger values
+        smooth more.
+    max_it : int
+        Largest number of diffusion steps.
+    approx : bool
+        Diffuse with the Chebyshev iteration. If `False`, use the power iteration, which
+        rescales what it diffuses (see
+        [`compute_network_diffusion`][actionet.compute_network_diffusion]).
+    ignore_baseline : bool
+        With `method="actionet"`, weight the markers of a cell type equally. If `False`, each
+        marker is weighted by its total expression.
+    use_enrichment : bool
+        Assign the cell type most enriched among the neighbors of the cell. If `False`, assign
+        the cell type with the highest score in the cell.
+    use_lpa : bool
+        Also correct the labels by label propagation over the network (see Returns).
+    return_log_pvals : bool
+        Also return the enrichment among the neighbors of each cell (see Returns).
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+    verbose : bool
+        Print progress messages. Used only with `use_lpa=True`.
 
     Returns
     -------
     dict
-        Dictionary with keys:
-        - "labels": Inferred cell type labels (array of length n_cells)
-        - "confidence": Confidence scores for labels (array of length n_cells)
-        - "enrichment": Cell type score DataFrame (n_cells × n_celltypes), indexed by
-          ``adata.obs_names`` with columns named by cell type
-        - "labels_corrected": (optional) LPA-corrected labels if use_lpa=True
-        - "log_pvals": (optional) Graph-enriched log p-value DataFrame (n_cells × n_celltypes),
-          same shape and index/columns as ``"enrichment"``, present only when
-          return_log_pvals=True
+        - `"labels"`: the cell type of each cell, an array of names.
+        - `"confidence"`: the score of that cell type: its value in `"log_pvals"` with
+          `use_enrichment=True`, where `0` means that no cell type is enriched, and in
+          `"enrichment"` otherwise.
+        - `"enrichment"`: the scores, a DataFrame of cells x cell types indexed by
+          `adata.obs_names`.
+        - `"log_pvals"`: with `return_log_pvals=True`, the enrichment of each cell type among
+          the neighbors of each cell, as `-log` p-values, a DataFrame like `"enrichment"`.
+        - `"labels_corrected"`: with `use_lpa=True`, the labels after label propagation, as
+          by [`run_label_propagation`][actionet.run_label_propagation] with its defaults.
 
-    Examples
+    Raises
+    ------
+    ValueError
+        If `adata.obsp` has no `network_key`, `features_use` is not a column of `adata.var`,
+        or no marker is among the genes; for an unknown `method` or `norm_method`; with
+        `method="vision"`, if `adata` is a view of a backed object.
+    KeyError
+        If `layer` is not in `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    Warns
+    -----
+    UserWarning
+        If a cell type has no marker among the genes.
+
+    See Also
     --------
-    >>> # Using marker dictionary
-    >>> markers = {
-    ...     "T cells": ["CD3D", "CD3E", "CD3G"],
-    ...     "B cells": ["CD19", "MS4A1", "CD79A"],
-    ...     "Monocytes": ["CD14", "FCGR3A"]
-    ... }
-    >>> result = annotate_cells(adata, markers)
-    >>> adata.obs["celltype"] = result["labels"]
-    >>> adata.obs["celltype_confidence"] = result["confidence"]
-
-    >>> # Using signed markers (+ for positive, - for negative)
-    >>> markers = {
-    ...     "CD4+ T": ["CD3D+", "CD4+", "CD8A-"],
-    ...     "CD8+ T": ["CD3D+", "CD4-", "CD8A+"]
-    ... }
-    >>> result = annotate_cells(adata, markers)
+    - [`annotate_clusters`][actionet.annotate_clusters]: Assign cell types to clusters.
+    - [`find_markers`][actionet.find_markers]: Find the markers of known groups.
     """
 
     # This function is much more verbose than the R version and generally disgusting
@@ -701,91 +720,88 @@ def annotate_clusters(
     backed_chunk_size: int = 8192,
     lazy_transform: Optional[LazyTransform] = None,
 ) -> Dict[str, np.ndarray]:
-    """
-    Annotate clusters using known marker genes.
+    """Assign each cluster a cell type from marker genes.
 
-    This function assigns cell type labels to clusters by computing enrichment
-    of marker gene sets within cluster-specific gene expression profiles. If
-    a pre-computed feature specificity result is provided, it will be used
-    instead of computing it from the cluster labels.
+    The marker score of a gene in a cluster is its upper minus its lower specificity score,
+    `0` if negative (see [`compute_feature_specificity`][actionet.compute_feature_specificity]).
+    Each cell type is scored in each cluster by the enrichment of its markers among the
+    cluster's best-scoring genes, and each cluster is assigned the cell type with the highest
+    score. `adata` is not changed.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix.
-    markers : dict, DataFrame, or ndarray
-        Marker genes specification. Can be:
-        - dict: Keys are cell types, values are lists of marker genes
-        - DataFrame: Wide format with columns as cell types, values as gene names
-        - ndarray: Binary/weighted matrix (features × cell types)
-    cluster_key : str, optional (default: None)
-        Key in adata.obs containing cluster labels. Also used to extract cluster assignments
-        for computing feature specificity (if not pre-computed).
-    specificity_key : str, optional (default: None)
-        Base key in adata.varm for pre-computed feature specificity matrices from `compute_feature_specificity()`.
-        If None, computes feature specificity de novo from cluster_key.
-    features_use : str, optional
-        Column name in adata.var containing feature labels matching markers.
-        If None, uses adata.var_names.
-    layer : str, optional
-        Layer to use for expression data when computing feature specificity.
-        If None, uses adata.X. Only used if feature specificity needs to be computed.
-    n_threads : int, optional (default: 0)
-        Number of threads (0 = auto).
-    backed_chunk_size : int, optional (default: 8192)
-        Number of rows per chunk when streaming backed AnnData.
-        Only used if feature specificity needs to be computed.
-    lazy_transform : LazyTransform, optional
-        Pre-built lazy logcount transform for backed AnnData inputs.
-        When provided, the backed operator applies per-row normalization
-        and log1p on-the-fly without requiring a persisted ``logcounts``
-        layer.  Only valid when ``layer=None`` and the input is backed.
-        Only used when computing feature specificity de novo
-        (``specificity_key=None``); ignored with a warning otherwise.
-        Create with :func:`~actionet.lazy_transform.create_lazy_transform`.
+        Cells x genes, in memory or backed.
+    markers : dict or pandas.DataFrame or numpy.ndarray
+        Marker genes of each cell type: a dict of cell type to gene names, a DataFrame with a
+        column of gene names per cell type (as from [`find_markers`][actionet.find_markers]), or
+        an array, genes x cell types, whose nonzero entries mark the markers (cell types
+        `"Label_0"`, `"Label_1"`, ...). Names not found in `features_use` are skipped.
+    cluster_key : str
+        Column of `adata.obs` with the cluster of each cell. Required, also with
+        `specificity_key`: it names the clusters.
+    specificity_key : str or None
+        `key_added` of the results of
+        [`compute_feature_specificity`][actionet.compute_feature_specificity] for
+        `cluster_key`, to use instead of computing them. `None` computes them from the
+        expression matrix.
+    features_use : str or None
+        Column of `adata.var` with the gene names that `markers` uses. `None` uses
+        `adata.var_names`.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]). Used only without
+        `specificity_key`.
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default. Used only without `specificity_key`.
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+        Used only without `specificity_key`, and ignored with a warning otherwise.
 
     Returns
     -------
     dict
-        Dictionary with keys:
-        - "labels": Inferred cell type labels for each cluster (array of length n_clusters)
-        - "confidence": Confidence scores for labels (array of length n_clusters)
-        - "enrichment": Enrichment score matrix (n_clusters × n_celltypes)
-        - "cluster_names": Cluster names in the same order as labels/confidence/enrichment rows.
-          For string clusters: lexicographically sorted unique cluster values.
-          For integer clusters with sparse values (e.g., [1,2,5,8]): array indices [0,1,2,3,4,5,6,7,8]
-          matching the C++ backend's sparse representation.
+        - `"labels"`: the cell type of each cluster, an array of names.
+        - `"confidence"`: the score of that cell type.
+        - `"enrichment"`: the scores, `-log` p-values, an array of clusters x cell types.
+        - `"cluster_names"`: the clusters in the order of the rows, their sorted labels;
+          `dict(zip(cluster_names, labels))` maps each cluster to its cell type.
 
-    Examples
+    Raises
+    ------
+    ValueError
+        If `cluster_key` is not a column of `adata.obs`, the results of `specificity_key` are
+        not in `adata.varm` or have a column count other than the number of clusters,
+        `features_use` is not a column of `adata.var`, or no marker is among the genes; without
+        `specificity_key`, if `adata` is a view of a backed object.
+    KeyError
+        If `layer` is not in `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    Warns
+    -----
+    UserWarning
+        If a cell type has no marker among the genes, or `lazy_transform` is given with
+        `specificity_key`.
+
+    See Also
     --------
-    >>> # Example 1: Automatic computation (default, specificity_key=None)
-    >>> markers = {
-    ...     "T cells": ["CD3D", "CD3E", "CD3G"],
-    ...     "B cells": ["CD19", "MS4A1", "CD79A"],
-    ...     "Monocytes": ["CD14", "FCGR3A"]
-    ... }
-    >>> result = annotate_clusters(adata, markers, cluster_key="leiden")
-    >>> # Feature specificity computed de novo from adata.obs["leiden"]
+    - [`annotate_cells`][actionet.annotate_cells]: Assign cell types to single cells.
+    - [`annotate_archetypes`][actionet.annotate_archetypes]: Assign cell types to archetypes.
+    - [`find_markers`][actionet.find_markers]: Find the markers of the clusters.
 
-    >>> # Example 2: Using pre-computed specificity
-    >>> # First compute and store specificity
-    >>> from actionet import compute_feature_specificity
-    >>> compute_feature_specificity(adata, "leiden", key_added="leiden_spec")
-    >>> # Now use it for annotation
-    >>> result = annotate_clusters(adata, markers, specificity_key="leiden_spec")
-    >>> # Uses adata.varm["leiden_spec_upper"] and adata.varm["leiden_spec_lower"]
+    Notes
+    -----
+    A cell type with fewer than two markers among the genes scores `0` in every cluster. A
+    cluster in which no cell type scores above `0` is assigned the first cell type.
 
-    >>> # Map annotations to cells
-    >>> cluster_to_annotation = dict(zip(result["cluster_names"], result["labels"]))
-    >>> adata.obs["cell_type"] = adata.obs["leiden"].map(cluster_to_annotation)
-
-    >>> # Create enrichment DataFrame
-    >>> import pandas as pd
-    >>> enrichment_df = pd.DataFrame(
-    ...     result["enrichment"],
-    ...     index=result["cluster_names"],
-    ...     columns=list(markers.keys())
-    ... )
+    For integer cluster labels, results of `specificity_key` with a column for each integer from
+    `0` to the largest label are accepted as well; `"cluster_names"` then holds those integers.
     """
     # Check if we have pre-computed specificity or need to compute it
     if specificity_key is not None:
@@ -849,15 +865,22 @@ def annotate_clusters(
     if cluster_names.shape[0] != n_clusters:
         from pandas.api.types import is_integer_dtype
 
-        if is_integer_dtype(cluster_labels):
-            # Backward-compat fallback for precomputed matrices generated before
-            # integer-label compaction (legacy behavior used 0..max(label)).
-            cluster_names = np.arange(n_clusters)
-        else:
+        # Specificity computed before integer labels were compacted has a column for each
+        # integer from 0 to the largest label. Only that layout is read with those integers as
+        # names: any other count of columns belongs to another clustering, whose columns would
+        # be given the wrong clusters' names.
+        legacy_layout = (
+            is_integer_dtype(cluster_labels)
+            and cluster_names.size > 0
+            and int(cluster_names.max()) + 1 == n_clusters
+        )
+        if not legacy_layout:
             raise ValueError(
-                "Cluster label cardinality does not match specificity matrix columns "
-                f"({cluster_names.shape[0]} labels vs {n_clusters} columns)."
+                f"Cluster key '{cluster_key}' has {cluster_names.shape[0]} clusters, but the "
+                f"specificity results have {n_clusters} columns. Pass the `specificity_key` of "
+                f"results computed for '{cluster_key}'."
             )
+        cluster_names = np.arange(n_clusters)
 
     return _annotate_from_markers(
         adata=adata,
@@ -885,73 +908,102 @@ def annotate_archetypes(
     backed_chunk_size: int = 8192,
     lazy_transform: Optional[LazyTransform] = None,
 ) -> Dict[str, np.ndarray]:
-    """
-    Annotate archetypes using marker genes, prior annotations, or a score matrix.
+    """Assign each archetype a cell type from marker genes, cell labels or cell scores.
 
-    This is the archetype-level counterpart of :func:`annotate_clusters`.  Where
-    ``annotate_clusters`` operates on discrete cluster labels, this function
-    operates on the continuous cell-by-archetype soft-membership matrix stored
-    in ``adata.obsm[archetype_slot]`` (default ``"H_merged"``) — a simplex-
-    constrained matrix of shape ``n_cells x n_archetypes`` produced by
-    :func:`actionet.run_actionet` / :func:`actionet.merge_archetypes`.
+    Exactly one of `markers`, `labels` and `scores` is given:
 
-    Exactly one of ``markers``, ``labels``, or ``scores`` must be provided.
+    - `markers`: each cell type is scored in each archetype as in
+      [`annotate_clusters`][actionet.annotate_clusters], from the scores of
+      [`compute_archetype_feature_specificity`][actionet.compute_archetype_feature_specificity]
+      for `adata.obsm["archetype_footprint"]`.
+    - `labels` or `scores`: each label, or column of scores, is scored against the membership
+      of the cells in each archetype, `adata.obsm[archetype_slot]`: the z-score of
+      Chatterjee's xi correlation, `0` if negative, with the sign of the Pearson correlation.
 
-    - ``markers``: known marker genes per cell type.  Uses archetype feature
-      specificity (``pmax(upper - lower, 0)``) together with the Bennett
-      concentration inequality via ``_core.assess_enrichment``.
-    - ``labels``: a per-cell annotation (either a column name in ``adata.obs``
-      or a 1-D array).  Uses ``_core.xicor_matrix`` between the continuous
-      archetype soft-membership matrix and the one-hot encoded labels.
-    - ``scores``: a per-cell numeric score matrix (either a key in
-      ``adata.obsm`` or a 2-D array).  Uses ``_core.xicor_matrix`` between
-      the archetype soft-membership matrix and the score matrix.
+    Each archetype is assigned the cell type, label or score with the highest score. `adata`
+    is not changed.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix.
-    markers, labels, scores
-        Mutually-exclusive annotation inputs.  See summary above.
-    archetype_slot : str, default ``"H_merged"``
-        Key in ``adata.obsm`` for the archetype soft-membership matrix
-        (labels/scores modes).
-    specificity_key : str, optional
-        Prefix used to look up pre-computed archetype feature specificity
-        in ``adata.varm``.  When provided (marker mode), the function reads
-        ``{specificity_key}_upper`` and, if present, ``{specificity_key}_lower``
-        and forms ``pmax(upper - lower, 0)``.  When ``None`` (default),
-        archetype feature specificity is computed on the fly via
-        :func:`compute_archetype_feature_specificity`.
-    features_use : str, optional
-        Column in ``adata.var`` supplying feature labels for marker matching.
-    layer : str, optional
-        Layer used when computing archetype feature specificity de novo.
-    n_threads : int, default 0
-        Number of parallel threads.  ``0`` lets the backend choose.
-    backed_chunk_size : int, default 8192
-        Backed streaming chunk size for de-novo specificity.
-    lazy_transform : LazyTransform, optional
-        Optional lazy transform for backed inputs (used only when computing
-        specificity de novo; ignored with a warning otherwise).
+        Cells x genes, in memory or backed.
+    markers : dict or pandas.DataFrame or numpy.ndarray or None
+        Marker genes of each cell type: a dict of cell type to gene names, a DataFrame with a
+        column of gene names per cell type (as from [`find_markers`][actionet.find_markers]), or
+        an array, genes x cell types, whose nonzero entries mark the markers (cell types
+        `"Label_0"`, `"Label_1"`, ...). Names not found in `features_use` are skipped.
+    labels : str or array_like or None
+        Label of each cell: a column of `adata.obs`, or an array of length `n_obs`.
+    scores : str or numpy.ndarray or None
+        Scores of the cells, cells x scores (or one score per cell): a key of `adata.obsm`, or
+        the array. The columns are named `"S1"`, `"S2"`, ...
+    archetype_slot : str
+        Key of the membership of the cells in the archetypes in `adata.obsm`, cells x
+        archetypes, from [`run_action`][actionet.run_action]. Used only with `labels` or
+        `scores`.
+    specificity_key : str or None
+        With `markers`, the results of
+        [`compute_archetype_feature_specificity`][actionet.compute_archetype_feature_specificity]
+        to use instead of computing them: `f"{key_added}_feat_specificity"`, so
+        `"archetype_feat_specificity"` for its default `key_added`. `None` computes them from
+        the expression matrix.
+    features_use : str or None
+        Column of `adata.var` with the gene names that `markers` uses. `None` uses
+        `adata.var_names`.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]). Used only with `markers`
+        and without `specificity_key`.
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default. Used only with `markers` and without `specificity_key`.
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+        Used only with `markers` and without `specificity_key`: ignored with a warning when
+        `specificity_key` is given, and silently with `labels` or `scores`.
 
     Returns
     -------
     dict
-        Dictionary with keys:
-        - ``"labels"``: Inferred archetype labels (array of length
-          ``n_archetypes``).
-        - ``"confidence"``: Confidence scores (array of length ``n_archetypes``).
-        - ``"enrichment"``: ``n_archetypes x n_annotations`` enrichment matrix.
-        - ``"archetype_names"``: Archetype names, in row order.
+        - `"labels"`: the cell type, label or score column of each archetype.
+        - `"confidence"`: its score.
+        - `"enrichment"`: the scores, an array of archetypes x cell types (in the order of
+          `markers`), labels (sorted) or score columns.
+        - `"archetype_names"`: `"A1"`, `"A2"`, ..., in the order of the rows.
 
-    Examples
+    Raises
+    ------
+    ValueError
+        If not exactly one of `markers`, `labels` and `scores` is given; if a key is missing:
+        `labels` in `adata.obs`, `scores`, `archetype_slot` or `"archetype_footprint"` in
+        `adata.obsm`, or the results of `specificity_key` in `adata.varm`; with `markers`, if
+        no marker is among the genes, or, without `specificity_key`, `adata` is a view of a
+        backed object.
+    KeyError
+        If `layer` is not in `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    Warns
+    -----
+    UserWarning
+        If a cell type has no marker among the genes, or `lazy_transform` is given with
+        `specificity_key`.
+
+    See Also
     --------
-    >>> # Marker mode with de-novo archetype specificity:
-    >>> markers = {"T": ["CD3D"], "B": ["CD19"]}
-    >>> res = annotate_archetypes(adata, markers=markers)
-    >>> # Labels mode against an existing per-cell annotation:
-    >>> res = annotate_archetypes(adata, labels="cell_type")
+    - [`annotate_clusters`][actionet.annotate_clusters]: Assign cell types to clusters.
+    - [`compute_archetype_feature_specificity`][actionet.compute_archetype_feature_specificity]:
+      Compute the specificity of the archetypes.
+
+    Notes
+    -----
+    With `markers`, a cell type with fewer than two markers among the genes scores `0` in
+    every archetype, and an archetype in which no cell type scores above `0` is assigned the
+    first cell type.
     """
     supplied = [x is not None for x in (markers, labels, scores)]
     if sum(supplied) != 1:
@@ -981,6 +1033,9 @@ def annotate_archetypes(
             else:
                 lower_sig = None
         else:
+            # archetype_key keeps its default, obsm["archetype_footprint"] (the smoothed
+            # H_merged of run_actionet): archetype_slot is read only by the labels and scores
+            # modes below.
             spec_result = compute_archetype_feature_specificity(
                 adata,
                 layer=layer,
@@ -997,6 +1052,8 @@ def annotate_archetypes(
             [f"A{i + 1}" for i in range(n_archetypes)], dtype=object
         )
 
+        # pmax(upper - lower, 0), then the Bennett bound of each marker set among the
+        # best-scoring genes of each archetype (_core.assess_enrichment).
         return _annotate_from_markers(
             adata=adata,
             markers=markers,
@@ -1061,6 +1118,9 @@ def annotate_archetypes(
             f"annotation matrix has {X2.shape[0]}."
         )
 
+    # Chatterjee's xi of each one-hot label or score column given each column of the
+    # continuous membership H; "Z" is its z-score under independence. Seed 0: ties in H are
+    # kept in cell order, not shuffled.
     xi_out = _core.xicor_matrix(X1, X2, True, 0, n_threads)
     z_pos = np.asarray(xi_out["Z"], dtype=np.float64)
     z_pos[z_pos < 0] = 0.0
@@ -1104,7 +1164,7 @@ def _encode_markers(
 
     Parameters
     ----------
-    markers : dict, DataFrame, or ndarray
+    markers : dict or DataFrame or ndarray
         Marker specification:
         - dict: keys are labels, values are lists of feature names
         - DataFrame: columns are labels, values are feature names

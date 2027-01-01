@@ -184,6 +184,8 @@ def _fit_from_resolved(
     backed_chunk_guides: int,
 ) -> dict:
     """Dispatch the C++ GMM fit to the correct backend (sparse or operator)."""
+    # The core seeds each (guide, start) pair from `seed`, the guide's index in the whole matrix
+    # and the start's index, so fits depend neither on `n_threads` nor on `backed_chunk_guides`.
     if resolved.kind == "operator":
         fits = _core.fit_guides_gmm_backed_operator(
             resolved.data,
@@ -314,36 +316,84 @@ def fit_guides_gmm(
     backed_chunk_guides: int = 512,
     return_table: bool = True,
 ) -> dict:
-    """Fit per-guide 2-component shared-variance GMMs (cells x guides).
+    """Fit a mixture of two Gaussians to the counts of each guide.
+
+    Each guide (column) gets a background and a foreground component with a shared standard
+    deviation, fit by EM from several random starts. Only counts of at least `min_counts` enter
+    the fit, as `log10(1 + count)` with `apply_log10p1=True`.
+    [`derive_guide_thresholds`][actionet.derive_guide_thresholds] and
+    [`sweep_guide_thresholds`][actionet.sweep_guide_thresholds] compute thresholds from the fit
+    without fitting again ([the workflow][typical-fit-first-workflow]).
 
     Parameters
     ----------
-    X
-        AnnData, scipy sparse matrix, numpy array, or MatrixOperator with
-        orientation fixed to cells x guides.
-    layer
-        AnnData layer to use when ``X`` is AnnData.
-    guide_names
-        Optional guide names. Must match number of guide columns.
-    min_points, min_counts, n_init, max_iter, tol, variance_floor
-        EM fit controls.
-    apply_log10p1
-        If True, fits in log10(1 + count) space.
-    seed
-        Base random seed (deterministic composition per guide/init in C++).
-    n_threads
-        Number of threads (0 = auto).
-    backed_chunk_size, backed_chunk_guides
-        Backed I/O and guide-chunk controls for operator paths.
-    return_table
-        If True, include a pandas summary table in ``result["table"]``.
+    X : AnnData or scipy.sparse matrix or numpy.ndarray or backed operator
+        Counts, cells x guides: an `AnnData` in memory or backed, a matrix, or an operator from
+        [`open_backed_operator_for`][actionet.io.open_backed_operator_for].
+    layer : str or None
+        Layer of an `AnnData` to use. `None` uses its `X`. A layer of a backed object is used as
+        it is in memory ([layers of a backed object][layers-of-a-backed-object]).
+    guide_names : list of str or None
+        Name of each guide, for the tables. `None` uses the `var_names` of an `AnnData`, and
+        positions otherwise.
+    min_points : int
+        Fewest counts that a guide needs for a fit (`2` if smaller).
+    min_counts : float
+        Smallest count that enters the fit. Unstored zeros never do.
+    n_init : int
+        Number of random starts of EM for each guide; the start with the highest log-likelihood
+        is kept.
+    max_iter : int
+        Most EM iterations of a start.
+    tol : float
+        EM stops when the log-likelihood changes by at most this fraction in an iteration.
+    variance_floor : float
+        Smallest shared standard deviation, in the scale of the fit (`1e-8` if smaller).
+    apply_log10p1 : bool
+        Fit `log10(1 + count)` instead of the counts.
+    seed : int
+        Seed of the random starts. Results do not depend on `n_threads` or
+        `backed_chunk_guides`.
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
+    backed_chunk_guides : int
+        Number of guides read at a time from a backed file.
+    return_table : bool
+        Add the table `"table"` to the result.
 
     Returns
     -------
     dict
-        Compact fit payload with keys:
-        ``weights``, ``means``, ``sigma``, ``log_likelihood``, ``n_points``,
-        ``status``, ``status_codes``, plus fit metadata and optional table.
+        The fit, one row per guide:
+
+        - `"weights"`, `"means"`: guides x 2, of the background and the foreground component
+          (the smaller mean first), in the scale of the fit.
+        - `"sigma"`: the shared standard deviation of each guide.
+        - `"log_likelihood"`, `"n_points"`: the log-likelihood of the fit, and the number of
+          counts it used.
+        - `"status"`: `0` for a fit; `1` for fewer than `min_points` counts, `2` if all counts
+          are equal, `3` if EM failed. `"status_codes"` maps the names of the codes to them.
+        - `"fit_params"`: the parameters of the fit; `"guide_names"`: the names, or `None`.
+        - `"table"`: with `return_table=True`, a `pandas.DataFrame` of these values, indexed by
+          guide.
+
+    Raises
+    ------
+    ValueError
+        If `guide_names` does not have one name per guide, or `X` is a view of a backed object.
+    KeyError
+        If `layer` is not in `X.layers`.
+
+    See Also
+    --------
+    - [`derive_guide_thresholds`][actionet.derive_guide_thresholds]: Thresholds from the fit.
+    - [`sweep_guide_thresholds`][actionet.sweep_guide_thresholds]: Thresholds for several
+      quantiles.
+    - [`guide_call_gmm`][actionet.guide_call_gmm]: Fit, derive thresholds and call guides in one
+      step.
     """
     resolved = _resolve_input(
         X,
@@ -394,30 +444,58 @@ def derive_guide_thresholds(
     output_scale: ThresholdScale = "raw",
     return_table: bool = True,
 ) -> dict:
-    """Derive per-guide thresholds from an existing fit payload (no refit).
+    """Compute a background and a foreground threshold for each guide from its fit.
+
+    [`guide_call_gmm`][actionet.guide_call_gmm] calls a cell for a guide where its count is
+    above a threshold. No fit is repeated, so several methods can be tried on one fit.
 
     Parameters
     ----------
-    fits
-        Output from :func:`fit_guides_gmm`.
-    method
-        ``"quantile"``, ``"equal_density"``, or ``"valley"``.
-    bg_quantile, fg_quantile
-        Quantiles used when ``method="quantile"``.
-    valley_grid_size
-        Search grid size used when ``method="valley"``.
-    output_scale
-        ``"raw"`` returns count-scale thresholds (inverse-transformed when
-        fits used ``apply_log10p1=True``); ``"transformed"`` returns thresholds
-        in fit space.
-    return_table
-        If True, include ``result["table"]``.
+    fits : dict
+        The fit, from [`fit_guides_gmm`][actionet.fit_guides_gmm].
+    method : str
+        How the thresholds are set:
+
+        - `"quantile"`: the background threshold is the `bg_quantile` quantile of the
+          background component, the foreground threshold the `fg_quantile` quantile of the
+          foreground component.
+        - `"equal_density"`: both are the point between the two means where the weighted
+          components are equally dense.
+        - `"valley"`: both are the minimum of the mixture density between the two means, on a
+          grid.
+    bg_quantile : float
+        Quantile of the background component for `method="quantile"`, in `(0, 1)`.
+    fg_quantile : float
+        Quantile of the foreground component for `method="quantile"`, in `(0, 1)`.
+    valley_grid_size : int
+        Number of grid points between the two means for `method="valley"` (`3` if smaller).
+    output_scale : str
+        Scale of the thresholds: `"raw"` for counts, or `"transformed"` for the scale of the
+        fit (`log10(1 + count)` if it was fit with `apply_log10p1=True`).
+    return_table : bool
+        Add the table `"table"` to the result.
 
     Returns
     -------
     dict
-        ``background`` and ``foreground`` threshold arrays, method metadata,
-        and optional table. Failed-fit guides remain NaN.
+        - `"background"`, `"foreground"`: the thresholds, one per guide; `NaN` for a guide
+          without a fit (`status` not `0`).
+        - `"method"`, `"scale"`: `method` and `output_scale`.
+        - `"column_names"`: the names of the columns of the table, `f"neg_{bg_quantile}"` and
+          `f"pos_{fg_quantile}"` for `"quantile"`, otherwise `"background"` and `"foreground"`.
+        - `"table"`: with `return_table=True`, a `pandas.DataFrame` of the thresholds, indexed
+          by guide.
+
+    Raises
+    ------
+    ValueError
+        For an unknown `method` or `output_scale`, or a quantile outside `(0, 1)`.
+
+    See Also
+    --------
+    - [`sweep_guide_thresholds`][actionet.sweep_guide_thresholds]: Quantile thresholds for
+      several quantiles.
+    - [`guide_call_gmm`][actionet.guide_call_gmm]: Call guides with these thresholds.
     """
     weights = np.asarray(fits["weights"], dtype=np.float64)
     means = np.asarray(fits["means"], dtype=np.float64)
@@ -483,25 +561,48 @@ def sweep_guide_thresholds(
     output_scale: ThresholdScale = "raw",
     return_tables: bool = False,
 ) -> dict:
-    """Sweep quantile threshold curves from existing fits (no refit).
+    """Compute the quantile thresholds of each guide for several quantiles from its fit.
+
+    Each column is the threshold of
+    [`derive_guide_thresholds`][actionet.derive_guide_thresholds] with `method="quantile"` for
+    one quantile. No fit is repeated.
 
     Parameters
     ----------
-    fits
-        Output from :func:`fit_guides_gmm`.
-    bg_quantiles, fg_quantiles
-        1D arrays of quantiles in (0, 1) for background and foreground
-        threshold curves.
-    output_scale
-        ``"raw"`` or ``"transformed"``.
-    return_tables
-        If True, attach DataFrame views to the result.
+    fits : dict
+        The fit, from [`fit_guides_gmm`][actionet.fit_guides_gmm].
+    bg_quantiles : array_like
+        Quantiles of the background component, each in `(0, 1)`.
+    fg_quantiles : array_like
+        Quantiles of the foreground component, each in `(0, 1)`.
+    output_scale : str
+        Scale of the thresholds: `"raw"` for counts, or `"transformed"` for the scale of the
+        fit (`log10(1 + count)` if it was fit with `apply_log10p1=True`).
+    return_tables : bool
+        Add the tables `"background_table"` and `"foreground_table"` to the result.
 
     Returns
     -------
     dict
-        Threshold sweep arrays with shape ``(n_guides, n_quantiles)`` and
-        corresponding quantile labels.
+        - `"background"`: the background thresholds, guides x `len(bg_quantiles)`;
+          `"foreground"`: the foreground thresholds, guides x `len(fg_quantiles)`. `NaN` for a
+          guide without a fit (`status` not `0`).
+        - `"bg_quantiles"`, `"fg_quantiles"`: the quantiles, as arrays.
+        - `"background_labels"`, `"foreground_labels"`: a label for each quantile,
+          `f"neg_{q}"` and `f"pos_{q}"`.
+        - `"scale"`: `output_scale`.
+        - `"background_table"`, `"foreground_table"`: with `return_tables=True`, the thresholds
+          as `pandas.DataFrame`s, indexed by guide, with the labels as columns.
+
+    Raises
+    ------
+    ValueError
+        For an unknown `output_scale`, or a quantile outside `(0, 1)`.
+
+    See Also
+    --------
+    - [`derive_guide_thresholds`][actionet.derive_guide_thresholds]: Thresholds for one quantile
+      or another method.
     """
     weights = np.asarray(fits["weights"], dtype=np.float64)
     means = np.asarray(fits["means"], dtype=np.float64)
@@ -572,59 +673,112 @@ def guide_call_gmm(
     backed_chunk_size: int = 8192,
     backed_chunk_guides: int = 512,
 ) -> dict:
-    """Run fit/derive/apply guide calling with full/simple/auto result modes.
+    """Call the guides of each cell: fit each guide, derive its thresholds and apply them.
 
-    This is the main entry point for end-to-end guide calling.  It fits
-    per-guide GMMs, derives thresholds, and produces sparse indicator
-    assignment matrices in a single call.
+    The fit is that of [`fit_guides_gmm`][actionet.fit_guides_gmm], the thresholds those of
+    [`derive_guide_thresholds`][actionet.derive_guide_thresholds], and a cell is called for a
+    guide where its count is above a threshold. Thresholds passed as `background_thresholds`
+    and `foreground_thresholds` replace the derived ones, and no fit is needed then
+    ([the workflow][typical-fit-first-workflow]).
 
     Parameters
     ----------
-    X
-        Cells-by-guides count data.  Accepts AnnData (in-memory or backed),
-        scipy sparse, numpy dense, or a pre-built ACTIONet MatrixOperator.
-    layer
-        AnnData layer to use when ``X`` is AnnData (None = ``.X``).
-    guide_names
-        Optional guide labels; must match the number of guide columns.
-    method
-        Threshold derivation method: ``"quantile"`` (default),
-        ``"equal_density"``, or ``"valley"``.
-    bg_quantile, fg_quantile
-        Quantiles for the background and foreground components when
-        ``method="quantile"``.
-    valley_grid_size
-        Grid resolution when ``method="valley"``.
-    background_thresholds, foreground_thresholds
-        Pre-computed per-guide thresholds.  When supplied the fit step can
-        be skipped entirely (in auto/simple mode without ``return_fits``).
-    threshold_scale
-        Whether explicit thresholds are in ``"raw"`` count space or
-        ``"transformed"`` (log10(1+x)) space.
-    result_mode
-        ``"auto"`` returns a minimal payload by default, ``"full"`` always
-        includes fits, ``"simple"`` never includes fits.
-    return_fits
-        Force inclusion of the fit payload regardless of *result_mode*.
-    min_points, min_counts, n_init, max_iter, tol, variance_floor
-        EM fit controls forwarded to the C++ backend.
-    apply_log10p1
-        Fit in log10(1 + count) space (default True).
-    seed
-        Base random seed for deterministic per-guide/init seed composition.
-    n_threads
-        Thread count (0 = auto-detect).
-    backed_chunk_size, backed_chunk_guides
-        I/O chunking controls for backed-mode operators.
+    X : AnnData or scipy.sparse matrix or numpy.ndarray or backed operator
+        Counts, cells x guides: an `AnnData` in memory or backed, a matrix, or an operator from
+        [`open_backed_operator_for`][actionet.io.open_backed_operator_for].
+    layer : str or None
+        Layer of an `AnnData` to use. `None` uses its `X`. A layer of a backed object is used as
+        it is in memory ([layers of a backed object][layers-of-a-backed-object]).
+    guide_names : list of str or None
+        Name of each guide, for the tables. `None` uses the `var_names` of an `AnnData`, and
+        positions otherwise.
+    method : str
+        How the thresholds are derived: `"quantile"`, `"equal_density"` or `"valley"`, as in
+        [`derive_guide_thresholds`][actionet.derive_guide_thresholds].
+    bg_quantile : float
+        Quantile of the background component for `method="quantile"`, in `(0, 1)`.
+    fg_quantile : float
+        Quantile of the foreground component for `method="quantile"`, in `(0, 1)`.
+    valley_grid_size : int
+        Number of grid points between the two means for `method="valley"` (`3` if smaller).
+    background_thresholds : array_like or None
+        Background threshold of each guide, instead of a derived one. If only one of the two
+        kinds is given, it is used for both.
+    foreground_thresholds : array_like or None
+        Foreground threshold of each guide, instead of a derived one.
+    threshold_scale : str
+        Scale of the given thresholds: `"raw"` for counts, or `"transformed"` for
+        `log10(1 + count)` with `apply_log10p1=True`.
+    result_mode : str
+        Whether the result includes the fit (`"fits"`): `"full"` always, fitting also with given
+        thresholds; `"simple"` only with `return_fits=True`; `"auto"` when the thresholds were
+        derived from it, or with `return_fits=True`.
+    return_fits : bool
+        Include the fit in the result, fitting also with given thresholds.
+    min_points : int
+        Fewest counts that a guide needs for a fit (`2` if smaller).
+    min_counts : float
+        Smallest count that enters the fit. Unstored zeros never do.
+    n_init : int
+        Number of random starts of EM for each guide; the start with the highest log-likelihood
+        is kept.
+    max_iter : int
+        Most EM iterations of a start.
+    tol : float
+        EM stops when the log-likelihood changes by at most this fraction in an iteration.
+    variance_floor : float
+        Smallest shared standard deviation, in the scale of the fit (`1e-8` if smaller).
+    apply_log10p1 : bool
+        Fit `log10(1 + count)` instead of the counts.
+    seed : int
+        Seed of the random starts. Results do not depend on `n_threads` or
+        `backed_chunk_guides`.
+    n_threads : int
+        Number of threads of the fit. `0` uses all OpenMP threads.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
+    backed_chunk_guides : int
+        Number of guides read at a time from a backed file, for the fit and for the calls.
 
     Returns
     -------
     dict
-        ``"thresholds"`` : DataFrame of per-guide thresholds.
-        ``"threshold_arrays"`` : raw numpy threshold vectors.
-        ``"assignments"`` : sparse indicator matrices (background / foreground).
-        ``"metadata"`` : run parameters and status flags.
-        ``"fits"`` : (optional) full fit payload from :func:`fit_guides_gmm`.
+        - `"assignments"`: the calls, two cells x guides `scipy.sparse.csc_matrix` of ones:
+          `"background"` where the count is above the background threshold, `"foreground"`
+          where it is above the foreground threshold. A guide without a threshold (`NaN`) has
+          no calls.
+        - `"thresholds"`: a `pandas.DataFrame` of the thresholds in counts, indexed by guide,
+          with the columns of [`derive_guide_thresholds`][actionet.derive_guide_thresholds], or
+          `"background"` and `"foreground"` for given thresholds.
+        - `"threshold_arrays"`: the thresholds in counts, as arrays `"background"` and
+          `"foreground"`.
+        - `"metadata"`: the settings of the run, among them `threshold_method` (`"explicit"` for
+          given thresholds), `fit_performed`, and `result_mode`, where `"auto"` is reported as
+          `"full"` if the result includes the fit and `"simple"` otherwise.
+        - `"fits"`: the fit, as [`fit_guides_gmm`][actionet.fit_guides_gmm] returns it, if
+          `result_mode` and `return_fits` include it.
+
+    Raises
+    ------
+    ValueError
+        For an unknown `method`, `threshold_scale` or `result_mode`, or a quantile outside
+        `(0, 1)`; if `guide_names` or a threshold array does not have one value per guide; if
+        `X` is a view of a backed object.
+    KeyError
+        If `layer` is not in `X.layers`.
+
+    See Also
+    --------
+    - [`fit_guides_gmm`][actionet.fit_guides_gmm]: Fit once, to derive thresholds several times.
+    - [`derive_guide_thresholds`][actionet.derive_guide_thresholds]: Thresholds from a fit.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> calls = an.guide_call_gmm(adata)  # adata: cells x guides counts
+    >>> calls["assignments"]["foreground"]  # cells x guides, 1 where a guide is called
+    >>> calls["thresholds"].head()
     """
     mode = str(result_mode).lower()
     if mode not in {"auto", "full", "simple"}:
@@ -728,11 +882,11 @@ def guide_call_gmm(
             backed_chunk_guides=backed_chunk_guides,
         )
 
-        final_mode = mode
-        if mode == "auto":
-            final_mode = "full" if (fits is not None and (return_fits or not explicit_thresholds)) else "simple"
-            if fits is not None and not return_fits:
-                final_mode = "simple"
+        include_fits = fits is not None and (
+            mode == "full" or return_fits or (mode == "auto" and not explicit_thresholds)
+        )
+        # "auto" is reported as the mode it resolved to: "full" if the result includes the fit.
+        final_mode = ("full" if include_fits else "simple") if mode == "auto" else mode
 
         out = {
             "thresholds": threshold_table,
@@ -756,7 +910,7 @@ def guide_call_gmm(
             },
         }
 
-        if (mode == "full") or return_fits or (mode == "auto" and fits is not None and not explicit_thresholds):
+        if include_fits:
             out["fits"] = fits
 
         return out

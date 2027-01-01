@@ -55,10 +55,15 @@ plotting = [
     "plotly>=5.18.0",
     "nbformat>=4.2.0",
 ]
+
+[dependency-groups]
+# The docs site is built from the sources without building the package: `pip install --group docs`
+# (pip >= 25.1), then `mkdocs serve`. MkDocs 2 drops plugins, which the site needs.
 docs = [
-    "mkdocs>=1.6",
-    "mkdocs-material>=9.5",
-    "mkdocstrings[python]>=0.26",
+    "mkdocs>=1.6,<2",
+    "mkdocs-material>=9.5,<10",
+    "mkdocstrings[python]>=1.0",
+    "ruff>=0.5",
 ]
 
 [project.urls]

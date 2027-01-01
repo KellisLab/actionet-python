@@ -1,41 +1,31 @@
 # Visualization
 
-Layout / color-assignment helpers plus all plotting variants (interactive
-lets-plot / plotly, and rasterized matplotlib).
+Layouts, node colors and plots: UMAP, feature expression and quality control.
 
-## Layout and node colors
+<!-- api-summary -->
 
-::: actionet.visualization.layout
-    options:
-      members:
-        - layout_network
-        - compute_node_colors
+::: actionet.layout_network
 
-## UMAP
+::: actionet.compute_node_colors
 
-::: actionet.visualization.umap
-    options:
-      members:
-        - plot_umap
-        - plot_umap_interactive
-        - plot_umap_raster
+::: actionet.plot_umap
 
-## Feature expression
+::: actionet.plot_umap_interactive
 
-::: actionet.visualization.feature_expression
-    options:
-      members:
-        - plot_feature_expression
-        - plot_feature_expression_raster
+::: actionet.plot_umap_raster
 
-## Quality control
+::: actionet.plot_feature_expression
 
-::: actionet.visualization.qc
-    options:
-      members:
-        - get_feature_abundance
-        - get_mito_feats
-        - plot_mito_violin
-        - plot_mito_violin_raster
-        - plot_qc_violin
-        - plot_qc_violin_raster
+::: actionet.plot_feature_expression_raster
+
+::: actionet.get_feature_abundance
+
+::: actionet.get_mito_feats
+
+::: actionet.plot_qc_violin
+
+::: actionet.plot_qc_violin_raster
+
+::: actionet.plot_mito_violin
+
+::: actionet.plot_mito_violin_raster

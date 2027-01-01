@@ -1,4 +1,4 @@
-"""Gene expression imputation utilities."""
+"""Imputation of feature expression from the cell network or the archetypes."""
 
 from typing import Optional, Union, List, Literal
 import numpy as np
@@ -55,87 +55,99 @@ def impute_features(
     lazy_transform: Optional[LazyTransform] = None,
     verbose: bool = True,
 ) -> pd.DataFrame:
-    """Impute gene expression values for a set of features.
+    """Impute the expression of features from the cell network or the archetypes.
 
-    Three imputation methods are available, selected via ``method``:
+    Each cell gets an estimate of its expression from similar cells, which fills in dropouts.
+    `method` chooses the estimate:
 
-    - ``"diffusion"`` (default) — network diffusion over the ACTIONet
-      cell-cell graph.  Smooths expression to reduce dropout noise.
-    - ``"pca"`` — PCA-based smoothing via the ACTIONet kernel.  With a
-      corrected reduction, the imputed values keep the correction.
-    - ``"archetypes"`` — fast archetype interpolation: each cell's imputed
-      expression is a weighted combination of per-archetype average profiles.
-      Requires pre-computed profiles in ``adata.varm`` (see
-      :func:`~actionet.annotation.compute_archetype_feature_specificity`).
+    - `"diffusion"`: the expression is diffused over the cell network, as by
+      [`compute_network_diffusion`][actionet.compute_network_diffusion].
+    - `"pca"`: the features are rebuilt from the reduction `reduction_key` after its cell
+      factors are smoothed over the network, as by [`smooth_kernel`][actionet.smooth_kernel];
+      a batch or basal correction of the reduction is kept.
+    - `"archetypes"`: each cell gets the average of the archetype profiles, weighted by its
+      memberships. It reads neither the network nor the expression matrix.
+
+    With `"diffusion"` and `"pca"`, each imputed feature is scaled to the maximum of the feature
+    in the matrix. Negative values are set to 0. Nothing is written into `adata`.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix with ACTIONet results.
-    features : str, list of str or np.ndarray
-        Name or names of the features to impute.
-    method : {"diffusion", "pca", "archetypes"}, default ``"diffusion"``
-        Imputation method.
-    features_use : str, optional
-        Column in ``adata.var`` to use for feature matching.  If ``None``,
-        ``adata.var_names`` is used directly.
-    network_key : str, default ``"actionet"``
-        Key in ``adata.obsp`` containing the cell-cell network.
-        Used by ``method="diffusion"`` and ``method="pca"``.
-    layer : str, optional
-        Layer of ``adata`` to use as the expression matrix.  If ``None``,
-        ``adata.X`` is used.  Used by ``method="diffusion"`` and ``method="pca"``.
-    reduction_key : str, default ``"action"``
-        Key in ``adata.obsm`` containing the reduction.
-        Used only by ``method="pca"``.
-    alpha : float, default 0.85
-        Diffusion parameter in [0, 1].  Higher values produce deeper smoothing.
-        Used by ``method="diffusion"`` and ``method="pca"``.
-    max_iter : int, default 5
-        Number of diffusion iterations.
-        Used by ``method="diffusion"`` and ``method="pca"``.
-    norm_method : int or {"pagerank", "pagerank_sym"}, default ``"pagerank_sym"``
-        Network normalization method.
-        Used by ``method="diffusion"`` and ``method="pca"``.
-    archetype_profile_key : str, default ``"archetype_feat_profile"``
-        Key in ``adata.varm`` containing per-archetype average expression
-        profiles (genes x archetypes).  Written by
-        :func:`~actionet.annotation.compute_archetype_feature_specificity`
-        with the default ``key_added="archetype"``.
-        Used only by ``method="archetypes"``.
-    archetype_matrix_key : str, default ``"H_merged"``
-        Key in ``adata.obsm`` containing the cell-archetype membership matrix
-        (cells x archetypes) used as imputation weights.
-        Used only by ``method="archetypes"``.
-    n_threads : int, default 0
-        Number of threads for the C++ backend.  ``0`` lets the backend choose.
-        Used by ``method="diffusion"`` and ``method="pca"``.
-    backed_chunk_size : int, default 8192
-        Number of rows per chunk when streaming a backed (HDF5-on-disk) AnnData.
-        Ignored for in-memory objects.
-        Used by ``method="diffusion"`` and ``method="pca"``.
-    lazy_transform : LazyTransform, optional
-        Pre-built lazy logcount transform for backed AnnData inputs.
-        When provided, the backed operator applies per-row normalization and
-        log scaling on-the-fly without requiring a persisted ``logcounts`` layer.
-        Only valid when ``layer=None`` and the input is backed.
-        Create with :func:`~actionet.lazy_transform.create_lazy_transform`.
-        Used by ``method="diffusion"`` and ``method="pca"``.
-    verbose : bool, default True
-        Report the settings used through the ``actionet.progress`` logger.
+        Cells x genes, in memory or backed.
+    features : str or list of str or numpy.ndarray
+        Names of the features to impute.
+    method : str
+        One of `"diffusion"`, `"pca"` or `"archetypes"`.
+        Imputation method (see above).
+    features_use : str or None
+        Column of `adata.var` with the names that `features` refers to. `None` uses
+        `adata.var_names`.
+    network_key : str
+        Key of the cell network in `adata.obsp`, from [`build_network`][actionet.build_network].
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]). `"pca"` reads only the maximum
+        of each feature from it.
+    reduction_key : str
+        `"pca"` only: key of the reduction in `adata.obsm`, from
+        [`reduce_kernel`][actionet.reduce_kernel] or a correction.
+    alpha : float
+        Damping factor of the diffusion, in [0, 1]; larger values smooth more.
+    max_iter : int
+        Largest number of diffusion steps after the first; diffusion stops earlier once a step
+        changes the values by less than `1e-8`.
+    norm_method : str or int
+        Normalization of the network: `"pagerank"` (`0`) by column sums, `1` by row sums, and
+        `"pagerank_sym"` (`2`) by the square roots of both.
+    archetype_profile_key : str
+        `"archetypes"` only: key of the archetype profiles in `adata.varm`, genes x archetypes, as
+        [`compute_archetype_feature_specificity`][actionet.compute_archetype_feature_specificity]
+        writes them. Its archetypes must be those of `archetype_matrix_key`.
+    archetype_matrix_key : str
+        `"archetypes"` only: key of the memberships of the cells in the archetypes in
+        `adata.obsm`, cells x archetypes, from [`run_action`][actionet.run_action].
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+        Ignored by `"archetypes"`.
+    verbose : bool
+        Print progress messages.
 
     Returns
     -------
-    imputed_expr : pd.DataFrame
-        Imputed expression matrix (cells x features) with ``adata.obs_names``
-        as the index and matched feature names as columns.  With
-        ``method="diffusion"`` and ``method="pca"``, every feature keeps its
-        original maximum.
+    pandas.DataFrame
+        The imputed expression, cells x features, with `adata.obs_names` as index and the
+        features found as columns, in the order requested.
+
+    Raises
+    ------
+    ValueError
+        If none of `features` is found, or `adata.var` has no `features_use`; if a key that the
+        method needs is missing; for an unknown `method` or `norm_method`, or an `alpha` outside
+        [0, 1].
+    KeyError
+        If `layer` is not in `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    Warns
+    -----
+    UserWarning
+        If some of `features` are not found, or a name occurs more than once in
+        `adata.var_names` (or `features_use`); the first occurrence is used.
 
     See Also
     --------
-    actionet.annotation.compute_archetype_feature_specificity :
-        Computes the per-archetype profiles required for ``method="archetypes"``.
+    - [`compute_network_diffusion`][actionet.compute_network_diffusion]: Diffuse any scores over the
+      network.
+    - [`smooth_kernel`][actionet.smooth_kernel]: Smooth the reduction, as `"pca"` does.
+    - [`compute_archetype_feature_specificity`][actionet.compute_archetype_feature_specificity]:
+      Compute the archetype profiles of `"archetypes"`.
     """
     if method not in ("diffusion", "pca", "archetypes"):
         raise ValueError(f"Invalid method '{method}'. Must be 'diffusion', 'pca' or 'archetypes'.")
@@ -153,7 +165,8 @@ def impute_features(
 
     # ------------------------------------------------------------------
     # Archetype interpolation path — pure lookup + matmul, no expression
-    # matrix access needed.
+    # matrix access needed. layer, lazy_transform and the backed options are
+    # not read (and not validated) here.
     # ------------------------------------------------------------------
     if method == "archetypes":
         if archetype_matrix_key not in adata.obsm:

@@ -1,4 +1,4 @@
-"""Batch correction and normalization utilities."""
+"""Batch and basal-expression corrections of kernel reductions."""
 
 from typing import Any, Callable, Optional, Sequence, Union
 
@@ -103,6 +103,8 @@ def _solve_correction(
     def solve(S, algorithm_id: int) -> dict:
         Z = directions(S)
         try:
+            # The core prints the correction rank and the solve to stdout; the corrections have
+            # no `verbose` to silence it.
             return _core.orthogonalize(S, *state, Z, algorithm_id, max_iter, seed)
         except ValueError as exc:
             # Files from earlier versions and from R do not record the layer.
@@ -123,6 +125,8 @@ def _solve_correction(
             context=context,
             lazy_transform=lazy_transform,
             chunk_size=backed_chunk_size,
+            # The corrections take no `backed_write_chunk_size`: decompressing a compressed
+            # matrix copies DEFAULT_BACKED_WRITE_CHUNK_SIZE (16384) rows at a time.
             write_chunk_size=DEFAULT_BACKED_WRITE_CHUNK_SIZE,
             allow_compressed=allow_compressed,
             n_threads=backed_n_threads,
@@ -176,120 +180,162 @@ def correct_batch_effect(
     backed_resident: Union[bool, str] = "auto",
     backed_resident_budget_mb: Optional[float] = None,
 ) -> Optional[AnnData]:
-    """Correct batch effects using orthogonalization.
+    """Remove batch effects from a kernel reduction.
 
-    The gene-space directions spanned by ``S' D`` (``S`` the cells x genes
-    matrix, ``D`` the design) are removed from the matrix the reduction
-    describes, and its truncated SVD is computed again. Setting any of
-    *groups*, *strata_key*, *depth* or *decorrelate_from_reduction* switches
-    to within-group correction: the design is built by
-    :func:`build_batch_design` from *batch_key*, so batches are only compared
-    between cells of the same group (cluster x stratum).
+    The gene-space directions `S' D` of a design `D` (cells x covariates) are removed from the
+    matrix `S` behind the reduction, and its truncated SVD is computed again, at about the cost
+    of [`reduce_kernel`][actionet.reduce_kernel]. With `batch_key` alone, `D` holds the batch of
+    each cell, and each batch's mean deviation from the overall mean is removed. `groups`,
+    `strata_key`, `depth` and `decorrelate_from_reduction` need `batch_key`; they compare
+    batches only within groups of cells, with the design of
+    [`build_batch_design`][actionet.build_batch_design]. The guide explains what each option
+    keeps, and [how to choose][choosing-a-configuration].
 
-    The cost is that of a full SVD, similar to :func:`reduce_kernel`.
+    The correction must read the matrix the reduction was computed from: the same data,
+    `layer` and `lazy_transform`. The same values stored as float32, or transformed lazily
+    instead of eagerly, pass as well.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix with a computed reduction.
+        Cells x genes, in memory or backed.
     batch_key : str or None
-        Column in ``adata.obs`` containing batch labels (categorical). Every
-        cell needs a label. Mutually exclusive with *design*.
-    design : ndarray or None
-        Explicit design matrix ``(n_obs, n_covariates)``. Columns may be
-        linearly dependent; redundant directions are dropped.
-        Mutually exclusive with *batch_key*.
+        Column of `adata.obs` with the batch of each cell. Every cell needs one, and there must
+        be at least two batches. Give either `batch_key` or `design`.
+    design : numpy.ndarray or None
+        Design matrix, cells x covariates, for example from
+        [`build_batch_design`][actionet.build_batch_design]. Its columns may be linearly
+        dependent.
     reduction_key : str
-        Key prefix for the existing reduction in ``adata.obsm``.
+        Key of the reduction to correct in `adata.obsm`, from
+        [`reduce_kernel`][actionet.reduce_kernel] or an earlier correction.
     layer : str or None
-        Layer to use.  ``None`` uses ``adata.X``.  A layer of a backed object
-        is used as AnnData holds it in memory; the ``backed_*`` options then
-        have no effect.
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
     corrected_suffix : str
-        Suffix appended to *reduction_key* for storing corrected results.
+        The key of the results is `f"{reduction_key}_{corrected_suffix}"` (see Returns).
     inplace : bool
-        If True, modifies *adata* in place and returns None.
-        If False, returns a modified copy.
+        Write the results into `adata`. If `False`, write them into a copy and return it; not
+        available for a backed `adata`.
     backed_chunk_size : int
-        Number of rows per chunk when streaming backed AnnData.
-        Ignored for in-memory objects.
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
     lazy_transform : LazyTransform or None
-        Pre-computed lazy transform for backed inputs on ``.X`` only.
-        ``None`` means no transformation is applied.
-    groups : str, ndarray, "auto", or None
-        Cell groups for within-group correction: an ``adata.obs`` column, a
-        per-cell label array, or ``"auto"`` to estimate them with
-        :func:`estimate_batch_groups`. Warns when the groups follow batches.
-        Requires *batch_key*.
-    strata_key : str, list of str, or None
-        Column(s) in ``adata.obs`` with covariates to protect (e.g. region, or
-        disease status when batches are donors). Several columns are combined.
-        See :func:`build_batch_design`. Requires *batch_key*.
-    depth : str, ndarray, or None
-        Experimental per-cell depth covariate added to the design.
-        Requires *batch_key*.
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+        Pass the one the reduction was computed with.
+    groups : str or array_like or None
+        Groups of cells within which batches are compared: a column of `adata.obs`, one label
+        per cell, or `"auto"` to estimate them with
+        [`estimate_batch_groups`][actionet.estimate_batch_groups]. `None` compares batches over
+        all cells.
+    strata_key : str or list of str or None
+        Columns of `adata.obs` whose levels are kept: batches are compared only within each
+        observed combination of their levels.
+    depth : str or array_like or None
+        Sequencing depth of each cell (a column of `adata.obs` or one value per cell), removed
+        within groups as one more column of the design. Experimental.
     max_batch_frac : float or None
-        Groups dominated by one batch beyond this fraction are merged into the
-        nearest group. The threshold of a batch is never below 1.5 times its
-        share of all cells (up to 0.95; see :func:`build_batch_design`). Only
-        used for within-group correction.
+        Groups in which one batch has more than this fraction of the cells are merged into the
+        nearest group (details in [`build_batch_design`][actionet.build_batch_design]). `None`
+        merges none. Used only when batches are compared within groups.
     group_kwargs : dict or None
-        Keyword arguments for :func:`estimate_batch_groups` when
-        ``groups="auto"``.
+        Keyword arguments of [`estimate_batch_groups`][actionet.estimate_batch_groups], for
+        `groups="auto"` only.
     decorrelate_from_reduction : bool
-        Make the design orthogonal to the reduction's cell-side centring
-        terms, as in the original prototype. See :func:`build_batch_design`.
-        Requires *batch_key*.
-    svd_algorithm : str or None
-        ``"auto"``, ``"lanczos"`` or ``"halko"``, resolved from the current
-        storage as in :func:`reduce_kernel` (Lanczos for in-memory sparse data,
-        Halko for dense and backed data).
+        Make the design orthogonal to the per-cell centering terms of the reduction,
+        `adata.obsm[f"{reduction_key}_B"]`, which follow sequencing depth. Differences in depth
+        between batches are then kept.
+    svd_algorithm : str
+        Solver: `"auto"`, `"lanczos"` or `"halko"`. `"auto"` uses Halko for dense data and for
+        backed objects, Lanczos otherwise. Halko's weakest components can be a few percent off.
     max_iter : int
-        Maximum SVD iterations (0 = solver default).
+        Lanczos: the most restarts (`1000` if `0`); Halko: the power iterations (`5` if `0`).
     seed : int
-        Random seed of the SVD.
+        Seed of the random start of the solver.
     allow_compressed : bool
-        If False (default), compressed backed storage is first decompressed to
-        a temporary file, because the SVD reads the matrix many times.
+        Read a compressed backed matrix as it is. If `False`, it is first decompressed to a
+        temporary file, which the many passes of a solve read faster.
     backed_n_threads : int
-        Thread count for backed operator compute loops (0 = auto). Ignored for
-        in-memory objects.
-    backed_resident : bool or "auto"
-        Whether a backed **sparse** matrix is kept in memory after the first
-        pass of the correction, so that the other passes read nothing. Results
-        are bitwise the same either way. ``"auto"`` (default) keeps it if it
-        fits the budget: decoded, a matrix takes 12 bytes per stored value,
-        and the default budget is a quarter of the memory limit of the process
-        and at most half of the memory available now. ``False`` never keeps
-        it; ``True`` always does. The memory is freed when the correction
-        ends. Dense backed matrices and in-memory objects ignore the option.
-        See :func:`actionet.run_svd`.
+        Number of threads for a matrix that is read from a backed file. `0` uses all OpenMP
+        threads.
+    backed_resident : bool or str
+        Keep a backed sparse matrix in memory between passes, which changes no result; `"auto"`
+        does so within the budget ([resident mode][keeping-the-matrix-in-memory-during-a-solve]).
     backed_resident_budget_mb : float or None
-        Budget in MiB for ``backed_resident="auto"``, replacing the default.
+        Memory budget in MiB for `backed_resident="auto"`. `None` uses the smaller of a quarter
+        of the memory limit and half of the available memory.
 
     Returns
     -------
-    None or AnnData
-        If ``inplace=True``, returns ``None`` and modifies *adata* in place.
-        If ``inplace=False``, returns a new AnnData with corrected results.
-        Within-group correction also stores the cluster labels after merging
-        in ``adata.obs[f"{reduction_key}_{corrected_suffix}_groups"]``, and its
-        settings as ``"grouped_design"`` in
-        ``adata.uns[f"{reduction_key}_{corrected_suffix}_reduction_params"]``.
-        Other corrections have no ``"grouped_design"`` and remove the labels of
-        an earlier run.
+    AnnData or None
+        A copy with the results if `inplace=False`, otherwise `None`. With
+        `key = f"{reduction_key}_{corrected_suffix}"`, results are written to:
+
+        - `adata.obsm[key]`: the corrected cell factors, cells x components (as many as the
+          reduction has).
+        - `adata.varm[f"{key}_U"]`: the gene loadings, genes x components.
+        - `adata.varm[f"{key}_A"]`, `adata.obsm[f"{key}_B"]`: those of the reduction with one
+          column per removed direction appended; the corrected reduction is that of
+          `X + B @ A.T`, and the appended columns of `A` are the removed gene-space directions.
+        - `adata.uns[f"{key}_reduction_params"]`: the parameters of the run, among them `sigma`
+          (the singular values), `correction_rank` (the number of directions removed) and the
+          diagnostics of the solver. When batches are compared within groups, also
+          `grouped_design`: the settings, `merged_groups` (each merged group and the group it
+          joined) and, with `groups`, `batch_confounding`: the values behind the warning of
+          [`build_batch_design`][actionet.build_batch_design], and `effective_max_batch_frac`,
+          the limit of each batch in the sorted order of their labels.
+        - `adata.obs[f"{key}_groups"]`: when batches are compared within groups, the group of
+          each cell after merging, without the strata (categorical). Other corrections delete
+          this column if an earlier run wrote it.
+
+        For a backed `adata` the results are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
 
     Raises
     ------
     ValueError
-        If batch, group or stratum labels are missing, or if the stored
-        reduction was not computed from this matrix (for example another layer,
-        or data changed since ``reduce_kernel``).
+        If `adata.obsm` has no `reduction_key`; if a column of labels is missing, a cell has no
+        label or there are fewer than two batches; if the reduction was not computed from this
+        matrix (another `layer`, `lazy_transform` or data); if `inplace=False` for a backed
+        `adata`; if `adata` is a view of a backed object, or a backed `adata` was opened
+        read-only.
+    KeyError
+        If `layer` is not in `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
 
     Warns
     -----
     RuntimeWarning
-        If Lanczos does not converge within ``max_iter`` iterations.
+        If Lanczos does not converge within `max_iter` restarts.
+    UserWarning
+        If the groups follow the batches (see [`build_batch_design`][actionet.build_batch_design]),
+        or the disk lacks space to decompress a compressed backed matrix (it is then read
+        compressed).
+
+    See Also
+    --------
+    - [`build_batch_design`][actionet.build_batch_design]: Build the design that compares batches
+      within groups.
+    - [`estimate_batch_groups`][actionet.estimate_batch_groups]: Estimate groups of cells for
+      `groups="auto"`.
+    - [`correct_basal_expression`][actionet.correct_basal_expression]: Remove the basal expression
+      of a set of genes.
+
+    Notes
+    -----
+    Corrections can be chained: pass the key of one as `reduction_key` of the next. With Lanczos,
+    their order does not change the result, up to rounding.
+    [`smooth_kernel`][actionet.smooth_kernel] and `impute_features(method="pca")` keep a
+    correction.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> an.reduce_kernel(adata, n_components=30)
+    >>> an.correct_batch_effect(adata, batch_key="batch")
+    >>> adata.obsm["action_corrected"].shape  # cells x 30
     """
     corrected_key = f"{reduction_key}_{corrected_suffix}"
 
@@ -443,80 +489,101 @@ def correct_basal_expression(
     backed_resident: Union[bool, str] = "auto",
     backed_resident_budget_mb: Optional[float] = None,
 ) -> Optional[AnnData]:
-    """Correct for basal expression levels by orthogonalizing their effects.
+    """Remove the basal expression of a set of genes from a kernel reduction.
 
-    Removes the basal gene direction from the matrix the reduction describes
-    and computes its truncated SVD again, at a cost similar to
-    :func:`reduce_kernel`.
+    One gene-space direction, that of the total expression of `basal_genes`, is removed from the
+    matrix behind the reduction, and its truncated SVD is computed again, at about the cost of
+    [`reduce_kernel`][actionet.reduce_kernel]. As for
+    [`correct_batch_effect`][actionet.correct_batch_effect], the correction must read the matrix
+    the reduction was computed from: the same data, `layer` and `lazy_transform`.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix with a computed reduction.
-    basal_genes : str, list or ndarray
-        Name or names of the genes whose basal expression should be removed.
+        Cells x genes, in memory or backed.
+    basal_genes : str or list of str
+        Name or names of the genes, in `adata.var_names`. Names not found are left out.
     reduction_key : str
-        Key prefix for the existing reduction.
+        Key of the reduction to correct in `adata.obsm`, from
+        [`reduce_kernel`][actionet.reduce_kernel] or an earlier correction.
     layer : str or None
-        Layer to use.  ``None`` uses ``adata.X``.  A layer of a backed object
-        is used as AnnData holds it in memory; the ``backed_*`` options then
-        have no effect.
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
     corrected_key : str
-        Key for storing corrected results.
+        Key of the results (see Returns).
     inplace : bool
-        If True, modifies *adata* in place and returns None.
-        If False, returns a modified copy.
+        Write the results into `adata`. If `False`, write them into a copy and return it; not
+        available for a backed `adata`.
     backed_chunk_size : int
-        Number of rows per chunk when streaming backed AnnData.
-        Ignored for in-memory objects.
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
     lazy_transform : LazyTransform or None
-        Pre-computed lazy transform for backed inputs on ``.X`` only.
-        ``None`` means no transformation is applied.
-    svd_algorithm : str or None
-        ``"auto"``, ``"lanczos"`` or ``"halko"``, resolved from the current
-        storage as in :func:`reduce_kernel` (Lanczos for in-memory sparse data,
-        Halko for dense and backed data).
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+        Pass the one the reduction was computed with.
+    svd_algorithm : str
+        Solver: `"auto"`, `"lanczos"` or `"halko"`. `"auto"` uses Halko for dense data and for
+        backed objects, Lanczos otherwise. Halko's weakest components can be a few percent off.
     max_iter : int
-        Maximum SVD iterations (0 = solver default).
+        Lanczos: the most restarts (`1000` if `0`); Halko: the power iterations (`5` if `0`).
     seed : int
-        Random seed of the SVD.
+        Seed of the random start of the solver.
     allow_compressed : bool
-        If False (default), compressed backed storage is first decompressed to
-        a temporary file, because the SVD reads the matrix many times.
+        Read a compressed backed matrix as it is. If `False`, it is first decompressed to a
+        temporary file, which the many passes of a solve read faster.
     backed_n_threads : int
-        Thread count for backed operator compute loops (0 = auto). Ignored for
-        in-memory objects.
-    backed_resident : bool or "auto"
-        Whether a backed **sparse** matrix is kept in memory after the first
-        pass of the correction, so that the other passes read nothing. Results
-        are bitwise the same either way. ``"auto"`` (default) keeps it if it
-        fits the budget: decoded, a matrix takes 12 bytes per stored value,
-        and the default budget is a quarter of the memory limit of the process
-        and at most half of the memory available now. ``False`` never keeps
-        it; ``True`` always does. The memory is freed when the correction
-        ends. Dense backed matrices and in-memory objects ignore the option.
-        See :func:`actionet.run_svd`.
+        Number of threads for a matrix that is read from a backed file. `0` uses all OpenMP
+        threads.
+    backed_resident : bool or str
+        Keep a backed sparse matrix in memory between passes, which changes no result; `"auto"`
+        does so within the budget ([resident mode][keeping-the-matrix-in-memory-during-a-solve]).
     backed_resident_budget_mb : float or None
-        Budget in MiB for ``backed_resident="auto"``, replacing the default.
+        Memory budget in MiB for `backed_resident="auto"`. `None` uses the smaller of a quarter
+        of the memory limit and half of the available memory.
 
     Returns
     -------
-    None or AnnData
-        If ``inplace=True``, returns ``None`` and modifies *adata* in place.
-        If ``inplace=False``, returns a new AnnData with corrected results.
-        ``adata.uns[f"{corrected_key}_reduction_params"]`` records the genes
-        found (``basal_genes``) and how many were requested and matched.
+    AnnData or None
+        A copy with the results if `inplace=False`, otherwise `None`. Results are written to:
+
+        - `adata.obsm[corrected_key]`: the corrected cell factors, cells x components (as many
+          as the reduction has).
+        - `adata.varm[f"{corrected_key}_U"]`: the gene loadings, genes x components.
+        - `adata.varm[f"{corrected_key}_A"]`, `adata.obsm[f"{corrected_key}_B"]`: those of the
+          reduction with the removed direction appended, as for
+          [`correct_batch_effect`][actionet.correct_batch_effect].
+        - `adata.uns[f"{corrected_key}_reduction_params"]`: the parameters of the run, among
+          them `sigma` (the singular values), `correction_rank` (`1`, or `0` if the reduction
+          already excludes the direction), `basal_genes` (the genes found),
+          `n_basal_genes_requested`, `n_basal_genes_matched` and the diagnostics of the solver.
+
+        For a backed `adata` the results are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
 
     Raises
     ------
     ValueError
-        If the stored reduction was not computed from this matrix (for example
-        another layer, or data changed since ``reduce_kernel``).
+        If none of `basal_genes` is in `adata.var_names`; if `adata.obsm` has no
+        `reduction_key`; if the reduction was not computed from this matrix (another `layer`,
+        `lazy_transform` or data); if `inplace=False` for a backed `adata`; if `adata` is a
+        view of a backed object, or a backed `adata` was opened read-only.
+    KeyError
+        If `layer` is not in `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
 
     Warns
     -----
     RuntimeWarning
-        If Lanczos does not converge within ``max_iter`` iterations.
+        If Lanczos does not converge within `max_iter` restarts.
+    UserWarning
+        If some of `basal_genes` are not in `adata.var_names`, or the disk lacks space to
+        decompress a compressed backed matrix (it is then read compressed).
+
+    See Also
+    --------
+    - [`correct_batch_effect`][actionet.correct_batch_effect]: Remove batch effects from a
+      reduction.
     """
     backed_chunk_size = validate_chunk_size(backed_chunk_size, name="backed_chunk_size")
     if backed_n_threads < 0:

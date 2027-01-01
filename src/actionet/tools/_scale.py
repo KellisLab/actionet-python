@@ -1,8 +1,4 @@
-"""Matrix scaling helpers.
-
-Column-wise :func:`scale` (mirroring R's ``base::scale``) and L1-norm
-row/column normalization :func:`l1_norm_scale`.
-"""
+"""Matrix scaling: `scale` centers and scales columns, `l1_norm_scale` normalizes L1 norms."""
 
 from typing import Literal, Union
 
@@ -20,7 +16,8 @@ def l1_norm_scale(
     ----------
     X : np.ndarray or sp.spmatrix
         Input matrix (dense or sparse).
-    axis : {0, 1}, default=1
+    axis : int
+        One of `0` or `1`.
         Axis to normalize (0=columns, 1=rows).
 
     Returns
@@ -51,27 +48,34 @@ def scale(
     center: Union[bool, np.ndarray] = True,
     scale: Union[bool, np.ndarray] = True,
 ) -> np.ndarray:
-    """Column-wise centering and scaling, mirroring R's base ``scale()``.
+    """Center and scale the columns of a matrix.
+
+    Each column has its mean subtracted and is divided by its standard deviation, or by the
+    values given in `center` and `scale`.
 
     Parameters
     ----------
-    X : array-like
-        Numeric vector, matrix, or any object convertible via
-        ``np.asarray``.  Sparse matrices are densified first.
-        1-D inputs are treated as single-column matrices and the result
-        is returned with the same 1-D shape.
-    center : bool or array-like, default True
-        If ``True``, center each column by its mean.  If an array, use
-        those values directly.  ``False`` disables centering.
-    scale : bool or array-like, default True
-        If ``True``, scale each column by its sample standard deviation
-        (``ddof=1``).  If an array, use those values directly.  ``False``
-        disables scaling.
+    X : array_like
+        Matrix to scale, or a vector, which is scaled as one column. A sparse matrix is made
+        dense.
+    center : bool or array_like
+        `True` subtracts the mean of each column, an array subtracts its values (one per
+        column), and `False` subtracts nothing.
+    scale : bool or array_like
+        `True` divides each column by its standard deviation (`ddof=1`), also with
+        `center=False`; an array divides by its values (one per column), and `False` by
+        nothing. A divisor of `0` is replaced by `1`: a constant column is not scaled.
 
     Returns
     -------
-    np.ndarray
-        Scaled array with the same shape as *X*.
+    numpy.ndarray
+        The scaled matrix, float64, of the shape of `X`. A `NaN` in a column makes the whole
+        column `NaN` when its mean or standard deviation is computed.
+
+    Raises
+    ------
+    ValueError
+        If `center` or `scale` is an array whose length is not the number of columns.
     """
     if sp.issparse(X):
         X = np.asarray(X.toarray(), dtype=np.float64)

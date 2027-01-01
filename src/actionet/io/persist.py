@@ -42,24 +42,37 @@ def _real_layer_keys(adata: AnnData) -> list:
 
 
 def set_auto_persist(adata: AnnData, enabled: bool = True) -> None:
-    """Control whether backed disk writes happen automatically.
+    """Turn on or off the saving of results to the file of a backed `adata`.
 
-    When *enabled* is ``False``, results are kept on the object and the HDF5
-    write waits for an explicit :func:`checkpoint_backed` call or for the next
-    operation that rewrites the file (subset, materialize, normalize,
-    decompress), which always writes the whole object.
+    When it is on (the default), every function that stores results in a backed `adata` also
+    writes them to its file. When it is off, results are kept in the object only. The file gets
+    them with [`checkpoint_backed`][actionet.checkpoint_backed], or with the next operation that
+    rewrites it (such as [`normalize_anndata`][actionet.normalize_anndata] or a subset), which
+    saves the whole object. With several results to store, one save at the end takes less time
+    ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]).
 
-    The default (``True``) writes the file with every result.
-
-    The setting belongs to this object. It is not stored in the file, and a
-    copy or a newly opened object starts with the default.
+    The setting belongs to the object, in this session: it is not stored in the file, and a copy
+    or a newly opened object starts with it on. In-memory objects are not affected.
 
     Parameters
     ----------
     adata : AnnData
-        Target object (backed or in-memory).
-    enabled : bool, optional (default: True)
-        ``True`` for immediate writes, ``False`` for deferred mode.
+        The backed object. Pass the object itself: a view has the setting of its parent, and
+        the call has no effect on it.
+    enabled : bool
+        Save results to the file as they are computed.
+
+    See Also
+    --------
+    - [`get_auto_persist`][actionet.get_auto_persist]: The current setting.
+    - [`checkpoint_backed`][actionet.checkpoint_backed]: Save a backed object to its file.
+
+    Examples
+    --------
+    >>> an.set_auto_persist(adata, False)
+    >>> an.reduce_kernel(adata, n_components=30)
+    >>> an.run_action(adata)
+    >>> an.checkpoint_backed(adata)  # one save for both results
     """
     if enabled:
         _auto_persist_off.discard(id(adata))
@@ -69,11 +82,18 @@ def set_auto_persist(adata: AnnData, enabled: bool = True) -> None:
 
 
 def get_auto_persist(adata: AnnData) -> bool:
-    """Return the current auto-persist setting for *adata*.
+    """Return whether results stored in a backed `adata` are also saved to its file.
 
-    Returns ``True`` (immediate writes) unless the flag has been
-    explicitly set to ``False`` via :func:`set_auto_persist`. A view has the
-    setting of its parent.
+    Parameters
+    ----------
+    adata : AnnData
+        The object. A view has the setting of its parent.
+
+    Returns
+    -------
+    bool
+        `False` if [`set_auto_persist`][actionet.set_auto_persist] turned saving off for this
+        object, `True` otherwise.
     """
     if adata.is_view:
         adata = adata._adata_ref

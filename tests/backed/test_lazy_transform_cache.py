@@ -2,6 +2,7 @@
 
 import anndata as ad
 import numpy as np
+import pytest
 
 import actionet as an
 from actionet.io.matrix_source import MatrixSource
@@ -311,6 +312,28 @@ def test_lazy_transform_invalidates_when_source_changes_before_first_use(tmp_pat
 
     # No full row-sum recomputation should happen during operator-time validation.
     assert call_count["row_sums"] == 0
+    _close_backed(adata)
+
+
+@pytest.mark.parametrize("sparse_fmt", ["csr", "csc", "dense"])
+def test_lazy_transform_refuses_x_normalized_in_place_after_use(tmp_path, sparse_fmt):
+    # Regression: the sampled row sums were checked only on first use. After `normalize_anndata`
+    # in place (same shape, dtype and nnz), the old row scales were applied without an error.
+    adata_mem = make_test_adata(n_cells=60, n_genes=40, sparse_fmt=sparse_fmt, seed=3)
+    adata_mem.X = adata_mem.X.astype(np.float32)
+    del adata_mem.layers["logcounts"]
+    adata = open_backed(tmp_path / sparse_fmt, adata_mem)
+    lt = an.create_lazy_transform(adata)
+    kwargs = dict(n_components=5, svd_algorithm="halko", seed=1, verbose=False, lazy_transform=lt)
+    an.reduce_kernel(adata, **kwargs)
+    # A second use of an unchanged matrix still passes.
+    an.reduce_kernel(adata, **kwargs)
+
+    an.normalize_anndata(adata, inplace=True)
+    assert adata.isbacked and adata.X.dtype == np.float32
+
+    with pytest.raises(ValueError, match="validation failed"):
+        an.reduce_kernel(adata, **kwargs)
     _close_backed(adata)
 
 

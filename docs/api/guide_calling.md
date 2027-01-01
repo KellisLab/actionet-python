@@ -1,11 +1,13 @@
 # Guide calling
 
-GMM-based guide-RNA calling utilities for perturb-seq workflows.
+Call guide RNAs per cell for perturb-seq, with a Gaussian mixture per guide. See the [guide calling guide](../guides/guide_calling.md).
 
-::: actionet.tools.guide_calling
-    options:
-      members:
-        - fit_guides_gmm
-        - derive_guide_thresholds
-        - sweep_guide_thresholds
-        - guide_call_gmm
+<!-- api-summary -->
+
+::: actionet.fit_guides_gmm
+
+::: actionet.derive_guide_thresholds
+
+::: actionet.sweep_guide_thresholds
+
+::: actionet.guide_call_gmm

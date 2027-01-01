@@ -1,11 +1,13 @@
 # Decomposition
 
-Kernel reduction and SVD routines used to prepare data for ACTION.
+Kernel reduction and truncated SVD, the input of ACTION.
 
-::: actionet.decomposition
-    options:
-      members:
-        - reduce_kernel
-        - reduce_kernel_from_svd
-        - run_svd
-        - smooth_kernel
+<!-- api-summary -->
+
+::: actionet.reduce_kernel
+
+::: actionet.reduce_kernel_from_svd
+
+::: actionet.run_svd
+
+::: actionet.smooth_kernel
