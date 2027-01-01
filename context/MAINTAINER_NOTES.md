@@ -295,3 +295,5 @@ started.
   clusters, for integer labels as well (it named the columns 0..n-1). It still reads the layout of
   uncompacted integer labels, a column for every integer from 0 to the largest label.
 - `aggregate_anndata` works on a backed sparse `X`, which it reads into memory.
+- `guide_call_gmm(result_mode="auto")` reports `metadata["result_mode"] == "full"` when the result
+  includes `"fits"`; it reported `"simple"` when it derived the thresholds.

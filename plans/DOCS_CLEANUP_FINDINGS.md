@@ -33,7 +33,9 @@ a regression test in `tests/`.
 - **`aggregate_anndata` fails on a backed sparse `X`.** **Fixed:** the matrix of a backed object
   is read into memory once, after the groups are known; test `tests/test_aggregate_anndata.py`.
 - **`guide_call_gmm(result_mode="auto")`** without given thresholds returns the fits but reports
-  `metadata["result_mode"] == "simple"`.
+  `metadata["result_mode"] == "simple"`. **Fixed:** `"auto"` is reported as `"full"` when the
+  result includes the fits and `"simple"` otherwise; the payload is unchanged; test
+  `tests/test_guide_calling.py::test_auto_result_mode_reports_whether_fits_are_included`.
 - **`plot_umap_interactive` with RGB colors** (the default after `run_actionet`) makes one trace per
   distinct color: 5000 cells give 4999 traces.
 
@@ -112,7 +114,7 @@ a regression test in `tests/`.
 - LazyTransform public attributes that should be private: source_group_path, source_shape, matrix_fingerprint, validation_row_indices, validation_row_sums. open_backed_operator_for: `source` is internal (MatrixSource); `context` is required without a default.
 
 ## All findings: batch correction and guide calling group
-- guide_call_gmm(result_mode="auto") without given thresholds includes "fits", but metadata["result_mode"] says "simple" (guide_calling.py:884, :912). Old docstring and guide promise a minimal payload.
+- guide_call_gmm(result_mode="auto") without given thresholds includes "fits", but metadata["result_mode"] says "simple" (guide_calling.py:884, :912). Old docstring and guide promise a minimal payload. **Fixed** (metadata; see Most important).
 - Passing only one of background_thresholds/foreground_thresholds copies it to the other, so the ValueError at guide_calling.py:808 is unreachable.
 - variance_floor is a floor on the standard deviation (sigma), not the variance (name).
 - fit_guides_gmm opens the operator with context="guide_call_gmm": its errors name the wrong function.
