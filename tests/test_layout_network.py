@@ -5,6 +5,7 @@ Tests P1-P14. The uwot engine's cases need the uwot build (`requires_uwot`); the
 """
 
 import math
+import operator
 import os
 import subprocess
 import sys
@@ -327,7 +328,7 @@ def _recorded_3d_init(monkeypatch, adata, engine, seed):
 def test_z_jitter_of_the_new_engine(monkeypatch, pipeline_input, seed):
     recorded = _recorded_3d_init(monkeypatch, pipeline_input, "actionet", seed)
     assert recorded["engine"] == "actionet"
-    z = np.random.default_rng(int(seed) % 2**64).normal(0.0, 1e-4, pipeline_input.n_obs)
+    z = np.random.default_rng(operator.index(seed) % 2**64).normal(0.0, 1e-4, pipeline_input.n_obs)
     np.testing.assert_array_equal(recorded["init"][:, 2], z)
     assert np.isfinite(pipeline_input.obsm["umap_3d_actionet"]).all()
 
@@ -464,11 +465,39 @@ def test_attraction_scale_switch(adata, monkeypatch):
             _layout(adata, key_added="X_bad")
 
 
-@pytest.mark.parametrize("seed", [np.int64(5), np.int64(-1), np.uint64(7), np.int32(3)])
+@pytest.mark.parametrize("seed", [np.int64(5), np.int64(-1), np.uint64(7), np.int32(3), True])
 def test_numpy_integer_seeds(adata, seed):
     numpy_seed = _layout(adata, seed=seed, key_added="X_np").copy()
-    python_seed = _layout(adata, seed=int(seed) % 2**64, key_added="X_py")
+    python_seed = _layout(adata, seed=operator.index(seed) % 2**64, key_added="X_py")
     np.testing.assert_array_equal(numpy_seed, python_seed)
+
+
+@pytest.mark.parametrize("seed", [1.9, np.float64(1.2), "1"])
+def test_non_integer_seeds_raise(adata, seed):
+    with pytest.raises(TypeError, match="`seed` must be an integer"):
+        _layout(adata, seed=seed)
+
+
+@pytest.mark.parametrize("seed", [2**64 + 5, -(2**63) - 1])
+def test_seeds_outside_the_storable_range_raise_before_the_layout(adata, seed, monkeypatch):
+    from actionet.visualization import _layout_actionet
+
+    def not_called(*args, **kwargs):
+        raise AssertionError("the layout ran")
+
+    monkeypatch.setattr(_layout_actionet._core, "layout_umap", not_called)
+    with pytest.raises(ValueError, match="`seed`"):
+        _layout(adata, seed=seed, key_added="X_out_of_range")
+    assert "X_out_of_range" not in adata.obsm
+
+
+@pytest.mark.parametrize("seed", [-(2**63), 2**63, 2**64 - 1])
+def test_seeds_at_the_ends_of_the_range_round_trip(adata, seed, tmp_path):
+    coords = _layout(adata, seed=seed).copy()
+    np.testing.assert_array_equal(coords, _layout(adata, seed=seed % 2**64, key_added="X_mod"))
+    path = tmp_path / "seed.h5ad"
+    adata.write_h5ad(path)
+    assert int(ad.read_h5ad(path).uns["X_umap_params"]["seed"]) == seed
 
 
 def test_seeds_change_the_layout(adata):

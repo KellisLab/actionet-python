@@ -2,9 +2,13 @@
 // layout_network(engine="actionet") through actionet/visualization/_layout_actionet.py. Always compiled.
 
 #include "wp_utils.h"
-#include "libactionet.hpp"
+// The engine's own header, not libactionet.hpp: a build with uwot then pulls none of its headers in here.
+#include "core/execution_policy.hpp"
+#include "core/views.hpp"
+#include "visualization/umap_layout.hpp"
 
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <utility>
 

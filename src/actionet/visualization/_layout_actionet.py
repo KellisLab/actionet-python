@@ -16,7 +16,9 @@ Rules of this engine, next to the uwot engine's:
   (`batch=False`) is plain SGD whatever `opt_method` says, and is deterministic only on one thread.
 - In batch mode the clip bounds each term, not the summed step of a vertex, so `opt_method="sgd"` with
   `batch=True` needs a smaller `learning_rate` or `alpha` than the in-place mode.
-- Any integer `seed` is accepted, Python or numpy; it is reduced modulo 2**64.
+- `seed` is any integer in [-2**63, 2**64), Python or numpy (`bool` too), reduced modulo 2**64. Floats
+  and strings raise `TypeError`; integers outside that range raise `ValueError`, because the parameter
+  record could not store them.
 - The engine prints its progress to stderr, and only with `verbose=True`.
 
 The private environment switch `ACTIONET_LAYOUT_ATTRACTION_SCALE` sets the weight of the attraction in
@@ -26,6 +28,7 @@ batch mode (default 2.0). It exists for the PL.5 benchmark only and goes once PL
 from __future__ import annotations
 
 import math
+import operator
 import os
 import warnings
 from typing import Any
@@ -100,6 +103,19 @@ def _attraction_scale() -> float:
     return value
 
 
+def _engine_seed(seed: Any) -> int:
+    """`seed` as the engine's unsigned 64-bit seed: an integer in [-2**63, 2**64), modulo 2**64."""
+    try:
+        value = operator.index(seed)
+    except TypeError:
+        raise TypeError(f"`seed` must be an integer, got {type(seed).__name__} {seed!r}.") from None
+    if not -(2**63) <= value < 2**64:
+        raise ValueError(
+            f"`seed` must lie in [-2**63, 2**64), the integers the parameter record can store; got {value}."
+        )
+    return value % 2**64
+
+
 def compute_layout(G: Any, initial_coords: np.ndarray, **params: Any) -> tuple[np.ndarray, dict]:
     """Compute the layout with the new engine.
 
@@ -110,6 +126,7 @@ def compute_layout(G: Any, initial_coords: np.ndarray, **params: Any) -> tuple[n
     `layout_network` adds them to `uns[f"{key_added}_params"]`.
     """
     scale = _attraction_scale()
+    seed = _engine_seed(params["seed"])
     n_components = params["n_components"]
     method = params["method"]
     batch = params["batch"]
@@ -135,7 +152,7 @@ def compute_layout(G: Any, initial_coords: np.ndarray, **params: Any) -> tuple[n
         beta2=params["beta2"],
         eps=params["eps"],
         batch_attraction_scale=scale,
-        seed=int(params["seed"]) % 2**64,
+        seed=seed,
         thread_no=params["n_threads"],
         verbose=params["verbose"],
     )
