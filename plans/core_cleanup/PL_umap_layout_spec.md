@@ -1,20 +1,47 @@
 # PL — Clean-Room Specification: UMAP, t-UMAP and LargeVis Layout Engine (`layoutUmap`)
 
-**Status:** Revision 1, for sign-off (PL.1). Not implemented. PL.3 starts only after §18 is signed.
+**Status:** Revision 2, for sign-off (PL.1). Not implemented. PL.3 starts only after §18 is signed.
 **Date:** 2026-12-31.
 **Parent plan:** [PL_umap_layout.md](PL_umap_layout.md) ("Design", "Provenance protocol", PL.3, PL.4).
 **Model:** [PI_lanczos_spec.md](PI_lanczos_spec.md).
 **Reviews:** provenance review (§18); technical review ([PL_umap_layout_spec_techreview.md](PL_umap_layout_spec_techreview.md)).
 **Targets:** the files of §1.4.
 
-**Conventions.** "Must" is a requirement. **Choice:** marks a decision the sources leave open, made here with a short reason. **Design over [UL]:** marks a place where this spec follows the binding "Design" section of the parent plan instead of umap-learn. Citation keys are defined in §1.2. Indices are 0-based. "float" is IEEE-754 binary32, "double" is binary64. Test IDs: U1-U16 (C++, §16.1), P1-P13 (Python, §16.2). "T0", "T2" and "T3" are the project's tolerance tiers, not tests.
+**Conventions.** "Must" is a requirement. **Choice:** marks a decision the sources leave open, made here with a short reason. **Design over [UL]:** marks a place where this spec follows the binding "Design" section of the parent plan instead of umap-learn. Citation keys are defined in §1.2. Indices are 0-based. "float" is IEEE-754 binary32, "double" is binary64. Test IDs: U1-U16 (C++, §16.1), P1-P14 (Python, §16.2). "T0", "T2" and "T3" are the project's tolerance tiers, not tests.
 
 ## Revision history
 
 | Revision | Commit | What changed |
 |---|---|---|
 | Draft | `63ee035` | First version, for review. |
-| 1 | (this file) | Applies the provenance review (§18, findings 1-6), the technical review (S1-S11 and the nits, except N16 and N17; see "Review items not applied" below), the maintainer's decisions on Q1-Q9 (§2.5), and the PL.2 seam of commit `938bc3a`. |
+| 1 | `55d6780` | Applies the provenance review (§18, findings 1-6), the technical review (S1-S11 and the nits, except N16 and N17; see "Review items not applied" below), the maintainer's decisions on Q1-Q9 (§2.5), and the PL.2 seam of commit `938bc3a`. |
+| 2 | (this file) | Applies the technical review's "Revision 1 check" (R1-R7). The provenance review approved revision 1 (§18, "Revision 1 check"). |
+
+Revision 2 in detail:
+- **R1.**
+  - The seed is reduced as `int(seed) % 2**64` in §12.3 (D9), §15.2 step 5.3 and §17. Under numpy 2, `seed % 2**64` raises `OverflowError` for numpy integer seeds.
+  - P10 covers numpy integer seeds, and a new test P14 checks them in `layout_network`.
+- **R2.** U14 and P12 are redesigned:
+  - one fixed labelled dataset, a ring of 10 Gaussian clusters with a fuzzy 15-NN graph;
+  - a seeded random initialization;
+  - absolute floors: purity $\ge 0.9$, and neighbourhood preservation $\ge 0.2$ and $\ge 10\times$ the initialization's;
+  - batch Adam, batch SGD and the in-place mode are all run;
+  - P12 passes the random init explicitly and uses seeds 0-2 for the uwot margin.
+
+  Before fixing the floors, this revision measured them with a Python replay of the spec (§16.1, U14).
+- **R3.** U13(6) now reaches the divergence guard's throw path deterministically. It uses Adam with $\beta_1 = 0.99$, $\beta_2 = 0.01$, `eps = FLT_MIN`, and a vertex whose only edge is first due at mid-run, with `learning_rate` at its cap of $10^{6}$.
+  - The cap was added after measuring the recipe as R3 states it: with §6.6's decaying step size and the gradient at mid-run, the coordinate grows only to about $7 \cdot 10^{37}$ and stays finite.
+  - The batch SGD run at $\alpha = 10^{6}$ stays, as a "stays finite" check.
+- **R4.** While the private switch exists, $\eta$ is recorded as `resolved_batch_attraction_scale` in batch mode (§15.2, §15.4, P9, P13, §16.3).
+- **R5.** V1 bounds:
+  - `spread` to $[10^{-3}, 10^{3}]$;
+  - given `a` to $[10^{-30}, 10^{30}]$ and given `b` to $[10^{-3}, 16]$;
+  - `repulsion_strength` to $0$ or $[10^{-30}, 10^{6}]$.
+
+  The fitted or given values then cannot round to 0 or infinity in float (§3.2, §11.3, U10, §17).
+- **R6.** §6.1: the drift at $N = 65{,}536$ is about $6 \cdot 10^{-4}$ (worst 6.3e-4), not below it.
+- **R7.** §5.5: the accuracy figures on $[0.25, 9]$ are given per value of $b$.
+- R8 concerns the parent plan, and the orchestrator applies it there.
 
 Revision 1 in detail:
 - **§1 Provenance.**
@@ -161,7 +188,17 @@ The web tool returns a model-written summary of a page, with short excerpts. It 
 - the a/b reference grid and the validation of the LM algorithm (§11), and in revision 1 the iteration bound over a 0.01 grid of μ and the power-of-two scale invariance;
 - the float32 schedule replay (§6.4);
 - the D9 reference draws (§12);
-- in revision 1, the accuracy and overflow thresholds of the $s^{b-1}$ power (§5.5).
+- in revision 1, the accuracy and overflow thresholds of the $s^{b-1}$ power (§5.5);
+- in revision 2:
+  - U14's floors on the ring dataset, in every method and mode;
+  - the float32 Adam replay that fixes U13(6)'s recipe;
+  - the range of the fitted $a$ over `spread` $\in [10^{-3}, 10^{3}]$;
+  - the numpy integer-seed behaviour of R1.
+
+**Revision 2 reading:**
+- the "Revision 1 check" section of `plans/core_cleanup/PL_umap_layout_spec_techreview.md`;
+- the technical reviewer's prototype `proto2.py` (its dataset, graph and metric recipe, reused for U14);
+- a grep of `include/utils_internal/utils_decomp.hpp` for `fill_standard_normal`.
 
 ### 1.4 Rules for the implementer and the code reviewer
 
@@ -265,7 +302,7 @@ The draft's open questions, as decided.
   - The default is `kBatchAttractionScale = 2`, held in the new field `UmapLayoutParams::batch_attraction_scale` (double, default 2.0; §3.2). It matches umap-learn's balance and the spec's own in-place mode (§7.2, §8.1).
   - PL.5 also measures factor 1, without a public parameter:
     - the binding takes the field as an argument;
-    - `_layout_actionet.py` passes 2.0 unless the private environment switch `ACTIONET_LAYOUT_ATTRACTION_SCALE` is set. The switch is benchmark-only, validated finite and $> 0$ (§15.2), and removed once PL.5 fixes the value.
+    - `_layout_actionet.py` passes 2.0 unless the private environment switch `ACTIONET_LAYOUT_ATTRACTION_SCALE` is set. The switch is benchmark-only, validated finite and $> 0$ (§15.2), and removed once PL.5 fixes the value. While it exists, the value used is recorded as `resolved_batch_attraction_scale` in batch mode (§15.4; technical review R4).
 - **Q2 — LargeVis: keep the spec.** Clip 4, uniform negatives, $\gamma$ = `repulsion_strength` (default 1) (§5.4, with the corrected rationale).
 - **Q3 — Accepted.** `params.seed` is used and `ExecutionPolicy::seed` is ignored; verbose is `params.verbose && pol.verbose` (§3.2, §3.7).
 - **Q4 — Accepted.** `min_dist <= 2 * spread` when fitting (§11.3).
@@ -319,13 +356,13 @@ Defaults match the public Python defaults of `layout_network` wherever the param
 |---|---|---|---|---|
 | `method` | `UmapMethod` | `Umap` | `Umap`, `Tumap`, `LargeVis` | `method` |
 | `n_components` | `int` | `2` | $\ge 1$ | `n_components` |
-| `spread` | `double` | `1.0` | finite, $> 0$ | `spread` |
+| `spread` | `double` | `1.0` | finite, $10^{-3} \le \cdot \le 10^{3}$ | `spread` |
 | `min_dist` | `double` | `1.0` | finite, $\ge 0$; $\le 2\,\text{spread}$ when $a, b$ are fitted (§11.3) | `min_dist` |
 | `a` | `double` | `0.0` | see the rule below | `a` |
 | `b` | `double` | `0.0` | see the rule below | `b` |
 | `n_epochs` | `int` | `0` | `0` (auto, §6.1) or $1 \le N \le 2^{16} = 65{,}536$ | `n_epochs` |
 | `learning_rate` | `double` | `1.0` | finite, $0 < \cdot \le 10^{6}$ | `learning_rate` |
-| `repulsion_strength` | `double` | `1.0` | finite, $\ge 0$ | `repulsion_strength` |
+| `repulsion_strength` | `double` | `1.0` | $0$, or $10^{-30} \le \gamma \le 10^{6}$ | `repulsion_strength` |
 | `negative_sample_rate` | `double` | `3.0` | finite, $10^{-6} \le r \le 100$ | `negative_sample_rate` |
 | `approx_pow` | `bool` | `true` | | `approx_pow` |
 | `batch` | `bool` | `true` | | `batch` |
@@ -342,11 +379,17 @@ Defaults match the public Python defaults of `layout_network` wherever the param
 - `eps` $\ge$ `FLT_MIN` keeps $\epsilon_f > 0$, so Adam never computes $0/(0 + 0)$.
 - The caps on `learning_rate`, `alpha` and `batch_attraction_scale` keep $\alpha_e$ and $\eta$ finite and far from overflow.
 - `negative_sample_rate` $\ge 10^{-6}$ keeps the negative period $T_q / r \le 2^{16} \cdot 10^{6}$ finite.
+- **No silent 0 or infinity in float** (technical review R5). The bounds on `spread`, the given `a` and `b`, and `repulsion_strength` make $a_f$, $b_f$, $\gamma_f$, $C_{\text{att}}$ and $C_{\text{rep}}$ (§5.1) normal, finite floats:
+  - `spread` in $[10^{-3}, 10^{3}]$ keeps every fitted $a$ within $[1.9 \cdot 10^{-27}, 9.7 \cdot 10^{19}]$ over the fit domain $\mu \in [0, 2]$ (measured; §11.3). At `spread` $= 10^{-6}$ and $\mu = 2$ the fitted $a$ would be $2 \cdot 10^{43}$, infinite as a float.
+  - Given `a` in $[10^{-30}, 10^{30}]$ and `b` in $[10^{-3}, 16]$ keep $2ab$ within $[2 \cdot 10^{-33}, 3.2 \cdot 10^{31}]$. The cap 16 is four times the largest fitted $b$ (3.89 at $\mu = 2$).
+  - `repulsion_strength` 0, or in $[10^{-30}, 10^{6}]$, keeps $2\gamma b$ either 0 or within $[2 \cdot 10^{-33}, 3.2 \cdot 10^{7}]$.
+  - Without these bounds, a value could round to 0, so that its force silently vanishes, or to infinity, so that every component clips to $\pm 4$ or the layout freezes. Both results would be finite but meaningless.
+  - `resolveUmapLayout` also checks that the fitted $a$ lies in $[10^{-30}, 10^{30}]$ (`std::logic_error` otherwise, impossible under the bounds above).
 
 **Rule for `a` and `b`.**
 - Both exactly `0`: fit them from `spread` and `min_dist` (§11), for `method == Umap`.
-- Both finite and $> 0$: use them as given.
-- Anything else (one zero and one not, a negative value, a non-finite value): `std::invalid_argument`.
+- Both given: used as given if $10^{-30} \le a \le 10^{30}$ and $10^{-3} \le b \le 16$.
+- Anything else (one zero and one not, a negative value, a non-finite value, a given value outside those ranges): `std::invalid_argument`.
 - For `Tumap`, $a = b = 1$ whatever the fields hold. For `LargeVis`, $a$ and $b$ are unused. In both cases the fields are still validated by the rule above.
 - **Choice:** the rule is stricter than [UL-umap] (`UMAP.fit` refits both when either is `None`). A half-given pair is then an error rather than being silently dropped (Q5, accepted).
 
@@ -570,7 +613,7 @@ With $b_f$ rounded once (§5.1), $b_f - 1$ in float:
 - `approx_pow = true`: $Q$ = `exp2f((b_f - 1) * log2f(s))`, the product in float. This applies the Design's `exp2f(b * log2f(d2))` form to the exponent $b - 1$.
 
 **Accuracy** (measured in float32 over $10^{-8} \le s \le 10^{8}$):
-- The relative error of $P = Q s$ with the approximation is at most $4.7 \cdot 10^{-6}$ for $b \le 4$ ($1.3 \cdot 10^{-6}$ at $b = 1.93$; $6.3 \cdot 10^{-7}$ on $s \in [0.25, 9]$). With `std::pow` it is at most $1.2 \cdot 10^{-7}$.
+- The relative error of $P = Q s$ with the approximation is at most $4.7 \cdot 10^{-6}$ for $b \le 4$, and $1.3 \cdot 10^{-6}$ at $b = 1.93$. On $s \in [0.25, 9]$ it is about $6.5 \cdot 10^{-7}$ at $b = 4$ and $2.2 \cdot 10^{-7}$ at $b = 1.93$ (corrected after technical review R7). With `std::pow` it is at most $1.2 \cdot 10^{-7}$.
 - The error grows with $|(b - 1)\log_2 s|$: about $\ln 2 \cdot |(b - 1)\log_2 s| \cdot 2^{-24}$ plus a few units in the last place.
 
 If PL.5 measures no speed difference against `std::pow`, the flag stays accepted and becomes a no-op in this engine (**Design**). Until then both paths must exist.
@@ -599,7 +642,7 @@ before clipping. The potentials are:
 
 $N$ = `n_epochs` if it is $> 0$. Otherwise $N = 500$ if $n \le 10{,}000$, and $N = 200$ if $n > 10{,}000$. [UL-umap] `simplicial_set_embedding` uses the number of graph rows with the same threshold and values.
 
-**Choice:** $N \le 2^{16} = 65{,}536$ (V1; N7). The float32 next-sample accumulator drifts from the ideal sampling rate as $N$ grows. The technical review measured it for $T = 1.1$: $1.1 \cdot 10^{-4}$ at $N = 10^4$, $5.9 \cdot 10^{-4}$ at $2^{16}$, and $9.1 \cdot 10^{-3}$ at $2^{20}$, with negative totals drifting by 0.6%. The cap keeps the drift below $6 \cdot 10^{-4}$. It costs nothing in practice: the defaults are 200 and 500, and the pipeline uses 100 and 50. The RNG field of §10.2 still has room for $2^{20}$ epochs.
+**Choice:** $N \le 2^{16} = 65{,}536$ (V1; N7). The float32 next-sample accumulator drifts from the ideal sampling rate as $N$ grows. The technical review measured it for $T = 1.1$: $1.1 \cdot 10^{-4}$ at $N = 10^4$, $5.9 \cdot 10^{-4}$ at $2^{16}$, and $9.1 \cdot 10^{-3}$ at $2^{20}$, with negative totals drifting by 0.6%. With the cap, the drift stays at about $6 \cdot 10^{-4}$. The technical review's sweep over periods $T \in [1, 50]$ at $N = 65{,}536$ found at worst $6.3 \cdot 10^{-4}$ (at $T = 1.025$) for the sampling rate and $5.5 \cdot 10^{-4}$ for negative totals (R6). It costs nothing in practice: the defaults are 200 and 500, and the pipeline uses 100 and 50. The RNG field of §10.2 still has room for $2^{20}$ epochs.
 
 ### 6.2 Epoch time
 
@@ -965,6 +1008,7 @@ $$b, \qquad a = \hat{a} \cdot \text{spread}^{-2b} = \hat{a}\,\exp(-2b \log \text
 - For $\mu \le 2$, the algorithm of §11.4 converges in at most 36 iterations (measured on a 0.01 grid of $\mu$ over $[0, 2]$), within $3 \cdot 10^{-8}$ relative of a tightly converged bounded reference solver.
 - As $\mu \to 3$ the target becomes constant 1 on the grid, and the fit degenerates ($\hat{a} \to 0$, $b \to \infty$). At $\mu = 2.75$ it did not converge in 200 iterations. At $\mu = 2.5$, $b = 7.17$.
 - [UL-umap] `UMAP._validate_parameters` is stricter: it raises when `min_dist > spread`. ACTIONet's defaults sit at $\mu = 1$.
+- With `spread` in $[10^{-3}, 10^{3}]$ (V1, R5), every fitted $a$ over $\mu \in [0, 2]$ lies in $[1.9 \cdot 10^{-27}, 9.7 \cdot 10^{19}]$, a normal float (§3.2).
 
 ### 11.4 Levenberg-Marquardt iteration [LM]
 
@@ -1082,15 +1126,17 @@ Tests compare the engine's fit with "ref" at `rtol = 1e-3`.
 - Then, with the pipeline's `seed` and `n_obs` = `adata.n_obs`:
   ```python
   init_3d = scale(np.column_stack([adata.obsm[layout_2d_key], np.zeros(n_obs)]))   # z column is 0 after scale
-  z = np.random.default_rng(seed % 2**64).normal(loc=0.0, scale=1e-4, size=n_obs)
+  z = np.random.default_rng(int(seed) % 2**64).normal(loc=0.0, scale=1e-4, size=n_obs)
   init_3d[:, 2] += z                                                                  # after scale: stays at 1e-4
   ```
 - `scale` maps a zero-variance column to 0 (it divides by 1), so adding after `scale` keeps the jitter at standard deviation $10^{-4}$. The amplitude follows [UL-umap] `noisy_scale_coords` (`noise=0.0001`).
-- **Choice:** `seed % 2**64` makes any Python integer a valid `default_rng` seed, and matches the seed the binding receives (§15.3).
+- **Choice:** `int(seed) % 2**64` makes any integer seed valid for `default_rng`, and matches the seed the binding receives (§15.3).
+  - The `int()` is required (R1). Under numpy 2, `np.int64(-1) % 2**64`, `np.int64(5) % 2**64`, `np.uint64(7) % 2**64` and `np.int32(3) % 2**64` all raise `OverflowError`, because the Python int $2^{64}$ cannot be converted to the numpy type (checked with numpy 2.5.4).
+  - `bool` is not rejected (`int(True)` is 1).
 - With `engine="uwot"` the z column stays 0, and uwot's output does not change.
 - Reference draws, informative only. numpy does not promise that `Generator` streams stay the same across releases (NEP 19), so tests recompute the draws with the installed numpy rather than compare with this table (numpy 2.5.4):
 
-| seed | first 5 values of `default_rng(seed % 2**64).normal(0, 1e-4, 5)` |
+| seed | first 5 values of `default_rng(int(seed) % 2**64).normal(0, 1e-4, 5)` |
 |---|---|
 | 0 | 1.2573022109e-05, -1.3210486329e-05, 6.4042265044e-05, 1.0490011715e-05, -5.3566937316e-05 |
 | 1 | 3.4558419206e-05, 8.2161814350e-05, 3.3043707618e-05, -1.3031572316e-04, 9.0535586667e-05 |
@@ -1192,11 +1238,13 @@ The order below is what `layout_network` does at `938bc3a` (S3):
       - unset: $\eta = 2.0$;
       - set: parsed with `float()`, must be finite with $0 < \eta \le 10^{6}$, else `ValueError` naming the variable.
 
-      The switch is private and benchmark-only, and is removed once PL.5 fixes the value. It is not recorded in `uns`; PL.5's benchmark records it with its run configuration.
+      The switch is private and benchmark-only, and is removed once PL.5 fixes the value. While it exists, the value used is recorded as `resolved_batch_attraction_scale` in batch mode (step 5, §15.4; R4). In-place mode ignores $\eta$, and there the key is left out.
    2. slices `initial_coords[:, :n_components]`, a numpy view with no copy;
-   3. passes `seed % 2**64` (N12) and `opt_method.strip().lower()`;
+   3. passes `int(seed) % 2**64` (N12; the `int()` is required for numpy integer seeds, R1, §12.3) and `opt_method.strip().lower()`;
    4. calls the binding (§15.3), passing every argument;
-   5. returns `(coords, resolved)`, with `resolved` = `{"resolved_n_epochs": int, "resolved_alpha": float}` plus, except for `largevis`, `"resolved_a"` and `"resolved_b"` (floats).
+   5. returns `(coords, resolved)`, with `resolved` = `{"resolved_n_epochs": int, "resolved_alpha": float}`, plus:
+      - except for `largevis`, `"resolved_a"` and `"resolved_b"` (floats);
+      - with `batch=True`, while the switch exists, `"resolved_batch_attraction_scale"` (float, $\eta$; R4). `compute_layout` adds it itself, since it computed $\eta$. `layout_network` adds every key of `resolved` to the record unchanged.
 6. `layout_network` writes the record (§15.4) and the coordinates.
 
 All other parameter errors come from the engine: its `std::invalid_argument` surfaces as `ValueError`.
@@ -1215,7 +1263,7 @@ All other parameter errors come from the engine: its `std::invalid_argument` sur
   - `n_components`, `n_epochs`, `thread_no`: `int`;
   - `spread`, `min_dist`, `a`, `b`, `learning_rate`, `repulsion_strength`, `negative_sample_rate`, `alpha`, `beta1`, `beta2`, `eps`, `batch_attraction_scale`: `float`;
   - `approx_pow`, `batch`, `verbose`: `bool`;
-  - `seed`: `std::uint64_t` (an int in $[0, 2^{64})$; `compute_layout` reduces any Python int modulo $2^{64}$, so pybind11's `TypeError` for out-of-range values cannot occur).
+  - `seed`: `std::uint64_t` (an int in $[0, 2^{64})$; `compute_layout` passes `int(seed) % 2**64`, so pybind11's `TypeError` for out-of-range values cannot occur, and numpy integer seeds work).
 - **Returns** `(coords, resolved)`:
   - `coords`: a float64 C-order `(n, n_components)` array;
   - `resolved`: `{"n_epochs", "alpha", "a", "b"}` from `resolveUmapLayout`. `compute_layout` renames these keys to `resolved_*` and drops `a` and `b` for `largevis`.
@@ -1247,7 +1295,8 @@ All other parameter errors come from the engine: its `std::invalid_argument` sur
   - **actionet only:** the values the engine used, from `compute_layout`'s `resolved`:
     - `resolved_n_epochs` (int);
     - `resolved_alpha` (float, $\alpha_0$);
-    - except for `largevis`, `resolved_a` and `resolved_b` (floats: fitted, given, or 1.0 for `tumap`).
+    - except for `largevis`, `resolved_a` and `resolved_b` (floats: fitted, given, or 1.0 for `tumap`);
+    - in batch mode, while `ACTIONET_LAYOUT_ATTRACTION_SCALE` exists, `resolved_batch_attraction_scale` (float, $\eta$; R4). Without it, a layout made with the switch set would have the same record as a default one. The key goes when the switch goes.
 
     **Choice:** the `resolved_a` and `resolved_b` keys are omitted for `largevis` because they do not apply. The raw `a` and `b` stay, as for every method.
 - **Verbose** (N19). With `verbose=False`, nothing reaches stdout or stderr, **except** the §15.2 `UserWarning` when uwot-only arguments are set. With `verbose=True`, the wrapper's own lines (e.g. "Computing initial coordinates ...") keep going to stdout, and the engine's go to stderr.
@@ -1269,11 +1318,11 @@ All other parameter errors come from the engine: its `std::invalid_argument` sur
 | U7 | Batch output bitwise equal (`memcmp`) at 1, 2, 4 and 8 threads, for each method and optimizer; so is `batch_gradient`. Also equal for CSR and CSC input, and for float32 weights against float64 weights **that are widened float32 values** (N10). In-place mode with `deterministic = true` is bitwise equal across `n_threads`. | §7.4, §8.2, §13 |
 | U8 | Cancellation: (1) a pre-cancelled token throws `Cancelled` and leaves `out` unchanged; (2) a token requested from another thread during a long run throws within one epoch plus 100 ms; (3) a request timed to arrive during the last epoch or the output write leaves `out` either unchanged or complete, never partial (S7); (4) an exception thrown in the parallel body (an out-of-range index found in pass 1) surfaces after the region as `invalid_argument`. | §13, §3.5 |
 | U9 | The offset helper on synthetic row counts summing above $2^{32}$ (e.g. three rows of $2^{31} + 5$) gives exact uint64 offsets. Counter packing with $q \ge 2^{32}$ matches §10.3. | §4.4, §10.2 |
-| U10 | Each V0 to V4 violation throws `invalid_argument` before any work, and `out` is unchanged. This covers every parameter range, including the float-safe bounds (S6): `eps` below `FLT_MIN` or above 1; `learning_rate`, a positive `alpha` and `batch_attraction_scale` above $10^{6}$; `negative_sample_rate` below $10^{-6}$; `n_epochs` above 65,536. It also covers: a cast enumerator or backend; a non-square G; init rows or columns; out dtype, shape, writability, element-distinctness and overlap with init, including strides whose products would overflow (N5). | §3.4 |
+| U10 | Each V0 to V4 violation throws `invalid_argument` before any work, and `out` is unchanged. This covers every parameter range, including the float-safe bounds (S6): `eps` below `FLT_MIN` or above 1; `learning_rate`, a positive `alpha` and `batch_attraction_scale` above $10^{6}$; `negative_sample_rate` below $10^{-6}$; `n_epochs` above 65,536; and the R5 bounds, i.e. `spread` outside $[10^{-3}, 10^{3}]$, a given `a` outside $[10^{-30}, 10^{30}]$ or `b` outside $[10^{-3}, 16]$, and `repulsion_strength` in $(0, 10^{-30})$ or above $10^{6}$. It also covers: a cast enumerator or backend; a non-square G; init rows or columns; out dtype, shape, writability, element-distinctness and overlap with init, including strides whose products would overflow (N5). | §3.4 |
 | U11 | Optimizer units: SGD and Adam steps against hand-computed values, compared within 4 ulp or by an exact replay of the float operations (N9). At $\tau = 1$ Adam's step is $\alpha_e\, g/(|g| + \epsilon)$ within 4 ulp. Also: the $\beta = 0$ edge cases; `alpha < 0` uses `learning_rate`; `alpha == 0` raises. | §9 |
 | U12 | Output captured at the file-descriptor level (`dup2` on fds 1 and 2), because `stderr_printf` is `fprintf(stderr, ...)` (S11d). With `verbose = false` (either switch) nothing is written. With both true, all output is on stderr and there are at most 11 lines. | §3.7 |
-| U13 | Output contract: (1) isolated vertices keep `(double)(float) init`; (2) $n = 0$, $n = 1$, $m = 0$, $d = 1$; (3) init with extra columns (ignored, and not validated); (4) strided and negative-stride init and out; (5) all outputs finite; (6) a deliberately divergent run (e.g. batch SGD with $\alpha = 10^{6}$ on a dense graph) either finishes finite or throws `runtime_error` with `out` unchanged. | §3.5, §12.1 |
-| U14 | **Quality regression** (S11a). A small structured graph with a fixed seed: a fuzzy 15-NN graph of a ring of clusters embedded in 10-D, $n \approx 1{,}000$, or of a 2-D grid. For each method with the default optimizer and mode: label purity at $k = 15$ $\ge 0.95$, and neighbourhood preservation at $k = 15$ above a provisional threshold frozen from the first clean run. This catches sign errors that U2 and U3 cannot (e.g. a step of $y - \alpha g$). | §7, §9 |
+| U13 | Output contract: (1) isolated vertices keep `(double)(float) init`; (2) $n = 0$, $n = 1$, $m = 0$, $d = 1$; (3) init with extra columns (ignored, and not validated); (4) strided and negative-stride init and out; (5) all outputs finite; (6) **the divergence guard** (R3), in two runs:<br>(a) **Throw path.** Batch Adam with `learning_rate` $= 10^{6}$ (the cap, `alpha = -1`), $\beta_1 = 0.99$, $\beta_2 = 0.01$, `eps` = `FLT_MIN`, `repulsion_strength = 0`, $N = 200$, $d = 2$. Four vertices: $x \leftrightarrow z$ with weight 1, and $v \leftrightarrow u$ with weight $2/N = 0.01$ (period $N/2$). Init $x = (0, 0)$, $z = (1, 0)$, $v = (0, 3)$, $u = (1, 3)$.<br>- $v$ and $u$ get a gradient only when their edge is due: first at $t = 100$ or 101, depending on how the period rounds, and at most once more, at $t = 200$.<br>- That gradient is a nonzero attraction ($\Delta = (\mp 1, 0)$, $s = 1$), since $\gamma = 0$ leaves no repulsion to cancel it.<br>- In a float32 replay of §9.3, a coordinate that receives one gradient of any size in $[10^{-3}, 8]$ at $t \approx 100$ becomes non-finite 20-24 epochs later, well before $t = 200$.<br>- `layoutUmap` must throw `std::runtime_error` and leave `out` unchanged.<br>- Note on R3: without the step-size cap (e.g. `learning_rate = 1`), the recipe as R3 words it does not diverge under §6.6's decaying step. A mid-run gradient grows the coordinate to only about $7 \cdot 10^{37}$. The reviewer's $\tau = 89$ case has the gradient at $\tau = 1$ and a constant step.<br>(b) **Stays finite.** Batch SGD with $\alpha = 10^{6}$ on the same graph finishes with finite output, since under the §3.2 caps batch SGD cannot overflow. | §3.5, §12.1 |
+| U14 | **Quality regression** (S11a, redesigned after R2). This catches errors that U2 and U3 cannot, such as a step of $y - \alpha g$ or an update that is never applied.<br>**Dataset** (one fixed labelled dataset):<br>- A ring of 10 Gaussian clusters in 10-D. Cluster $c \in \{0, \dots, 9\}$ has centre $(8\cos(2\pi c/10),\, 8\sin(2\pi c/10),\, 0, \dots, 0)$ and 100 points, centre plus $N(0, I_{10})$ noise, label $c$; $n = 1000$.<br>- Points are drawn with `std::mt19937_64(3)` and `fill_standard_normal` (`utils_internal/utils_decomp.hpp`), cluster by cluster.<br>**Graph** (UMAP's fuzzy 15-NN graph, built in the test):<br>- exact 15 nearest neighbours by brute force, self excluded, ties by index;<br>- $\rho_i$ = distance to the nearest neighbour;<br>- $\sigma_i$ by bisection, so that $\sum_j \exp(-\max(d_{ij} - \rho_i, 0)/\sigma_i) = \log_2 15$ to $10^{-5}$;<br>- $w_{ij} = \exp(-\max(d_{ij} - \rho_i, 0)/\sigma_i)$;<br>- the fuzzy union $W + W^T - W \circ W^T$ ([UL-umap] `fuzzy_simplicial_set`), as canonical CSR with float32 weights.<br>**Initialization:** $n \times 2$ seeded $N(0, 1)$ from the same generator after the points, passed as `init`. A random init, because a PCA or SVD init already scores purity 0.974 and would let an engine that never moves a point pass.<br>**Runs:** every method with batch Adam (defaults); every method with batch SGD at `learning_rate` 0.1; every method in place (SGD, one thread, defaults).<br>**Metrics at $k = 15$:**<br>- *label purity*: the mean fraction of a vertex's 15 nearest embedding neighbours that share its label;<br>- *neighbourhood preservation*: the mean of $\lvert A_i \cap B_i\rvert / \min(15, \deg i)$, where $A_i$ is the vertex's 15 highest-weight graph neighbours (ties by index) and $B_i$ its 15 nearest embedding neighbours.<br>**Pass** (absolute floors): purity $\ge 0.9$; neighbourhood preservation $\ge 0.2$ **and** $\ge 10 \times$ the init's. A tighter frozen value may be added later, on top of the floors.<br>**Measured** (a Python replay of this spec's batch and in-place modes on the same recipe, with numpy data seeds 3-5 and layout seeds 0-1):<br>- every run: purity $\ge 0.969$ and neighbourhood preservation $\ge 0.35$;<br>- the random init: 0.099 and 0.014;<br>- a no-op run ($\alpha_0 = 0$) stays at the init's values;<br>- the technical review's sign-flipped step gave $\le 0.095$ and $\le 0.007$. | §7, §8, §9 |
 | U15 | **Resolved values** (S11b). $a = b = 0$, `n_epochs = 0` and `alpha = -1` give output bitwise equal to passing the resolved $a$, $b$, $N$ and $\alpha_0$ of `resolveUmapLayout` explicitly. | §3.1, §3.3 |
 | U16 | **In-place semantics** (S11c). A two-vertex graph ($(0, 1)$ and $(1, 0)$, weight 1), `batch = false`, one thread, $N = 1$: the result equals a replay built from the schedule, term and RNG seams. In that replay the head moves by $+\alpha_e h$ and the tail by $-\alpha_e h$ per edge, and each negative moves only its head. | §8.1 |
 
@@ -1289,15 +1338,16 @@ All other parameter errors come from the engine: its `std::invalid_argument` sur
 | P6 | Ctrl-C interrupts a long layout (`tests/test_parallel_safety.py`'s `_interrupt_latency`). | §13 |
 | P7 | Inputs unchanged after the call (`tests/test_const_inputs.py`'s `_call_and_check`). | §3.6 |
 | P8 | `verbose=False` with otherwise default arguments prints nothing (capture both streams, including C-level stderr) (N19). | §3.7, §15.4 |
-| P9 | `uns[f"{key_added}_params"]` has the raw keys of §15.4, identical for both engines, and for the new engine the `resolved_*` keys, equal to `resolveUmapLayout`'s values (no `resolved_a`, `resolved_b` for `largevis`) (S2). | §15.4 |
-| P10 | D9: with `ACTIONET_LAYOUT_ENGINE=actionet` and a two-column `layout_init_key`, the z column of the 3D init equals `default_rng(seed % 2**64).normal(0, 1e-4, n_obs)`, recomputed in the test; with uwot it is 0. | §12.3 |
+| P9 | `uns[f"{key_added}_params"]` has the raw keys of §15.4, identical for both engines, and for the new engine the `resolved_*` keys, equal to `resolveUmapLayout`'s values (no `resolved_a`, `resolved_b` for `largevis`) (S2). In batch mode `resolved_batch_attraction_scale` is present and equals $\eta$ (2.0 by default). In in-place mode it is absent (R4). | §15.4 |
+| P10 | D9: with `ACTIONET_LAYOUT_ENGINE=actionet` and a two-column `layout_init_key`, the z column of the 3D init equals `default_rng(int(seed) % 2**64).normal(0, 1e-4, n_obs)`, recomputed in the test; with uwot it is 0. This is run with a Python int seed and with numpy integer seeds (`np.int64(5)`, `np.int64(-1)`), which must not raise (R1). | §12.3 |
 | P11 | `tests/backed/test_run_actionet_persist.py` passes with `ACTIONET_LAYOUT_ENGINE=actionet`: backed and in-memory runs are equal at one thread. | §13 |
-| P12 | **Quality twin of U14** (S11a): on a small synthetic `AnnData`, the PL.5 neighbourhood-preservation metric is above a frozen threshold for `engine="actionet"`. Under `requires_uwot`, it also checks the PL.5 margin against uwot. | §16.3 |
-| P13 | `ACTIONET_LAYOUT_ATTRACTION_SCALE`: unset gives $\eta = 2$; `1` changes the batch output and not the in-place output; `0`, `-1`, `nan` and `abc` raise `ValueError` naming the variable. | §15.2 |
+| P12 | **Quality twin of U14** (S11a, redesigned after R2).<br>**Dataset:** an `AnnData` with U14's recipe in numpy. `rng = np.random.default_rng(3)` draws the 10 clusters' points in order, then the $n \times 2$ $N(0, 1)$ init. The fuzzy 15-NN graph goes in `obsp`.<br>**Call:** `layout_network` with the random init passed **explicitly** as the `initial_coords` array. Its default SVD init would already score purity $\ge 0.95$.<br>**Check for `engine="actionet"`:** U14's floors, i.e. purity $\ge 0.9$, and neighbourhood preservation $\ge 0.2$ and $\ge 10\times$ the init's. Run batch Adam (default), batch SGD (`learning_rate=0.1`) and `batch=False`, one thread.<br>**Check against uwot** (under `requires_uwot`): both engines run the default configuration with seeds 0, 1, 2 and the same init. The new engine's mean must be at least uwot's mean minus $\max(0.01,\, 2 \cdot \text{sd}_{\text{uwot}})$, for purity and for neighbourhood preservation (the PL.5 margin). | §16.3 |
+| P13 | `ACTIONET_LAYOUT_ATTRACTION_SCALE`:<br>- unset gives $\eta = 2$, recorded as `resolved_batch_attraction_scale = 2.0`;<br>- `1` changes the batch output, not the in-place output, and is recorded as 1.0 (R4);<br>- `0`, `-1`, `nan` and `abc` raise `ValueError` naming the variable. | §15.2, §15.4 |
+| P14 | **Numpy integer seeds** (R1). With `engine="actionet"`, `layout_network(..., seed=s)` accepts `np.int64(5)`, `np.int64(-1)`, `np.uint64(7)` and `np.int32(3)`. Each gives output bitwise equal to the Python int `int(s) % 2**64`, at one thread. | §15.2, §15.3 |
 
 ### 16.3 Obligations for the PL.5 gate (in addition to the parent plan's PL.5)
 
-- **Attraction factor** (S5, Q1). Run the new engine with $\eta = 2$ (default) and $\eta = 1$ (`ACTIONET_LAYOUT_ATTRACTION_SCALE=1`) on every dataset, dimension and seed, and report both against uwot. Keep the better value as the default, with the reason of §7.2, and then remove the switch.
+- **Attraction factor** (S5, Q1). Run the new engine with $\eta = 2$ (default) and $\eta = 1$ (`ACTIONET_LAYOUT_ATTRACTION_SCALE=1`) on every dataset, dimension and seed, and report both against uwot. Keep the better value as the default, with the reason of §7.2. Then remove the switch, and with it the `resolved_batch_attraction_scale` key (R4).
 - **Batch SGD** (S8). Include `opt_method="sgd", batch=True` with the default step size, next to batch Adam and in-place SGD.
 - **Step-size observation** (S8). For batch Adam, batch SGD and in-place SGD, record per epoch the maximum and the 99th percentile of $|y_{\text{after}} - y_{\text{before}}|$ per coordinate, relative to the layout's per-axis standard deviation. Report them for the first, middle and last epochs. If batch SGD's steps exceed the layout's scale, document a recommended $\alpha$ for batch SGD in `_layout_actionet.py` and the docstring.
 - **`approx_pow`.** Time `approx_pow` true against false. If there is no speed difference, the flag becomes a no-op (§5.5).
@@ -1317,25 +1367,25 @@ All other parameter errors come from the engine: its `std::invalid_argument` sur
 | `layer` | `None` | layer name | used (SVD init) | used (SVD init) |
 | `method` | `"umap"` | `umap`, `tumap`, `largevis`, `leopold`, `leopold2`; actionet: not `leopold*` | used | `leopold*` raise `ValueError` |
 | `n_components` | `2` | $\ge 1$ (2 or 3 in practice) | used | used |
-| `spread` | `1.0` | $> 0$ | used | used |
+| `spread` | `1.0` | $> 0$; actionet: $[10^{-3}, 10^{3}]$ | used | used |
 | `min_dist` | `1.0` | $\ge 0$; actionet: $\le 2\,$`spread` when fitting | used | used |
 | `n_epochs` | `0` | 0 (auto: 500 if $n \le 10^4$, else 200); actionet: $1 \dots 65{,}536$ | used | used |
 | `learning_rate` | `1.0` | $> 0$; actionet: $\le 10^{6}$ | used | used |
-| `repulsion_strength` | `1.0` | $\ge 0$ | used | used ($\gamma$) |
+| `repulsion_strength` | `1.0` | $\ge 0$; actionet: 0 or $[10^{-30}, 10^{6}]$ | used | used ($\gamma$) |
 | `negative_sample_rate` | `3.0` | $> 0$; actionet: $[10^{-6}, 100]$ | used | used |
 | `approx_pow` | `True` | bool | used | used (`umap` only; see §5.5) |
 | `pcg_rand` | `True` | bool | used | ignored, warns |
 | `rng_type` | `None` | `None`, `"pcg"`, `"tausworthe"`, `"deterministic"` | used | validated, then ignored, warns when not `None` |
 | `batch` | `True` | bool | used | used |
 | `grain_size` | `1` | int | used | ignored, warns |
-| `a`, `b` | `0.0`, `0.0` | actionet: both 0 (fit) or both $> 0$ | used | used (strict rule, §3.2) |
+| `a`, `b` | `0.0`, `0.0` | actionet: both 0 (fit), or given with $a \in [10^{-30}, 10^{30}]$, $b \in [10^{-3}, 16]$ | used | used (strict rule, §3.2) |
 | `opt_method` | `"adam"` | `"adam"`, `"sgd"` | used | used (batch mode only; batch SGD needs a smaller step, §9.2) |
 | `alpha` | `-1.0` | $< 0$ (use `learning_rate`) or $> 0$; actionet: $\le 10^{6}$ | used | used (§9.1) |
 | `beta1` | `0.5` | $[0, 1)$ | used | used |
 | `beta2` | `0.9` | $[0, 1)$ | used | used |
 | `eps` | `1e-7` | $> 0$; actionet: $[\text{FLT\_MIN}, 1]$ | used | used |
 | `ai`, `aj` | `None` | arrays of length $n$ | used (leopold) | ignored, warns |
-| `seed` | `0` | int; actionet: any int, reduced modulo $2^{64}$ | used | used (§10) |
+| `seed` | `0` | int; actionet: any integer, Python or numpy, reduced as `int(seed) % 2**64` | used | used (§10) |
 | `n_threads` | `0` | $\ge 0$ | used | used (§13) |
 | `verbose` | `True` | bool | used | used (§3.7) |
 | `key_added` | `"X_umap"` | str | used | used |
@@ -1406,3 +1456,36 @@ All other parameter errors come from the engine: its `std::invalid_argument` sur
   14. **Structure.** The spec prescribes no factory, worker, sampler, updater or per-method gradient class, and no template dispatch; compare `src/visualization/_UmapFactory.hpp:32-193`, `include/extern/uwot/epoch.h:36-156`, `update.h:137-223` and `gradient.h:118-251`. Its seams are plain functions that take their constants as arguments (§5.6), one schedule function (§6.4), and the P3 seams. The file split comes from the parent plan's "File ownership", and the leading underscore is an ACTIONet convention (`_h5_utils.hpp`, `_hnsw_imp.hpp`). The enumerators `Adam` and `Sgd` share a spelling with `optimize.h:50, 70`, which is generic. Row-major coordinates (§7.1) are [UL]'s `(n, d)` layout too.
   15. **Wording.** No sentence or comment of uwot, umappp or the glue is reproduced, and §3.7 names no verbose message of the uwot path. The only idea-level echo is the one in finding 12.
 - **Assessment.** With findings 1 to 4 applied, code written only from this spec should pass a token-shingle scan (5-grams, 50-token runs) against the scope files and their glue. Some overlap will remain: one-line formulas the math forces (such as the `0.001 + s` and `0.1 + s` denominators), the public parameter names, and C++ and license boilerplate. None of it should approach a 50-token run.
+
+### Revision 1 check (commit `55d6780`)
+
+- **Reviewer:** provenance reviewer, the same fresh agent as above.
+- **Date:** 2026-12-31.
+- **Verdict:** approved. This replaces the verdict above. From the provenance side, PL.3 may start.
+- **What was checked.**
+  - The whole diff of this file from `63ee035` to `55d6780`, against the same scope files and glue, under the same rules as the first pass.
+  - The technical review (`PL_umap_layout_spec_techreview.md`), which §1.3 now lists as read by the spec author. Its §0 declares that no uwot, umappp or scope file was read, and it names scope files only in its provenance statements. So the revision carries no uwot content through that route either.
+  - The disclosure commands of §1.1, re-run as restated.
+- **Findings 1 to 6: resolved.**
+  1. §1.1 and §1.4 list `wp_layout_uwot.cpp` and its history, and the history of `wp_visualization.cpp` before `b842715`. The author confirms the file was never opened.
+  2. Resolved as restated. Both commands were re-run with `\|`.
+     - Command 2 reproduces exactly: the three scope lines match at the search stage and are removed before display, and the displayed files are the nine listed.
+     - Command 1: no candidate line lies in a scope file. Which five lines `head -5` shows depends on traversal order; this reviewer's run showed lines of two of the three files named. This is immaterial.
+     - §1.4's search-stage rule is in place.
+  3. §1.4's identifier rule is in place, and the record fields are `period`, `neg_period` and `n_draws`. The shared [UL] names now appear only in citations: §1.2, the Source column of §4.4, and §6.4's list marked "not identifiers".
+  4. §15.3's binding has no keyword defaults, and `batch_attraction_scale` sits between `eps` and `seed`.
+  5. §5.2 takes the one power on $b - 1$. The repulsive term also derives $P$ from $Q$, a neutral variant of the suggested change.
+  6. §11.4's constants are cited to [LM] or marked **Choice:** with reasons.
+- **New content, noted, no change:**
+  16. **§2.5 Q1, §7.1, §7.2: the batch attraction factor.** The new default, $\eta = 2$ applied after each term's clip, agrees with `include/extern/uwot/update.h:117-125, 199-202`. The agreement is forced. §7.2 derives both the factor and its placement from [UL]: each in-place move is clipped, and on a symmetric graph the head of a due undirected edge receives two equal clipped moves. The maintainer chose it (Q1) on a clean-room technical review, and the spec's own in-place mode (§8.1) has the same balance. The field `batch_attraction_scale`, the switch `ACTIONET_LAYOUT_ATTRACTION_SCALE` and the `batch_gradient` seam have no counterpart in the scope files. Finding 9's conclusion stands: no non-forced detail of §7 matches uwot.
+  17. **§5.4, Q2 kept.** The agreement of finding 13 remains, now as a maintainer decision. The revised rationale (one sampling path, the Design's single bounded draw, [UL]'s behavior) is the spec's own.
+  18. **Other new engine content.** Nothing in the scope files corresponds to:
+      - the relaxed atomic accesses (§8.2);
+      - the float-safe ranges and epoch cap (§3.2, §6.1);
+      - the divergence guard and the non-throwing output write (§3.5);
+      - the fit's iteration and exit-reason seam (§11.4);
+      - the PL.5 obligations (§16.3).
+
+      The new identifiers (`period`, `neg_period`, `n_draws`, `batch_gradient`, `batch_attraction_scale`, `kBatchAttractionScale`, the exit names) occur in no scope file. The two exceptions are `converged` and `max_iter`, as ordinary words in unrelated code (`include/extern/uwot/perplexity.h:49-91`, `_EXCLUDE/extra/visualization_ext.cc:184-208`).
+  19. **§15 Python surface.** The `rng_type` messages of §15.2 are quoted from `src/actionet/visualization/layout.py:171-179`, ACTIONet's own file outside the scope; "the uwot path" there means that file's uwot branch. `init_layout_umap` follows ACTIONet's `init_<module>` convention (`src/actionet/bindings/_core.cpp:14-25`).
+- **Assessment:** unchanged. Code written only from revision 1 should pass the token-shingle scan of PL.5 against the scope files and their glue.

@@ -190,3 +190,109 @@ Ordered by severity. There are no blocking findings. S = should fix, N = nit.
 | Q7 | **Agree** (`held_dense_any`) | Only if S1(a) also stops `layout.py` from converting the init to float64 for this engine; otherwise the choice has no effect |
 | Q8 | **Agree** (N productive epochs) | Exact mapping to [UL]'s epochs 1..N, simpler than reproducing an empty epoch 0. Pruning uses N as [UL] does for N > 10 |
 | Q9 | **Agree** (self loops dropped) | ACTIONet graphs have no diagonal (`assembleGraph`), so pipeline results are unaffected. UMAP graphs have none either |
+
+---
+
+## Revision 1 check (commit `55d6780`)
+
+**Date:** 2026-12-31.
+**Verdict:** **ready with changes.** Revision 1 resolves S1-S11 and every nit it applied. The math of the new items is right, and the numbers it quotes reproduce. Three small items remain (R1-R3): a Python bug that numpy integer seeds trigger, and two test obligations that would pass a broken engine. Each is a one-paragraph text fix. None needs another review round.
+
+**Scope and provenance.**
+- Read: the spec from `63ee035` to `55d6780`, all of §1-§17.
+- The working tree also holds an uncommitted addition to §18, the provenance reviewer's own "Revision 1 check". It changes nothing in §1-§17.
+- Also read: commit `938bc3a` (`layout.py`, `_layout_actionet.py`) and the plan's "File ownership".
+- Same clean-room rules as before. No scope file, uwot, umappp or history was read. §18 cites uwot by file and line only, and none of those locations was opened.
+- Scripts: `rev1num.py`, `rev1fit.py`, `proto2.py` and `proto3.py` in `/private/tmp/claude-501/s/893874695028/scratchpad/techreview/`.
+
+### Status of the first review's items
+
+| Item | Status | Where / note |
+|---|---|---|
+| S1 | resolved | `938bc3a` moves the float64 conversion into the uwot branch, passes `np.asarray(initial_coords)` to `compute_layout`, and expects `(coords, resolved)`. §15 says PL.4 does not change `layout.py` |
+| S2 | resolved | §15.4: raw keys identical for both engines (checked against `layout.py:319-347`), plus `resolved_*` for actionet, with no `resolved_a`/`resolved_b` for largevis. P9 matches |
+| S3 | resolved | §15.2: the check order matches `layout_network` step for step. `check_arguments` validates `rng_type` with the uwot branch's messages, then warns. P3(3) tests it |
+| S4 | resolved | §1.1 and §1.4 list `wp_layout_uwot.cpp` and the histories. §1.4 is now a list of files to edit, a list of files to read, and the off-limits set. The leakage check was done by the provenance reviewer (§18) |
+| S5 | resolved | η = 2, with §7.2's argument rewritten (it cites this review's toy numbers correctly). §8.1 compares the two modes' balance; FD-S is scaled by η |
+| S6 | resolved, numerics checked | §3.2 float-safe ranges. With `eps ≥ FLT_MIN`, rates and η ≤ 1e6, and `r ≥ 1e-6`, no 0/0 or ∞·0 reaches the optimizer. Remaining degenerate-but-finite cases are in R5 |
+| S7 | resolved | §3.5, §6.7 and §13: the divergence guard is the last throwing step, and the output write is a plain loop. U8(3) covers it |
+| S8 | resolved | §5.1 gives the step bound `4α_e(η n_due + n_rep)`; also §9.2, the §15.2 documentation, and the §16.3 gate |
+| S9 | resolved | `batch_gradient` seam (§7.1); J_e excludes k = i; FD-E holds Ŷ fixed (§7.3); U3 runs η ∈ {1, 2} |
+| S10 | resolved, numerics checked | U1 uses power-of-two spreads at 1e-12 and arbitrary spreads at 1e-7, plus the exit seam. Measured: invariance 6.7e-16 with power-of-two spreads (spec: 1.4e-15) and 9.1e-9 otherwise. At most 35 iterations on the 0.01 μ grid (spec: 36) and on a 0.05 grid × 7 spreads; every exit is `converged` or `no_decrease`. U1's 50-iteration bound has ample room |
+| S11 | resolved, with R2 | U14, U15, U16 and the `dup2` capture in U12 are added. U15 and U16 are sound. U14 and P12 need R2 |
+| N1-N15, N18, N19 | resolved | symbols (σ, J_e, `grad`, U-IDs, `period`, `neg_period`, `n_draws`); `FLUSH`; the stderr note; V2/V5 de-duplicated with the correct CSC rationale; overflow-safe V4; histogram memory; the 65,536 epoch cap; relaxed atomics (`__atomic_load`/`__atomic_store` are the generic GCC/Clang builtins, valid for `float`); U11 at 4 ulp; the widened-float32 qualifier; "actionet:" prefixes; binding types; engine resolution as a PL.4 change; the LargeVis rationale; V0; the `assembleGraph` citation; warnings versus `verbose` |
+| N16, N17 | not applied, accepted | N16 belongs outside PL.4's files. For N17 the spec relies on numpy keeping `Generator.normal` stable; not verified here, and any change would show as a PL.6 golden diff |
+
+### New items checked
+
+- **§5.2 and §5.5: Q = s^(b−1), P = Q·s.**
+  - Correct, as Q·s = s^b exactly in real arithmetic, and it is used consistently in κ_att, κ_rep and D.
+  - Accuracy, in float32 over s ∈ [1e-8, 1e8], against exact s^b:
+    - approx P max 4.70e-6 at b = 4, 4.62e-6 at b = 3.89, 1.33e-6 at b = 1.93;
+    - `powf` P ≤ 1.15e-7;
+    - on s ∈ [0.25, 9]: 6.5e-7 at b = 4 and 2.2e-7 at b = 1.93.
+
+    These match §5.5's 4.7e-6, 1.3e-6 and 1.2e-7. The parenthetical "6.3e-7 on [0.25, 9]" is the b ≈ 4 value, not the b = 1.93 one (R7).
+  - Overflow at b = 4:
+    - P overflows first, at s^4 > FLT_MAX (s > 4.3e9), giving κ_att = −0, the right limit;
+    - Q overflows at s^3 > FLT_MAX (s ≈ 7.0e12), giving κ = NaN, then clip 0.
+
+    This matches §5.1's "s ≳ 7e12 for b = 4". The b < 0.14 subnormal case is also right.
+- **η after the clip (§7.1, §7.2).**
+  - Correct, and consistent with [UL]: each `move_other` step is a separately clipped move, so a due undirected edge gives the head 2·clip(κΔ) from the snapshot.
+  - B1 holds with η inside J_e: scaling after the clip equals scaling before it when the clip is off.
+  - η = 2 is exact in float.
+  - The in-place mode ignores η (§8.1), which is consistent with P13's "changes batch, not in-place".
+  - The S8 step bound is updated with η.
+- **Float bounds (§3.2).** `eps` in [FLT_MIN, 1], rates and η ≤ 1e6, and r ≥ 1e-6 (so the negative period is at most 6.6e10) are sufficient for their stated purposes.
+  - Under these caps, batch SGD cannot overflow: at most about 2.6e19 of growth per coordinate over 65,536 epochs, even for η = 1e6 and 100 due edges per row.
+  - Adam can overflow. With β1 = 0.99, β2 = 0.01, eps = FLT_MIN, and one gradient of 4 followed by zeros, y becomes inf at τ = 89, because m̂/√v̂ grows like (β1/√β2)^τ until √v̂ < ε. This confirms the guard's stated example (β1² ≥ β2 with a tiny eps).
+- **Epoch cap (§6.1).** A sweep over periods T ∈ [1, 50] at N = 65,536 gives a worst sampling-rate drift of 6.3e-4 (at T = 1.025) and a negative-total drift of 5.5e-4. So "keeps the drift below 6e-4" is slightly optimistic (R6).
+- **Divergence guard (§3.5).** Placed correctly (before the write, after the last epoch), and it may be parallel. U13(6) does not exercise it (R3).
+- **`ACTIONET_LAYOUT_ATTRACTION_SCALE` (§15.2, P13).** The parsing rules and the tests are consistent. `""` raises through `float("")`, which matches how `ACTIONET_LAYOUT_ENGINE` treats an empty value.
+- **U14 and P12.** Prototyped: see R2.
+
+### Remaining findings
+
+**R1 (should fix). §15.2 step 5.3 and §12.3: `seed % 2**64` raises for numpy integer seeds.**
+- **Problem.** Under numpy 2, `np.int64(-1) % 2**64`, `np.int64(5) % 2**64`, `np.uint64(7) % 2**64` and `np.int32(3) % 2**64` all raise `OverflowError: Python int too large to convert to C long`. The Python int 2^64 cannot be converted to the numpy type (checked with numpy 2.5.4). A caller passing `seed=rng.integers(...)` would then fail with `engine="actionet"`, while the uwot path accepts it (pybind11 takes `__index__`). D9's `default_rng(seed % 2**64)` fails the same way.
+- **Proposed change.** Write `int(seed) % 2**64` in §15.2 step 5.3, §12.3's code block and §17's `seed` row. Optionally, reject `bool` (`int(True)` is 1). Add a numpy-integer seed to P10 and to a P-test of `layout_network`.
+
+**R2 (should fix). U14 and P12 would pass an engine that never moves a point, and their threshold is self-referential.**
+- **Problem.** The prototype (`proto2.py`, `proto3.py`) used a fuzzy 15-NN graph of 10 Gaussian clusters on a ring in 10-D, with n = 1000 and the spec's defaults (η = 2, N = 500).
+
+  | Layout | Label purity at k = 15 | Neighbourhood preservation at k = 15 |
+  |---|---|---|
+  | PCA init, not optimized | 0.974 | 0.286 |
+  | random N(0, 1) init, not optimized | 0.099 | 0.014 |
+  | correct runs (umap, tumap, largevis; batch Adam; also batch SGD at α0 = 1 and 0.1; from either init) | 0.968-0.979 | 0.34-0.42 |
+  | sign-flipped step (y − αg) | 0.087-0.095 | ≤ 0.007 |
+  | no-op (α0 = 0), random init | 0.101 | 0.017 |
+
+  The problems:
+  - **(a) The init decides.** With a PCA or SVD init, purity ≥ 0.95 holds before any epoch, so an engine whose step is never applied passes. P12 goes through `layout_network`, whose default init is an SVD, so it has the same hole.
+  - **(b) The threshold is self-referential.** A neighbourhood threshold "frozen from the first clean run" freezes whatever that run produces, a broken run included.
+  - **(c) "Or of a 2-D grid" is untestable.** A grid has no labels for purity.
+  - **(d) Coverage is narrow.** Only the default optimizer and mode are covered, so a sign error in the SGD step or the in-place update would go unnoticed.
+- **Proposed change.**
+  - Fix one dataset: the ring of clusters above, with a fixed generator and seed. A simpler alternative for the C++ side is a symmetric stochastic block graph with the same labels.
+  - Use a **random init**: seeded N(0, 1), or uniform noise.
+  - Require absolute floors: purity ≥ 0.9, and neighbourhood preservation ≥ 0.2 and ≥ 10 × the init's value. A tighter frozen value may be added later, on top of these floors.
+  - Run batch Adam, batch SGD (α0 = 0.1) and in-place SGD (one thread).
+  - P12 passes the same random init as an `initial_coords` array. Its uwot comparison uses seeds 0-2 for both engines, so that the PL.5 margin `max(0.01, 2·sd)` is defined.
+
+**R3 (should fix). U13(6) cannot reach the divergence guard.**
+- **Problem.** Under the §3.2 caps, batch SGD with α = 1e6 stays finite (at most about 2.6e19 per coordinate), so U13(6) always takes its "finishes finite" branch. The guard's throw, and the rule that `out` stays unchanged when it throws, go untested.
+- **Proposed change.** Give U13(6) a run that diverges deterministically: Adam with β1 = 0.99, β2 = 0.01, `eps = FLT_MIN`, on a graph where some vertex's only edge is due once (a weak edge of period N/2 next to strong ones), N ≥ 200. It must throw `runtime_error`, with `out` unchanged. Keep the α = 1e6 SGD run as a "stays finite" check.
+
+**Nits.**
+- **R4. Record η while the switch exists (§15.2).** η is not recorded in `uns`, so a layout made with `ACTIONET_LAYOUT_ATTRACTION_SCALE=1` looks identical in its record to a default one. Adding `resolved_batch_attraction_scale` in batch mode costs one key and goes with the switch.
+- **R5. Degenerate float ranges that stay finite (§3.2).**
+  - A given `a` below FLT_MIN rounds to a_f = 0 (or a subnormal). Then C_att = (float)(2ab) can be 0 and the attraction silently vanishes.
+  - A given or fitted `a` above FLT_MAX is infinite as a float. A fit at `spread` ≲ 1e-30 gives that, because a = â·spread^(−2b). Both terms then become 0 and the layout freezes.
+  - γ above FLT_MAX gives C_rep = inf, and every repulsive component clips to ±4.
+
+  All of these stay finite through the clip, but the layout is meaningless. For symmetry with S6, V1 could require the resolved a and b, and γ, to be finite floats: a in [FLT_MIN, FLT_MAX], b ≤ some cap, γ ≤ 1e6. It could also bound `spread`, for example to [1e-6, 1e6].
+- **R6. §6.1 drift figure.** The worst drift at N = 65,536 over a sweep of T is 6.3e-4 (at T = 1.025), not below 6e-4. Write "about 6e-4" or "below 1e-3".
+- **R7. §5.5 parenthetical.** "6.3e-7 on s ∈ [0.25, 9]" is the b ≈ 4 figure; at b = 1.93 the figure is 2.2e-7. Say which.
+- **R8. Plan "File ownership", PL.4 row.** Add `wp_build_info.cpp` (`layout_engines`), and "pipeline.py (D9 and the engine resolution)", to match §1.4.
