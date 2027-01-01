@@ -71,6 +71,8 @@ STEPS = (
     "diffusion",
     "layout",
     "colors",
+    "layout_actionet",
+    "colors_actionet",
     "batch_correction",
     "imputation",
     "subset_backed",
@@ -86,6 +88,8 @@ IN_MEMORY_STEPS = (
     "diffusion",
     "layout",
     "colors",
+    "layout_actionet",
+    "colors_actionet",
     "batch_correction",
     "imputation",
 )
@@ -97,7 +101,8 @@ KNN_K = 30
 N_IMPUTE_GENES = 20
 REDUCTION_KEY = "action"
 NETWORK_KEY = "actionet"
-LAYOUT_EPOCHS = 100  # run_actionet default; the 3D pass uses half
+LAYOUT_EPOCHS = 100  # run_actionet's default with uwot; the 3D pass uses half
+LAYOUT_EPOCHS_ACTIONET = 200  # run_actionet's default with the new engine (pipeline._DEFAULT_LAYOUT_EPOCHS)
 SUPPORT_THRESHOLD = 1e-6  # DECISIONS "ACTION numerical decision stability"
 
 # Synthetic dataset. Sized so that the committed goldens stay within a few MB
@@ -929,6 +934,10 @@ DEFAULT_TOLERANCES: Dict[str, Any] = {
         "layout": {"portable": {"*": "T2"}},
         # compute_node_colors orients its SVD (D17), so its signs no longer depend on LAPACK
         "colors": {"portable": {"*": "T2"}},
+        # The new engine's batch layout is exact on the golden's machine for every thread count,
+        # so its values are gated; across platforms rounding is amplified (soft until checked).
+        "layout_actionet": {"gate_layout_values": True, "portable": {"*": "soft:T2"}},
+        "colors_actionet": {"portable": {"*": "soft:T2"}},
         "batch_correction": {
             "portable": {"*": "soft:T2", "input/counts_sha256": "T0", "*/correction_rank": "T0", "grouped/groups": "T0"}
         },
@@ -1350,10 +1359,12 @@ def compare(step: str, new, golden, tier: Union[str, Expectation, Mapping[str, s
     ``tier`` is a tier string (``T0``..``T3``, optionally ``soft:``-prefixed) applied
     to every item, or a mapping of item-name globs to expectations (most specific
     wins). ``layout`` items only gate on shape and finiteness unless the expected
-    tier is checked explicitly through :func:`classify`. ``T3`` never fails.
+    tier is checked explicitly through :func:`classify`, or the step sets
+    ``gate_layout_values`` in the tolerances. ``T3`` never fails.
     """
     new_items, gold_items = _as_items(new), _as_items(golden)
     tol = tolerances or DEFAULT_TOLERANCES
+    gate_layout_values = bool((tol.get("steps", {}).get(step, {}) or {}).get("gate_layout_values", False))
     results: List[ItemResult] = []
     for name in sorted(gold_items):
         g = gold_items[name]
@@ -1377,7 +1388,7 @@ def compare(step: str, new, golden, tier: Union[str, Expectation, Mapping[str, s
                 or (g.kind == "graph_csr" and det.get("nnz_gold", 0) > 0 and det.get("nnz_new") == 0)
             )
         )
-        if g.kind == "layout" and exp.tier != "T3":
+        if g.kind == "layout" and exp.tier != "T3" and not gate_layout_values:
             shape_ok = np.shape(n.value) == np.shape(g.value)
             ok = bool(shape_ok and np.isfinite(np.asarray(n.value, dtype=float)).all())
             structural = structural or not ok
@@ -1453,6 +1464,7 @@ STATE_CHAIN: Dict[str, Tuple[str, str]] = {
     "network": ("action", "build_network"),
     "diffused": ("network", "diffusion"),
     "layout": ("diffused", "layout"),
+    "layout_actionet": ("diffused", "layout_actionet"),
 }
 
 
@@ -1715,23 +1727,27 @@ def op_diffusion(a, threads: int) -> None:
                                  network_key=NETWORK_KEY, key_added="archetype_footprint", n_threads=threads)
 
 
-def op_layout(a, threads: int, dims: int, engine: str = "uwot") -> None:
+def op_layout(a, threads: int, dims: int, engine: str = "uwot", epochs_2d: int = LAYOUT_EPOCHS) -> None:
     """The run_actionet layout recipe; the 3D pass starts from the 2D result.
 
-    The `layout` goldens are uwot's, so the engine is pinned rather than taken from ACTIONET_LAYOUT_ENGINE.
+    The engine is pinned rather than taken from ACTIONET_LAYOUT_ENGINE: the `layout` goldens are
+    uwot's, the `layout_actionet` goldens the new engine's.
     """
     import actionet as an
 
     footprint = np.asarray(a.obsm["archetype_footprint"])
     if dims == 2:
         init = an.scale(footprint.copy())
-        epochs, key = LAYOUT_EPOCHS, "umap_2d_actionet"
+        epochs, key = epochs_2d, "umap_2d_actionet"
     elif dims == 3:
         init = an.scale(np.column_stack([
             a.obsm["umap_2d_actionet"],
             footprint[:, 2] if footprint.shape[1] > 2 else np.zeros(a.n_obs),
         ]))
-        epochs, key = LAYOUT_EPOCHS // 2, "umap_3d_actionet"
+        if engine == "actionet" and footprint.shape[1] < 3:
+            # run_actionet's z-jitter for the new engine (D9), with the recipe's seed 0
+            init[:, 2] += np.random.default_rng(0).normal(0.0, 1e-4, a.n_obs)
+        epochs, key = max(1, epochs_2d // 2), "umap_3d_actionet"
     else:
         raise ValueError(dims)
     an.layout_network(a, network_key=NETWORK_KEY, initial_coords=init, method="umap", n_components=dims,
@@ -1934,6 +1950,30 @@ def _step_colors(r: Runner) -> StepResult:
     }, params={"embedding_key": "umap_3d_actionet", "fixed_input": "default_rng(7).standard_normal((n_obs, 3))"})
 
 
+def _step_layout_actionet(r: Runner) -> StepResult:
+    """The layout recipe with the new engine and its run_actionet default epochs, from the same state
+    as `layout`; its own state, so the uwot `colors` step never sees it."""
+    a = r.state("diffused", need_x=False)
+    op_layout(a, r.threads, 2, engine="actionet", epochs_2d=LAYOUT_EPOCHS_ACTIONET)
+    op_layout(a, r.threads, 3, engine="actionet", epochs_2d=LAYOUT_EPOCHS_ACTIONET)
+    items = {
+        "umap_2d": Item("layout", np.asarray(a.obsm["umap_2d_actionet"])),
+        "umap_3d": Item("layout", np.asarray(a.obsm["umap_3d_actionet"])),
+    }
+    r.set_state("layout_actionet", a)
+    return StepResult("layout_actionet", items, params={
+        "recipe": "run_actionet layout recipe", "engine": "actionet", "n_epochs_2d": LAYOUT_EPOCHS_ACTIONET,
+        "n_epochs_3d": max(1, LAYOUT_EPOCHS_ACTIONET // 2), "seed": 0})
+
+
+def _step_colors_actionet(r: Runner) -> StepResult:
+    a = r.state("layout_actionet", need_x=False)
+    op_colors(a, r.threads)
+    return StepResult("colors_actionet", {
+        "colors_layout": Item("colors", np.asarray(a.obsm["colors_actionet"])),
+    }, params={"embedding_key": "umap_3d_actionet", "layout_step": "layout_actionet"})
+
+
 def _step_batch_correction(r: Runner) -> StepResult:
     spec = r.spec
     items: Dict[str, Item] = {}
@@ -2072,6 +2112,8 @@ STEP_FUNCS: Dict[str, Callable[[Runner], StepResult]] = {
     "diffusion": _step_diffusion,
     "layout": _step_layout,
     "colors": _step_colors,
+    "layout_actionet": _step_layout_actionet,
+    "colors_actionet": _step_colors_actionet,
     "batch_correction": _step_batch_correction,
     "imputation": _step_imputation,
     "subset_backed": _step_subset_backed,
@@ -2118,6 +2160,7 @@ FEEDERS: Dict[str, Callable[[Any, Mapping[str, Item]], None]] = {
     "network": _feed_network,
     "diffused": _feed_diffused,
     "layout": _feed_layout,
+    "layout_actionet": _feed_layout,
 }
 
 

@@ -68,6 +68,8 @@ STEP_VARIANTS: Dict[str, Tuple[str, ...]] = {
     "diffusion": ("pagerank",),
     "layout": ("2d", "3d"),
     "colors": ("layout3d",),
+    "layout_actionet": ("2d", "3d"),
+    "colors_actionet": ("layout3d",),
     "batch_correction": ("vanilla", "grouped"),
     "imputation": ("specificity", "diffusion", "pca", "archetypes"),
     "subset_backed": ("obs5", "obs50", "var50"),
@@ -140,8 +142,9 @@ def _prepare_main(dataset: str, out_dir: str, threads: int) -> None:
     timed("run_action", lambda: harness.op_run_action(a, threads))
     timed("build_network", lambda: harness.op_build_network(a, threads, "kstar"))
     timed("diffusion", lambda: harness.op_diffusion(a, threads))
-    timed("layout_2d", lambda: harness.op_layout(a, threads, 2))
-    timed("layout_3d", lambda: harness.op_layout(a, threads, 3))
+    engine = prep_layout_engine()
+    timed("layout_2d", lambda: harness.op_layout(a, threads, 2, engine=engine))
+    timed("layout_3d", lambda: harness.op_layout(a, threads, 3, engine=engine))
     state = harness._light_copy(a)
     state.uns = _h5ad_safe(dict(state.uns))
     state.uns["perf_impute_genes"] = np.asarray(genes, dtype=str)
@@ -149,6 +152,7 @@ def _prepare_main(dataset: str, out_dir: str, threads: int) -> None:
     info = {
         "prep_version": PREP_VERSION,
         "dataset": dataset,
+        "layout_engine": engine,
         "source": source_identity(dataset),
         "n_obs": int(a.n_obs),
         "n_vars": int(a.n_vars),
@@ -162,13 +166,21 @@ def _prepare_main(dataset: str, out_dir: str, threads: int) -> None:
     (out / "prep.json").write_text(json.dumps(info, indent=2, default=harness._json_default) + "\n")
 
 
+def prep_layout_engine() -> str:
+    """Engine of the prerequisite layouts: uwot's, as the `layout` goldens, unless the build lacks it."""
+    from actionet import _core
+
+    return "uwot" if hasattr(_core, "layout_network") else "actionet"
+
+
 def ensure_prep(dataset: str, prep_root: Path, threads_label: str, refresh: bool, logs: Path,
                 timeout_s: float, rss_limit_gb: float) -> Dict[str, Any]:
     d = prep_root / dataset
     info_path = d / "prep.json"
     if info_path.exists() and not refresh:
         info = json.loads(info_path.read_text())
-        if info.get("prep_version") == PREP_VERSION and info.get("source") == source_identity(dataset):
+        if (info.get("prep_version") == PREP_VERSION and info.get("source") == source_identity(dataset)
+                and info.get("layout_engine", "uwot") == prep_layout_engine()):
             print(f"[perf] {dataset}: reusing prerequisite cache {d}", flush=True)
             return info
         print(f"[perf] {dataset}: prerequisite cache is stale; rebuilding", flush=True)
@@ -375,6 +387,24 @@ def _v_layout3(ctx: Ctx):
 
 @variant("colors", "layout3d")
 def _v_colors(ctx: Ctx):
+    a = ctx.state()
+    return lambda: harness.op_colors(a, ctx.threads)
+
+
+@variant("layout_actionet", "2d")
+def _v_layout_actionet2(ctx: Ctx):
+    a = ctx.state()
+    return lambda: harness.op_layout(a, ctx.threads, 2, engine="actionet", epochs_2d=harness.LAYOUT_EPOCHS_ACTIONET)
+
+
+@variant("layout_actionet", "3d")
+def _v_layout_actionet3(ctx: Ctx):
+    a = ctx.state()
+    return lambda: harness.op_layout(a, ctx.threads, 3, engine="actionet", epochs_2d=harness.LAYOUT_EPOCHS_ACTIONET)
+
+
+@variant("colors_actionet", "layout3d")
+def _v_colors_actionet(ctx: Ctx):
     a = ctx.state()
     return lambda: harness.op_colors(a, ctx.threads)
 
