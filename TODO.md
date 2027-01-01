@@ -33,8 +33,7 @@
 
 ## From the docs cleanup
 Open items of `plans/DOCS_CLEANUP_FINDINGS.md` (details and file lines there). The six most important
-bugs are fixed on `robot/recursing-goldwasser-011497`; the layout items are in
-`plans/core_cleanup/PL_umap_layout.md`.
+bugs are fixed (marked **Fixed** there); the layout items are in `plans/core_cleanup/PL_umap_layout.md`.
 * Decisions for the user
   * `run_label_propagation`: which values mean "unlabeled" (NaN, `None`, a category?). NaN is a label of
     its own today and spreads; the core takes `-1`.
@@ -87,7 +86,7 @@ bugs are fixed on `robot/recursing-goldwasser-011497`; the layout items are in
   * Unreachable igraph `ImportError` branch in `_leiden_membership`; an unprofessional comment at
     `annotation.py:403`.
   * Module docstrings of the subpackages still use Sphinx roles (they are not rendered).
-  * 783 ruff findings in `src/actionet` that predate the cleanup (mostly `Optional`/`Union` and
+  * About 780 ruff findings in `src/actionet`, nearly all older than the cleanup (mostly `Optional`/`Union` and
     import order); `ruff check --fix` would remove most.
 * Docs, deferred by the user
   * `CHANGELOG.md`: the entries wait in `context/MAINTAINER_NOTES.md`, "For the future changelog".
