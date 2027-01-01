@@ -1,5 +1,6 @@
 """Main ACTIONet pipeline functions."""
 
+import operator
 from typing import Optional, Literal
 import numpy as np
 from anndata import AnnData
@@ -140,7 +141,9 @@ def run_actionet(
     layout_parallel : bool, optional (default: True)
         Use multiple threads for layout computation.
     layout_engine : {"uwot", "actionet"} or None, optional (default: None)
-        Layout engine of both layouts (see :func:`layout_network`). `None` uses "uwot".
+        Layout engine of both layouts (see :func:`layout_network`). `None` uses the default engine:
+        ``ACTIONET_LAYOUT_ENGINE`` if set, else "uwot" when the build has it, else "actionet". With
+        "actionet", a flat z column of the 3D initial coordinates gets a small seeded jitter, N(0, 1e-4).
     n_threads : int, optional (default: 0)
         Number of threads (0=auto). With more than one, repeated runs can give
         slightly different networks; see Notes.
@@ -342,7 +345,7 @@ def run_actionet(
             if engine == "actionet" and initial_coordinates.shape[1] < 3:
                 # D9: a flat z column would stay flat (every z-difference is 0), so the new engine
                 # gets a seeded N(0, 1e-4) jitter, added after `scale`. uwot's z stays 0.
-                jitter = np.random.default_rng(int(seed) % 2**64).normal(loc=0.0, scale=1e-4, size=adata.n_obs)
+                jitter = np.random.default_rng(operator.index(seed) % 2**64).normal(loc=0.0, scale=1e-4, size=adata.n_obs)
                 initial_coordinates_3d[:, 2] += jitter
 
             layout_3d_key = f"{layout_method}_3d_{network_key}"
