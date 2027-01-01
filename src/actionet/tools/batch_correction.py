@@ -379,7 +379,7 @@ def correct_batch_effect(
             reduction_key=reduction_key,
             decorrelate_from_reduction=decorrelate_from_reduction,
             group_kwargs=group_kwargs,
-            _persist_group_key=inplace,
+            _persist_group_key=False,  # written with the results, not if the solve fails
         )
         directions = within_groups.gene_directions
     elif batch_key is not None:

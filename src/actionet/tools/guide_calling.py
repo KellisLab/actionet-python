@@ -77,6 +77,7 @@ def _resolve_input(
     layer: Optional[str],
     backed_chunk_size: int,
     n_threads: int,
+    context: str,
     guide_names: Optional[Sequence[str]] = None,
 ) -> _ResolvedInput:
     """Normalise heterogeneous input into a ``_ResolvedInput``.
@@ -99,7 +100,7 @@ def _resolve_input(
             cm = open_backed_operator_for(
                 X,
                 layer=layer,
-                context="guide_call_gmm",
+                context=context,
                 backed_chunk_size=backed_chunk_size,
                 n_threads=int(n_threads),
             )
@@ -222,6 +223,7 @@ def _apply_from_resolved(
     background_thresholds_raw: np.ndarray,
     foreground_thresholds_raw: np.ndarray,
     backed_chunk_guides: int,
+    n_threads: int,
 ) -> dict:
     """Dispatch threshold application to the correct C++ backend.
 
@@ -239,6 +241,7 @@ def _apply_from_resolved(
         resolved.data,
         background_thresholds_raw,
         foreground_thresholds_raw,
+        n_threads=n_threads,
     )
 
 
@@ -399,6 +402,7 @@ def fit_guides_gmm(
         layer=layer,
         backed_chunk_size=backed_chunk_size,
         n_threads=n_threads,
+        context="fit_guides_gmm",
         guide_names=guide_names,
     )
     try:
@@ -677,7 +681,7 @@ def guide_call_gmm(
     The fit is that of [`fit_guides_gmm`][actionet.fit_guides_gmm], the thresholds those of
     [`derive_guide_thresholds`][actionet.derive_guide_thresholds], and a cell is called for a
     guide where its count is above a threshold. Thresholds passed as `background_thresholds`
-    and `foreground_thresholds` replace the derived ones, and no fit is needed then
+    and `foreground_thresholds` replace the derived ones, and with both no fit is needed
     ([the workflow][typical-fit-first-workflow]).
 
     Parameters
@@ -702,7 +706,7 @@ def guide_call_gmm(
         Number of grid points between the two means for `method="valley"` (`3` if smaller).
     background_thresholds : array_like or None
         Background threshold of each guide, instead of a derived one. If only one of the two
-        kinds is given, it is used for both.
+        kinds is given, the other is derived from the fit.
     foreground_thresholds : array_like or None
         Foreground threshold of each guide, instead of a derived one.
     threshold_scale : str
@@ -733,7 +737,7 @@ def guide_call_gmm(
         Seed of the random starts. Results do not depend on `n_threads` or
         `backed_chunk_guides`.
     n_threads : int
-        Number of threads of the fit. `0` uses all OpenMP threads.
+        Number of threads. `0` uses all OpenMP threads.
     backed_chunk_size : int
         Largest number of rows (columns of a CSC file) in a block read from a backed file.
         `8192` by default.
@@ -749,11 +753,11 @@ def guide_call_gmm(
           no calls.
         - `"thresholds"`: a `pandas.DataFrame` of the thresholds in counts, indexed by guide,
           with the columns of [`derive_guide_thresholds`][actionet.derive_guide_thresholds], or
-          `"background"` and `"foreground"` for given thresholds.
+          `"background"` and `"foreground"` if thresholds are given.
         - `"threshold_arrays"`: the thresholds in counts, as arrays `"background"` and
           `"foreground"`.
-        - `"metadata"`: the settings of the run, among them `threshold_method` (`"explicit"` for
-          given thresholds), `fit_performed`, and `result_mode`, where `"auto"` is reported as
+        - `"metadata"`: the settings of the run, among them `threshold_method` (`"explicit"` if
+          both thresholds are given), `fit_performed`, and `result_mode`, where `"auto"` is reported as
           `"full"` if the result includes the fit and `"simple"` otherwise.
         - `"fits"`: the fit, as [`fit_guides_gmm`][actionet.fit_guides_gmm] returns it, if
           `result_mode` and `return_fits` include it.
@@ -786,41 +790,28 @@ def guide_call_gmm(
         layer=layer,
         backed_chunk_size=backed_chunk_size,
         n_threads=n_threads,
+        context="guide_call_gmm",
         guide_names=guide_names,
     )
     try:
-        bg_in = background_thresholds
-        fg_in = foreground_thresholds
-        if bg_in is None and fg_in is not None:
-            bg_in = fg_in
-        if fg_in is None and bg_in is not None:
-            fg_in = bg_in
-        explicit_thresholds = (bg_in is not None) or (fg_in is not None)
+        given = {"background": background_thresholds, "foreground": foreground_thresholds}
+        explicit_thresholds = all(values is not None for values in given.values())
 
         bg_raw: Optional[np.ndarray] = None
         fg_raw: Optional[np.ndarray] = None
         threshold_table: Optional[pd.DataFrame] = None
 
-        if explicit_thresholds:
-            if bg_in is None or fg_in is None:
-                raise ValueError("Both background and foreground thresholds must be set together")
-            bg = _as_float64_1d(bg_in, name="background_thresholds", expected_len=resolved.n_guides)
-            fg = _as_float64_1d(fg_in, name="foreground_thresholds", expected_len=resolved.n_guides)
-
-            if threshold_scale == "raw":
-                bg_raw = bg
-                fg_raw = fg
-            elif threshold_scale == "transformed":
-                bg_raw = _transform_to_raw(bg, apply_log10p1=apply_log10p1)
-                fg_raw = _transform_to_raw(fg, apply_log10p1=apply_log10p1)
-            else:
-                raise ValueError("threshold_scale must be 'raw' or 'transformed'")
-
-            guide_index = pd.Index(resolved.guide_names, name="guide") if resolved.guide_names is not None else None
-            threshold_table = pd.DataFrame(
-                {"background": bg_raw, "foreground": fg_raw},
-                index=guide_index,
-            )
+        if threshold_scale not in ("raw", "transformed"):
+            raise ValueError("threshold_scale must be 'raw' or 'transformed'")
+        given_raw: dict[str, np.ndarray] = {}
+        for kind, values in given.items():
+            if values is None:
+                continue
+            values = _as_float64_1d(values, name=f"{kind}_thresholds", expected_len=resolved.n_guides)
+            if threshold_scale == "transformed":
+                values = _transform_to_raw(values, apply_log10p1=apply_log10p1)
+            given_raw[kind] = values
+        bg_raw, fg_raw = given_raw.get("background"), given_raw.get("foreground")
 
         needs_fit = True
         if explicit_thresholds and mode in {"auto", "simple"} and not return_fits:
@@ -868,15 +859,21 @@ def guide_call_gmm(
                 output_scale="raw",
                 return_table=True,
             )
-            bg_raw = np.asarray(derived["background"], dtype=np.float64)
-            fg_raw = np.asarray(derived["foreground"], dtype=np.float64)
+            if bg_raw is None:
+                bg_raw = np.asarray(derived["background"], dtype=np.float64)
+            if fg_raw is None:
+                fg_raw = np.asarray(derived["foreground"], dtype=np.float64)
             threshold_table = derived.get("table")
+        if given_raw:
+            guide_index = pd.Index(resolved.guide_names, name="guide") if resolved.guide_names is not None else None
+            threshold_table = pd.DataFrame({"background": bg_raw, "foreground": fg_raw}, index=guide_index)
 
         assignments = _apply_from_resolved(
             resolved,
             background_thresholds_raw=bg_raw,
             foreground_thresholds_raw=fg_raw,
             backed_chunk_guides=backed_chunk_guides,
+            n_threads=n_threads,
         )
 
         include_fits = fits is not None and (

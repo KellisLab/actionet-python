@@ -167,11 +167,19 @@ def _apply_lazy_transform_to_block(
     row_scale_factors: np.ndarray,
     apply_log1p: bool,
     log_scale: float,
-) -> np.ndarray:
-    """Apply lazy logcount transform to a single row block (in-place safe)."""
+):
+    """Apply lazy logcount transform to a single row block (in-place safe).
+
+    A sparse block stays sparse: the transform keeps zeros.
+    """
     scales = row_scale_factors[row_slice]  # (n_rows,)
     if sp.issparse(block):
-        block = block.toarray()
+        block = block.tocsr().astype(np.float64)
+        block.data *= np.repeat(scales, np.diff(block.indptr))
+        if apply_log1p:
+            np.log1p(block.data, out=block.data)
+            block.data *= log_scale
+        return block
     block = np.asarray(block, dtype=np.float64)
     block = block * scales[:, np.newaxis]
     if apply_log1p:
@@ -258,7 +266,7 @@ def get_feature_abundance(
     from ..io.matrix_source import MatrixSource
     from ..io.lazy_transform import _validate_lazy_transform, _resolve_lazy_backed_transform
 
-    if features == "all" and metric != "counts":
+    if isinstance(features, str) and features == "all" and metric != "counts":
         raise ValueError(
             "metric must be 'counts' when features='all'. "
             "Use a feature list for fraction/percent/ratio metrics."
@@ -381,11 +389,14 @@ def _streaming_row_sums(
             block = np.asarray(block, dtype=np.float64)
 
         if nonzero:
+            if sp.issparse(block) and row_scale_factors is not None:
+                # As for a dense block: a stored value counts if it is above 0 once transformed.
+                block.data = (block.data > 0).astype(np.float64)
+                out[start:end] = np.asarray(block.sum(axis=1)).ravel()
+                continue
             if sp.issparse(block):
                 # Note: getnnz counts stored entries. For raw AnnData counts
-                # (non-negative, no explicit zeros) this matches (block > 0).sum;
-                # sparse blocks reach this branch only when row_scale_factors is
-                # None (the lazy-transform path always densifies first).
+                # (non-negative, no explicit zeros) this matches (block > 0).sum.
                 out[start:end] = np.asarray(block.getnnz(axis=1)).ravel().astype(np.float64, copy=False)
                 continue
             block = (block > 0).astype(np.float64)
@@ -458,7 +469,14 @@ def _dispatch_multi_keys(
     key_list = _normalize_keys(keys)
     if len(key_list) <= 1:
         return None
-    return {k: plot_fn(adata, keys=k, **kwargs) for k in key_list}
+    figures: dict[str, Any] = {}
+    for i, key in enumerate(key_list):
+        name = key if isinstance(key, str) else getattr(key, "name", None)
+        name = f"values_{i}" if name is None else str(name)
+        if name in figures:
+            name = f"{name}_{i}"
+        figures[name] = plot_fn(adata, keys=key, **kwargs)
+    return figures
 
 
 def _apply_log_transform(values: np.ndarray, log_trans: str) -> np.ndarray:

@@ -35,8 +35,9 @@ def compute_network_diffusion(
     X : AnnData or scipy.sparse.spmatrix
         Cells x genes with the network in `X.obsp[network_key]`, in memory or backed; or the
         network itself, cells x cells, in which case the result is returned.
-    scores : str or numpy.ndarray
-        Scores to diffuse, cells x features or one per cell: a key of `X.obsm`, or an array.
+    scores : str or numpy.ndarray or scipy.sparse.spmatrix
+        Scores to diffuse, cells x features or one per cell: a key of `X.obsm`, or an array. A
+        sparse matrix is made dense.
     norm_method : str or int
         Normalization of the network: `"pagerank"` (`0`) by column sums, `1` by row sums, and
         `"pagerank_sym"` (`2`) by the square roots of both.
@@ -119,7 +120,7 @@ def compute_network_diffusion(
     else:
         X0 = scores
 
-    X0 = np.asarray(X0)
+    X0 = X0.toarray() if sp.issparse(X0) else np.asarray(X0)
     if X0.ndim == 1:
         X0 = X0.reshape(-1, 1)
 

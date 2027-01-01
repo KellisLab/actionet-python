@@ -17,7 +17,7 @@ from ..io.lazy_transform import LazyTransform, _validate_lazy_transform
 from ..io.operator import open_backed_operator_for
 from .. import _core
 from ..io.matrix_source import MatrixSource, read_columns
-from ..tools.anndata import as_plain_labels
+from ..tools.anndata import as_plain_labels, label_array
 
 
 def _graph_label_enrichment(G, enrichment_arr: np.ndarray, n_threads: int) -> np.ndarray:
@@ -218,7 +218,7 @@ def find_markers(
             raise ValueError(f"Labels '{labels}' not found in adata.obs.")
         labels_arr = adata.obs[labels].values
     else:
-        labels_arr = np.asarray(labels)
+        labels_arr = label_array(labels)
 
     # Normalize to a plain object array so that every downstream Categorical()
     # call produces the same (lexicographic) category order, regardless of

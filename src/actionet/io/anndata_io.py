@@ -302,6 +302,9 @@ def _validate_layer(key, matrix, n_obs, n_vars, verbose):
 
 def _validate_uns_value(key, value, verbose):
     """Validate uns value."""
+    if value is None:  # AnnData stores it
+        return
+
     # Check supported types
     supported_types = (
         str, int, float, bool,
@@ -315,10 +318,6 @@ def _validate_uns_value(key, value, verbose):
             f"uns['{key}']: Unsupported type {type(value)}. "
             f"Must be one of: scalar, array, list, dict, DataFrame, Series"
         )
-
-    # Check for None (can't store)
-    if value is None:
-        warn(f"uns['{key}']: None values cannot be stored in HDF5 and will be skipped")
 
     # Validate arrays
     if isinstance(value, np.ndarray):
@@ -347,9 +346,7 @@ def _validate_uns_value(key, value, verbose):
     # Recursively validate dict values
     if isinstance(value, dict):
         for k, v in value.items():
-            if v is None:
-                warn(f"uns['{key}']['{k}']: None values will be skipped")
-            elif isinstance(v, dict):
+            if isinstance(v, dict):
                 _validate_uns_value(f"{key}.{k}", v, verbose=False)
 
     if verbose:

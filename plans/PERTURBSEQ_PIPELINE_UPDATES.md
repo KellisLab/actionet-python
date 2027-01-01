@@ -33,4 +33,11 @@ Not caused by this branch.
   the first cell type of the marker table. `stages/cell_annotation.py:275-287` writes the labels to
   `obs`. Check code after it that compares, groups by or exports the labels, and choose a name
   such as `"Unknown"` if a string is needed: `pd.Series(labels).fillna("Unknown")`.
+- An empty selection raises `ValueError` in `apply_filter` and `filter_anndata` too, in memory as well.
+  `peff/knockdown.py` calls `apply_filter` at `:1018`, `:1134`, `:1192` and `:1491` and
+  `filter_anndata` at `:1111` and `:1171`. `subset_anndata` always did: the branch for
+  `tad.shape[0] == 0` after it (`peff/knockdown.py:877`) is never reached. Test the mask instead.
+- `normalize_anndata(pseudocount=...)`: stored zeros, and the zeros of dense matrices, stay 0 for a
+  `pseudocount` other than 1 (`stages/secondary_analysis.py:286`, `stages/preview.py:426`). Sparse
+  counts without stored zeros give the same result as before.
 - `cluster_network` warns for an asymmetric network. Networks from `build_network` are symmetric.

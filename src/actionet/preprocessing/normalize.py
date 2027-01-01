@@ -59,7 +59,7 @@ def normalize_anndata(
     """Scale every cell to the same total count, then log-transform the values.
 
     Each value is divided by the total of its cell and multiplied by `target_sum`; a cell whose
-    total is zero stays zero. With `log_transform`, each value `x` then becomes
+    total is zero stays zero. With `log_transform`, each nonzero value `x` then becomes
     `log(x + pseudocount) / ln(log_base)`. The result replaces the matrix it is computed from,
     `X` or `layer`, unless `layer_added` is given.
 
@@ -79,10 +79,10 @@ def normalize_anndata(
     log_transform : bool
         Log-transform the scaled values. If `False`, only scale them.
     log_base : float or None
-        Base of the logarithm. `None` uses the natural logarithm.
+        Base of the logarithm, not `1`. `None` uses the natural logarithm.
     pseudocount : float
-        Value added before the logarithm; `1` gives `log1p`. Must be positive with
-        `log_transform`. Sparse matrices transform only their stored values (see Notes).
+        Value added to nonzero values before the logarithm; `1` gives `log1p`. Must be positive
+        with `log_transform` (see Notes).
     layer : str or None
         Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
         ([layers of a backed object][layers-of-a-backed-object]).
@@ -112,7 +112,7 @@ def normalize_anndata(
     Raises
     ------
     ValueError
-        If `target_sum` or `log_base` is not positive, `pseudocount` is not positive with
+        If `target_sum` or `log_base` is not positive, `log_base` is 1, `dtype_out` is another type, `pseudocount` is not positive with
         `log_transform`, or `layer_added` equals `layer`; if `inplace=True` and `adata` is a view of
         a backed object, or a backed `adata` was opened read-only; if `layer` is not in
         `adata.layers`.
@@ -132,10 +132,9 @@ def normalize_anndata(
 
     Notes
     -----
-    A sparse matrix transforms only its stored values, so its zeros stay zero. With
-    `pseudocount=1` this is exact, because `log1p(0) = 0`. With another `pseudocount` a dense
-    matrix turns its zeros into `log(pseudocount)`, and the same data give other results
-    sparse and dense.
+    Zeros stay zero, in sparse and dense matrices alike. With `pseudocount=1` this is what the
+    formula gives; with another `pseudocount` the formula would give `log(pseudocount)`. With
+    `pseudocount` below 1, small nonzero values become negative, and so smaller than the zeros.
 
     A backed file normalized with `dtype_out="float64"` and the same data in memory agree up to
     rounding.
@@ -152,14 +151,16 @@ def normalize_anndata(
 
     if target_sum <= 0:
         raise ValueError("target_sum must be positive.")
-    if log_base is not None and log_base <= 0:
-        raise ValueError("log_base must be positive.")
+    if log_base is not None and (log_base <= 0 or np.isclose(log_base, 1.0)):
+        raise ValueError("log_base must be positive and not 1.")
     if log_transform and pseudocount <= 0:
         raise ValueError("`pseudocount` must be > 0 when `log_transform=True`.")
     if layer_added is not None and layer is not None and layer_added == layer:
         raise ValueError("`layer_added` must differ from `layer`.")
 
     out_dtype = np.dtype(dtype_out)
+    if out_dtype not in (np.dtype(np.float32), np.dtype(np.float64)):
+        raise ValueError(f"dtype_out must be 'float32' or 'float64', got {dtype_out!r}.")
 
     if not inplace:
         if getattr(adata, "isbacked", False):
@@ -194,14 +195,15 @@ def normalize_anndata(
 def _apply_log_transform(arr, pseudocount: float, log_scale: Optional[float]) -> None:
     """In-place log transform: ``log(arr + pseudocount) / log(base)``.
 
-    With a *pseudocount* of 1.0 (the default) it is ``np.log1p``, exact for small values. Only the
-    values given are transformed: the implicit zeros of a sparse matrix stay zero.
+    With a *pseudocount* of 1.0 (the default) it is ``np.log1p``, exact for small values. Zeros stay
+    zero for every pseudocount, so that sparse and dense storage give the same matrix.
     """
     if np.isclose(pseudocount, 1.0):
         np.log1p(arr, out=arr)
     else:
-        arr += pseudocount
-        np.log(arr, out=arr)
+        nonzero = arr != 0
+        np.add(arr, pseudocount, out=arr, where=nonzero)
+        np.log(arr, out=arr, where=nonzero)
     if log_scale is not None and not np.isclose(log_scale, 1.0):
         arr *= log_scale
 

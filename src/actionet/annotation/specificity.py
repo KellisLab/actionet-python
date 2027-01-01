@@ -12,7 +12,7 @@ from .. import _core
 from ..io.chunking import validate_chunk_size
 from ..io.persist import persist_updates
 from ..io.matrix_source import MatrixSource
-from ..tools.anndata import anndata_to_matrix, as_plain_labels, require_copyable
+from ..tools.anndata import anndata_to_matrix, as_plain_labels, label_array, require_copyable
 from ..io.operator import open_backed_operator_for
 from ..io.lazy_transform import (
     LazyTransform,
@@ -226,7 +226,7 @@ def compute_feature_specificity(
             raise ValueError(f"Labels '{labels}' not found in adata.obs.")
         labels_arr = adata.obs[labels].values
     else:
-        labels_arr = np.asarray(labels)
+        labels_arr = label_array(labels)
 
     labels_arr = as_plain_labels(labels_arr)
 

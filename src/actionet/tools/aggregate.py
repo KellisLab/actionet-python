@@ -4,23 +4,49 @@ from typing import Literal, Optional, Union
 
 import h5py
 import numpy as np
+import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
+from anndata.utils import make_index_unique
 
 from .._warnings import warn
 from .. import _core
 from .._keys import missing_key
 from ..io.backed_adapter import is_file_handle
+from .anndata import label_array
 
 
 def _check_group_vec_missing(group_vec: np.ndarray) -> None:
     """Check for missing values in group vector."""
-    if group_vec.dtype.kind in ("f", "c"):
-        if np.isnan(group_vec).any():
-            raise ValueError("NA values in group_vec.")
-    elif group_vec.dtype == object:
-        if any(val is None for val in group_vec):
-            raise ValueError("NA values in group_vec.")
+    if pd.isna(group_vec).any():
+        raise ValueError("NA values in group_vec.")
+
+
+def _group_labels(frame: pd.DataFrame, by: list[str], where: str) -> np.ndarray:
+    """The group of each row: its values in the columns *by* as strings, joined with "_"."""
+    for column in by:
+        n_missing = int(frame[column].isna().sum())
+        if n_missing:
+            raise ValueError(
+                f"Column '{column}' of {where} has {n_missing} missing value(s). Fill them, or leave these "
+                "rows out, before aggregating."
+            )
+    values = frame[by].astype(str)
+    if len(by) == 1:
+        return values[by[0]].to_numpy(dtype=object)
+    # Groups are combinations of values: "a_b" with "c" is not "a" with "b_c", though both are "a_b_c".
+    codes = values.groupby(by, sort=True).ngroup().to_numpy()
+    first = np.unique(codes, return_index=True)[1]
+    joined = values.iloc[first].agg("_".join, axis=1).to_numpy(dtype=object)
+    if len(set(joined)) < len(joined):
+        repeated = sorted({name for name in joined if list(joined).count(name) > 1})
+        joined = make_index_unique(pd.Index(joined, dtype=object)).to_numpy(dtype=object)
+        warn(
+            f"Different combinations of {by} have the same joined label ({', '.join(repeated)}); "
+            "a number was appended to the labels to keep the groups apart.",
+            UserWarning,
+        )
+    return joined[codes]
 
 
 def _matrix_in_memory(adata: AnnData, layer: Optional[str]):
@@ -86,8 +112,8 @@ def aggregate_matrix(
     ------
     ValueError
         If `axis` or `method` is not one of the choices; if the length of `group_vec` is not
-        the number of columns (`axis=1`) or rows (`axis=0`) of `X`; if `group_vec` contains
-        `None`, or `NaN` among numeric labels.
+        the number of columns (`axis=1`) or rows (`axis=0`) of `X`; if `group_vec` has missing
+        values.
 
     See Also
     --------
@@ -99,7 +125,7 @@ def aggregate_matrix(
     if method not in ("sum", "mean", "var"):
         raise ValueError("method must be 'sum', 'mean', or 'var'.")
 
-    group_vec = np.asarray(group_vec)
+    group_vec = label_array(group_vec)
     _check_group_vec_missing(group_vec)
 
     expected_len = X.shape[axis]
@@ -207,7 +233,8 @@ def aggregate_anndata(
     by : str or list of str
         Column of `adata.obs` (`axis=0`) or `adata.var` (`axis=1`) that defines the groups.
         With several columns, each combination of their values is a group, labeled by the
-        values joined with `"_"`. Values are compared as strings and must not be missing.
+        values joined with `"_"` (and a number, if two combinations give the same label). Values
+        are compared as strings and must not be missing.
     func : str or list of str or None
         Statistics to compute, each stored in its own layer: `"sum"`, `"mean"`, `"var"` (the
         sample variance, `ddof=1`, `0` for a group of one) and `"count_nonzero"` (the number
@@ -240,13 +267,14 @@ def aggregate_anndata(
     Raises
     ------
     ValueError
-        If `func` holds an unknown statistic, or `axis` is not `0` or `1`; if a column of `by` is
+        If `func` holds an unknown statistic, `axis` is not `0` or `1`, or a `by` column has
+        missing values; if a column of `by` is
         missing, or `layer` is not in `adata.layers`.
 
     Warns
     -----
     UserWarning
-        If groups are left out because of `min_count`.
+        If groups are left out because of `min_count`, or labels of combinations repeat.
 
     See Also
     --------
@@ -290,12 +318,7 @@ def aggregate_anndata(
     if layer is not None and layer not in adata.layers:
         raise missing_key("Layer", layer, "adata.layers", adata.layers.keys())
 
-    if len(by) == 1:
-        group_labels = metadata_df[by[0]].astype(str)
-    else:
-        group_labels = metadata_df[by].astype(str).agg("_".join, axis=1)
-
-    group_labels = group_labels.values
+    group_labels = _group_labels(metadata_df, by, "adata.obs" if axis == 0 else "adata.var")
 
     if min_count > 0:
         unique_labels, inverse = np.unique(group_labels, return_inverse=True)
@@ -315,9 +338,7 @@ def aggregate_anndata(
             else:
                 adata = adata[:, axis_mask]
             metadata_df = adata.obs if axis == 0 else adata.var
-            group_labels = (metadata_df[by[0]].astype(str) if len(by) == 1
-                            else metadata_df[by].astype(str).agg("_".join, axis=1))
-            group_labels = group_labels.values
+            group_labels = group_labels[axis_mask]
 
     # Read once the groups are known: of a backed object, a view reads only the rows kept.
     X = _matrix_in_memory(adata, layer)

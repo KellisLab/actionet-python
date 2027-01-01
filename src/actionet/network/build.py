@@ -3,6 +3,7 @@
 from typing import Literal, Optional
 
 import numpy as np
+import scipy.sparse as sp
 from anndata import AnnData
 
 from .. import _core
@@ -178,8 +179,9 @@ def build_network(
     if obsm_key not in adata.obsm:
         raise ValueError(f"Archetype matrix '{obsm_key}' not found. Run run_action first.")
 
+    H = adata.obsm[obsm_key]
     G = _build_network_matrix(
-        adata.obsm[obsm_key],
+        H.toarray() if sp.issparse(H) else H,
         algorithm=algorithm,
         distance_metric=distance_metric,
         density=density,

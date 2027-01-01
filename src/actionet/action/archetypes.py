@@ -495,10 +495,11 @@ def run_label_propagation(
     --------
     - [`build_network`][actionet.build_network]: Build the cell network.
     """
+    from ..tools.anndata import label_array, require_copyable, resolve_network
+
     is_anndata = isinstance(X, AnnData)
 
     if is_anndata:
-        from ..tools.anndata import require_copyable, resolve_network
         require_copyable(X, inplace, "run_label_propagation", return_raw=return_raw)
         G = resolve_network(X, network_key)
     else:
@@ -514,7 +515,7 @@ def run_label_propagation(
             raise ValueError(f"Labels column '{initial_labels}' not found in X.obs.")
         raw_labels = X.obs[initial_labels].values
     else:
-        raw_labels = np.asarray(initial_labels)
+        raw_labels = label_array(initial_labels)
 
     if fixed_labels is not None:
         fixed_labels = _resolve_fixed_labels(fixed_labels, X if is_anndata else None)

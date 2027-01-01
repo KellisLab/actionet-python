@@ -4,6 +4,7 @@ from typing import Optional, Union
 
 import h5py
 import numpy as np
+import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
 
@@ -135,6 +136,16 @@ def norm_method_to_int(norm_method) -> int:
     raise ValueError(
         f"Invalid norm_method {norm_method!r}. Must be 'pagerank', 'pagerank_sym', or an integer in {{0, 1, 2}}."
     )
+
+
+def label_array(labels) -> np.ndarray:
+    """``np.asarray`` of labels that keeps missing values: numpy turns NaN in a list of str into "nan"."""
+    array = np.asarray(labels)
+    if array.dtype.kind == "U" and not hasattr(labels, "dtype"):
+        values = np.asarray(labels, dtype=object)
+        if pd.isna(values).any():
+            return values
+    return array
 
 
 def as_plain_labels(labels):

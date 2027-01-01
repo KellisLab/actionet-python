@@ -51,8 +51,7 @@ def import_anndata_generic(
         Table of the cells, one line per column of the matrix and no header line, relative to
         `input_path`.
     gene_headers : list of str or None
-        Names of the columns of the gene table. `None` names them `0`, `1`, ...;
-        `write_h5ad` does not accept such names.
+        Names of the columns of the gene table. `None` names them `"0"`, `"1"`, ...
     sample_headers : list of str or None
         Names of the columns of the cell table, as `gene_headers`.
     sep : str
@@ -91,15 +90,13 @@ def import_anndata_generic(
     """
     gene_path = os.path.join(input_path, gene_annotations)
     gene_table = pd.read_csv(gene_path, sep=sep, header=None, dtype=str)
-    if gene_headers is not None:
-        gene_table.columns = gene_headers
+    gene_table.columns = gene_table.columns.astype(str) if gene_headers is None else gene_headers
     gene_table.index = gene_table.iloc[:, 0].astype(str)
     gene_table.index.name = None
 
     sample_path = os.path.join(input_path, sample_annotations)
     sample_annots = pd.read_csv(sample_path, sep=sep, header=None, dtype=str)
-    if sample_headers is not None:
-        sample_annots.columns = sample_headers
+    sample_annots.columns = sample_annots.columns.astype(str) if sample_headers is None else sample_headers
     sample_annots.index = sample_annots.iloc[:, 0].astype(str)
     sample_annots.index.name = None
 

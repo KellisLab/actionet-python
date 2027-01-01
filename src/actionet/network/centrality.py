@@ -129,10 +129,11 @@ def compute_network_centrality(
             f"Invalid algorithm '{algorithm}'. Must be one of {sorted(valid_algorithms)}."
         )
 
+    from ..tools.anndata import label_array, require_copyable, resolve_network
+
     is_anndata = isinstance(X, AnnData)
 
     if is_anndata:
-        from ..tools.anndata import require_copyable, resolve_network
         require_copyable(X, inplace, "compute_network_centrality", return_raw=return_raw)
         G = resolve_network(X, network_key)
     else:
@@ -162,7 +163,7 @@ def compute_network_centrality(
                 raise ValueError(f"Labels column '{labels}' not found in adata.obs.")
             raw_labels = X.obs[labels].values
         else:
-            raw_labels = np.asarray(labels)
+            raw_labels = label_array(labels)
         if algorithm in ("local_coreness", "local_pagerank"):
             assignments, missing, n_groups = _encode_labels(raw_labels, n_cells)
 

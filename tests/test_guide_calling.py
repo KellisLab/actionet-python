@@ -347,6 +347,7 @@ def test_backed_guide_call_handles_retryable_open_conflict(tmp_path, monkeypatch
         background_thresholds_raw,
         foreground_thresholds_raw,
         backed_chunk_guides,
+        n_threads,
     ):
         assert resolved.kind == "operator"
         assert resolved.data is sentinel

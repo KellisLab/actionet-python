@@ -363,6 +363,13 @@ def _coerce_to_int_idx(
     return idx
 
 
+def _check_not_empty(obs_idx: np.ndarray, var_idx: np.ndarray) -> None:
+    if obs_idx.size == 0 or var_idx.size == 0:
+        raise ValueError(
+            "Subset selects zero observations or variables; empty AnnData is not supported"
+        )
+
+
 def _new_backed_subset(
     adata: AnnData,
     obs_idx: np.ndarray,
@@ -383,6 +390,14 @@ def _new_backed_subset(
         raise ValueError("output_file must differ from the source when inplace=False")
     values = run_rewrite(owner, output_file, rows=obs_idx, cols=var_idx, keep="copy", chunk_size=chunk_size)
     return attach_values(None, os.fspath(output_file), values)
+
+
+def _subset_backed_object(adata, obs_idx, var_idx, output_file: str | None, chunk_size: int) -> None:
+    """Make a backed object the selected part of itself, in its own file or in ``output_file``."""
+    if output_file is None:
+        subset_backed_inplace(adata, obs_idx, var_idx, backed_write_chunk_size=chunk_size)
+    else:
+        rewrite_selection(adata, obs_idx, var_idx, output_file, chunk_size=chunk_size)
 
 
 def subset_anndata(
@@ -413,9 +428,13 @@ def subset_anndata(
         Subset `adata` itself. If `False`, return the subset as a new object and leave `adata`
         unchanged (see `output_file`).
     output_file : str or None
-        For a backed `adata` with `inplace=False`: the file to write the subset to. `None`
-        returns the subset in memory ([temporary files][safe-rewrites-and-temporary-files]).
-        Ignored otherwise.
+        For a backed `adata`: the file to write the subset to, which is then opened with
+        `"r+"`. Ignored for an in-memory `adata`.
+
+        - `inplace=True`: `adata` becomes the backed object of `output_file`, and its own file
+          is unchanged. `None` subsets its own file.
+        - `inplace=False`: the backed object of `output_file` is returned. `None` returns the
+          subset in memory ([temporary files][safe-rewrites-and-temporary-files]).
     backed_write_chunk_size : int or None
         Largest number of rows (columns of a CSC file) that a rewrite of a backed file copies
         at a time. `None` uses `16384`.
@@ -430,8 +449,9 @@ def subset_anndata(
     ------
     ValueError
         If the selection keeps no cell or no gene, has a position that is negative or out of
-        range, or is a mask of the wrong length; if `inplace=True` and a backed `adata` was
-        opened read-only; if `output_file` is the file of `adata`.
+        range, or is a mask of the wrong length; if `inplace=True`, `output_file` is `None`, and
+        a backed `adata` was opened read-only; if `inplace=False` and `output_file` is the file
+        of `adata`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -463,14 +483,11 @@ def subset_anndata(
         else np.arange(adata.n_vars, dtype=np.int64)
     )
 
-    if obs_int.size == 0 or var_int.size == 0:
-        raise ValueError(
-            "Subset selects zero observations or variables; empty AnnData is not supported"
-        )
+    _check_not_empty(obs_int, var_int)
 
     if is_backed_adata(adata):
         if inplace:
-            subset_backed_inplace(adata, obs_int, var_int, backed_write_chunk_size=backed_write_chunk_size)
+            _subset_backed_object(adata, obs_int, var_int, output_file, backed_write_chunk_size)
             return None
         return _new_backed_subset(adata, obs_int, var_int, output_file, backed_write_chunk_size)
 
@@ -489,7 +506,7 @@ def subset_anndata(
 
 
 def _selector_positions(selector, axis_size: int, *, name: str) -> np.ndarray:
-    """The positions that ``adata[selector]`` keeps in memory, for the backed paths.
+    """The positions that ``adata[selector]`` keeps.
 
     A boolean mask must have one value per position; any other array holds positions, negative
     ones counted from the end, as in numpy and anndata.
@@ -551,11 +568,9 @@ def apply_filter(
     Raises
     ------
     ValueError
-        For a backed `adata`: if a mask has the wrong length or a position is out of range; if
-        `inplace=True`, `output_file` is `None`, and `adata` was opened read-only or would keep
-        no cell or no gene; if `inplace=False` and `output_file` is the file of `adata`.
-    IndexError
-        For an in-memory `adata`: if a mask has the wrong length or a position is out of range.
+        If a mask has the wrong length, a position is out of range, or no cell or no gene is
+        kept; if `inplace=True`, `output_file` is `None`, and a backed `adata` was opened
+        read-only; if `inplace=False` and `output_file` is the file of `adata`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -570,25 +585,22 @@ def apply_filter(
     - [`subset_anndata`][actionet.subset_anndata]: Subset with masks or positions.
     """
     backed_write_chunk_size = resolve_write_chunk_size(backed_write_chunk_size)
+    obs_idx = _selector_positions(obs_mask, adata.n_obs, name="obs_mask")
+    var_idx = _selector_positions(var_mask, adata.n_vars, name="var_mask")
+    _check_not_empty(obs_idx, var_idx)
     if is_backed_adata(adata):
-        # The positions that the in-memory path below keeps: integer arrays are positions there.
-        obs_idx = _selector_positions(obs_mask, adata.n_obs, name="obs_mask")
-        var_idx = _selector_positions(var_mask, adata.n_vars, name="var_mask")
         if not inplace:
             return _new_backed_subset(adata, obs_idx, var_idx, output_file, backed_write_chunk_size)
-        if output_file is None:
-            subset_backed_inplace(adata, obs_idx, var_idx, backed_write_chunk_size=backed_write_chunk_size)
-        else:
-            rewrite_selection(adata, obs_idx, var_idx, output_file, chunk_size=backed_write_chunk_size)
+        _subset_backed_object(adata, obs_idx, var_idx, output_file, backed_write_chunk_size)
         return None
 
     # In-memory path.
     if inplace:
-        subset = adata[obs_mask, var_mask].copy()
+        subset = adata[obs_idx, var_idx].copy()
         init_from_inmemory(adata, subset)
         return None
 
-    return adata[obs_mask, var_mask].copy()
+    return adata[obs_idx, var_idx].copy()
 
 
 # ---------------------------------------------------------------------------
@@ -656,8 +668,7 @@ def filter_anndata(
     Raises
     ------
     ValueError
-        If `inplace=True` and a backed `adata` was opened read-only or would keep no cell or no
-        gene; if `layer` is not in `adata.layers`.
+        If no cell or no gene passes; if `inplace=True` and a backed `adata` was opened read-only; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 

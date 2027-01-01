@@ -340,3 +340,21 @@ started.
 - `cluster_network` uses the larger weight of each pair of cells of an asymmetric network, with a
   warning. It used the upper triangle only.
 - `compute_network_diffusion(approx=False)` stops at `tol`; it always ran `max_iter` steps.
+- `aggregate_matrix` and `aggregate_anndata` raise for missing group labels under every pandas
+  version (with pandas 2 they formed a group `"nan"`). NaN in a plain list of strings counts as
+  missing in every function that takes labels. Combinations of several `by` columns with the same
+  joined label are separate groups, with a number appended to the label and a warning.
+- `normalize_anndata` keeps zeros at zero for every `pseudocount`. A dense matrix had
+  `log(pseudocount)` there, and so had stored zeros of a sparse one. `log_base=1` and a `dtype_out`
+  other than `float32` and `float64` raise.
+- `subset_anndata`, `apply_filter` and `filter_anndata` raise `ValueError` if no cell or no gene is
+  left; in memory, the last two returned an empty object. `apply_filter` raises `ValueError` instead
+  of `IndexError` for a wrong selector in memory.
+- `subset_anndata(inplace=True, output_file=...)` moves the object to the new file, as
+  `apply_filter` does; it ignored `output_file` and rewrote the file of the object.
+- QC functions with a lazy transform keep sparse blocks sparse.
+- `guide_call_gmm` with one given threshold derives the other from the fit; it used the given one
+  for both.
+- Violin plots of several arrays return a dict with the keys `"values_0"`, ... or the name of the
+  Series.
+- `import_anndata_generic` without headers names the columns `"0"`, `"1"`, ... (str, not int).
