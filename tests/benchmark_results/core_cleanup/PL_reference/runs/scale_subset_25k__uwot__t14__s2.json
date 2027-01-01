@@ -1,0 +1,94 @@
+{
+  "format_version": 1,
+  "dataset": "scale_subset_25k",
+  "engine": "uwot",
+  "threads": 14,
+  "seed": 2,
+  "epochs": 100,
+  "epochs_3d": 50,
+  "layout_kwargs": {
+    "method": "umap",
+    "min_dist": 1.0,
+    "spread": 1.0
+  },
+  "sample": {
+    "size": 10000,
+    "seed": 0,
+    "indices_sha256": "d680dd53df1199b47dc01285838a2c01f907172ccac96bc3e1e0514ff8fb30d0",
+    "n_without_graph_neighbors": 0,
+    "n_with_fewer_than_k": 24
+  },
+  "inputs_sha256": {
+    "reduction": "ca7f5190aa504302bc56a7aada7beddbdf6779deb925c2c1ce394afd18c7e70f",
+    "footprint": "e2c356dfcb3381c014b81359c48e89ab4d16cbec055aa0dbd3214756ceb61ed1",
+    "graph_indptr": "997887cd778e4d28386d7033513bc1dca951273044f05ed16b7e1d29c4b27d50",
+    "graph_indices": "5fce090105d9c8f305aeb32d5b389f3b9eae26783e62efeb6f347ce5402e905a",
+    "graph_data": "99cc61fe399a7cc0dc277123be746f70d5ce273eeaec98216d0e252f3ae592bb",
+    "labels": "78f337fe94dccb13545022a5a93198b6856697bebbdf1b4996f6345103cf26e2"
+  },
+  "label_key": "CellType",
+  "n_obs": 25000,
+  "started_utc": "2027-01-01T00:11:14Z",
+  "status": "ok",
+  "dims": {
+    "2": {
+      "n_epochs": 100,
+      "wall_s": 5.6484,
+      "peak_rss_mb": 697.9,
+      "peak_rss_abs_mb": 971.5,
+      "rss_before_mb": 273.6,
+      "coords_file": "t14_s2_2d.npy",
+      "coords_sha256": "6b62948a24dd70fb1c52ce181ef944522b20a7e0be898a58de66cd7921a73e95",
+      "coords_dtype": "float64",
+      "coords_shape": [
+        25000,
+        2
+      ],
+      "finite": true,
+      "metrics": {
+        "neighborhood_preservation": 0.14815138444888443,
+        "neighborhood_preservation_n": 10000,
+        "label_purity": 0.9943333333333334,
+        "label_purity_n": 10000,
+        "trustworthiness": 0.9741244522401523,
+        "procrustes_error": 0.13612688332145878,
+        "metrics_s": 1.08
+      }
+    },
+    "3": {
+      "n_epochs": 50,
+      "wall_s": 2.6802,
+      "peak_rss_mb": 2.1,
+      "peak_rss_abs_mb": 974.0,
+      "rss_before_mb": 971.9,
+      "coords_file": "t14_s2_3d.npy",
+      "coords_sha256": "fee5ccd4a4686cfd6f7883811c08234fe723eb5226b2448b49968a7f1204bb06",
+      "coords_dtype": "float64",
+      "coords_shape": [
+        25000,
+        3
+      ],
+      "finite": true,
+      "metrics": {
+        "neighborhood_preservation": 0.23667301864801865,
+        "neighborhood_preservation_n": 10000,
+        "label_purity": 0.9971666666666668,
+        "label_purity_n": 10000,
+        "trustworthiness": 0.9845295279142027,
+        "procrustes_error": 0.17242985164468155,
+        "metrics_s": 1.08
+      }
+    }
+  },
+  "child_ru_maxrss_mb": 974.0,
+  "child_wall_s": 10.69,
+  "child_env_threads": {
+    "OMP_NUM_THREADS": "14",
+    "OPENBLAS_NUM_THREADS": "14",
+    "MKL_NUM_THREADS": "14",
+    "VECLIB_MAXIMUM_THREADS": "14"
+  },
+  "finished_utc": "2027-01-01T00:11:24Z",
+  "metrics_version": 1,
+  "k": 15
+}
