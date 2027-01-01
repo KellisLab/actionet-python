@@ -1,12 +1,12 @@
 """The steps of ACTION, and label propagation and centrality on the cell network."""
 
-import warnings
 from typing import Optional, List, Union
 import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
 
+from .._warnings import warn
 from .. import _core
 from ..io.persist import persist_updates
 
@@ -46,16 +46,15 @@ def _check_finite(**arrays) -> None:
                 raise ValueError(f"{name} has NaN or infinite values.")
 
 
-def _warn_if_k_max_lowered(k_max: int, k_max_effective: int, S_r: np.ndarray, stacklevel: int = 3) -> None:
+def _warn_if_k_max_lowered(k_max: int, k_max_effective: int, S_r: np.ndarray) -> None:
     """Report that an explicit *k_max* was more than *S_r* (cells x components) supports."""
     if k_max == -1 or k_max_effective >= k_max:
         return
     rank = f" and rank {k_max_effective}" if k_max_effective < min(S_r.shape) else ""
-    warnings.warn(
+    warn(
         f"k_max={k_max} was lowered to {k_max_effective}, the most archetypes a reduction with "
         f"n_components={S_r.shape[1]}{rank} ({S_r.shape[0]} cells) can separate.",
         UserWarning,
-        stacklevel=stacklevel,
     )
 
 
@@ -388,7 +387,7 @@ def _resolve_fixed_labels(
         missing = positions == -1
         if missing.any():
             bad = np.asarray(fixed_labels)[missing][:5]
-            raise KeyError(
+            raise ValueError(
                 f"Some fixed_labels not found in adata.obs.index: {bad.tolist()}"
             )
         return positions.astype(np.intp)
@@ -472,7 +471,7 @@ def run_label_propagation(
 
     if is_anndata:
         from ..tools.anndata import require_copyable, resolve_network
-        require_copyable(X, inplace or return_raw, "run_label_propagation")
+        require_copyable(X, inplace, "run_label_propagation", return_raw=return_raw)
         G = resolve_network(X, network_key)
     else:
         G = X

@@ -34,9 +34,8 @@ from ..io.operator import _backed_group_path, open_backed_operator_for
 from ..io.rewrite import run_rewrite, scratch_file
 from ..io.chunking import (
     DEFAULT_BACKED_READ_CHUNK_SIZE,
-    DEFAULT_BACKED_WRITE_CHUNK_SIZE,
     resolve_backed_write_chunk_size,
-    validate_chunk_size,
+    resolve_write_chunk_size,
 )
 
 
@@ -210,7 +209,7 @@ def _iterate_filter_native(
     with contextlib.ExitStack() as stack:
         try:
             op = stack.enter_context(
-                open_backed_operator_for(adata, layer=layer, context=context, chunk_size=chunk_size,
+                open_backed_operator_for(adata, layer=layer, context=context, backed_chunk_size=chunk_size,
                                          resident="auto" if info["filtered"] else False)
             )
         except Exception as error:
@@ -235,7 +234,7 @@ def _iterate_filter_native(
 
 def compute_filter_masks(
     adata: AnnData,
-    layer_name: str | None = None,
+    layer: str | None = None,
     *,
     min_cells_per_feat: int | float | None = None,
     min_feats_per_cell: int | None = None,
@@ -253,7 +252,7 @@ def compute_filter_masks(
     ----------
     adata : AnnData
         Cells x genes, in memory or backed.
-    layer_name : str or None
+    layer : str or None
         Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
         ([layers of a backed object][layers-of-a-backed-object]).
     min_cells_per_feat : int or float or None
@@ -278,8 +277,8 @@ def compute_filter_masks(
 
     Raises
     ------
-    KeyError
-        If `layer_name` is not in `adata.layers`.
+    ValueError
+        If `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -300,7 +299,7 @@ def compute_filter_masks(
     if min_cells_per_feat is not None and min_cells_per_feat == 0:
         min_cells_per_feat = None
 
-    source = MatrixSource(adata, layer=layer_name)
+    source = MatrixSource(adata, layer=layer)
     # Not validated here (filter_anndata validates it). It also sizes the row blocks of an
     # in-memory matrix, and the Python path adapts it to the selection of a backed sparse one.
     chunk_size = int(max(1, backed_chunk_size))
@@ -393,7 +392,7 @@ def subset_anndata(
     *,
     inplace: bool = True,
     output_file: str | None = None,
-    backed_write_chunk_size: int = DEFAULT_BACKED_WRITE_CHUNK_SIZE,
+    backed_write_chunk_size: int | None = None,
 ) -> AnnData | None:
     """Keep selected cells and genes of an `AnnData`, in memory or backed.
 
@@ -417,9 +416,9 @@ def subset_anndata(
         For a backed `adata` with `inplace=False`: the file to write the subset to. `None`
         returns the subset in memory ([temporary files][safe-rewrites-and-temporary-files]).
         Ignored otherwise.
-    backed_write_chunk_size : int
+    backed_write_chunk_size : int or None
         Largest number of rows (columns of a CSC file) that a rewrite of a backed file copies
-        at a time. `16384` by default.
+        at a time. `None` uses `16384`.
 
     Returns
     -------
@@ -452,10 +451,7 @@ def subset_anndata(
     >>> adata = ad.read_h5ad("counts.h5ad", backed="r+")
     >>> an.subset_anndata(adata, (adata.obs["sample"] == "A").to_numpy())  # rewrites the file
     """
-    backed_write_chunk_size = validate_chunk_size(
-        backed_write_chunk_size,
-        name="backed_write_chunk_size",
-    )
+    backed_write_chunk_size = resolve_write_chunk_size(backed_write_chunk_size)
     obs_int = (
         _coerce_to_int_idx(obs_idx, adata.n_obs, name="obs")
         if obs_idx is not None
@@ -514,7 +510,7 @@ def apply_filter(
     *,
     inplace: bool = True,
     output_file: str | None = None,
-    backed_write_chunk_size: int = DEFAULT_BACKED_WRITE_CHUNK_SIZE,
+    backed_write_chunk_size: int | None = None,
 ) -> AnnData | None:
     """Keep the cells and genes selected by two boolean masks.
 
@@ -543,9 +539,9 @@ def apply_filter(
           is unchanged. `None` subsets its own file.
         - `inplace=False`: the backed object of `output_file` is returned. `None` returns the
           subset in memory ([temporary files][safe-rewrites-and-temporary-files]).
-    backed_write_chunk_size : int
+    backed_write_chunk_size : int or None
         Largest number of rows (columns of a CSC file) that a rewrite of a backed file copies
-        at a time. `16384` by default.
+        at a time. `None` uses `16384`.
 
     Returns
     -------
@@ -573,10 +569,7 @@ def apply_filter(
     - [`compute_filter_masks`][actionet.compute_filter_masks]: Masks of quality thresholds.
     - [`subset_anndata`][actionet.subset_anndata]: Subset with masks or positions.
     """
-    backed_write_chunk_size = validate_chunk_size(
-        backed_write_chunk_size,
-        name="backed_write_chunk_size",
-    )
+    backed_write_chunk_size = resolve_write_chunk_size(backed_write_chunk_size)
     if is_backed_adata(adata):
         # The positions that the in-memory path below keeps: integer arrays are positions there.
         obs_idx = _selector_positions(obs_mask, adata.n_obs, name="obs_mask")
@@ -605,7 +598,7 @@ def apply_filter(
 
 def filter_anndata(
     adata: AnnData,
-    layer_name: str | None = None,
+    layer: str | None = None,
     min_cells_per_feat: int | float | None = None,
     min_feats_per_cell: int | None = None,
     min_umis_per_cell: int | None = None,
@@ -628,7 +621,7 @@ def filter_anndata(
     ----------
     adata : AnnData
         Cells x genes, in memory or backed.
-    layer_name : str or None
+    layer : str or None
         Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
         ([layers of a backed object][layers-of-a-backed-object]).
     min_cells_per_feat : int or float or None
@@ -664,9 +657,7 @@ def filter_anndata(
     ------
     ValueError
         If `inplace=True` and a backed `adata` was opened read-only or would keep no cell or no
-        gene.
-    KeyError
-        If `layer_name` is not in `adata.layers`.
+        gene; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -687,7 +678,7 @@ def filter_anndata(
 
     obs_mask, var_mask = compute_filter_masks(
         adata,
-        layer_name=layer_name,
+        layer=layer,
         min_cells_per_feat=min_cells_per_feat,
         min_feats_per_cell=min_feats_per_cell,
         min_umis_per_cell=min_umis_per_cell,

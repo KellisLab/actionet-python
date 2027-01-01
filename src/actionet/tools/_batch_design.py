@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 from typing import Any, Literal, Optional, Sequence, Union
 
@@ -11,6 +10,7 @@ import pandas as pd
 import scipy.linalg
 from anndata import AnnData
 
+from .._warnings import warn
 from .. import _core
 from ..io.persist import persist_updates
 
@@ -405,7 +405,7 @@ def _batch_design(
                     "are strong. "
                 )
             message += "Pass coarse cell-class labels as 'groups', or correct with 'batch_key' alone."
-            warnings.warn(message, UserWarning, stacklevel=3)
+            warn(message, UserWarning)
 
     # --- Merge batch-dominated clusters into the nearest remaining centroid ---
     merged: dict[str, str] = {}

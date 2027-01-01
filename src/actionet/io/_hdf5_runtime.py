@@ -15,7 +15,8 @@ The check also decides how native HDF5 calls are kept apart from h5py's
 from __future__ import annotations
 
 import threading
-import warnings
+
+from .._warnings import warn
 
 _checked = False
 # The first callers of several threads wait here until the check has run and the lock is installed.
@@ -61,7 +62,7 @@ def check_hdf5_runtime() -> None:
         # in a ``finally``: after Ctrl-C the next call has to try again.
         _checked = True
     if message is not None:
-        warnings.warn(message, HDF5RuntimeWarning, stacklevel=2)
+        warn(message, HDF5RuntimeWarning)
 
 def _install_h5py_lock() -> None:
     """Make ``h5py._objects.phil`` the outer lock of ``_core``'s HDF5 sections.

@@ -271,7 +271,7 @@ def _lazy_and_persisted(tmp_path, monkeypatch, fmt, engine, log_base):
     try:
         transform = an.create_lazy_transform(backed, target_sum=1e4, log_base=log_base)
         with open_backed_operator_for(
-            backed, layer=None, context="test_lazy_exact", chunk_size=64, lazy_transform=transform,
+            backed, layer=None, context="test_lazy_exact", backed_chunk_size=64, lazy_transform=transform,
         ) as op:
             lazy = _core.backed_take_columns(op, cols)
             lazy_stats = _core._debug.backed_row_stats(op)

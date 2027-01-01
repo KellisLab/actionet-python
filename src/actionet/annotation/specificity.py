@@ -26,6 +26,7 @@ def _run_specificity_backed(
     chunk_size: int,
     n_threads: int,
     lazy_transform: Optional[LazyTransform],
+    verbose: bool,
     H: Optional[np.ndarray] = None,
     labels_int: Optional[np.ndarray] = None,
 ) -> dict:
@@ -35,19 +36,19 @@ def _run_specificity_backed(
         source.adata,
         layer=source.layer,
         context=f"compute_feature_specificity_{kind}",
-        chunk_size=chunk_size,
+        backed_chunk_size=chunk_size,
         lazy_transform=lazy_transform,
         source=source,
         n_threads=n_threads,
     ) as op:
         if source.is_sparse:
             if H is not None:
-                return _core.archetype_feature_specificity_backed_operator(op, H, n_threads)
-            return _core.compute_feature_specificity_backed_operator(op, labels_int, n_threads)
+                return _core.archetype_feature_specificity_backed_operator(op, H, n_threads, verbose)
+            return _core.compute_feature_specificity_backed_operator(op, labels_int, n_threads, verbose)
         if H is not None:
-            result = _core.archetype_feature_specificity_backed_dense_operator(op, H, n_threads)
+            result = _core.archetype_feature_specificity_backed_dense_operator(op, H, n_threads, verbose)
             return {key: result[key] for key in ("archetypes", "upper_significance", "lower_significance")}
-        return _core.compute_feature_specificity_backed_dense_operator(op, labels_int, n_threads)
+        return _core.compute_feature_specificity_backed_dense_operator(op, labels_int, n_threads, verbose)
 
 
 def _encode_labels_for_specificity(labels_arr: np.ndarray, n_obs: int) -> np.ndarray:
@@ -130,6 +131,7 @@ def compute_feature_specificity(
     backed_chunk_size: int = 8192,
     return_raw: bool = False,
     lazy_transform: Optional[LazyTransform] = None,
+    verbose: bool = True,
 ) -> Optional[Union[AnnData, dict]]:
     """Score how specifically each gene is expressed in each group of cells.
 
@@ -163,6 +165,8 @@ def compute_feature_specificity(
     lazy_transform : LazyTransform or None
         Normalization of a backed `X` as it is read, from
         [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+    verbose : bool
+        Print progress messages.
 
     Returns
     -------
@@ -184,10 +188,8 @@ def compute_feature_specificity(
     ------
     ValueError
         If `labels` is not a column of `adata.obs` or does not have a label per cell; if
-        `inplace=False` for a backed `adata`; if `adata` is a view of a backed object, or a
-        backed `adata` was opened read-only.
-    KeyError
-        If `layer` is not in `adata.layers`.
+        `inplace=False` for a backed `adata`; if `adata` is a view of a backed object, or a backed
+        `adata` was opened read-only; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -213,7 +215,7 @@ def compute_feature_specificity(
     >>> an.compute_feature_specificity(adata, labels="leiden")
     >>> adata.varm["specificity_upper"].shape  # genes x clusters
     """
-    require_copyable(adata, inplace or return_raw, "compute_feature_specificity")
+    require_copyable(adata, inplace, "compute_feature_specificity", return_raw=return_raw)
 
     backed_chunk_size = validate_chunk_size(backed_chunk_size, name="backed_chunk_size")
     source = MatrixSource(adata, layer=layer)
@@ -236,14 +238,15 @@ def compute_feature_specificity(
             chunk_size=backed_chunk_size,
             n_threads=n_threads,
             lazy_transform=lazy_transform,
+            verbose=verbose,
             labels_int=labels_int,
         )
     else:
         S = anndata_to_matrix(adata, layer=layer)  # cells x genes, native
         if sp.issparse(S):
-            result = _core.compute_feature_specificity_sparse(S, labels_int, n_threads)
+            result = _core.compute_feature_specificity_sparse(S, labels_int, n_threads, verbose)
         else:
-            result = _core.compute_feature_specificity_dense(S, labels_int, n_threads)
+            result = _core.compute_feature_specificity_dense(S, labels_int, n_threads, verbose)
 
     if return_raw:
         return result
@@ -274,6 +277,7 @@ def compute_archetype_feature_specificity(
     backed_chunk_size: int = 8192,
     return_raw: bool = False,
     lazy_transform: Optional[LazyTransform] = None,
+    verbose: bool = True,
 ) -> Optional[Union[AnnData, dict]]:
     """Score how specifically each gene is expressed in each archetype.
 
@@ -307,6 +311,8 @@ def compute_archetype_feature_specificity(
     lazy_transform : LazyTransform or None
         Normalization of a backed `X` as it is read, from
         [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+    verbose : bool
+        Print progress messages.
 
     Returns
     -------
@@ -327,11 +333,9 @@ def compute_archetype_feature_specificity(
     Raises
     ------
     ValueError
-        If `archetype_key` is not in `adata.obsm`, or the matrix does not have a row per cell;
-        if `inplace=False` for a backed `adata`; if `adata` is a view of a backed object, or a
-        backed `adata` was opened read-only.
-    KeyError
-        If `layer` is not in `adata.layers`.
+        If `archetype_key` is not in `adata.obsm`, or the matrix does not have a row per cell; if
+        `inplace=False` for a backed `adata`; if `adata` is a view of a backed object, or a backed
+        `adata` was opened read-only; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -347,7 +351,7 @@ def compute_archetype_feature_specificity(
     Matrices with negative values are scored as in
     [`compute_feature_specificity`][actionet.compute_feature_specificity] (see its Notes).
     """
-    require_copyable(adata, inplace or return_raw, "compute_archetype_feature_specificity")
+    require_copyable(adata, inplace, "compute_archetype_feature_specificity", return_raw=return_raw)
 
     backed_chunk_size = validate_chunk_size(backed_chunk_size, name="backed_chunk_size")
     source = MatrixSource(adata, layer=layer)
@@ -368,14 +372,15 @@ def compute_archetype_feature_specificity(
             chunk_size=backed_chunk_size,
             n_threads=n_threads,
             lazy_transform=lazy_transform,
+            verbose=verbose,
             H=H,
         )
     else:
         S = anndata_to_matrix(adata, layer=layer)  # cells x genes, native
         if sp.issparse(S):
-            result = _core.archetype_feature_specificity_sparse(S, H, n_threads)
+            result = _core.archetype_feature_specificity_sparse(S, H, n_threads, verbose)
         else:
-            result = _core.archetype_feature_specificity_dense(S, H, n_threads)
+            result = _core.archetype_feature_specificity_dense(S, H, n_threads, verbose)
 
     if return_raw:
         return result

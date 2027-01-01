@@ -7,7 +7,9 @@ import numpy as np
 import scipy.sparse as sp
 from anndata import AnnData
 
+from .._warnings import warn
 from .. import _core
+from .._keys import missing_key
 from ..io.backed_adapter import is_file_handle
 
 
@@ -27,7 +29,7 @@ def _matrix_in_memory(adata: AnnData, layer: Optional[str]):
     A backed `X` (or a layer that is a handle into the file) is read once, whole, instead of
     once per statistic (dense) or not at all (anndata's sparse datasets are not arrays).
     """
-    X = adata.layers[layer] if layer is not None else adata.X
+    X = adata.layers[layer] if layer is not None else adata.X  # aggregate_anndata checked the key
     if is_file_handle(X):
         X = X[()] if isinstance(X, h5py.Dataset) else X.to_memory()
     return X
@@ -45,7 +47,7 @@ def _as_csr_sorted(X: sp.spmatrix) -> sp.csr_matrix:
 def aggregate_matrix(
     X: Union[np.ndarray, sp.spmatrix],
     group_vec: Union[np.ndarray, list],
-    dim: int = 1,
+    axis: int = 1,
     method: Literal["sum", "mean", "var"] = "sum",
     return_sparse: bool = False,
     return_inverse: bool = False,
@@ -57,9 +59,9 @@ def aggregate_matrix(
     X : numpy.ndarray or scipy.sparse.spmatrix
         Matrix in memory, dense or sparse (any format, matrix or array).
     group_vec : array_like
-        Group label of each column (`dim=1`) or row (`dim=2`). Must have no missing values.
-    dim : int
-        `1` aggregates columns (the result is rows x groups), `2` aggregates rows (groups x
+        Group label of each column (`axis=1`) or row (`axis=0`). Must have no missing values.
+    axis : int
+        `1` aggregates columns (the result is rows x groups), `0` aggregates rows (groups x
         columns).
     method : str
         One of `"sum"`, `"mean"` or `"var"`.
@@ -83,8 +85,8 @@ def aggregate_matrix(
     Raises
     ------
     ValueError
-        If `dim` or `method` is not one of the choices; if the length of `group_vec` is not
-        the number of columns (`dim=1`) or rows (`dim=2`) of `X`; if `group_vec` contains
+        If `axis` or `method` is not one of the choices; if the length of `group_vec` is not
+        the number of columns (`axis=1`) or rows (`axis=0`) of `X`; if `group_vec` contains
         `None`, or `NaN` among numeric labels.
 
     See Also
@@ -92,60 +94,60 @@ def aggregate_matrix(
     - [`aggregate_anndata`][actionet.aggregate_anndata]: Aggregate the cells or genes of an
       `AnnData`.
     """
-    if dim not in (1, 2):
-        raise ValueError("'dim' must be either 1 (columns) or 2 (rows).")
+    if axis not in (0, 1):
+        raise ValueError("axis must be 0 (aggregate rows) or 1 (aggregate columns).")
     if method not in ("sum", "mean", "var"):
         raise ValueError("method must be 'sum', 'mean', or 'var'.")
 
     group_vec = np.asarray(group_vec)
     _check_group_vec_missing(group_vec)
 
-    expected_len = X.shape[1] if dim == 1 else X.shape[0]
+    expected_len = X.shape[axis]
     if group_vec.shape[0] != expected_len:
         raise ValueError(
             f"Length of group_vec ({group_vec.shape[0]}) does not match the number of "
-            f"{'columns' if dim == 1 else 'rows'} ({expected_len}) in X."
+            f"{'columns' if axis == 1 else 'rows'} ({expected_len}) in X."
         )
 
     unique_labels, inverse = np.unique(group_vec, return_inverse=True)
     labels = (inverse.astype(np.int64) + 1).astype(np.float64)
-    axis = dim - 1
+    core_axis = 1 - axis  # the core takes the axis that is kept
 
     if sp.issparse(X):
         if return_sparse:
             if method == "sum":
-                result = _as_csr_sorted(_core.compute_grouped_sums_sparse2(X, labels, axis))
+                result = _as_csr_sorted(_core.compute_grouped_sums_sparse2(X, labels, core_axis))
                 return (result, inverse, unique_labels) if return_inverse else result
             if method == "mean":
-                result = _as_csr_sorted(_core.compute_grouped_means_sparse2(X, labels, axis))
+                result = _as_csr_sorted(_core.compute_grouped_means_sparse2(X, labels, core_axis))
                 return (result, inverse, unique_labels) if return_inverse else result
-            result = _as_csr_sorted(_core.compute_grouped_vars_sparse2(X, labels, axis))
+            result = _as_csr_sorted(_core.compute_grouped_vars_sparse2(X, labels, core_axis))
             return (result, inverse, unique_labels) if return_inverse else result
 
         if method == "sum":
-            result = _core.compute_grouped_sums_sparse(X, labels, axis)
+            result = _core.compute_grouped_sums_sparse(X, labels, core_axis)
             return (result, inverse, unique_labels) if return_inverse else result
         if method == "mean":
-            result = _core.compute_grouped_means_sparse(X, labels, axis)
+            result = _core.compute_grouped_means_sparse(X, labels, core_axis)
             return (result, inverse, unique_labels) if return_inverse else result
-        result = _core.compute_grouped_vars_sparse(X, labels, axis)
+        result = _core.compute_grouped_vars_sparse(X, labels, core_axis)
         return (result, inverse, unique_labels) if return_inverse else result
 
     X = np.asarray(X, dtype=np.float64)
     if method == "sum":
-        result = _core.compute_grouped_sums_dense(X, labels, axis)
+        result = _core.compute_grouped_sums_dense(X, labels, core_axis)
         return (result, inverse, unique_labels) if return_inverse else result
     if method == "mean":
-        result = _core.compute_grouped_means_dense(X, labels, axis)
+        result = _core.compute_grouped_means_dense(X, labels, core_axis)
         return (result, inverse, unique_labels) if return_inverse else result
-    result = _core.compute_grouped_vars_dense(X, labels, axis)
+    result = _core.compute_grouped_vars_dense(X, labels, core_axis)
     return (result, inverse, unique_labels) if return_inverse else result
 
 
 def _count_nonzero_grouped(
     X: Union[np.ndarray, sp.spmatrix],
     group_labels: np.ndarray,
-    dim: int,
+    axis: int,
     todense: bool,
     return_inverse: bool = False,
 ) -> Union[np.ndarray, sp.spmatrix, tuple]:
@@ -156,7 +158,7 @@ def _count_nonzero_grouped(
             return aggregate_matrix(
                 X_bool.astype(np.float64),
                 group_labels,
-                dim=dim,
+                axis=axis,
                 method="sum",
                 return_sparse=False,
                 return_inverse=return_inverse,
@@ -166,7 +168,7 @@ def _count_nonzero_grouped(
         return aggregate_matrix(
             X_nz,
             group_labels,
-            dim=dim,
+            axis=axis,
             method="sum",
             return_sparse=True,
             return_inverse=return_inverse,
@@ -176,7 +178,7 @@ def _count_nonzero_grouped(
     return aggregate_matrix(
         X_bool.astype(np.float64),
         group_labels,
-        dim=dim,
+        axis=axis,
         method="sum",
         return_sparse=False,
         return_inverse=return_inverse,
@@ -215,7 +217,7 @@ def aggregate_anndata(
         Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
         ([layers of a backed object][layers-of-a-backed-object]).
     min_count : int
-        Leave out the groups with fewer than `min_count` members, and print their labels.
+        Leave out the groups with fewer than `min_count` members, with a warning.
     axis : int
         `0` aggregates cells (rows), `1` aggregates genes (columns).
     todense : bool
@@ -238,9 +240,13 @@ def aggregate_anndata(
     Raises
     ------
     ValueError
-        If `func` holds an unknown statistic, or `axis` is not `0` or `1`.
-    KeyError
-        If a column of `by` is missing, or `layer` is not in `adata.layers`.
+        If `func` holds an unknown statistic, or `axis` is not `0` or `1`; if a column of `by` is
+        missing, or `layer` is not in `adata.layers`.
+
+    Warns
+    -----
+    UserWarning
+        If groups are left out because of `min_count`.
 
     See Also
     --------
@@ -278,6 +284,11 @@ def aggregate_anndata(
         raise ValueError("axis must be 0 (obs) or 1 (var)")
 
     metadata_df = adata.obs if axis == 0 else adata.var
+    for column in by:
+        if column not in metadata_df.columns:
+            raise missing_key("Column", column, "adata.obs" if axis == 0 else "adata.var", metadata_df.columns)
+    if layer is not None and layer not in adata.layers:
+        raise missing_key("Layer", layer, "adata.layers", adata.layers.keys())
 
     if len(by) == 1:
         group_labels = metadata_df[by[0]].astype(str)
@@ -285,7 +296,6 @@ def aggregate_anndata(
         group_labels = metadata_df[by].astype(str).agg("_".join, axis=1)
 
     group_labels = group_labels.values
-    dim = 2 if axis == 0 else 1
 
     if min_count > 0:
         unique_labels, inverse = np.unique(group_labels, return_inverse=True)
@@ -294,7 +304,10 @@ def aggregate_anndata(
         if not keep_mask.all():
             dropped = unique_labels[~keep_mask]
             dropped_list = ", ".join(map(str, dropped))
-            print(f"Dropped groups: {dropped_list}")
+            warn(
+                f"{len(dropped)} group(s) with fewer than {min_count} members are left out: {dropped_list}.",
+                UserWarning,
+            )
             keep_labels = unique_labels[keep_mask]
             axis_mask = np.isin(group_labels, keep_labels)
             if axis == 0:
@@ -318,7 +331,7 @@ def aggregate_anndata(
             X_agg = _count_nonzero_grouped(
                 X,
                 group_labels,
-                dim=dim,
+                axis=axis,
                 todense=todense,
                 return_inverse=False,
             )
@@ -327,7 +340,7 @@ def aggregate_anndata(
             X_agg = aggregate_matrix(
                 X,
                 group_labels,
-                dim=dim,
+                axis=axis,
                 method=f,
                 return_sparse=return_sparse,
                 return_inverse=False,
@@ -363,7 +376,7 @@ def matrix_sums(
     axis: Optional[int] = None,
     layer: Optional[str] = None,
     nonzero: bool = False,
-    chunk_size: int = 8192,
+    backed_chunk_size: int = 8192,
 ) -> Union[np.ndarray, np.floating, np.integer]:
     """Compute the row, column or total sums, or nonzero counts, of `X` or a layer.
 
@@ -383,7 +396,7 @@ def matrix_sums(
     nonzero : bool
         Count the nonzero entries instead of summing the values. Of a sparse matrix, the
         stored entries are counted, explicit zeros included.
-    chunk_size : int
+    backed_chunk_size : int
         Largest number of rows in a block that is read at a time (see Notes).
 
     Returns
@@ -395,14 +408,12 @@ def matrix_sums(
     Raises
     ------
     ValueError
-        If `axis` is not `0`, `1` or `None`.
-    KeyError
-        If `layer` is not in `adata.layers`.
+        If `axis` is not `0`, `1` or `None`; if `layer` is not in `adata.layers`.
 
     Notes
     -----
     The sums of a backed sparse `X` with `axis=1` or `None` are one pass over its file, in
-    small pieces. For the other results it is read in blocks of `chunk_size` rows; a CSC
+    small pieces. For the other results it is read in blocks of `backed_chunk_size` rows; a CSC
     matrix is then read whole for each block, and takes the memory of the whole matrix.
     """
     if axis not in (0, 1, None):
@@ -413,13 +424,13 @@ def matrix_sums(
 
     if nonzero:
         if axis == 1:
-            return source.nnz_row_counts(chunk_size=chunk_size)
+            return source.nnz_row_counts(chunk_size=backed_chunk_size)
         if axis == 0:
-            return source.nnz_col_counts(chunk_size=chunk_size)
-        return source.nnz_row_counts(chunk_size=chunk_size).sum()
+            return source.nnz_col_counts(chunk_size=backed_chunk_size)
+        return source.nnz_row_counts(chunk_size=backed_chunk_size).sum()
 
     if axis == 1:
-        return source.row_sums(chunk_size=chunk_size)
+        return source.row_sums(chunk_size=backed_chunk_size)
     if axis == 0:
-        return source.col_sums(chunk_size=chunk_size)
-    return source.row_sums(chunk_size=chunk_size).sum()
+        return source.col_sums(chunk_size=backed_chunk_size)
+    return source.row_sums(chunk_size=backed_chunk_size).sum()

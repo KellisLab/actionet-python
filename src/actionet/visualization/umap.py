@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 from typing import Any, Literal, Optional, Sequence, Union
 
@@ -10,6 +9,8 @@ import numpy as np
 import pandas as pd
 from anndata import AnnData
 
+from .._warnings import warn
+from .._keys import missing_key
 from .utils import (
     apply_point_order,
     build_discrete_color_map,
@@ -58,12 +59,11 @@ _CMAP_DEFAULT = "magma"
 def _warn_cmap_ignored(kind: str, cmap) -> None:
     """Emit a warning when cmap is non-default but won't be used."""
     if cmap != _CMAP_DEFAULT and kind != "continuous":
-        warnings.warn(
+        warn(
             f"'cmap' parameter has no effect when color kind is '{kind}'. "
             f"cmap only applies to continuous color variables. "
             f"Use 'palette' to control categorical colors.",
             UserWarning,
-            stacklevel=3,
         )
 
 
@@ -112,8 +112,12 @@ def _resolve_color_input(
         if color_source is None:
             raise ValueError("color_source must be set when color is a key string.")
         if color_source == "obs":
+            if color not in adata.obs.columns:
+                raise missing_key("Column", color, "adata.obs", adata.obs.columns)
             return _classify_color_values(adata.obs[color], force=force)
         if color_source == "obsm":
+            if color not in adata.obsm:
+                raise missing_key("Key", color, "adata.obsm", adata.obsm.keys())
             values = np.asarray(adata.obsm[color])
             if values.ndim == 2 and values.shape[1] == 3:
                 return values, "rgb", None
@@ -657,9 +661,8 @@ def plot_umap(
     ------
     ValueError
         If `basis` is not in `adata.obsm` or has fewer than two columns, or for an unknown `cmap`
-        name; if `sampling="random"` without `sample_n`.
-    KeyError
-        If `color` is not in `adata.obs` (or `adata.obsm`).
+        name; if `sampling="random"` without `sample_n`; if `color` is not in `adata.obs` (or
+        `adata.obsm`).
     ImportError
         If lets-plot is not installed.
 
@@ -943,9 +946,7 @@ def plot_umap_raster(
     ------
     ValueError
         If `basis` is not in `adata.obsm` or has fewer than two columns, or for an unknown `cmap`
-        name.
-    KeyError
-        If `color` is not in `adata.obs` (or `adata.obsm`).
+        name; if `color` is not in `adata.obs` (or `adata.obsm`).
     ImportError
         If matplotlib is not installed.
 
@@ -1128,9 +1129,8 @@ def plot_umap_interactive(
     ------
     ValueError
         If `basis` is not in `adata.obsm` or has too few columns, or for an unknown `cmap` name; if
-        `hover_text` does not have one value per cell.
-    KeyError
-        If `color` or `hover_text` is not in `adata.obs` (or `adata.obsm`).
+        `hover_text` does not have one value per cell; if `color` or `hover_text` is not in
+        `adata.obs` (or `adata.obsm`).
     ImportError
         If Plotly is not installed.
 

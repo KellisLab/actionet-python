@@ -192,7 +192,7 @@ def get_feature_abundance(
     lazy_transform: Optional["LazyTransform"] = None,
     groupby: Optional[str] = None,
     groups_use: Optional[Sequence[str]] = None,
-    chunk_size: int = 8192,
+    backed_chunk_size: int = 8192,
 ) -> Union[np.ndarray, dict[str, np.ndarray]]:
     """Compute a statistic of a set of features in every cell, such as its fraction of the counts.
 
@@ -227,9 +227,9 @@ def get_feature_abundance(
         array.
     groups_use : list of str or None
         Groups of `groupby` to return. `None` returns all.
-    chunk_size : int
+    backed_chunk_size : int
         Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
-        `chunk_size` x genes values of 8 bytes.
+        `backed_chunk_size` x genes values of 8 bytes.
 
     Returns
     -------
@@ -288,7 +288,7 @@ def get_feature_abundance(
             row_scale_factors=row_scale_factors,
             apply_log1p=apply_log1p,
             log_scale=log_scale,
-            chunk_size=chunk_size,
+            backed_chunk_size=backed_chunk_size,
         )
     else:
         total_sums = None
@@ -301,7 +301,7 @@ def get_feature_abundance(
         row_scale_factors=row_scale_factors,
         apply_log1p=apply_log1p,
         log_scale=log_scale,
-        chunk_size=chunk_size,
+        backed_chunk_size=backed_chunk_size,
     )
 
     # --- compute metric ---
@@ -359,12 +359,12 @@ def _streaming_row_sums(
     row_scale_factors: Optional[np.ndarray],
     apply_log1p: bool,
     log_scale: float,
-    chunk_size: int,
+    backed_chunk_size: int,
 ) -> np.ndarray:
     """Stream-compute per-row sums with optional column subset, binarisation, and transform."""
     out = np.zeros(source.n_obs, dtype=np.float64)
 
-    for chunk in source.iter_row_chunks(chunk_size=chunk_size, col_indices=col_indices):
+    for chunk in source.iter_row_chunks(chunk_size=backed_chunk_size, col_indices=col_indices):
         block = chunk.block
         start, end = chunk.start, chunk.end
 
@@ -492,7 +492,7 @@ def _compute_violin_data(
     layer: Optional[str],
     lazy_transform: Optional["LazyTransform"],
     groups_use: Optional[Sequence[str]],
-    chunk_size: int,
+    backed_chunk_size: int,
     keys: Optional[Union[str, Sequence[Union[str, Sequence, np.ndarray, pd.Series]], np.ndarray, pd.Series]],
     y_label: Optional[str],
 ) -> Union[list[tuple[pd.Series, np.ndarray, list[str], str]], None]:
@@ -534,7 +534,7 @@ def _compute_violin_data(
         lazy_transform=lazy_transform,
         groupby=groupby,
         groups_use=groups_use,
-        chunk_size=chunk_size,
+        backed_chunk_size=backed_chunk_size,
     )
 
     if y_label is None:
@@ -583,7 +583,7 @@ def plot_qc_violin(
     layer: Optional[str] = None,
     lazy_transform: Optional["LazyTransform"] = None,
     groups_use: Optional[Sequence[str]] = None,
-    chunk_size: int = 8192,
+    backed_chunk_size: int = 8192,
     # --- precomputed path (legacy / fast path) ---
     keys: Optional[Union[str, Sequence[Union[str, Sequence, np.ndarray, pd.Series]], np.ndarray, pd.Series]] = None,
     # --- visual options ---
@@ -634,13 +634,13 @@ def plot_qc_violin(
         The statistic is then computed from the normalized values.
     groups_use : list of str or None
         Groups of `groupby` to plot. `None` plots all.
-    chunk_size : int
+    backed_chunk_size : int
         Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
-        `chunk_size` x genes values of 8 bytes.
+        `backed_chunk_size` x genes values of 8 bytes.
     keys : str or array_like of float or list of str or None
         Values to plot instead: a column of `adata.obs`, or one value per cell. A list of columns
         gives one figure each. `features`, `features_use`, `metric`, `nonzero`, `layer`,
-        `lazy_transform` and `chunk_size` are then not used.
+        `lazy_transform` and `backed_chunk_size` are then not used.
     palette : str or list of str or dict or None
         Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
         dict from category to color. A short list is repeated; categories missing from a dict, and
@@ -722,7 +722,7 @@ def plot_qc_violin(
         layer=layer,
         lazy_transform=lazy_transform,
         groups_use=groups_use,
-        chunk_size=chunk_size,
+        backed_chunk_size=backed_chunk_size,
         keys=keys,
         y_label=y_label,
     )
@@ -831,7 +831,7 @@ def _plot_mito_common(
     layer: Optional[str],
     lazy_transform: Optional["LazyTransform"],
     groups_use: Optional[Sequence[str]],
-    chunk_size: int,
+    backed_chunk_size: int,
     palette: Optional[Union[str, Sequence[str], dict]],
     title: Optional[str],
     x_label: Optional[str],
@@ -871,7 +871,7 @@ def _plot_mito_common(
         layer=layer,
         lazy_transform=lazy_transform,
         groups_use=groups_use,
-        chunk_size=chunk_size,
+        backed_chunk_size=backed_chunk_size,
         palette=palette,
         title=title,
         x_label=x_label,
@@ -896,7 +896,7 @@ def plot_mito_violin(
     layer: Optional[str] = None,
     lazy_transform: Optional["LazyTransform"] = None,
     groups_use: Optional[Sequence[str]] = None,
-    chunk_size: int = 8192,
+    backed_chunk_size: int = 8192,
     palette: Optional[Union[str, Sequence[str], dict]] = None,
     title: Optional[str] = None,
     x_label: Optional[str] = None,
@@ -948,9 +948,9 @@ def plot_mito_violin(
         The statistic is then computed from the normalized values.
     groups_use : list of str or None
         Groups of `groupby` to plot. `None` plots all.
-    chunk_size : int
+    backed_chunk_size : int
         Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
-        `chunk_size` x genes values of 8 bytes.
+        `backed_chunk_size` x genes values of 8 bytes.
     palette : str or list of str or dict or None
         Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
         dict from category to color. A short list is repeated; categories missing from a dict, and
@@ -1012,7 +1012,7 @@ def plot_mito_violin(
         layer=layer,
         lazy_transform=lazy_transform,
         groups_use=groups_use,
-        chunk_size=chunk_size,
+        backed_chunk_size=backed_chunk_size,
         palette=palette,
         title=title,
         x_label=x_label,
@@ -1200,7 +1200,7 @@ def plot_qc_violin_raster(
     layer: Optional[str] = None,
     lazy_transform: Optional["LazyTransform"] = None,
     groups_use: Optional[Sequence[str]] = None,
-    chunk_size: int = 8192,
+    backed_chunk_size: int = 8192,
     # --- precomputed path ---
     keys: Optional[Union[str, Sequence[Union[str, Sequence, np.ndarray, pd.Series]], np.ndarray, pd.Series]] = None,
     # --- visual options ---
@@ -1254,13 +1254,13 @@ def plot_qc_violin_raster(
         The statistic is then computed from the normalized values.
     groups_use : list of str or None
         Groups of `groupby` to plot. `None` plots all.
-    chunk_size : int
+    backed_chunk_size : int
         Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
-        `chunk_size` x genes values of 8 bytes.
+        `backed_chunk_size` x genes values of 8 bytes.
     keys : str or array_like of float or list of str or None
         Values to plot instead: a column of `adata.obs`, or one value per cell. A list of columns
         gives one figure each. `features`, `features_use`, `metric`, `nonzero`, `layer`,
-        `lazy_transform` and `chunk_size` are then not used.
+        `lazy_transform` and `backed_chunk_size` are then not used.
     palette : str or list of str or dict or None
         Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
         dict from category to color. A short list is repeated; categories missing from a dict, and
@@ -1347,7 +1347,7 @@ def plot_qc_violin_raster(
         layer=layer,
         lazy_transform=lazy_transform,
         groups_use=groups_use,
-        chunk_size=chunk_size,
+        backed_chunk_size=backed_chunk_size,
         keys=keys,
         y_label=y_label,
     )
@@ -1383,7 +1383,7 @@ def plot_mito_violin_raster(
     layer: Optional[str] = None,
     lazy_transform: Optional["LazyTransform"] = None,
     groups_use: Optional[Sequence[str]] = None,
-    chunk_size: int = 8192,
+    backed_chunk_size: int = 8192,
     palette: Optional[Union[str, Sequence[str], dict]] = None,
     title: Optional[str] = None,
     x_label: Optional[str] = None,
@@ -1436,9 +1436,9 @@ def plot_mito_violin_raster(
         The statistic is then computed from the normalized values.
     groups_use : list of str or None
         Groups of `groupby` to plot. `None` plots all.
-    chunk_size : int
+    backed_chunk_size : int
         Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
-        `chunk_size` x genes values of 8 bytes.
+        `backed_chunk_size` x genes values of 8 bytes.
     palette : str or list of str or dict or None
         Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
         dict from category to color. A short list is repeated; categories missing from a dict, and
@@ -1503,7 +1503,7 @@ def plot_mito_violin_raster(
         layer=layer,
         lazy_transform=lazy_transform,
         groups_use=groups_use,
-        chunk_size=chunk_size,
+        backed_chunk_size=backed_chunk_size,
         palette=palette,
         title=title,
         x_label=x_label,

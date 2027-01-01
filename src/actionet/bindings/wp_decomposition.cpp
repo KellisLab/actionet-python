@@ -72,13 +72,13 @@ py::array_t<double> design_product(py::object S, std::optional<LabelArray> label
 
 py::dict orthogonalize(py::object S, py::array_t<double> old_S_r, py::array_t<double> old_U, py::array_t<double> old_A,
                        py::array_t<double> old_B, py::array_t<double> old_sigma, py::array_t<double> Z, int svd_alg,
-                       int max_it, int seed) {
+                       int max_it, int seed, bool verbose) {
     validate_python_svd_algorithm(svd_alg, "orthogonalize");
     const auto reduction = reduction_from_python(old_S_r, old_U, old_A, old_B, old_sigma);
     const arma::mat Z_raw = numpy_to_arma_mat(Z);
     return kernel_reduction_with_svd_to_dict(
         with_operator(S, [&](const actionet::MatrixOperator& op) {
-            return actionet::orthogonalize(op, reduction, Z_raw, svd_alg, max_it, seed);
+            return actionet::orthogonalize(op, reduction, Z_raw, svd_alg, max_it, seed, actionet::kLanczosTol, verbose);
         }));
 }
 
@@ -126,7 +126,8 @@ void init_decomposition(py::module_ &m) {
     m.def("orthogonalize", &orthogonalize,
           "Remove the gene-space directions Z (genes x q) from a reduction of S",
           py::arg("S"), py::arg("old_S_r"), py::arg("old_U"), py::arg("old_A"), py::arg("old_B"),
-          py::arg("old_sigma"), py::arg("Z"), py::arg("svd_alg"), py::arg("max_it") = 0, py::arg("seed") = 0);
+          py::arg("old_sigma"), py::arg("Z"), py::arg("svd_alg"), py::arg("max_it") = 0, py::arg("seed") = 0,
+          py::arg("verbose") = true);
 
     // svd_main
     m.def("perturbed_svd", &perturbed_svd, "Compute perturbed SVD",

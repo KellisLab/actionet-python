@@ -32,6 +32,13 @@ def validate_chunk_size(value: int, *, name: str) -> int:
     return resolved
 
 
+def resolve_write_chunk_size(value: int | None) -> int:
+    """The write chunk size: validated, or :data:`DEFAULT_BACKED_WRITE_CHUNK_SIZE` for ``None``."""
+    if value is None:
+        return DEFAULT_BACKED_WRITE_CHUNK_SIZE
+    return validate_chunk_size(value, name="backed_write_chunk_size")
+
+
 def resolve_backed_write_chunk_size(
     backed_chunk_size: int,
     backed_write_chunk_size: int | None,
@@ -47,11 +54,4 @@ def resolve_backed_write_chunk_size(
         backed_chunk_size,
         name="backed_chunk_size",
     )
-    if backed_write_chunk_size is None:
-        write_chunk_size = DEFAULT_BACKED_WRITE_CHUNK_SIZE
-    else:
-        write_chunk_size = validate_chunk_size(
-            backed_write_chunk_size,
-            name="backed_write_chunk_size",
-        )
-    return compute_chunk_size, write_chunk_size
+    return compute_chunk_size, resolve_write_chunk_size(backed_write_chunk_size)

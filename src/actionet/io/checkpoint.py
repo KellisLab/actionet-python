@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import warnings
 
 from anndata import AnnData
 
+from .._warnings import warn
 from .anndata_io import _validate_results, collect_annotation_results, copy_h5_attrs
 from .chunking import (
-    DEFAULT_BACKED_WRITE_CHUNK_SIZE,
-    validate_chunk_size,
+    resolve_write_chunk_size,
 )
 from .object_writer import copy_plain
 from .persist import _ensure_backed_writable, _real_layer_keys, is_backed_adata
@@ -39,10 +38,9 @@ def copy_h5_group(
         writes them without filters (compression, shuffle), with the same chunks.
     """
     if chunk_size is not None:
-        warnings.warn(
+        warn(
             "copy_h5_group: chunk_size is not used and will be removed.",
             DeprecationWarning,
-            stacklevel=2,
         )
     copy_h5_attrs(src_group, dst_group)
     for name in src_group:
@@ -56,7 +54,7 @@ def checkpoint_backed(
     adata: AnnData,
     *,
     compact: bool = False,
-    backed_write_chunk_size: int = DEFAULT_BACKED_WRITE_CHUNK_SIZE,
+    backed_write_chunk_size: int | None = None,
     validate: bool = False,
     verbose: bool = False,
 ) -> None:
@@ -76,9 +74,9 @@ def checkpoint_backed(
     compact : bool
         Write a complete new file, without the unused space that earlier saves can leave in it.
         This copies `X`, which takes long for a large file.
-    backed_write_chunk_size : int
+    backed_write_chunk_size : int or None
         Largest number of rows (columns of a CSC file) that a rewrite of a backed file copies
-        at a time. `16384` by default.
+        at a time. `None` uses `16384`.
     validate : bool
         Check the annotations before anything is written: their lengths against the file, and
         float arrays for NaN and infinite values. A failed check raises an error.
@@ -97,10 +95,7 @@ def checkpoint_backed(
     --------
     - [`set_auto_persist`][actionet.set_auto_persist]: Keep results in memory until the next save.
     """
-    backed_write_chunk_size = validate_chunk_size(
-        backed_write_chunk_size,
-        name="backed_write_chunk_size",
-    )
+    backed_write_chunk_size = resolve_write_chunk_size(backed_write_chunk_size)
     if not is_backed_adata(adata):
         raise ValueError(
             "checkpoint_backed requires a backed AnnData object. "

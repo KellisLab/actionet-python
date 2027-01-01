@@ -1,12 +1,14 @@
 """Helpers that take matrices, networks and arguments from an `AnnData` for the C++ core."""
 
-import warnings
 from typing import Optional, Union
 
 import h5py
 import numpy as np
 import scipy.sparse as sp
 from anndata import AnnData
+
+from .._warnings import warn
+from .._keys import missing_key
 
 
 def anndata_to_matrix(
@@ -35,7 +37,7 @@ def anndata_to_matrix(
 
     Raises
     ------
-    KeyError
+    ValueError
         If `layer` is not in `adata.layers`.
 
     Warns
@@ -43,6 +45,8 @@ def anndata_to_matrix(
     DeprecationWarning
         If `transpose=True`.
     """
+    if layer is not None and layer not in adata.layers:
+        raise missing_key("Layer", layer, "adata.layers", adata.layers.keys())
     X = adata.X if layer is None else adata.layers[layer]
     if layer is not None:
         from ..io.backed_adapter import is_file_handle
@@ -54,11 +58,10 @@ def anndata_to_matrix(
 
     # transpose is kept for old callers: the C++ core takes cells x genes as it is.
     if transpose:
-        warnings.warn(
+        warn(
             "transpose=True is deprecated; the C++ core now accepts native "
             "cells × genes orientation and no transpose is needed.",
             DeprecationWarning,
-            stacklevel=2,
         )
         X = X.T.tocsr() if sp.issparse(X) else X.T
 
@@ -79,11 +82,31 @@ def resolve_network(adata: AnnData, network_key: str):
     return adata.obsp[network_key]
 
 
-def require_copyable(adata: AnnData, inplace: bool, context: str) -> None:
-    """Raise at once if ``inplace=False`` cannot work, instead of after the computation."""
-    from ..io.persist import is_backed_adata
+def require_copyable(adata: AnnData, inplace: bool, context: str, *, return_raw: bool = False) -> None:
+    """Raise at once if the results cannot be stored in ``adata``, instead of after the computation.
 
-    if not inplace and is_backed_adata(adata):
+    Nothing is stored with ``return_raw``. Otherwise a backed object cannot be copied
+    (``inplace=False``), a view of one cannot hold results, and one that was opened read-only holds
+    them only with auto-persist off.
+    """
+    from ..io.backed_adapter import BackedAnnDataAdapter
+    from ..io.persist import get_auto_persist, is_backed_adata
+
+    if return_raw or not is_backed_adata(adata):
+        return
+    if adata.is_view:
+        raise ValueError(
+            f"{context}: backed AnnData views are not supported, because a view cannot store results. "
+            "Subset the file with subset_anndata(), make the view an object of its own with "
+            "materialize_backed(), or load it into memory with adata.to_memory()."
+        )
+    if inplace and get_auto_persist(adata) and not BackedAnnDataAdapter(adata).writable:
+        raise ValueError(
+            f"{context}: the backed AnnData was opened read-only, so the results cannot be saved to its "
+            "file. Re-open it with backed='r+', or keep the results in the object only with "
+            "set_auto_persist(adata, False)."
+        )
+    if not inplace:
         raise ValueError(
             f"{context}(inplace=False) does not support backed AnnData: anndata cannot "
             "copy a backed object without a target filename. Use inplace=True, or load the "

@@ -393,7 +393,7 @@ def test_open_backed_operator_for_resident_argument(tmp_path, monkeypatch):
     x = np.ones((a.n_obs, 1))
 
     def opened(**kwargs):
-        with open_backed_operator_for(a, layer=None, context="test", chunk_size=32, **kwargs) as op:
+        with open_backed_operator_for(a, layer=None, context="test", backed_chunk_size=32, **kwargs) as op:
             _core._debug.operator_product(op, x, "transpose")
             return op.resident_capable, op.resident_bytes, op.resident_decoded_bytes
 
@@ -663,7 +663,7 @@ def test_dense_backed_files_accept_and_ignore_the_option(tmp_path, monkeypatch, 
             np.testing.assert_allclose(outputs[mode][name], want, rtol=1e-9, atol=1e-9 * max(1.0, np.abs(want).max()),
                                        err_msg=f"dense, {mode}: {name}")
 
-    with open_backed_operator_for(a, layer=None, context="test", chunk_size=32, resident=True) as op:
+    with open_backed_operator_for(a, layer=None, context="test", backed_chunk_size=32, resident=True) as op:
         assert isinstance(op, _core.BackedDenseMatrixOperator) and not hasattr(op, "resident_capable")
         before = _sections()
         x = np.ones((a.n_vars, 1))

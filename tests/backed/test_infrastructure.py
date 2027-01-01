@@ -39,7 +39,7 @@ class TestMatrixSourceInMemory:
         assert src.shape == (30, 20)
 
     def test_missing_layer_raises(self, adata):
-        with pytest.raises(KeyError, match="no_such_layer"):
+        with pytest.raises(ValueError, match="no_such_layer"):
             MatrixSource(adata, layer="no_such_layer").matrix
 
     def test_row_sums(self, adata):

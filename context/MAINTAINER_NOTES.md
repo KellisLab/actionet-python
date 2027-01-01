@@ -71,8 +71,9 @@ Environment variables that users are not told about.
 
 - Sparse matrices may have more than 2^31 - 1 stored values (64-bit sparse indices,
   `ARMA_64BIT_WORD`); each dimension must fit `INT_MAX`.
-- The corrections print the correction rank and "Solving for the corrected reduction ... done"
-  from the core; they have no `verbose`. The specificity functions print from the core too.
+- Progress of the core is printed only if `ExecutionPolicy::verbose` is set (the corrections:
+  the `verbose` argument of `orthogonalize`). Overloads with a thread count, which R uses, print.
+- Warnings go through `actionet._warnings.warn`, which names the line outside the package.
 - `svd_backend_requested` and `svd_backend_resolved` in the parameter records and in the full
   result of `run_svd` are placeholders for GPU dispatch; both are always `"cpu"`.
 
@@ -299,3 +300,15 @@ started.
   includes `"fits"`; it reported `"simple"` when it derived the thresholds.
 - `plot_umap_interactive` with RGB colors draws one trace without a legend, instead of a trace and
   a legend entry per distinct color.
+- Bad input raises `ValueError` everywhere. Missing layers and columns raised `KeyError` (also
+  unknown names in `fixed_labels` and a missing key of an SVD result), and unknown options of
+  `build_network`, arrays of the wrong shape and matrices of zeros raised `RuntimeError`.
+- Functions that store results refuse a view of a backed object, and a backed object that was
+  opened read-only, before they compute. With `set_auto_persist(adata, False)` a read-only object
+  works as before.
+- `set_auto_persist` and `create_lazy_transform` raise for a view of a backed object, and
+  `materialize_backed(adata, filename)` raises if `adata` is not a view. They did nothing, or
+  failed later.
+- The specificity functions, `find_markers`, `annotate_clusters`, `annotate_archetypes` and the
+  corrections have a `verbose` parameter. `aggregate_anndata(min_count=...)` warns about the groups
+  it leaves out instead of printing them.

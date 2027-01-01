@@ -162,7 +162,7 @@ def test_inplace_false_validates_before_copy(adata, monkeypatch):
         an.correct_batch_effect(adata, design=np.ones(adata.n_obs), inplace=False)
     with pytest.raises(ValueError, match="number of observations"):
         an.correct_batch_effect(adata, design=np.ones((adata.n_obs - 1, 2)), inplace=False)
-    with pytest.raises(KeyError, match="missing_layer"):
+    with pytest.raises(ValueError, match="missing_layer"):
         an.correct_batch_effect(adata, batch_key="batch", layer="missing_layer", inplace=False)
     with pytest.raises(ValueError, match="not found"):
         an.correct_batch_effect(adata, batch_key="batch", reduction_key="missing_red", inplace=False)
@@ -173,7 +173,7 @@ def test_inplace_false_validates_before_copy(adata, monkeypatch):
     with pytest.raises(TypeError, match="LazyTransform"):
         an.correct_batch_effect(adata, batch_key="batch", lazy_transform="bad", inplace=False)
 
-    with pytest.raises(KeyError, match="missing_layer"):
+    with pytest.raises(ValueError, match="missing_layer"):
         an.correct_basal_expression(adata, ["g1"], layer="missing_layer", inplace=False)
     with pytest.raises(ValueError, match="not found"):
         an.correct_basal_expression(adata, ["g1"], reduction_key="missing_red", inplace=False)

@@ -530,7 +530,7 @@ def test_missing_layer_fails_at_once(tmp_path, monkeypatch, capfd):
         with pytest.raises(RuntimeError, match="path not found: /layers/missing") as excinfo:
             # A long backoff: a retry would make this test take seconds.
             with backed_io.open_backed_operator_for(
-                adata, layer="missing", context="unit_missing_layer", chunk_size=8,
+                adata, layer="missing", context="unit_missing_layer", backed_chunk_size=8,
                 retry_attempts=3, retry_backoff_seconds=5.0,
             ):
                 pytest.fail("the open must fail")
@@ -886,7 +886,7 @@ def test_shape_mismatch_raises_and_closes_the_operator(tmp_path, monkeypatch):
                   r"but the AnnData object has shape \(6, 4\)",
         ):
             with backed_io.open_backed_operator_for(
-                adata, layer=None, context="unit_shape", chunk_size=8, file_path=other,
+                adata, layer=None, context="unit_shape", backed_chunk_size=8, file_path=other,
             ):
                 pytest.fail("a mismatched operator must not be yielded")
 
@@ -898,7 +898,7 @@ def test_shape_mismatch_raises_and_closes_the_operator(tmp_path, monkeypatch):
 
         # The same file opens normally.
         with backed_io.open_backed_operator_for(
-            adata, layer=None, context="unit_shape", chunk_size=8,
+            adata, layer=None, context="unit_shape", backed_chunk_size=8,
         ) as op:
             assert tuple(op.shape) == (6, 4)
             np.testing.assert_array_equal(_core._debug.backed_row_stats(op)[0], adata.X[:, :].sum(axis=1))

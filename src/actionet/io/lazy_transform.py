@@ -98,6 +98,12 @@ class LazyTransform:
             raise ValueError(
                 "Lazy logcount transform is supported only for backed AnnData inputs."
             )
+        if adata.is_view:
+            raise ValueError(
+                "A lazy transform cannot be created for a view of a backed AnnData: no function reads a "
+                "view with it. Subset the file with subset_anndata(), or make the view an object of its "
+                "own with materialize_backed()."
+            )
 
         chunk_size = int(max(1, backed_chunk_size))
         row_sums = source.row_sums(chunk_size=chunk_size)

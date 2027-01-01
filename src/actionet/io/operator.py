@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import time
-import warnings
 from typing import Any, Generator, Optional
 
 import numpy as np
 from anndata import AnnData
 
+from .._warnings import warn
 from .._core import BackedFileLockError
 from ._hdf5_runtime import check_hdf5_runtime
 from ._resident import check_resident_arguments, resolve_resident_budget
@@ -75,11 +75,10 @@ def _restore_backed_handle(
     try:
         BackedAnnDataAdapter(adata).restore_file_handle(saved_mode)
     except Exception as exc:
-        warnings.warn(
+        warn(
             f"{context}: failed to reopen backed AnnData handle in mode "
             f"'{saved_mode}' ({type(exc).__name__}: {exc})",
             UserWarning,
-            stacklevel=3,
         )
 
 
@@ -267,7 +266,7 @@ def open_backed_operator_for(
     *,
     layer: Optional[str],
     context: str,
-    chunk_size: int,
+    backed_chunk_size: int,
     lazy_transform: Optional[Any] = None,
     source: Optional[Any] = None,
     row_scale_factors: Optional[np.ndarray] = None,
@@ -300,7 +299,7 @@ def open_backed_operator_for(
         `adata.layers` ([layers of a backed object][layers-of-a-backed-object]).
     context : str
         Name of the caller, for error messages.
-    chunk_size : int
+    backed_chunk_size : int
         Largest number of rows (columns of a CSC file) in a block read from the file.
     lazy_transform : LazyTransform or None
         Normalization of `X` as it is read, from
@@ -365,7 +364,7 @@ def open_backed_operator_for(
     Examples
     --------
     >>> from actionet.io import open_backed_operator_for
-    >>> with open_backed_operator_for(adata, layer=None, context="example", chunk_size=8192) as op:
+    >>> with open_backed_operator_for(adata, layer=None, context="example", backed_chunk_size=8192) as op:
     ...     print(op.shape, op.normal_matmat_is_fused)
     """
     # The preamble of every backed-operator call site: reject views, resolve the HDF5 group of
@@ -374,7 +373,7 @@ def open_backed_operator_for(
     # errors), and check its shape against `adata`. Internal callers open a layer only when
     # `MatrixSource(adata, layer).reads_file` is true; otherwise the layer in memory is current.
     reject_backed_view(adata, context=context)
-    chunk_size = validate_chunk_size(chunk_size, name="backed_chunk_size")
+    backed_chunk_size = validate_chunk_size(backed_chunk_size, name="backed_chunk_size")
     check_resident_arguments(resident, resident_budget_bytes)
 
     if lazy_transform is not None:
@@ -399,7 +398,7 @@ def open_backed_operator_for(
         file_path=resolved_file_path,
         group_path=group_path,
         context=context,
-        chunk_size=chunk_size,
+        chunk_size=backed_chunk_size,
         row_scale_factors=row_scale_factors,
         apply_log1p=apply_log1p,
         log_scale=log_scale,

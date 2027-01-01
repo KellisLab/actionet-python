@@ -362,7 +362,7 @@ def test_option_reaches_the_operator_through_the_python_openers(anndata_files, s
     try:
         for fuse in (None, True, False):
             expected = fuses(fmt, SHAPES[shape], fuse)
-            with open_backed_operator_for(adata, layer=None, context="test", chunk_size=64,
+            with open_backed_operator_for(adata, layer=None, context="test", backed_chunk_size=64,
                                           fuse_normal=fuse) as op:
                 assert op.normal_matmat_is_fused == expected
             # The solver path, also with the matrix kept in memory.

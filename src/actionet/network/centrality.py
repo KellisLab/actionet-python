@@ -1,6 +1,5 @@
 """Network centrality measures (coreness, PageRank, and label-aware variants)."""
 
-import warnings
 from typing import Literal, Optional, Tuple, Union
 
 import numpy as np
@@ -8,6 +7,7 @@ import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
 
+from .._warnings import warn
 from .. import _core
 from ..io.persist import persist_updates
 
@@ -30,11 +30,10 @@ def _encode_labels(raw_labels, n_cells: int) -> Tuple[np.ndarray, np.ndarray, in
     assignments[~missing] = dense_codes
     n_missing = int(missing.sum())
     if n_missing:
-        warnings.warn(
+        warn(
             f"{n_missing} of {n_cells} cells have a missing label; they get centrality 0 "
             "and are excluded from every label group.",
             UserWarning,
-            stacklevel=3,
         )
     return assignments, missing, n_groups
 
@@ -134,7 +133,7 @@ def compute_network_centrality(
 
     if is_anndata:
         from ..tools.anndata import require_copyable, resolve_network
-        require_copyable(X, inplace or return_raw, "compute_network_centrality")
+        require_copyable(X, inplace, "compute_network_centrality", return_raw=return_raw)
         G = resolve_network(X, network_key)
     else:
         G = X

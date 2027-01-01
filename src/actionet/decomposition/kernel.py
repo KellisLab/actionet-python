@@ -4,12 +4,12 @@ Wraps the C++ reduce_kernel primitive for both in-memory and backed
 inputs, with optional lazy transforms and precomputed SVDs.
 """
 
-import warnings
 from typing import Literal, Optional, Union
 
 import numpy as np
 from anndata import AnnData
 
+from .._warnings import warn
 from .. import _core
 from .._reduction_params import load_reduction_params, reduction_params_key
 from ..io.lazy_transform import (
@@ -35,6 +35,13 @@ from .svd import (
     _svd_diagnostics,
     _warn_if_not_converged,
 )
+
+
+def _check_svd_result(svd_result) -> None:
+    """Raise if a result of `run_svd` lacks one of the arrays that the kernel needs."""
+    missing = [repr(key) for key in ("u", "d", "v") if key not in svd_result]
+    if missing:
+        raise ValueError(f"The SVD result lacks {', '.join(missing)}; pass the dict that run_svd returns.")
 
 
 def reduce_kernel(
@@ -136,9 +143,7 @@ def reduce_kernel(
     ------
     ValueError
         If `adata` is a view of a backed object or was opened read-only, if `inplace=False` for a
-        backed `adata`, or for an unknown `svd_algorithm`.
-    KeyError
-        If `layer` is not in `adata.layers`.
+        backed `adata`, or for an unknown `svd_algorithm`; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -185,11 +190,11 @@ def reduce_kernel(
 
     used_precomputed_svd = precomputed_svd is not None
     if used_precomputed_svd:
-        warnings.warn(
+        _check_svd_result(precomputed_svd)
+        warn(
             "reduce_kernel: with `precomputed_svd` the kernel is a low-rank update of a truncated "
             "SVD, and its last component is unreliable. Omit `precomputed_svd` to solve for the kernel directly.",
             UserWarning,
-            stacklevel=2,
         )
     use_operator = source.reads_file
     algorithm_name = _normalize_algorithm(svd_algorithm, context="svd_algorithm")
@@ -358,10 +363,9 @@ def reduce_kernel_from_svd(
     Raises
     ------
     ValueError
-        If `adata` is a view of a backed object or was opened read-only, or if `inplace=False`
-        for a backed `adata`.
-    KeyError
-        If `svd_result` lacks `"u"`, `"d"` or `"v"`, or `layer` is not in `adata.layers`.
+        If `adata` is a view of a backed object or was opened read-only, or if `inplace=False` for a
+        backed `adata`; if `svd_result` lacks `"u"`, `"d"` or `"v"`, or `layer` is not in
+        `adata.layers`.
 
     Warns
     -----
@@ -373,6 +377,7 @@ def reduce_kernel_from_svd(
     --------
     - [`reduce_kernel`][actionet.reduce_kernel]: Solve for the kernel reduction directly.
     """
+    _check_svd_result(svd_result)
     # No solver runs: svd_algorithm, max_iter and seed are placeholders.
     return reduce_kernel(
         adata=adata,
@@ -467,6 +472,7 @@ def smooth_kernel(
     """
     from ..tools.anndata import norm_method_to_int, resolve_network
 
+    require_copyable(adata, True, "smooth_kernel", return_raw=return_raw)
     norm_method_code = norm_method_to_int(norm_method)
     if not 0 <= alpha <= 1:
         raise ValueError(f"'alpha' must be in [0, 1], got {alpha}.")
@@ -494,11 +500,10 @@ def smooth_kernel(
     if A.shape[1] >= 2 and (A[:, 1] == 1.0).all():
         A, B = A[:, :2], B[:, :2]
     elif A.shape[1] > 0:
-        warnings.warn(
+        warn(
             f"smooth_kernel: varm['{reduction_key}_A'] does not start with the centering columns of "
             "reduce_kernel. All its columns are reversed, including those of a correction.",
             UserWarning,
-            stacklevel=2,
         )
 
     # A corrected reduction can have fewer nonzero singular values than components.

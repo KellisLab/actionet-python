@@ -141,7 +141,7 @@ def test_dense_empty(shape, order):
 
 
 def test_dense_rejects_non_2d():
-    with pytest.raises(RuntimeError, match="expected a 2D array"):
+    with pytest.raises(ValueError, match="expected a 2D array"):
         debug.echo_dense(np.arange(3.0))
 
 
@@ -485,7 +485,7 @@ def test_design_product_backed_lazy_transform(counts, tmp_path, fmt):
             backed,
             layer=None,
             context="test_design_product_lazy",
-            chunk_size=7,
+            backed_chunk_size=7,
             lazy_transform=lt,
         ) as op:
             both = _core.design_product(op, labels, n_levels, extra)

@@ -9,13 +9,13 @@ import contextlib
 import logging
 import os
 import shutil
-import warnings
 from typing import Any, Iterator, Optional, Union
 
 import numpy as np
 import scipy.sparse as sp
 from anndata import AnnData
 
+from .._warnings import warn
 from .. import _core
 from ..io.compression import (
     format_compression_summary,
@@ -70,11 +70,10 @@ def _warn_if_not_converged(diagnostics: dict, *, context: str) -> None:
     if diagnostics["svd_converged"]:
         return
     n_restarts = diagnostics["svd_n_restarts"]
-    warnings.warn(
+    warn(
         f"{context}: Lanczos did not converge in {n_restarts} restarts; the result is the "
         "approximation from the last cycle. Increase `max_iter`.",
         RuntimeWarning,
-        stacklevel=3,
     )
 
 
@@ -228,7 +227,7 @@ def _maybe_decompress_backed_path(
         free_bytes = shutil.disk_usage(os.path.dirname(temp_path)).free
         required_bytes = int(1.05 * _decoded_bytes(adata, layer)) + (1 << 20)
         if free_bytes < required_bytes:
-            warnings.warn(
+            warn(
                 (
                     f"{context}: insufficient disk for auto-decompression in {os.path.dirname(temp_path)} "
                     f"(need ~{required_bytes / 1e9:.1f} GB free, have {free_bytes / 1e9:.1f} GB). "
@@ -236,7 +235,6 @@ def _maybe_decompress_backed_path(
                     "The environment variable ACTIONET_SCRATCH_DIR chooses another directory."
                 ),
                 UserWarning,
-                stacklevel=5,  # the caller of the function that enters _open_solver_operator
             )
             os.remove(temp_path)
             return None
@@ -320,7 +318,7 @@ def _open_solver_operator(
             adata,
             layer=source.layer,
             context=context,
-            chunk_size=chunk_size,
+            backed_chunk_size=chunk_size,
             row_scale_factors=row_scale_factors,
             apply_log1p=apply_log1p,
             log_scale=log_scale,
@@ -422,9 +420,8 @@ def run_svd(
     Raises
     ------
     ValueError
-        If `X` is a view of a backed object, or for an unknown `algorithm`.
-    KeyError
-        If `layer` is not in `X.layers`.
+        If `X` is a view of a backed object, or for an unknown `algorithm`; if `layer` is not in
+        `X.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 

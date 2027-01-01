@@ -1,0 +1,32 @@
+# Updates that PerturbseqPipeline needs
+
+Changes of actionet's API that break or change calls in `PerturbseqPipeline`, found while the
+findings of the docs cleanup were fixed (branch `core-cleanup/docs-findings`). The pipeline is
+updated separately (user decision, 2026-12-31); nothing in it was edited.
+
+Line numbers are those of `PerturbseqPipeline` at `357976c` (branch `dev-core`), below
+`src/pertpipeline/`. There are no aliases: an old parameter name raises `TypeError`.
+
+## Renamed parameters
+
+| Call | Old | New | Where |
+| --- | --- | --- | --- |
+| `filter_anndata` | `layer_name=` | `layer=` | `stages/preview.py:399`, `stages/secondary_analysis.py:246` |
+| `matrix_sums` | `chunk_size=` | `backed_chunk_size=` | `stages/doublet_calling.py:238`, `stages/secondary_analysis.py:266`, `peff/knockdown.py:1126` |
+| `aggregate_matrix` | `dim=1` | `axis=1` (`dim=2` is `axis=0`) | `stages/guide_calling.py:396` |
+
+`stages/doublet_calling.py:236` catches every exception of `matrix_sums` and falls back to its own
+loop. With the old name it does not fail: it prints "actionet.matrix_sums unavailable" (if
+verbose) and takes the slower path. Change this call first, and consider a narrower `except`.
+
+## Calls that are already wrong today
+
+Not caused by this branch.
+
+- `apply_filter(..., backed_chunk_size=...)`: `peff/knockdown.py:1018`, `:1134` and `:1491`.
+  `apply_filter` has no `backed_chunk_size`; its parameter is `backed_write_chunk_size`. These
+  calls raise `TypeError`.
+
+## Changed behavior to check
+
+Filled in as the changes land.

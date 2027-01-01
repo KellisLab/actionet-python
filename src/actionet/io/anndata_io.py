@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import h5py
 from scipy import sparse
-import warnings
 
+from .._warnings import warn
 from .backed_adapter import is_file_handle
 
 
@@ -255,7 +255,7 @@ def _validate_pairwise_matrix(key, matrix, expected_dim, container_name, verbose
     # Check sparse matrix
     if is_sparse:
         if matrix.format not in ['csr', 'csc', 'coo']:
-            warnings.warn(
+            warn(
                 f"{container_name}['{key}']: Sparse format '{matrix.format}' will be converted to CSR"
             )
 
@@ -318,12 +318,12 @@ def _validate_uns_value(key, value, verbose):
 
     # Check for None (can't store)
     if value is None:
-        warnings.warn(f"uns['{key}']: None values cannot be stored in HDF5 and will be skipped")
+        warn(f"uns['{key}']: None values cannot be stored in HDF5 and will be skipped")
 
     # Validate arrays
     if isinstance(value, np.ndarray):
         if value.dtype == object:
-            warnings.warn(
+            warn(
                 f"uns['{key}']: Object dtype arrays may not store correctly. "
                 "Consider converting to specific dtype."
             )
@@ -336,11 +336,11 @@ def _validate_uns_value(key, value, verbose):
     # Validate DataFrame
     if isinstance(value, pd.DataFrame):
         if value.empty:
-            warnings.warn(f"uns['{key}']: Empty DataFrame")
+            warn(f"uns['{key}']: Empty DataFrame")
         # Check for object columns with None
         for col in value.columns:
             if value[col].dtype == object and value[col].isna().any():
-                warnings.warn(
+                warn(
                     f"uns['{key}']: DataFrame column '{col}' contains None/NaN in object column"
                 )
 
@@ -348,7 +348,7 @@ def _validate_uns_value(key, value, verbose):
     if isinstance(value, dict):
         for k, v in value.items():
             if v is None:
-                warnings.warn(f"uns['{key}']['{k}']: None values will be skipped")
+                warn(f"uns['{key}']['{k}']: None values will be skipped")
             elif isinstance(v, dict):
                 _validate_uns_value(f"{key}.{k}", v, verbose=False)
 

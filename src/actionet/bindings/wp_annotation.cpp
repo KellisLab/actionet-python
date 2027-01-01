@@ -160,33 +160,33 @@ py::dict annotate_cells_actionet_fused(
 
 // specificity =========================================================================================================
 
-py::dict archetype_feature_specificity_sparse(py::object S, py::array_t<double> H, int thread_no = 0) {
+py::dict archetype_feature_specificity_sparse(py::object S, py::array_t<double> H, int thread_no = 0, bool verbose = true) {
     arma::sp_mat S_sp = scipy_to_arma_sparse(S);
     arma::mat H_mat = numpy_to_arma_mat(H);
 
     arma::field<arma::mat> res;
     {
         py::gil_scoped_release release;
-        res = actionet::computeFeatureSpecificity(S_sp, H_mat, thread_no);
+        res = actionet::computeFeatureSpecificity(S_sp, H_mat, make_policy(thread_no, verbose));
     }
 
     return archetype_specificity_to_dict(std::move(res));
 }
 
-py::dict archetype_feature_specificity_dense(py::array_t<double> S, py::array_t<double> H, int thread_no = 0) {
+py::dict archetype_feature_specificity_dense(py::array_t<double> S, py::array_t<double> H, int thread_no = 0, bool verbose = true) {
     arma::mat S_mat = numpy_to_arma_mat(S);
     arma::mat H_mat = numpy_to_arma_mat(H);
 
     arma::field<arma::mat> res;
     {
         py::gil_scoped_release release;
-        res = actionet::computeFeatureSpecificity(S_mat, H_mat, thread_no);
+        res = actionet::computeFeatureSpecificity(S_mat, H_mat, make_policy(thread_no, verbose));
     }
 
     return archetype_specificity_to_dict(std::move(res));
 }
 
-py::dict compute_feature_specificity_sparse(py::object S, py::array_t<int> labels, int thread_no = 0) {
+py::dict compute_feature_specificity_sparse(py::object S, py::array_t<int> labels, int thread_no = 0, bool verbose = true) {
     arma::sp_mat S_sp = scipy_to_arma_sparse(S);
 
     arma::uvec labels_vec = int_array_to_uvec(labels, "labels");
@@ -194,13 +194,13 @@ py::dict compute_feature_specificity_sparse(py::object S, py::array_t<int> label
     arma::field<arma::mat> res;
     {
         py::gil_scoped_release release;
-        res = actionet::computeFeatureSpecificity(S_sp, labels_vec, thread_no);
+        res = actionet::computeFeatureSpecificity(S_sp, labels_vec, make_policy(thread_no, verbose));
     }
 
     return label_specificity_to_dict(std::move(res));
 }
 
-py::dict compute_feature_specificity_dense(py::array_t<double> S, py::array_t<int> labels, int thread_no = 0) {
+py::dict compute_feature_specificity_dense(py::array_t<double> S, py::array_t<int> labels, int thread_no = 0, bool verbose = true) {
     arma::mat S_mat = numpy_to_arma_mat(S);
 
     arma::uvec labels_vec = int_array_to_uvec(labels, "labels");
@@ -208,7 +208,7 @@ py::dict compute_feature_specificity_dense(py::array_t<double> S, py::array_t<in
     arma::field<arma::mat> res;
     {
         py::gil_scoped_release release;
-        res = actionet::computeFeatureSpecificity(S_mat, labels_vec, thread_no);
+        res = actionet::computeFeatureSpecificity(S_mat, labels_vec, make_policy(thread_no, verbose));
     }
 
     return label_specificity_to_dict(std::move(res));
@@ -218,7 +218,7 @@ py::dict compute_feature_specificity_dense(py::array_t<double> S, py::array_t<in
 
 py::dict archetype_feature_specificity_backed_operator(
     std::shared_ptr<actionet::BackedSparseMatrixOperator> op,
-    py::array_t<double> H, int thread_no = 0) {
+    py::array_t<double> H, int thread_no = 0, bool verbose = true) {
     if (!op) {
         throw std::runtime_error("archetype_feature_specificity_backed_operator: operator is null");
     }
@@ -226,7 +226,7 @@ py::dict archetype_feature_specificity_backed_operator(
 
     // interruptible: the block passes of the operator check for Ctrl-C once per block.
     arma::field<arma::mat> res = interruptible([&] {
-        return actionet::computeFeatureSpecificity(*op, H_mat, thread_no);
+        return actionet::computeFeatureSpecificity(*op, H_mat, make_policy(thread_no, verbose));
     });
 
     return archetype_specificity_to_dict(std::move(res));
@@ -234,7 +234,7 @@ py::dict archetype_feature_specificity_backed_operator(
 
 py::dict compute_feature_specificity_backed_operator(
     std::shared_ptr<actionet::BackedSparseMatrixOperator> op,
-    py::array_t<int> labels, int thread_no = 0) {
+    py::array_t<int> labels, int thread_no = 0, bool verbose = true) {
     if (!op) {
         throw std::runtime_error("compute_feature_specificity_backed_operator: operator is null");
     }
@@ -242,7 +242,7 @@ py::dict compute_feature_specificity_backed_operator(
     arma::uvec labels_vec = int_array_to_uvec(labels, "labels");
 
     arma::field<arma::mat> res = interruptible([&] {
-        return actionet::computeFeatureSpecificity(*op, labels_vec, thread_no);
+        return actionet::computeFeatureSpecificity(*op, labels_vec, make_policy(thread_no, verbose));
     });
 
     return label_specificity_to_dict(std::move(res));
@@ -292,33 +292,33 @@ void init_annotation(py::module_ &m) {
     // specificity
     m.def("archetype_feature_specificity_sparse", &archetype_feature_specificity_sparse,
           "Compute archetype feature specificity (sparse)",
-          py::arg("S"), py::arg("H"), py::arg("thread_no") = 0);
+          py::arg("S"), py::arg("H"), py::arg("thread_no") = 0, py::arg("verbose") = true);
 
     m.def("archetype_feature_specificity_dense", &archetype_feature_specificity_dense,
           "Compute archetype feature specificity (dense)",
-          py::arg("S"), py::arg("H"), py::arg("thread_no") = 0);
+          py::arg("S"), py::arg("H"), py::arg("thread_no") = 0, py::arg("verbose") = true);
 
     m.def("compute_feature_specificity_sparse", &compute_feature_specificity_sparse,
           "Compute feature specificity (sparse)",
-          py::arg("S"), py::arg("labels"), py::arg("thread_no") = 0);
+          py::arg("S"), py::arg("labels"), py::arg("thread_no") = 0, py::arg("verbose") = true);
 
     m.def("compute_feature_specificity_dense", &compute_feature_specificity_dense,
           "Compute feature specificity (dense)",
-          py::arg("S"), py::arg("labels"), py::arg("thread_no") = 0);
+          py::arg("S"), py::arg("labels"), py::arg("thread_no") = 0, py::arg("verbose") = true);
 
     // backed operator specificity (sparse)
     m.def("archetype_feature_specificity_backed_operator", &archetype_feature_specificity_backed_operator,
           "Compute archetype feature specificity from HDF5-backed sparse matrix",
-          py::arg("op"), py::arg("H"), py::arg("thread_no") = 0);
+          py::arg("op"), py::arg("H"), py::arg("thread_no") = 0, py::arg("verbose") = true);
 
     m.def("compute_feature_specificity_backed_operator", &compute_feature_specificity_backed_operator,
           "Compute cluster feature specificity from HDF5-backed sparse matrix",
-          py::arg("op"), py::arg("labels"), py::arg("thread_no") = 0);
+          py::arg("op"), py::arg("labels"), py::arg("thread_no") = 0, py::arg("verbose") = true);
 
     // backed operator specificity (dense)
     m.def("archetype_feature_specificity_backed_dense_operator",
           [](std::shared_ptr<actionet::MatrixOperator> op_base,
-             py::array_t<double> H, int thread_no) -> py::dict {
+             py::array_t<double> H, int thread_no, bool verbose) -> py::dict {
               if (!op_base) {
                   throw std::runtime_error("archetype_feature_specificity_backed_dense_operator: operator is null");
               }
@@ -329,17 +329,17 @@ void init_annotation(py::module_ &m) {
               arma::mat H_mat = numpy_to_arma_mat(H);
 
               arma::field<arma::mat> res = interruptible([&] {
-                  return actionet::computeFeatureSpecificity(*op, H_mat, thread_no);
+                  return actionet::computeFeatureSpecificity(*op, H_mat, make_policy(thread_no, verbose));
               });
 
               return archetype_specificity_to_dict(std::move(res));
           },
           "Compute archetype feature specificity from HDF5-backed dense matrix",
-          py::arg("op"), py::arg("H"), py::arg("thread_no") = 0);
+          py::arg("op"), py::arg("H"), py::arg("thread_no") = 0, py::arg("verbose") = true);
 
     m.def("compute_feature_specificity_backed_dense_operator",
           [](std::shared_ptr<actionet::MatrixOperator> op_base,
-             py::array_t<int> labels, int thread_no) -> py::dict {
+             py::array_t<int> labels, int thread_no, bool verbose) -> py::dict {
               if (!op_base) {
                   throw std::runtime_error("compute_feature_specificity_backed_dense_operator: operator is null");
               }
@@ -351,13 +351,13 @@ void init_annotation(py::module_ &m) {
               arma::uvec labels_vec = int_array_to_uvec(labels, "labels");
 
               arma::field<arma::mat> res = interruptible([&] {
-                  return actionet::computeFeatureSpecificity(*op, labels_vec, thread_no);
+                  return actionet::computeFeatureSpecificity(*op, labels_vec, make_policy(thread_no, verbose));
               });
 
               return label_specificity_to_dict(std::move(res));
           },
           "Compute cluster feature specificity from HDF5-backed dense matrix",
-          py::arg("op"), py::arg("labels"), py::arg("thread_no") = 0);
+          py::arg("op"), py::arg("labels"), py::arg("thread_no") = 0, py::arg("verbose") = true);
 
     // backed operator vision marker stats
     m.def("compute_feature_stats_vision_backed_operator",

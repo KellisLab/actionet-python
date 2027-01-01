@@ -716,7 +716,7 @@ def test_decompress_matrix_scope_only_affects_target_matrix(tmp_path):
         adata,
         layer="logcounts",
         scope="matrix",
-        chunk_size=32,
+        backed_write_chunk_size=32,
         verbose=False,
     )
 
@@ -740,7 +740,7 @@ def test_decompress_file_scope_decompresses_x_and_layers(tmp_path):
     an.decompress_backed_storage(
         adata,
         scope="file",
-        chunk_size=32,
+        backed_write_chunk_size=32,
         verbose=False,
     )
 

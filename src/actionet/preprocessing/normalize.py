@@ -1,6 +1,5 @@
 """Total-count normalization for AnnData (in-memory and backed)."""
 
-import warnings
 from typing import Optional
 
 import h5py
@@ -8,6 +7,7 @@ import numpy as np
 from anndata import AnnData
 from scipy.sparse import issparse
 
+from .._warnings import warn
 from ..io.anndata_io import copy_h5_attrs
 from ..io.backed_adapter import BackedAnnDataAdapter
 from ..io.chunking import (
@@ -113,10 +113,9 @@ def normalize_anndata(
     ------
     ValueError
         If `target_sum` or `log_base` is not positive, `pseudocount` is not positive with
-        `log_transform`, or `layer_added` equals `layer`; if `inplace=True` and `adata` is a view
-        of a backed object, or a backed `adata` was opened read-only.
-    KeyError
-        If `layer` is not in `adata.layers`.
+        `log_transform`, or `layer_added` equals `layer`; if `inplace=True` and `adata` is a view of
+        a backed object, or a backed `adata` was opened read-only; if `layer` is not in
+        `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -230,11 +229,10 @@ def _normalize_matrix_in_memory(
 
             if log_transform:
                 if X.data.min() < 0:
-                    warnings.warn(
+                    warn(
                         f"Matrix contains negative values (min={X.data.min():.4g}). "
                         "log transform is only meaningful for non-negative data; "
                         "results may contain NaN.",
-                        stacklevel=2,
                     )
                 log_scale = 1.0 if log_base is None else 1.0 / np.log(log_base)
                 _apply_log_transform(X.data, pseudocount, log_scale)

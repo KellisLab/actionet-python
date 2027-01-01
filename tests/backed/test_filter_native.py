@@ -259,8 +259,8 @@ def test_layers(tmp_path, masks, calls):
     adata.layers["counts"] = sp.csr_matrix(adata.layers["counts"].multiply(np.arange(SHAPE[0])[:, None] % 2))
     expected = an.compute_filter_masks(ad.AnnData(adata.layers["counts"].copy()), **ALL_THRESHOLDS)
     for engine in ("auto", "native", "python"):
-        assert_masks(masks(engine, adata, layer_name="counts", **ALL_THRESHOLDS), expected)
-        view_masks = masks(engine, adata[:, 5:], layer_name="counts", min_umis_per_cell=80)
+        assert_masks(masks(engine, adata, layer="counts", **ALL_THRESHOLDS), expected)
+        view_masks = masks(engine, adata[:, 5:], layer="counts", min_umis_per_cell=80)
         np.testing.assert_array_equal(view_masks[0], np.asarray(adata.layers["counts"][:, 5:].sum(axis=1)).ravel() >= 80)
     assert not calls
 

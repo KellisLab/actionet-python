@@ -100,7 +100,7 @@ def _resolve_input(
                 X,
                 layer=layer,
                 context="guide_call_gmm",
-                chunk_size=backed_chunk_size,
+                backed_chunk_size=backed_chunk_size,
                 n_threads=int(n_threads),
             )
             op = cm.__enter__()
@@ -177,7 +177,7 @@ def _fit_from_resolved(
     n_init: int,
     max_iter: int,
     tol: float,
-    variance_floor: float,
+    sigma_floor: float,
     apply_log10p1: bool,
     seed: int,
     n_threads: int,
@@ -194,7 +194,7 @@ def _fit_from_resolved(
             n_init=n_init,
             max_iter=max_iter,
             tol=tol,
-            variance_floor=variance_floor,
+            variance_floor=sigma_floor,
             apply_log10p1=apply_log10p1,
             seed=seed,
             n_threads=n_threads,
@@ -208,7 +208,7 @@ def _fit_from_resolved(
             n_init=n_init,
             max_iter=max_iter,
             tol=tol,
-            variance_floor=variance_floor,
+            variance_floor=sigma_floor,
             apply_log10p1=apply_log10p1,
             seed=seed,
             n_threads=n_threads,
@@ -252,7 +252,7 @@ def _dress_fit_result(
     n_init: int,
     max_iter: int,
     tol: float,
-    variance_floor: float,
+    sigma_floor: float,
     seed: int,
     n_threads: int,
     backed_chunk_guides: int,
@@ -273,7 +273,7 @@ def _dress_fit_result(
         "n_init": int(n_init),
         "max_iter": int(max_iter),
         "tol": float(tol),
-        "variance_floor": float(variance_floor),
+        "sigma_floor": float(sigma_floor),
         "apply_log10p1": bool(apply_log10p1),
         "seed": int(seed),
         "n_threads": int(n_threads),
@@ -308,7 +308,7 @@ def fit_guides_gmm(
     n_init: int = 8,
     max_iter: int = 200,
     tol: float = 1e-6,
-    variance_floor: float = 1e-3,
+    sigma_floor: float = 1e-3,
     apply_log10p1: bool = True,
     seed: int = 0,
     n_threads: int = 0,
@@ -347,7 +347,7 @@ def fit_guides_gmm(
         Most EM iterations of a start.
     tol : float
         EM stops when the log-likelihood changes by at most this fraction in an iteration.
-    variance_floor : float
+    sigma_floor : float
         Smallest shared standard deviation, in the scale of the fit (`1e-8` if smaller).
     apply_log10p1 : bool
         Fit `log10(1 + count)` instead of the counts.
@@ -383,9 +383,8 @@ def fit_guides_gmm(
     Raises
     ------
     ValueError
-        If `guide_names` does not have one name per guide, or `X` is a view of a backed object.
-    KeyError
-        If `layer` is not in `X.layers`.
+        If `guide_names` does not have one name per guide, or `X` is a view of a backed object; if
+        `layer` is not in `X.layers`.
 
     See Also
     --------
@@ -410,7 +409,7 @@ def fit_guides_gmm(
             n_init=n_init,
             max_iter=max_iter,
             tol=tol,
-            variance_floor=variance_floor,
+            sigma_floor=sigma_floor,
             apply_log10p1=apply_log10p1,
             seed=seed,
             n_threads=n_threads,
@@ -422,7 +421,7 @@ def fit_guides_gmm(
             apply_log10p1=apply_log10p1,
             min_points=min_points, min_counts=min_counts,
             n_init=n_init, max_iter=max_iter, tol=tol,
-            variance_floor=variance_floor, seed=seed,
+            sigma_floor=sigma_floor, seed=seed,
             n_threads=n_threads, backed_chunk_guides=backed_chunk_guides,
         )
 
@@ -666,7 +665,7 @@ def guide_call_gmm(
     n_init: int = 8,
     max_iter: int = 200,
     tol: float = 1e-6,
-    variance_floor: float = 1e-3,
+    sigma_floor: float = 1e-3,
     apply_log10p1: bool = True,
     seed: int = 0,
     n_threads: int = 0,
@@ -726,7 +725,7 @@ def guide_call_gmm(
         Most EM iterations of a start.
     tol : float
         EM stops when the log-likelihood changes by at most this fraction in an iteration.
-    variance_floor : float
+    sigma_floor : float
         Smallest shared standard deviation, in the scale of the fit (`1e-8` if smaller).
     apply_log10p1 : bool
         Fit `log10(1 + count)` instead of the counts.
@@ -762,11 +761,9 @@ def guide_call_gmm(
     Raises
     ------
     ValueError
-        For an unknown `method`, `threshold_scale` or `result_mode`, or a quantile outside
-        `(0, 1)`; if `guide_names` or a threshold array does not have one value per guide; if
-        `X` is a view of a backed object.
-    KeyError
-        If `layer` is not in `X.layers`.
+        For an unknown `method`, `threshold_scale` or `result_mode`, or a quantile outside `(0, 1)`;
+        if `guide_names` or a threshold array does not have one value per guide; if `X` is a view of
+        a backed object; if `layer` is not in `X.layers`.
 
     See Also
     --------
@@ -838,7 +835,7 @@ def guide_call_gmm(
                 n_init=n_init,
                 max_iter=max_iter,
                 tol=tol,
-                variance_floor=variance_floor,
+                sigma_floor=sigma_floor,
                 apply_log10p1=apply_log10p1,
                 seed=seed,
                 n_threads=n_threads,
@@ -853,7 +850,7 @@ def guide_call_gmm(
                 n_init=n_init,
                 max_iter=max_iter,
                 tol=tol,
-                variance_floor=variance_floor,
+                sigma_floor=sigma_floor,
                 seed=seed,
                 n_threads=n_threads,
                 backed_chunk_guides=backed_chunk_guides,

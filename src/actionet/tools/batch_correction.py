@@ -92,6 +92,7 @@ def _solve_correction(
     backed_n_threads: int,
     backed_resident: Any = "auto",
     backed_resident_budget_mb: Optional[float] = None,
+    verbose: bool = True,
 ) -> tuple[dict, dict[str, Any]]:
     """Remove ``directions(S)`` (genes x q) from the reduction *state* of the matrix ``S``.
 
@@ -103,9 +104,7 @@ def _solve_correction(
     def solve(S, algorithm_id: int) -> dict:
         Z = directions(S)
         try:
-            # The core prints the correction rank and the solve to stdout; the corrections have
-            # no `verbose` to silence it.
-            return _core.orthogonalize(S, *state, Z, algorithm_id, max_iter, seed)
+            return _core.orthogonalize(S, *state, Z, algorithm_id, max_iter, seed, verbose)
         except ValueError as exc:
             # Files from earlier versions and from R do not record the layer.
             computed_from = load_reduction_params(adata, reduction_key).get("layer", layer)
@@ -179,6 +178,7 @@ def correct_batch_effect(
     backed_n_threads: int = 0,
     backed_resident: Union[bool, str] = "auto",
     backed_resident_budget_mb: Optional[float] = None,
+    verbose: bool = True,
 ) -> Optional[AnnData]:
     """Remove batch effects from a kernel reduction.
 
@@ -265,6 +265,8 @@ def correct_batch_effect(
     backed_resident_budget_mb : float or None
         Memory budget in MiB for `backed_resident="auto"`. `None` uses the smaller of a quarter
         of the memory limit and half of the available memory.
+    verbose : bool
+        Print progress messages.
 
     Returns
     -------
@@ -297,11 +299,9 @@ def correct_batch_effect(
     ValueError
         If `adata.obsm` has no `reduction_key`; if a column of labels is missing, a cell has no
         label or there are fewer than two batches; if the reduction was not computed from this
-        matrix (another `layer`, `lazy_transform` or data); if `inplace=False` for a backed
-        `adata`; if `adata` is a view of a backed object, or a backed `adata` was opened
-        read-only.
-    KeyError
-        If `layer` is not in `adata.layers`.
+        matrix (another `layer`, `lazy_transform` or data); if `inplace=False` for a backed `adata`;
+        if `adata` is a view of a backed object, or a backed `adata` was opened read-only; if
+        `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -417,6 +417,7 @@ def correct_batch_effect(
         backed_n_threads=backed_n_threads,
         backed_resident=backed_resident,
         backed_resident_budget_mb=backed_resident_budget_mb,
+        verbose=verbose,
     )
     _warn_if_not_converged(solver_params, context="correct_batch_effect")
 
@@ -488,6 +489,7 @@ def correct_basal_expression(
     backed_n_threads: int = 0,
     backed_resident: Union[bool, str] = "auto",
     backed_resident_budget_mb: Optional[float] = None,
+    verbose: bool = True,
 ) -> Optional[AnnData]:
     """Remove the basal expression of a set of genes from a kernel reduction.
 
@@ -540,6 +542,8 @@ def correct_basal_expression(
     backed_resident_budget_mb : float or None
         Memory budget in MiB for `backed_resident="auto"`. `None` uses the smaller of a quarter
         of the memory limit and half of the available memory.
+    verbose : bool
+        Print progress messages.
 
     Returns
     -------
@@ -563,12 +567,10 @@ def correct_basal_expression(
     Raises
     ------
     ValueError
-        If none of `basal_genes` is in `adata.var_names`; if `adata.obsm` has no
-        `reduction_key`; if the reduction was not computed from this matrix (another `layer`,
-        `lazy_transform` or data); if `inplace=False` for a backed `adata`; if `adata` is a
-        view of a backed object, or a backed `adata` was opened read-only.
-    KeyError
-        If `layer` is not in `adata.layers`.
+        If none of `basal_genes` is in `adata.var_names`; if `adata.obsm` has no `reduction_key`; if
+        the reduction was not computed from this matrix (another `layer`, `lazy_transform` or data);
+        if `inplace=False` for a backed `adata`; if `adata` is a view of a backed object, or a
+        backed `adata` was opened read-only; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -626,6 +628,7 @@ def correct_basal_expression(
         backed_n_threads=backed_n_threads,
         backed_resident=backed_resident,
         backed_resident_budget_mb=backed_resident_budget_mb,
+        verbose=verbose,
     )
     _warn_if_not_converged(solver_params, context="correct_basal_expression")
 

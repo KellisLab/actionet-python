@@ -219,13 +219,13 @@ py::array as_array_2d(py::handle obj, const char* name, bool& converted) {
     } else {
         arr = py::array::ensure(obj);
         if (!arr) {
-            throw std::runtime_error(std::string(name) + ": expected an array");
+            throw std::invalid_argument(std::string(name) + ": expected an array");
         }
         record_marshal_copy(static_cast<std::size_t>(arr.nbytes()));
         converted = true;
     }
     if (arr.ndim() != 2) {
-        throw std::runtime_error(std::string(name) + ": expected a 2D array, got " + std::to_string(arr.ndim()) + "D");
+        throw std::invalid_argument(std::string(name) + ": expected a 2D array, got " + std::to_string(arr.ndim()) + "D");
     }
     return arr;
 }
@@ -684,7 +684,7 @@ Held<actionet::SparseView> held_sparse(py::handle obj, const char* name) {
 
 arma::mat numpy_to_arma_mat(const py::array& arr) {
     if (arr.ndim() != 2) {
-        throw std::runtime_error("Expected 2D array");
+        throw std::invalid_argument("Expected a 2D array, got " + std::to_string(arr.ndim()) + "D");
     }
     actionet::DenseView v;
     py::array converted;
@@ -860,7 +860,7 @@ py::object csr_graph_to_scipy(actionet::CSRGraph&& graph) {
 arma::vec numpy_to_arma_vec(py::array_t<double, py::array::c_style | py::array::forcecast> arr) {
     py::buffer_info buf = arr.request();
     if (buf.ndim != 1) {
-        throw std::runtime_error("Expected 1D array");
+        throw std::invalid_argument("Expected a 1D array, got " + std::to_string(buf.ndim) + "D");
     }
 
     arma::vec vec(static_cast<arma::uword>(buf.shape[0]));

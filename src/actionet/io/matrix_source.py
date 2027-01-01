@@ -17,6 +17,7 @@ import numpy as np
 import scipy.sparse as sp
 from anndata import AnnData
 
+from .._keys import missing_key
 from .compression import sparse_group_format
 
 if TYPE_CHECKING:
@@ -141,7 +142,7 @@ def read_columns(
             parent,
             layer=source.layer,
             context=context,
-            chunk_size=chunk_size,
+            backed_chunk_size=chunk_size,
             n_threads=n_threads,
         ) as op:
             return _core.backed_take_columns(
@@ -160,7 +161,7 @@ def read_columns(
         source.adata,
         layer=source.layer,
         context=context,
-        chunk_size=chunk_size,
+        backed_chunk_size=chunk_size,
         lazy_transform=lazy_transform,
         source=source,
         n_threads=n_threads,
@@ -209,7 +210,7 @@ class MatrixSource:
 
         if self.is_backed and getattr(adata, "is_view", False):
             if layer is not None and layer not in adata.layers:
-                raise KeyError(f"Layer '{layer}' not found in adata.layers")
+                raise missing_key("Layer", layer, "adata.layers", adata.layers.keys())
             from .backed_adapter import backed_view_selection
 
             parent, _, _ = backed_view_selection(adata)
@@ -253,7 +254,7 @@ class MatrixSource:
         if self.layer is None:
             return self.adata.X
         if self.layer not in self.adata.layers:
-            raise KeyError(f"Layer '{self.layer}' not found in adata.layers")
+            raise missing_key("Layer", self.layer, "adata.layers", self.adata.layers.keys())
         return self.adata.layers[self.layer]
 
     def to_memory(self):

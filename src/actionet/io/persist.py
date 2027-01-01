@@ -57,10 +57,14 @@ def set_auto_persist(adata: AnnData, enabled: bool = True) -> None:
     Parameters
     ----------
     adata : AnnData
-        The backed object. Pass the object itself: a view has the setting of its parent, and
-        the call has no effect on it.
+        The backed object itself: a view has the setting of its parent.
     enabled : bool
         Save results to the file as they are computed.
+
+    Raises
+    ------
+    ValueError
+        If `adata` is a view of a backed object.
 
     See Also
     --------
@@ -74,6 +78,10 @@ def set_auto_persist(adata: AnnData, enabled: bool = True) -> None:
     >>> an.run_action(adata)
     >>> an.checkpoint_backed(adata)  # one save for both results
     """
+    if adata.is_view and is_backed_adata(adata):
+        raise ValueError(
+            "set_auto_persist needs the backed object itself: a view has the setting of its parent."
+        )
     if enabled:
         _auto_persist_off.discard(id(adata))
     elif id(adata) not in _auto_persist_off:

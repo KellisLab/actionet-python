@@ -9,9 +9,9 @@ from anndata import AnnData
 from scipy.io import mmread
 from scipy.sparse import csr_matrix
 
+from .._keys import missing_key
 from ..io.chunking import (
-    DEFAULT_BACKED_WRITE_CHUNK_SIZE,
-    validate_chunk_size,
+    resolve_write_chunk_size,
 )
 from ..io.backed_adapter import BackedAnnDataAdapter, attach_values
 from ..io.object_writer import is_filtered
@@ -116,7 +116,7 @@ def import_anndata_generic(
     if prefilter and prefil_params is not None:
         adata = filter_anndata(
             adata,
-            layer_name=None,
+            layer=None,
             min_cells_per_feat=prefil_params.get("min_cells_per_feat", None),
             min_feats_per_cell=prefil_params.get("min_feats_per_cell", None),
             min_umis_per_cell=prefil_params.get("min_umis_per_cell", None),
@@ -139,8 +139,7 @@ def decompress_backed_storage(
     layer: str | None = None,
     scope: str = "matrix",
     output_file: str | None = None,
-    backed_write_chunk_size: int = DEFAULT_BACKED_WRITE_CHUNK_SIZE,
-    chunk_size: int | None = None,
+    backed_write_chunk_size: int | None = None,
     verbose: bool = True,
 ) -> AnnData | None:
     """Rewrite the file of a backed `AnnData` with a matrix, or all of it, uncompressed.
@@ -161,11 +160,9 @@ def decompress_backed_storage(
     output_file : str or None
         File to write the result to; `adata` and its file are unchanged. `None`, or the file of
         `adata`, decompresses in place.
-    backed_write_chunk_size : int
+    backed_write_chunk_size : int or None
         Largest number of rows (columns of a CSC file) that a rewrite of a backed file copies
-        at a time. `16384` by default.
-    chunk_size : int or None
-        Alias of `backed_write_chunk_size`; replaces it if given.
+        at a time. `None` uses `16384`.
     verbose : bool
         Print a status line.
 
@@ -177,10 +174,8 @@ def decompress_backed_storage(
     Raises
     ------
     ValueError
-        If `adata` is not backed, or is a view of a backed object; if `adata` was opened
-        read-only and `output_file` is `None`; for an unknown `scope`.
-    KeyError
-        If `layer` is not in `adata.layers`.
+        If `adata` is not backed, or is a view of a backed object; if `adata` was opened read-only
+        and `output_file` is `None`; for an unknown `scope`; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
     """
@@ -191,12 +186,8 @@ def decompress_backed_storage(
         raise ValueError("decompress_backed_storage requires a backed AnnData object")
 
     if layer is not None and layer not in adata.layers:
-        raise KeyError(f"Layer '{layer}' not found in backed file")
-    # `chunk_size` is the former name of `backed_write_chunk_size`, kept for existing callers.
-    chunk_size = validate_chunk_size(
-        backed_write_chunk_size if chunk_size is None else chunk_size,
-        name="backed_write_chunk_size",
-    )
+        raise missing_key("Layer", layer, "adata.layers", adata.layers.keys())
+    chunk_size = resolve_write_chunk_size(backed_write_chunk_size)
     adapter = BackedAnnDataAdapter(adata)
     target = "X" if layer is None else f"layers/{layer}"
     label = target if scope == "matrix" else "full file"

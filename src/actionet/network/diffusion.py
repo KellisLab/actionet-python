@@ -103,7 +103,7 @@ def compute_network_diffusion(
     is_anndata = isinstance(X, AnnData)
 
     if is_anndata:
-        require_copyable(X, inplace or return_raw, "compute_network_diffusion")
+        require_copyable(X, inplace, "compute_network_diffusion", return_raw=return_raw)
         G = resolve_network(X, network_key)
     else:
         G = X

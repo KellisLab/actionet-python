@@ -215,7 +215,7 @@ def cluster_network(
     Runs with the same `random_state` and input give the same clusters.
     """
     from ..tools.anndata import require_copyable, resolve_network
-    require_copyable(adata, inplace or return_raw, "cluster_network")
+    require_copyable(adata, inplace, "cluster_network", return_raw=return_raw)
 
     if resolution_parameter <= 0:
         raise ValueError("`resolution_parameter` must be > 0.")

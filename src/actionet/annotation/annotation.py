@@ -1,6 +1,5 @@
 """Marker detection and annotation functions."""
 
-import warnings
 from typing import Optional, Union, Literal, Dict, List
 import numpy as np
 import pandas as pd
@@ -8,6 +7,7 @@ from anndata import AnnData
 from scipy.stats import rankdata
 from scipy.sparse import issparse, csr_matrix, csc_matrix
 
+from .._warnings import warn
 from .specificity import (
     _cluster_names_for_specificity_labels,
     compute_archetype_feature_specificity,
@@ -75,6 +75,7 @@ def find_markers(
     return_type: Literal["dataframe", "dict"] = "dataframe",
     backed_chunk_size: int = 8192,
     lazy_transform: Optional[LazyTransform] = None,
+    verbose: bool = True,
 ) -> Union[pd.DataFrame, Dict[str, np.ndarray]]:
     """Rank the marker genes of each group of cells.
 
@@ -118,6 +119,8 @@ def find_markers(
     lazy_transform : LazyTransform or None
         Normalization of a backed `X` as it is read, from
         [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+    verbose : bool
+        Print progress messages.
 
     Returns
     -------
@@ -130,10 +133,8 @@ def find_markers(
     Raises
     ------
     ValueError
-        If `labels` is not a column of `adata.obs` or `features_use` not a column of
-        `adata.var`; if `adata` is a view of a backed object.
-    KeyError
-        If `layer` is not in `adata.layers`.
+        If `labels` is not a column of `adata.obs` or `features_use` not a column of `adata.var`; if
+        `adata` is a view of a backed object; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -155,7 +156,6 @@ def find_markers(
     >>> markers = an.find_markers(adata, labels="leiden", top_genes=10)
     >>> markers.columns  # the clusters; each column lists its 10 best markers
     """
-    # Extract labels
     if isinstance(labels, str):
         if labels not in adata.obs:
             raise ValueError(f"Labels '{labels}' not found in adata.obs.")
@@ -197,6 +197,7 @@ def find_markers(
         backed_chunk_size=backed_chunk_size,
         return_raw=True,
         lazy_transform=lazy_transform,
+        verbose=verbose,
     )
     upper_sig = raw["upper_significance"]
     lower_sig = raw["lower_significance"]
@@ -381,11 +382,9 @@ def annotate_cells(
     Raises
     ------
     ValueError
-        If `adata.obsp` has no `network_key`, `features_use` is not a column of `adata.var`,
-        or no marker is among the genes; for an unknown `method` or `norm_method`; with
-        `method="vision"`, if `adata` is a view of a backed object.
-    KeyError
-        If `layer` is not in `adata.layers`.
+        If `adata.obsp` has no `network_key`, `features_use` is not a column of `adata.var`, or no
+        marker is among the genes; for an unknown `method` or `norm_method`; with `method="vision"`,
+        if `adata` is a view of a backed object; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -454,7 +453,7 @@ def annotate_cells(
                 adata,
                 layer=layer,
                 context="annotate_cells",
-                chunk_size=backed_chunk_size,
+                backed_chunk_size=backed_chunk_size,
                 lazy_transform=lazy_transform,
                 source=source,
                 n_threads=n_threads,
@@ -719,6 +718,7 @@ def annotate_clusters(
     n_threads: int = 0,
     backed_chunk_size: int = 8192,
     lazy_transform: Optional[LazyTransform] = None,
+    verbose: bool = True,
 ) -> Dict[str, np.ndarray]:
     """Assign each cluster a cell type from marker genes.
 
@@ -761,6 +761,8 @@ def annotate_clusters(
         Normalization of a backed `X` as it is read, from
         [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
         Used only without `specificity_key`, and ignored with a warning otherwise.
+    verbose : bool
+        Print progress messages.
 
     Returns
     -------
@@ -774,12 +776,10 @@ def annotate_clusters(
     Raises
     ------
     ValueError
-        If `cluster_key` is not a column of `adata.obs`, the results of `specificity_key` are
-        not in `adata.varm` or have a column count other than the number of clusters,
-        `features_use` is not a column of `adata.var`, or no marker is among the genes; without
-        `specificity_key`, if `adata` is a view of a backed object.
-    KeyError
-        If `layer` is not in `adata.layers`.
+        If `cluster_key` is not a column of `adata.obs`, the results of `specificity_key` are not in
+        `adata.varm` or have a column count other than the number of clusters, `features_use` is not
+        a column of `adata.var`, or no marker is among the genes; without `specificity_key`, if
+        `adata` is a view of a backed object; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -806,11 +806,10 @@ def annotate_clusters(
     # Check if we have pre-computed specificity or need to compute it
     if specificity_key is not None:
         if lazy_transform is not None:
-            warnings.warn(
+            warn(
                 "`lazy_transform` is ignored when `specificity_key` is provided "
                 "(feature specificity is read from adata.varm, not computed).",
                 UserWarning,
-                stacklevel=2,
             )
 
         # Use pre-computed feature specificity
@@ -852,6 +851,7 @@ def annotate_clusters(
             backed_chunk_size=backed_chunk_size,
             return_raw=True,
             lazy_transform=lazy_transform,
+            verbose=verbose,
         )
         upper_sig = result["upper_significance"]
         lower_sig = result["lower_significance"]
@@ -907,6 +907,7 @@ def annotate_archetypes(
     n_threads: int = 0,
     backed_chunk_size: int = 8192,
     lazy_transform: Optional[LazyTransform] = None,
+    verbose: bool = True,
 ) -> Dict[str, np.ndarray]:
     """Assign each archetype a cell type from marker genes, cell labels or cell scores.
 
@@ -942,11 +943,10 @@ def annotate_archetypes(
         archetypes, from [`run_action`][actionet.run_action]. Used only with `labels` or
         `scores`.
     specificity_key : str or None
-        With `markers`, the results of
+        With `markers`, the `key_added` of the results of
         [`compute_archetype_feature_specificity`][actionet.compute_archetype_feature_specificity]
-        to use instead of computing them: `f"{key_added}_feat_specificity"`, so
-        `"archetype_feat_specificity"` for its default `key_added`. `None` computes them from
-        the expression matrix.
+        to use instead of computing them (`"archetype"` is its default). `None` computes them
+        from the expression matrix.
     features_use : str or None
         Column of `adata.var` with the gene names that `markers` uses. `None` uses
         `adata.var_names`.
@@ -964,6 +964,8 @@ def annotate_archetypes(
         [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
         Used only with `markers` and without `specificity_key`: ignored with a warning when
         `specificity_key` is given, and silently with `labels` or `scores`.
+    verbose : bool
+        Print progress messages.
 
     Returns
     -------
@@ -979,11 +981,9 @@ def annotate_archetypes(
     ValueError
         If not exactly one of `markers`, `labels` and `scores` is given; if a key is missing:
         `labels` in `adata.obs`, `scores`, `archetype_slot` or `"archetype_footprint"` in
-        `adata.obsm`, or the results of `specificity_key` in `adata.varm`; with `markers`, if
-        no marker is among the genes, or, without `specificity_key`, `adata` is a view of a
-        backed object.
-    KeyError
-        If `layer` is not in `adata.layers`.
+        `adata.obsm`, or the results of `specificity_key` in `adata.varm`; with `markers`, if no
+        marker is among the genes, or, without `specificity_key`, `adata` is a view of a backed
+        object; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -1015,13 +1015,12 @@ def annotate_archetypes(
         # -------- Marker branch --------
         if specificity_key is not None:
             if lazy_transform is not None:
-                warnings.warn(
+                warn(
                     "`lazy_transform` is ignored when `specificity_key` is provided.",
                     UserWarning,
-                    stacklevel=2,
                 )
-            upper_key = f"{specificity_key}_upper"
-            lower_key = f"{specificity_key}_lower"
+            upper_key = f"{specificity_key}_feat_specificity_upper"
+            lower_key = f"{specificity_key}_feat_specificity_lower"
             if upper_key not in adata.varm:
                 raise ValueError(
                     f"Pre-computed archetype specificity not found. Expected "
@@ -1043,6 +1042,7 @@ def annotate_archetypes(
                 backed_chunk_size=backed_chunk_size,
                 return_raw=True,
                 lazy_transform=lazy_transform,
+                verbose=verbose,
             )
             upper_sig = spec_result["upper_significance"]
             lower_sig = spec_result.get("lower_significance")
@@ -1253,10 +1253,9 @@ def _encode_markers(
         raise ValueError("No markers in 'features_use'")
     if len(zero_cols) > 0:
         for idx in zero_cols:
-            warnings.warn(
+            warn(
                 f"Label '{label_names[idx]}' has no markers",
                 UserWarning,
-                stacklevel=2,
             )
 
     return X, label_names
