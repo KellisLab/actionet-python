@@ -4,33 +4,53 @@ Found while the docstrings were rewritten from the code (branch `docs-cleanup`, 
 fixed: the cleanup changed only docstrings and comments. The docstrings describe the code as it
 is, so fixing an item below may need a docstring update too.
 
+Items marked **Fixed** or **Deferred** below were handled after the cleanup, one commit each, with
+a regression test in `tests/`.
+
 ## Most important
 
 - **Stale `LazyTransform` applied silently (correctness).** A transform used once, then `X`
   normalized in place (same shape, dtype and number of values): the next use applies the old row
   scales without an error (reproduced). The fingerprint holds only path, shape, dtype and nnz, and
   the sampled row sums are checked only on first use (`_validated`).
+  **Fixed:** the sampled row sums are checked on every use (`_validated` is gone); test
+  `tests/backed/test_lazy_transform_cache.py::test_lazy_transform_refuses_x_normalized_in_place_after_use`.
 - **Default keys disagree.** `plot_umap*` and `plot_feature_expression*` default to
   `basis="umap_2d_actionet"` (written by `run_actionet`), while `layout_network` writes
   `obsm["X_umap"]`. `compute_node_colors` writes `colors_{embedding_key}`, while `plot_umap`'s
   `color_slot` reads `colors_actionet`. (PL rewrites `layout_network`.)
+  **Deferred** to plan PL (`plans/core_cleanup/PL_umap_layout.md`), which owns `layout_network`
+  and the layout steps of `run_actionet`; its plan does not list the mismatch yet.
 - **`apply_filter` misreads integer arrays when backed**: `np.where(mask)` makes `[0, 1, 2]` keep rows
   1 and 2; in memory they are indexed. A too-short mask is accepted when backed.
+  **Fixed:** when backed, integer arrays are positions, as in memory, and a mask of the wrong
+  length or a position out of range raises `ValueError` (in memory anndata still raises
+  `IndexError`); test `tests/test_subset_anndata.py::TestApplyFilterSelectors`.
 - **`annotate_clusters` silently renames clusters** (`annotation.py:861-864`) when an integer
   clustering has another number of clusters than the specificity columns; the string case raises.
+  **Fixed:** both cases raise `ValueError`, except integer labels whose results have a column for
+  each integer from 0 to the largest label (the uncompacted layout, where those names are right);
+  test `tests/test_annotate_clusters.py`.
 - **`run_label_propagation` has no "unlabeled" value**: NaN becomes a label of its own and spreads.
-- **`aggregate_anndata` fails on a backed sparse `X`.**
+  **Deferred:** a user decision on which values mean "unlabeled" (the core takes `-1`), since it
+  changes the public behavior.
+- **`aggregate_anndata` fails on a backed sparse `X`.** **Fixed:** the matrix of a backed object
+  is read into memory once, after the groups are known; test `tests/test_aggregate_anndata.py`.
 - **`guide_call_gmm(result_mode="auto")`** without given thresholds returns the fits but reports
-  `metadata["result_mode"] == "simple"`.
+  `metadata["result_mode"] == "simple"`. **Fixed:** `"auto"` is reported as `"full"` when the
+  result includes the fits and `"simple"` otherwise; the payload is unchanged; test
+  `tests/test_guide_calling.py::test_auto_result_mode_reports_whether_fits_are_included`.
 - **`plot_umap_interactive` with RGB colors** (the default after `run_actionet`) makes one trace per
-  distinct color: 5000 cells give 4999 traces.
+  distinct color: 5000 cells give 4999 traces. **Fixed:** RGB colors are one trace with a color
+  per point and no legend (5000 cells: 1 trace, 0.1 s instead of 5 s); test
+  `tests/test_plotting_interactive.py`.
 
 ## All findings: pilot (decomposition)
 - reduce_kernel_from_svd: UserWarning uses stacklevel=2 (kernel.py:237), points into kernel.py, not the caller.
 - reduce_kernel_from_svd: a shape mismatch raises a C++ RuntimeError ("applyKernelPostSVD: B.n_rows != U.n_rows"), not ValueError; has no allow_compressed.
 - All-zero matrix: RuntimeError naming an internal function ("computeKernelPerturbationTerms: mean vector has zero norm").
 - Negative max_iter accepted and stored as given; backed_n_threads=None raises TypeError; run_svd ignores layer for a matrix input.
-- aggregate_anndata fails on a backed X.
+- aggregate_anndata fails on a backed X. **Fixed** (see Most important).
 - set_auto_persist(view, False) has no effect (read, not run).
 - create_lazy_transform(key_added=...) does not save to the file, though its docstring says it can be recreated after reopening.
 - Eight references to the nonexistent module actionet.lazy_transform (annotation.py, specificity.py, imputation.py, feature_expression.py).
@@ -55,7 +75,7 @@ is, so fixing an item below may need a docstring update too.
 - The C++ core prints "Computing feature specificity ... done" on every call (specificity.cpp:241/250, 260/269, 435/463, 550/576): both specificity functions, find_markers, annotate_clusters, annotate_archetypes. Only annotate_cells has verbose, and only for LPA.
 - find_markers always recomputes specificity, even after compute_feature_specificity.
 - Signed markers ("G1+") are looked up literally: the cell type gets no markers, only a UserWarning, labels still assigned.
-- annotation.py:861-864 silently renames columns 0..n-1 when an integer clustering's cluster count differs from the specificity columns (mislabels clusters); the string case raises. Suggest raising in both.
+- annotation.py:861-864 silently renames columns 0..n-1 when an integer clustering's cluster count differs from the specificity columns (mislabels clusters); the string case raises. Suggest raising in both. **Fixed** (see Most important).
 - annotate_archetypes marker mode reads obsm["archetype_footprint"] and ignores archetype_slot (default H_merged); raises without run_actionet's footprint even when H_merged exists.
 - compute_archetype_feature_specificity writes {key}_feat_specificity_upper/_lower, annotate_archetypes reads {specificity_key}_upper (users pass "archetype_feat_specificity"); annotate_archetypes accepts a missing _lower, annotate_clusters requires it.
 - assess_enrichment skips marker sets with at most one matching gene (score 0 everywhere); with all scores 0 argmax picks the first cell type.
@@ -65,7 +85,7 @@ is, so fixing an item below may need a docstring update too.
 - annotation.py:400 has an unprofessional comment ("generally disgusting").
 
 ## All findings: utilities group
-- aggregate_anndata fails on a backed sparse X (sum/mean/var: ValueError from np.asarray on _CSRDataset; count_nonzero: IndexError).
+- aggregate_anndata fails on a backed sparse X (sum/mean/var: ValueError from np.asarray on _CSRDataset; count_nonzero: IndexError). **Fixed** (see Most important).
 - Bare KeyError('name') for a missing layer (aggregate_anndata, anndata_to_matrix) and a missing `by` column.
 - pandas 3: NaN in group labels raises TypeError in np.unique (aggregate_anndata via astype(str); aggregate_matrix for NaN in string/object/Categorical labels). Under pandas 2 NaN became a group "nan".
 - count_nonzero: sparse with todense=False counts stored entries (explicit zeros too), todense=True counts true nonzeros; matrix_sums(nonzero=True) counts stored entries.
@@ -87,7 +107,7 @@ is, so fixing an item below may need a docstring update too.
 - network/__init__.py module docstring: "Python mirror of libactionet's C++ network/ module".
 
 ## All findings: io group
-- BUG (correctness): a stale LazyTransform can be applied silently. Used once, then X normalized in place (same shape, dtype, nnz): the next use applies the old row scales without error (reproduced). The fingerprint holds only path, shape, dtype, nnz, and the sampled sums are checked only on first use (_validated).
+- BUG (correctness): a stale LazyTransform can be applied silently. Used once, then X normalized in place (same shape, dtype, nnz): the next use applies the old row scales without error (reproduced). The fingerprint holds only path, shape, dtype, nnz, and the sampled sums are checked only on first use (_validated). **Fixed** (see Most important).
 - set_auto_persist on a view does nothing, silently (stores the view's id; get_auto_persist looks up the parent).
 - create_lazy_transform accepts a view of a backed object; every consumer then rejects it.
 - Lazy parameter errors name old parameters (lazy_target_sum, lazy_log_base, lazy_pseudocount, "lazy_logcounts=True", "Stage-1 lazy logcounts").
@@ -100,7 +120,7 @@ is, so fixing an item below may need a docstring update too.
 - LazyTransform public attributes that should be private: source_group_path, source_shape, matrix_fingerprint, validation_row_indices, validation_row_sums. open_backed_operator_for: `source` is internal (MatrixSource); `context` is required without a default.
 
 ## All findings: batch correction and guide calling group
-- guide_call_gmm(result_mode="auto") without given thresholds includes "fits", but metadata["result_mode"] says "simple" (guide_calling.py:884, :912). Old docstring and guide promise a minimal payload.
+- guide_call_gmm(result_mode="auto") without given thresholds includes "fits", but metadata["result_mode"] says "simple" (guide_calling.py:884, :912). Old docstring and guide promise a minimal payload. **Fixed** (metadata; see Most important).
 - Passing only one of background_thresholds/foreground_thresholds copies it to the other, so the ValueError at guide_calling.py:808 is unreachable.
 - variance_floor is a floor on the standard deviation (sigma), not the variance (name).
 - fit_guides_gmm opens the operator with context="guide_call_gmm": its errors name the wrong function.
@@ -109,7 +129,7 @@ is, so fixing an item below may need a docstring update too.
 - correct_batch_effect(groups="auto", group_kwargs={"key_added": ...}) writes the labels (and rewrites a backed file) before the solve; they stay if the correction fails.
 
 ## All findings: preprocessing group
-- apply_filter with integer arrays: backed paths use np.where(mask), so [0, 1, 2] keeps rows 1 and 2; the in-memory path indexes with them. A too-short mask is accepted when backed, IndexError in memory.
+- apply_filter with integer arrays: backed paths use np.where(mask), so [0, 1, 2] keeps rows 1 and 2; the in-memory path indexes with them. A too-short mask is accepted when backed, IndexError in memory. **Fixed** (see Most important).
 - Empty selections are inconsistent: subset_anndata always raises; apply_filter/filter_anndata in memory return 0 x n; backed apply_filter raises only in place without output_file.
 - output_file differs: with inplace=True apply_filter re-points adata to output_file (works from a read-only source), subset_anndata ignores output_file.
 - normalize_anndata with pseudocount != 1: sparse transforms only stored values (zeros stay 0), dense gives log(pc) for zeros.
@@ -123,7 +143,7 @@ is, so fixing an item below may need a docstring update too.
 ## All findings: visualization group
 - Default keys disagree: plot_umap* and plot_feature_expression* default to basis="umap_2d_actionet" (run_actionet), layout_network writes X_umap; compute_node_colors writes colors_{embedding_key} (colors_umap_3d_actionet), plot_umap's color_slot reads colors_actionet.
 - get_feature_abundance and plot_qc_violin(features=...) fail with a numpy array or pandas Index (features == "all" is ambiguous); lists work.
-- plot_umap_interactive with RGB colors (default color_slot after run_actionet) makes one trace and legend entry per distinct color: 5000 cells -> 4999 traces, 4.6 s. Continuous NaN values ignore na_color.
+- plot_umap_interactive with RGB colors (default color_slot after run_actionet) makes one trace and legend entry per distinct color: 5000 cells -> 4999 traces, 4.6 s (**Fixed**, see Most important). Continuous NaN values ignore na_color.
 - plot_qc_violin* with several arrays in keys raises TypeError (result dict keyed by arrays).
 - compute_node_colors raises IndexError on scipy sparse arrays (csr_array); only sp.spmatrix is checked.
 - QC with lazy_transform densifies each block: chunk_size x genes x 8 B (about 2.2 GB at 8192 x 33k), for features="all" and the total pass of fraction/percent/ratio.

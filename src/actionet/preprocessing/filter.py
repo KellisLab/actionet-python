@@ -492,6 +492,21 @@ def subset_anndata(
 # ---------------------------------------------------------------------------
 
 
+def _selector_positions(selector, axis_size: int, *, name: str) -> np.ndarray:
+    """The positions that ``adata[selector]`` keeps in memory, for the backed paths.
+
+    A boolean mask must have one value per position; any other array holds positions, negative
+    ones counted from the end, as in numpy and anndata.
+    """
+    arr = np.asarray(selector)
+    if arr.dtype != bool and pd.api.types.is_bool_dtype(getattr(selector, "dtype", None)):
+        arr = arr.astype(bool)  # pandas "boolean" arrays convert to object
+    idx = _normalize_index_array(arr, axis_size, name=name, allow_negative=True)
+    if arr.dtype != bool:
+        _warn_if_duplicates(idx, name=name)
+    return idx
+
+
 def apply_filter(
     adata: AnnData,
     obs_mask: np.ndarray,
@@ -513,9 +528,10 @@ def apply_filter(
     adata : AnnData
         Cells x genes, in memory or backed.
     obs_mask : numpy.ndarray
-        Boolean, one value per cell: the cells to keep.
+        Boolean, one value per cell: the cells to keep. An integer array is read as 0-based
+        positions, as `adata[obs_mask]` reads it.
     var_mask : numpy.ndarray
-        Boolean, one value per gene: the genes to keep.
+        Boolean, one value per gene: the genes to keep, or positions, as `obs_mask`.
     inplace : bool
         Subset `adata` itself. If `False`, return the subset as a new object and leave `adata`
         unchanged (see `output_file`).
@@ -539,11 +555,18 @@ def apply_filter(
     Raises
     ------
     ValueError
-        If `inplace=True`, `output_file` is `None`, and a backed `adata` was opened read-only or
-        would keep no cell or no gene; if `inplace=False` and `output_file` is the file of
-        `adata`.
+        For a backed `adata`: if a mask has the wrong length or a position is out of range; if
+        `inplace=True`, `output_file` is `None`, and `adata` was opened read-only or would keep
+        no cell or no gene; if `inplace=False` and `output_file` is the file of `adata`.
+    IndexError
+        For an in-memory `adata`: if a mask has the wrong length or a position is out of range.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
+
+    Warns
+    -----
+    UserWarning
+        If a position repeats.
 
     See Also
     --------
@@ -554,11 +577,10 @@ def apply_filter(
         backed_write_chunk_size,
         name="backed_write_chunk_size",
     )
-    # Boolean masks only: the backed paths take the positions of the nonzero values, so they
-    # misread integer positions (the in-memory path indexes with them) and accept a short mask.
-    obs_idx = np.where(obs_mask)[0].astype(np.int64)
-    var_idx = np.where(var_mask)[0].astype(np.int64)
     if is_backed_adata(adata):
+        # The positions that the in-memory path below keeps: integer arrays are positions there.
+        obs_idx = _selector_positions(obs_mask, adata.n_obs, name="obs_mask")
+        var_idx = _selector_positions(var_mask, adata.n_vars, name="var_mask")
         if not inplace:
             return _new_backed_subset(adata, obs_idx, var_idx, output_file, backed_write_chunk_size)
         if output_file is None:

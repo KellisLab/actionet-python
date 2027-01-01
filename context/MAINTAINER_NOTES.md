@@ -287,3 +287,15 @@ started.
 - Integer cluster labels are compacted: specificity has one column per distinct non-negative
   label, in ascending order, and `annotate_clusters` returns those labels as `cluster_names`.
   Earlier versions had a column for every integer from 0 to the largest label.
+- A `LazyTransform` checks the sums of its sampled cells on every use, not only the first: after
+  `X` is normalized in place, the next use raises `ValueError` instead of applying the old scales.
+- `apply_filter` on a backed object reads integer arrays as positions, as in memory (they were
+  taken as a mask), and raises `ValueError` for a mask of the wrong length.
+- `annotate_clusters` raises when the specificity results of `specificity_key` do not match the
+  clusters, for integer labels as well (it named the columns 0..n-1). It still reads the layout of
+  uncompacted integer labels, a column for every integer from 0 to the largest label.
+- `aggregate_anndata` works on a backed sparse `X`, which it reads into memory.
+- `guide_call_gmm(result_mode="auto")` reports `metadata["result_mode"] == "full"` when the result
+  includes `"fits"`; it reported `"simple"` when it derived the thresholds.
+- `plot_umap_interactive` with RGB colors draws one trace without a legend, instead of a trace and
+  a legend entry per distinct color.

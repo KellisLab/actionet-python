@@ -754,7 +754,8 @@ def guide_call_gmm(
         - `"threshold_arrays"`: the thresholds in counts, as arrays `"background"` and
           `"foreground"`.
         - `"metadata"`: the settings of the run, among them `threshold_method` (`"explicit"` for
-          given thresholds) and `fit_performed`.
+          given thresholds), `fit_performed`, and `result_mode`, where `"auto"` is reported as
+          `"full"` if the result includes the fit and `"simple"` otherwise.
         - `"fits"`: the fit, as [`fit_guides_gmm`][actionet.fit_guides_gmm] returns it, if
           `result_mode` and `return_fits` include it.
 
@@ -881,11 +882,11 @@ def guide_call_gmm(
             backed_chunk_guides=backed_chunk_guides,
         )
 
-        final_mode = mode
-        if mode == "auto":
-            final_mode = "full" if (fits is not None and (return_fits or not explicit_thresholds)) else "simple"
-            if fits is not None and not return_fits:
-                final_mode = "simple"
+        include_fits = fits is not None and (
+            mode == "full" or return_fits or (mode == "auto" and not explicit_thresholds)
+        )
+        # "auto" is reported as the mode it resolved to: "full" if the result includes the fit.
+        final_mode = ("full" if include_fits else "simple") if mode == "auto" else mode
 
         out = {
             "thresholds": threshold_table,
@@ -909,7 +910,7 @@ def guide_call_gmm(
             },
         }
 
-        if (mode == "full") or return_fits or (mode == "auto" and fits is not None and not explicit_thresholds):
+        if include_fits:
             out["fits"] = fits
 
         return out
