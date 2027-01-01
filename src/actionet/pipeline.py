@@ -59,7 +59,7 @@ def run_actionet(
     network_k: int = 100,
     mutual_edges_only: bool = True,
     layout_method: Literal["umap", "tumap", "largevis"] = "umap",
-    layout_epochs: Optional[int] = None,
+    layout_epochs: int | None = None,
     layout_spread: float = 1.0,
     layout_min_dist: float = 1.0,
     layout_init_key: str | None = None,

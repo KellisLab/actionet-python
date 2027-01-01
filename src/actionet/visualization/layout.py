@@ -80,85 +80,146 @@ def layout_network(
     inplace: bool = True,
     engine: Optional[Literal["uwot", "actionet"]] = None,
 ) -> Optional[AnnData]:
-    """
-    Compute 2D/3D layout of ACTIONet graph.
+    """Compute a 2D or 3D layout of the cell network with UMAP.
+
+    Cells that are close in the network `adata.obsp[network_key]` are placed close together. The
+    layout starts from `initial_coords` and improves the UMAP objective for `n_epochs` epochs.
+    [`run_actionet`][actionet.run_actionet] computes its 2D and 3D layouts with this function.
 
     Parameters
     ----------
-    adata
-        Annotated data matrix with network.
-    network_key
-        Key in adata.obsp containing network.
-    initial_coords
-        Initial coordinates. Can be a key in adata.obsm, a numpy array, or None.
-        If None, computes initial coordinates via SVD on the specified layer.
-    layer
-        Layer to use for computing initial coordinates via SVD (if initial_coords is None).
-        If None, uses adata.X.
-    method
-        Layout method: "umap", "tumap", "largevis", "leopold", or "leopold2".
-    n_components
-        Number of dimensions (2 or 3).
-    spread
-        UMAP spread parameter.
-    min_dist
-        UMAP min_dist parameter.
-    n_epochs
-        Number of optimization epochs (0=auto).
-    learning_rate
-        Base learning rate.
-    repulsion_strength
-        Repulsion strength (uwot gamma).
-    negative_sample_rate
-        Negative sample rate.
-    approx_pow
-        Use approximate power function in UMAP gradient.
-    pcg_rand
-        Legacy RNG toggle (kept for backward compatibility).
-    rng_type
-        RNG implementation ("pcg", "tausworthe", "deterministic"). If provided,
-        it takes precedence over `pcg_rand`.
-    batch
-        Use batch updates.
-    grain_size
-        Parallel grain size.
-    a, b
-        UMAP shape parameters. Zero values auto-compute from spread/min_dist.
-    opt_method
-        Optimizer: "adam" or "sgd".
-    alpha, beta1, beta2, eps
-        Optimizer hyperparameters.
-    ai, aj
-        Per-vertex coefficient vectors required for "leopold" (`ai`) and
-        "leopold2" (`ai` and `aj`).
-    seed
-        Random seed.
-    n_threads
-        Number of threads.
-    verbose
-        Whether to print progress messages.
-    key_added
-        Key to store layout in adata.obsm. `None` uses `f"{method}_{n_components}d_{network_key}"`,
+    adata : AnnData
+        Cells x genes, in memory or backed, with the network in `adata.obsp`.
+    network_key : str
+        Key of the network in `adata.obsp`.
+    initial_coords : str or array_like or None
+        Start of the layout: a key of `adata.obsm`, or the coordinates, cells x `n_components`
+        or more; the first `n_components` columns are used. `None` uses the z-scored left
+        singular vectors of `layer`.
+    layer : str or None
+        Layer of the singular vectors when `initial_coords` is `None`. `None` uses `X`.
+    method : str
+        Objective: `"umap"`, `"tumap"` (UMAP with `a = b = 1`) or `"largevis"`; with
+        `engine="uwot"` also `"leopold"` and `"leopold2"`, which take per-cell coefficients `ai`
+        and `aj`.
+    n_components : int
+        Number of dimensions of the layout, usually 2 or 3.
+    spread : float
+        `"umap"` only: scale of the layout; with `min_dist`, it sets how tightly cells are
+        packed.
+    min_dist : float
+        `"umap"` only: smallest distance between cells in the layout, relative to `spread`.
+    n_epochs : int
+        Number of epochs. `0` uses `500` for up to 10,000 cells and `200` for more.
+    learning_rate : float
+        Step size of the first epoch; it decreases linearly over the epochs.
+    repulsion_strength : float
+        Weight of the repulsion between cells that are not neighbors.
+    negative_sample_rate : float
+        Number of cells drawn as non-neighbors for each neighbor that moves a cell.
+    approx_pow : bool
+        With `engine="uwot"`, approximate the power in the gradient of `"umap"`, which is
+        faster. `engine="actionet"` always computes it exactly, as fast, and ignores this.
+    pcg_rand : bool
+        `engine="uwot"` only: the PCG random number generator if `True`, else Tausworthe.
+        `rng_type` takes precedence.
+    rng_type : str or None
+        `engine="uwot"` only: random number generator, `"pcg"`, `"tausworthe"` or
+        `"deterministic"`. `None` uses `pcg_rand`.
+    batch : bool
+        Move all cells at once in each epoch, from their positions at its start; the layout is
+        then the same for every number of threads. If `False`, cells move one neighbor at a
+        time (stochastic gradient descent, as in the original UMAP), in parallel without
+        locks: slower, and different between runs with more than one thread.
+    grain_size : int
+        `engine="uwot"` only: smallest amount of work given to a thread.
+    a : float
+        `"umap"` only: shape of the similarity curve of the layout, with `b`. `a = b = 0` fits
+        both to `spread` and `min_dist`.
+    b : float
+        `"umap"` only: see `a`.
+    opt_method : str
+        Optimizer of the batch mode: `"adam"`, or with `engine="uwot"` also `"sgd"`, which
+        needs a much smaller step size (about `0.01`). With `batch=False`, the layout uses
+        stochastic gradient descent whatever this is.
+    alpha : float
+        Step size of the optimizer, in place of `learning_rate`. A negative value uses
+        `learning_rate`.
+    beta1 : float
+        Adam: decay rate of the running mean of the gradients.
+    beta2 : float
+        Adam: decay rate of the running mean of the squared gradients.
+    eps : float
+        Adam: added to the denominator of each step, for stability.
+    ai : array_like or None
+        `"leopold"` and `"leopold2"` only (`engine="uwot"`): a coefficient per cell.
+    aj : array_like or None
+        `"leopold2"` only (`engine="uwot"`): a second coefficient per cell.
+    seed : int
+        Seed of the random numbers of the layout, and of the singular vectors when
+        `initial_coords` is `None`.
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    verbose : bool
+        Print progress messages.
+    key_added : str or None
+        Key of the layout in `adata.obsm`. `None` uses `f"{method}_{n_components}d_{network_key}"`,
         the key of [`run_actionet`][actionet.run_actionet] and the default `basis` of
         [`plot_umap`][actionet.plot_umap]: `"umap_2d_actionet"` with the defaults. Pass
         `"X_umap"` for the plots of scanpy.
-    inplace
-        If True, modifies the AnnData object in place. If False, returns a new AnnData object with the results.
-    engine
-        Layout engine: "uwot", or "actionet", an independent implementation in testing. `None` uses
-        "uwot".
+    inplace : bool
+        Write the results into `adata`. If `False`, write them into a copy and return it; not
+        available for a backed `adata`.
+    engine : str or None
+        Implementation of the layout: `"uwot"`, or `"actionet"`, an independent one that is
+        being tested. `None` uses `"uwot"`, or `"actionet"` in a build without uwot. `"actionet"`
+        is faster and needs several times less memory; it ignores `pcg_rand`, `rng_type`,
+        `grain_size`, `ai` and `aj`, with a warning.
 
     Returns
     -------
-    None or AnnData
-        If inplace=True, returns None and modifies adata in place. If inplace=False, returns a new AnnData object with the results.
+    AnnData or None
+        A copy with the results if `inplace=False`, otherwise `None`. Results are written to:
 
-    Updates AnnData
-    --------------
-    adata.obsm[key_added] : np.ndarray
-        Layout coordinates (cells × n_components).
-    adata.uns[f"{key_added}_params"] : dict
-        The engine and parameters of the run.
+        - `adata.obsm[key_added]`: the layout, cells x `n_components`.
+        - `adata.uns[f"{key_added}_params"]`: the engine and the parameters of the run.
+
+        For a backed `adata` the results are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
+
+    Raises
+    ------
+    ValueError
+        If `adata.obsp` has no `network_key`, or `initial_coords` is missing from `adata.obsm`
+        or has too few columns; if `method`, `engine` or `rng_type` is not one of its values,
+        or `engine="actionet"` is given `"leopold"`, `"leopold2"`, or `opt_method="sgd"` with
+        `batch=True`; if `adata` is a view of a backed object, or a backed `adata` was opened
+        read-only.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    Warns
+    -----
+    UserWarning
+        With `engine="actionet"`, if `pcg_rand`, `rng_type`, `grain_size`, `ai` or `aj` is not
+        at its default.
+
+    See Also
+    --------
+    - [`run_actionet`][actionet.run_actionet]: The workflow, with both layouts and the colors.
+    - [`compute_node_colors`][actionet.compute_node_colors]: Color the cells by a 3D layout.
+    - [`plot_umap`][actionet.plot_umap]: Plot the cells on a 2D layout.
+
+    Notes
+    -----
+    With `batch=True`, the same `seed` gives the same layout on one machine for every number of
+    threads. Other compilers and CPUs round differently, and a layout amplifies the
+    differences. The two engines give different layouts of the same quality.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> an.layout_network(adata, n_components=3)  # adata.obsm["umap_3d_actionet"]
     """
     engine = resolve_layout_engine(engine)
 
@@ -332,7 +393,6 @@ def layout_network(
         "learning_rate": float(learning_rate),
         "repulsion_strength": float(repulsion_strength),
         "negative_sample_rate": float(negative_sample_rate),
-        "approx_pow": bool(approx_pow),
         "batch": bool(batch),
         "a": float(a),
         "b": float(b),
@@ -344,7 +404,8 @@ def layout_network(
         "seed": int(seed),
     }
     if engine == "uwot":
-        params.update({"pcg_rand": bool(pcg_rand), "rng_type": rng_value, "grain_size": int(grain_size)})
+        params.update({"approx_pow": bool(approx_pow), "pcg_rand": bool(pcg_rand), "rng_type": rng_value,
+                       "grain_size": int(grain_size)})
     # The new engine also reports the values it used: resolved_n_epochs, resolved_alpha and, except for
     # largevis, resolved_a and resolved_b.
     params.update(resolved)
