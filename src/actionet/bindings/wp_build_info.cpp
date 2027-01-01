@@ -484,6 +484,7 @@ py::dict build_info() {
 #if !defined(LIBACTIONET_NO_UWOT)
     layout_engines.append("uwot");
 #endif
+    layout_engines.append("actionet");
     info["layout_engines"] = layout_engines;
 
     info["cuda"] = false;
