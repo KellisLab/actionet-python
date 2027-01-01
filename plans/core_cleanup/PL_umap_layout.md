@@ -642,3 +642,19 @@ opened, searched or listed; every search named allowed files only.
   `tests/core_cleanup/tolerances.yaml` (a grep for `layout`).
 - **Not read:** `tests/test_layout_network_uwot_options.py`, and every file that the clean room's sparse
   patterns leave out.
+- **After the clean code review** (fixes on top of `b2ed8db`): the review's report and probes in the
+  scratch folder (`REVIEW.md`, `build_env.sh`, `mutate.sh`, the diff of `probe_u16.cpp` and
+  `probe_u16_loop.cpp`, and the diffs of the mutant copies of the engine against it); spec revision 3 (`ce7c686`, read with `git show` without checking it out); and the benchmark's
+  input cache (small_full), read as data by the bitwise-identity check.
+
+### PL.3/PL.4 implementer: deviations from spec revision 2
+
+- **V4 on degenerate shapes** (`check_out` in `umap_layout.cpp`). An empty `out` (n·d = 0) is accepted
+  whatever its strides and data pointer, and the stride of a length-1 axis is ignored, in the
+  distinct-element test and in the extent. Revision 2's literal rule rejected the 0 x d F-order view
+  (cs = 0) that n = 0 produces, and valid n x 1 or 1 x d views whose length-1 axis has an arbitrary
+  stride. Spec revision 3 adopts this rule. Tests: U13(4) (accepted shapes) and U10 (an n x 1 view with
+  rs = 0 and a 1 x d view with cs = 0 are still rejected).
+- **One extra private header**, `src/visualization/_umap_engine.hpp`. It declares the internal stages the
+  C++ tests call (edge preparation, the schedule step, `batch_gradient`, passes A and B, `inplace_epoch`,
+  the offset helper); §1.4's file list has no place for them.
