@@ -15,6 +15,7 @@ of ACTIONet:
   within-group batch designs.
 """
 
+from ._scale import l1_norm_scale, scale
 from .aggregate import aggregate_anndata, aggregate_matrix, matrix_sums
 from .anndata import (
     anndata_to_matrix,
@@ -34,7 +35,6 @@ from .guide_calling import (
     guide_call_gmm,
     sweep_guide_thresholds,
 )
-from ._scale import l1_norm_scale, scale
 
 __all__ = [
     "aggregate_anndata",

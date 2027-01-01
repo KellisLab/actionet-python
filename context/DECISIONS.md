@@ -2088,6 +2088,34 @@ largest and kept ones at 6e-3 or more, against a threshold of 1e-10.
 
 ---
 
+## Documentation
+
+### Docs site and docstrings (user, 2026-12-31)
+
+**Decision:**
+
+- The docs site stays on MkDocs with Material and mkdocstrings, pinned below MkDocs 2, which drops
+  plugins. The `docs` dependency group (`pip install --group docs`) has what it needs; the C++
+  extension is not built, because mkdocstrings reads the sources statically.
+- `mkdocs build --strict` runs on pull requests and before each deploy from `dev`. It fails for a
+  broken link, for a public name that is on no API page or on two, and for a docstring that breaks
+  `context/DOCSTRING_STYLE.md` (`docs/hooks/api_reference.py`, `docs/hooks/check_docstrings.py`).
+- Docstrings are short and accurate ("trimmed"): what a user needs to call the function and read
+  its results, with guide pages linked for the rest. They are written for users, not maintainers.
+- What a docstring leaves out goes by kind: decisions to this file, a detail of one function to a
+  comment in its body, everything else to `context/MAINTAINER_NOTES.md`.
+- `CHANGELOG.md` is deferred; its entries wait in `context/MAINTAINER_NOTES.md`.
+- The README is a short landing page; installation and the rest live on the docs site. The R to
+  Python mapping stays in `context/MAINTAINER_NOTES.md` until the port covers the R package.
+- The public API is `actionet.__all__` plus `actionet.io.__all__` (10 names). Other names of
+  `actionet.io` stay importable but are not documented.
+- The installation page installs the default branch (`main`).
+
+**Related:** `context/DOCSTRING_STYLE.md`, `context/MAINTAINER_NOTES.md`,
+`plans/DOCS_CLEANUP_FINDINGS.md`, `.github/workflows/docs.yml`.
+
+---
+
 ## Change management
 
 ### Native H5AD backed-I/O boundary

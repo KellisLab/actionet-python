@@ -1,5 +1,6 @@
 """ACTION archetypal analysis subpackage."""
 
+from ._run_action import run_action
 from .archetypes import (
     collect_archetypes,
     compute_archetype_centrality,
@@ -10,7 +11,6 @@ from .archetypes import (
     run_simplex_regression,
     run_spa,
 )
-from ._run_action import run_action
 
 __all__ = [
     "collect_archetypes",
