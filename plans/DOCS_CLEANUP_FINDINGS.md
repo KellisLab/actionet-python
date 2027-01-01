@@ -21,6 +21,9 @@ a regression test in `tests/`.
   `color_slot` reads `colors_actionet`. (PL rewrites `layout_network`.)
 - **`apply_filter` misreads integer arrays when backed**: `np.where(mask)` makes `[0, 1, 2]` keep rows
   1 and 2; in memory they are indexed. A too-short mask is accepted when backed.
+  **Fixed:** when backed, integer arrays are positions, as in memory, and a mask of the wrong
+  length or a position out of range raises `ValueError` (in memory anndata still raises
+  `IndexError`); test `tests/test_subset_anndata.py::TestApplyFilterSelectors`.
 - **`annotate_clusters` silently renames clusters** (`annotation.py:861-864`) when an integer
   clustering has another number of clusters than the specificity columns; the string case raises.
 - **`run_label_propagation` has no "unlabeled" value**: NaN becomes a label of its own and spreads.
@@ -114,7 +117,7 @@ a regression test in `tests/`.
 - correct_batch_effect(groups="auto", group_kwargs={"key_added": ...}) writes the labels (and rewrites a backed file) before the solve; they stay if the correction fails.
 
 ## All findings: preprocessing group
-- apply_filter with integer arrays: backed paths use np.where(mask), so [0, 1, 2] keeps rows 1 and 2; the in-memory path indexes with them. A too-short mask is accepted when backed, IndexError in memory.
+- apply_filter with integer arrays: backed paths use np.where(mask), so [0, 1, 2] keeps rows 1 and 2; the in-memory path indexes with them. A too-short mask is accepted when backed, IndexError in memory. **Fixed** (see Most important).
 - Empty selections are inconsistent: subset_anndata always raises; apply_filter/filter_anndata in memory return 0 x n; backed apply_filter raises only in place without output_file.
 - output_file differs: with inplace=True apply_filter re-points adata to output_file (works from a read-only source), subset_anndata ignores output_file.
 - normalize_anndata with pseudocount != 1: sparse transforms only stored values (zeros stay 0), dense gives log(pc) for zeros.

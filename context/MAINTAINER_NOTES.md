@@ -289,3 +289,5 @@ started.
   Earlier versions had a column for every integer from 0 to the largest label.
 - A `LazyTransform` checks the sums of its sampled cells on every use, not only the first: after
   `X` is normalized in place, the next use raises `ValueError` instead of applying the old scales.
+- `apply_filter` on a backed object reads integer arrays as positions, as in memory (they were
+  taken as a mask), and raises `ValueError` for a mask of the wrong length.

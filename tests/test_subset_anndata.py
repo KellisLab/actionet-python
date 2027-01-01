@@ -356,6 +356,63 @@ class TestSubsetFilterParity:
         backed.file.close()
 
 
+class TestApplyFilterSelectors:
+    """Regression: backed apply_filter read integer arrays as masks and accepted short masks."""
+
+    @staticmethod
+    def _apply(adata, obs_sel, var_sel, mode, tmp_path):
+        if mode == "inplace":
+            actionet.apply_filter(adata, obs_sel, var_sel, inplace=True)
+            return adata
+        if mode == "copy":
+            return actionet.apply_filter(adata, obs_sel, var_sel, inplace=False)
+        return actionet.apply_filter(
+            adata, obs_sel, var_sel, inplace=False, output_file=str(tmp_path / "out.h5ad")
+        )
+
+    @pytest.mark.parametrize("mode", ["inplace", "copy", "output_file"])
+    @pytest.mark.parametrize(
+        "obs_sel",
+        [np.array([0, 1, 2]), np.array([5, 0, 3]), np.array([-1, 4])],
+        ids=["leading", "unordered", "negative"],
+    )
+    def test_integer_positions_match_in_memory(self, tmp_path, mode, obs_sel):
+        adata = _make_test_adata(n_obs=12, n_var=8)
+        var_sel = np.array([1, 0, 6])
+        expected = adata[obs_sel, var_sel].copy()
+
+        backed = _write_backed(adata, str(tmp_path / "source.h5ad"))
+        result = self._apply(backed, obs_sel, var_sel, mode, tmp_path)
+
+        assert list(result.obs_names) == list(expected.obs_names)
+        assert list(result.var_names) == list(expected.var_names)
+        x = result.X[:] if result.isbacked else result.X
+        np.testing.assert_array_equal(
+            sp.csr_matrix(x).toarray(), sp.csr_matrix(expected.X).toarray()
+        )
+        if result.isbacked:
+            result.file.close()
+        if backed.isbacked and backed is not result:
+            backed.file.close()
+
+    @pytest.mark.parametrize("mode", ["inplace", "copy", "output_file"])
+    def test_short_mask_is_refused_when_backed(self, tmp_path, mode):
+        adata = _make_test_adata(n_obs=12, n_var=8)
+        backed = _write_backed(adata, str(tmp_path / "source.h5ad"))
+        short = np.array([True, False, True])
+        with pytest.raises(ValueError, match="obs_mask has length 3, expected 12"):
+            self._apply(backed, short, np.ones(8, dtype=bool), mode, tmp_path)
+        assert backed.shape == (12, 8)
+        backed.file.close()
+
+    def test_out_of_range_position_is_refused_when_backed(self, tmp_path):
+        adata = _make_test_adata(n_obs=12, n_var=8)
+        backed = _write_backed(adata, str(tmp_path / "source.h5ad"))
+        with pytest.raises(ValueError, match="out of bounds"):
+            actionet.apply_filter(backed, np.array([0, 12]), np.ones(8, dtype=bool))
+        backed.file.close()
+
+
 # ---------------------------------------------------------------------------
 # Input validation edge cases
 # ---------------------------------------------------------------------------
