@@ -44,6 +44,7 @@ Revision 4 in detail. The evidence is in `tests/benchmark_results/core_cleanup/P
   - §17.
 - **Unchanged:** every other formula, constant and source. The layouts are unchanged except for `umap` with `approx_pow=True` (see above); the progress header and the parameter record name the optimizer that ran. The implementation was checked bitwise against revision 3's on three graphs, for batch Adam and the in-place mode with `approx_pow=False`, in 2D and 3D, at 1 and 4 threads (parent plan, Results, PL.6).
 - **Also** (§15.2, step 3): `check_arguments`' warning goes through `actionet._warnings.warn`, the package's convention, so it names the line that called into actionet. `stacklevel=3` named the caller of `layout_network`, which is `pipeline.py` for a call from `run_actionet`.
+- **Also** (§15.4, §17): the default `key_added=None` of `layout_network`, which the feature branch took from `dev-core-cleanup` (`128de7b`, merged as `3d297e2`), is recorded. It writes `f"{method}_{n_components}d_{network_key}"`, and the parameter record follows the resolved key.
 
 Revision 3 in detail:
 - **U11** (finding 1): the "within 4 ulp" criterion is replaced. Without fused multiply-add, `y + α·g` is rounded twice, and under cancellation its ulp distance from a once-rounded reference is unbounded. U11 now uses the bound $|\text{out} - \text{ref}| \le 4\epsilon_{\text{mach}}(|y| + |\alpha g|)$, or an exact float replay with contraction off.
@@ -1389,7 +1390,7 @@ The `approx_pow` and `opt_method` entries of the `layout_network` docstring shou
 
 ### 15.4 Outputs and the parameter record
 
-- **`obsm[key_added]`:** the returned float64 `(n_obs, n_components)` C-contiguous array, the same key and dtype as the uwot path.
+- **`obsm[key_added]`:** the returned float64 `(n_obs, n_components)` C-contiguous array, the same key and dtype as the uwot path. `key_added=None`, the default since `dev-core-cleanup` `128de7b` (merged into PL as `3d297e2`), resolves to `f"{method}_{n_components}d_{network_key}"`, the key of `run_actionet`; the record below uses the resolved key.
 - **`uns[f"{key_added}_params"]`** is written by `layout_network` in the same `persist_updates` call as the coordinates (S2).
   - **Raw keys, the same for both engines**, with the caller's arguments as given:
     - `engine`, `network_key`;
@@ -1507,7 +1508,7 @@ PL.5 met all of them (`tests/benchmark_results/core_cleanup/PL_gate/`), and revi
 | `seed` | `0` | int; actionet: a Python or numpy integer (or `bool`) in $[-2^{63}, 2^{64})$, reduced as `operator.index(seed) % 2**64`. Floats and strings raise `TypeError`; out-of-range integers raise `ValueError` | used | used (§10) |
 | `n_threads` | `0` | $\ge 0$ | used | used (§13) |
 | `verbose` | `True` | bool | used | used (§3.7) |
-| `key_added` | `"X_umap"` | str | used | used |
+| `key_added` | `None` | str or `None`: `f"{method}_{n_components}d_{network_key}"` (`dev-core-cleanup` `128de7b`) | used | used |
 | `inplace` | `True` | bool | used | used |
 | (no parameter) | | `ACTIONET_LAYOUT_ATTRACTION_SCALE` environment variable | — | removed in revision 4: no effect, $\eta$ is always 2 (§7.2) |
 

@@ -56,13 +56,19 @@ def _adata(n=N_OBS, seed=0):
     return adata
 
 
+def _default_key(method="umap", n_components=2):
+    """The key of layout_network(key_added=None) on the network "actionet"."""
+    return f"{method}_{n_components}d_actionet"
+
+
 def _layout(adata, engine="actionet", **kwargs):
     kwargs.setdefault("initial_coords", "init")
     kwargs.setdefault("n_epochs", 30)
     kwargs.setdefault("verbose", False)
     kwargs.setdefault("n_threads", 1)
     an.layout_network(adata, engine=engine, **kwargs)
-    return adata.obsm[kwargs.get("key_added", "X_umap")]
+    key = kwargs.get("key_added") or _default_key(kwargs.get("method", "umap"), kwargs.get("n_components", 2))
+    return adata.obsm[key]
 
 
 @pytest.fixture
@@ -250,7 +256,7 @@ def test_verbose_true_prints_the_engine_to_stderr(adata, capfd):
 @pytest.mark.parametrize("batch", [True, False])
 def test_parameter_record_of_the_new_engine(adata, method, batch):
     _layout(adata, method=method, batch=batch, n_epochs=0, learning_rate=0.5)
-    params = adata.uns["X_umap_params"]
+    params = adata.uns[f"{_default_key(method)}_params"]
     resolved = {key for key in params if key.startswith("resolved_")}
     assert set(params) - resolved == SHARED_KEYS
     assert params["engine"] == "actionet" and params["initial_coords"] == "init"
@@ -274,7 +280,7 @@ def test_parameter_record_of_the_new_engine(adata, method, batch):
 
 def test_resolved_values_are_the_engines(adata):
     _layout(adata, a=0.5, b=1.5, n_epochs=12, alpha=0.25)
-    params = adata.uns["X_umap_params"]
+    params = adata.uns[f"{_default_key()}_params"]
     assert (params["resolved_a"], params["resolved_b"], params["resolved_n_epochs"], params["resolved_alpha"]) == (
         0.5, 1.5, 12, 0.25,
     )
@@ -487,7 +493,7 @@ def test_seeds_at_the_ends_of_the_range_round_trip(adata, seed, tmp_path):
     np.testing.assert_array_equal(coords, _layout(adata, seed=seed % 2**64, key_added="X_mod"))
     path = tmp_path / "seed.h5ad"
     adata.write_h5ad(path)
-    assert int(ad.read_h5ad(path).uns["X_umap_params"]["seed"]) == seed
+    assert int(ad.read_h5ad(path).uns[f"{_default_key()}_params"]["seed"]) == seed
 
 
 def test_seeds_change_the_layout(adata):
@@ -552,7 +558,7 @@ def test_in_place_runs_sgd_with_either_opt_method(adata, opt_method):
 
 def test_batch_mode_records_adam(adata):
     _layout(adata, opt_method=" ADAM ")
-    params = adata.uns["X_umap_params"]
+    params = adata.uns[f"{_default_key()}_params"]
     assert params["batch"] is True and params["resolved_opt_method"] == "adam"
 
 

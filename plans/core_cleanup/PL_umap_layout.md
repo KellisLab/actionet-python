@@ -705,8 +705,10 @@ opened, searched or listed; every search named allowed files only.
     `pyproject.toml` (`[tool.scikit-build]`).
   - **Data:** `data/test_adata.h5ad`, a link into the main checkout's data folder, read only as the
     input of the bitwise check's pipeline graph.
-  - **git:** `status`, `log --oneline` and `sparse-checkout list` in both repositories; no history of
-    any path.
+  - **git:** `status`, `log --oneline` and `sparse-checkout list` in both repositories; `fetch` and the
+    merge of `origin/feature/umap-layout` (`3d297e2`) in the parent, with the names of the files it
+    changes (the off-limits paths excluded by pathspec) and its diff of `layout.py` and this plan. No
+    history of any off-limits path.
 
 ### PL.3/PL.4 implementer: deviations from spec revision 2
 
@@ -719,3 +721,31 @@ opened, searched or listed; every search named allowed files only.
 - **One extra private header**, `src/visualization/_umap_engine.hpp`. It declares the internal stages the
   C++ tests call (edge preparation, the schedule step, `batch_gradient`, passes A and B, `inplace_epoch`,
   the offset helper); §1.4's file list has no place for them.
+
+### PL.6 implementer: the three gate decisions (2027-01-01)
+
+Spec revision 4 (`PL_umap_layout_spec.md`, revision history) records the decisions and their evidence.
+- **Changes.** libactionet: `UmapOptimizer`, `UmapLayoutParams::optimizer` and `approx_pow`, the batch
+  SGD pass and step, and the `exp2f`/`log2f` power are removed; `batch_attraction_scale` stays with its
+  default 2. Binding: no `approx_pow`, `opt_method` or `batch_attraction_scale`. `_layout_actionet.py`:
+  no `ACTIONET_LAYOUT_ATTRACTION_SCALE`; `opt_method` is checked before the layout runs (`"sgd"` with
+  `batch=True` raises `ValueError`); `approx_pow` is ignored without a warning; the record gains
+  `resolved_opt_method` and loses `resolved_batch_attraction_scale`; `check_arguments` warns through
+  `actionet._warnings.warn`.
+- **Bitwise check** (scratch script; build without uwot, macOS arm64). Before the change, at the clean
+  build of parent `f34a1b5` and libactionet `444e061`, 108 layouts were saved through `layout_network`:
+  - three graphs: U14's ring of clusters (n = 1000, random init), the Python tests' random graph
+    (n = 300), and the network `run_actionet` builds on `data/test_adata.h5ad` (6790 cells, 1.2 million
+    stored entries, footprint init);
+  - every method, 2D and 3D, seeds 0 and 7, `approx_pow=False`: batch Adam at 1 and 4 threads, and the
+    in-place mode at 1 thread.
+
+  After the change, the same 108 calls with `approx_pow=False` and with `approx_pow=True` (216 runs) give
+  arrays bitwise equal to the saved ones, and their records have `resolved_opt_method` ("adam" or "sgd")
+  and no attraction key. Batch output is bitwise equal at 1 and 4 threads in all 36 pairs. With the
+  default `approx_pow=True`, `umap` layouts differ from the gate's, which used the approximate power.
+- **Tests.** `ctest` in the build without uwot: 25 of 25 (`test_umap_layout`: 52 checks). The engine
+  files and their test compile without a diagnostic under `-Wall -Wextra -Wpedantic` (the one warning is
+  in Armadillo's `config.hpp`). `pytest tests -q -m "not benchmark"` in the clean room, after the merge
+  of `feature/umap-layout` (`3d297e2`, the default layout key `f"{method}_{n_components}d_{network_key}"`):
+  3230 passed, 32 skipped, none failed.
