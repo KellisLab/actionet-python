@@ -263,8 +263,10 @@ def layout_network(
     else:
         from . import _layout_actionet
 
+        # Before the SVD initialization below, so that bad arguments cost nothing.
         _layout_actionet.check_arguments(
-            method=method, pcg_rand=pcg_rand, rng_type=rng_type, grain_size=grain_size, ai=ai, aj=aj
+            method=method, pcg_rand=pcg_rand, rng_type=rng_type, grain_size=grain_size, ai=ai, aj=aj,
+            opt_method=opt_method, batch=batch,
         )
 
     from ..tools.anndata import require_copyable, resolve_network

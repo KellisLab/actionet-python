@@ -552,12 +552,6 @@ def test_check_arguments_checks_the_optimizer():
             _layout_actionet.check_arguments(**base, opt_method=None, batch=batch)
 
 
-# layout_network does not pass opt_method and batch to check_arguments yet, so its SVD init runs before
-# compute_layout raises. Remove the marker once it does: the test then passes (strict).
-@pytest.mark.xfail(
-    raises=AssertionError, strict=True,
-    reason="layout.py does not pass opt_method and batch to _layout_actionet.check_arguments yet",
-)
 @pytest.mark.parametrize(
     "opt_method, batch, error", [("sgd", True, ValueError), ("adamw", False, ValueError), (None, True, TypeError)]
 )
