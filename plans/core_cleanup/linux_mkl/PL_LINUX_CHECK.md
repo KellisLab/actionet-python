@@ -17,6 +17,12 @@ there:
 comparisons: uwot on the same branch (`engine="uwot"`, the default). The machine of the P8 and P9 checks: a Xeon 8581C with 24 cores
 and 48 threads.
 
+Results and work files go to:
+
+```bash
+RESULTS=/data/actionet_pl_check/results; WORK=/data/actionet_pl_check/work; mkdir -p $RESULTS $WORK
+```
+
 ## 1. Builds and suites
 
 In each build:
@@ -39,12 +45,22 @@ pytest tests -q -m "not benchmark"                  # the requires_uwot tests ar
 Expected: no failure, and no compiler warning in the new files (`src/libactionet/src/visualization/umap_*`, `_umap_*`,
 `src/actionet/bindings/wp_layout_umap.cpp`). `test_umap_layout` includes the 1, 2, 4 and 8-thread bitwise checks.
 
+The goldens of the new engine (`layout_actionet`, `colors_actionet`) were captured on macOS; on Linux they are `soft:T2`,
+so a difference shows as an xfail, not a failure. Record their tiers:
+
+```bash
+python tests/core_cleanup/capture_goldens.py --dataset synthetic_small --steps layout_actionet,colors_actionet --out $WORK/g_linux
+python tests/core_cleanup/capture_goldens.py --classify $WORK/g_linux tests/core_cleanup/goldens
+```
+
+With the Procrustes errors of the classification, the portable tier of these steps in `tolerances.yaml` is set after
+this check.
+
 ## 2. Quality, speed, memory and determinism
 
 With the gate's script and one input cache per dataset, built once and shared by both engines:
 
 ```bash
-RESULTS=/data/actionet_pl_check/results; WORK=/data/actionet_pl_check/work; mkdir -p $RESULTS $WORK
 export ACTIONET_ATLAS_H5AD=/data/tau_project/tmp/adata_agg_ALL_fil.h5ad   # read only
 python tests/benchmark_layout_quality.py --engines uwot,actionet \
     --datasets small_full,scale_subset_25k,scale_subset_200k --threads 1,4,16,48 --seeds 0,1,2 \
@@ -80,6 +96,21 @@ in every cell (on macOS the ratio was 0.55-0.86).
 The attraction factor is not measured again: at the gate, the default of 2 stayed within 0.0023 of uwot in every quality row,
 and 1 left less slack (+0.0064 against +0.0094). PL.6 removes the switch.
 
+## 3b. Epochs of the atlas
+
+`run_actionet` runs 200 epochs in 2D with the new engine, because 100 left the 200k layout unconverged (label purity 0.960
+against 0.998). The atlas has 7x more cells; check that 200 are enough there:
+
+```bash
+for e in 200 400; do
+  python tests/benchmark_layout_quality.py --engines actionet --datasets atlas --threads 48 --seeds 0 --epochs $e \
+      --out $RESULTS/pl_linux_atlas_e$e --coords-dir $WORK/pl_coords_e$e --cache-dir $WORK/pl_cache
+done
+```
+
+If 400 is clearly better than 200 (label purity or trustworthiness by more than about 0.005), the default needs a rule
+by size; send both summaries.
+
 ## 4. Across platforms
 
 The random stream is the same on every platform, but floating-point results may differ across compilers and CPUs. Compare the
@@ -92,6 +123,7 @@ Procrustes error and the metric differences; T2 is the expectation, not T0.
 
 - `build_info()` of each build;
 - the test summaries;
-- the `summary.md` files of step 2, and the timing table of step 3;
+- the `summary.md` files of step 2, the timing table of step 3, and the two atlas summaries of step 3b;
+- the classification of the new goldens (step 1);
 - the comparison of step 4;
 - any compiler warning in the new files.
