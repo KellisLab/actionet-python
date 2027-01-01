@@ -1,0 +1,5 @@
+# Commits that only reformat. GitHub's blame view skips them; for git blame, run once per clone:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# ruff check --fix on src/actionet (2027-01-01)
+e80a1efc12f4cda2fdb75e6d585c656c703b5dea

@@ -156,7 +156,7 @@ cleanup". Items below without a mark are open, and minor.
 - get_feature_abundance and plot_qc_violin(features=...) fail with a numpy array or pandas Index (features == "all" is ambiguous); lists work. **Fixed.**
 - plot_umap_interactive with RGB colors (default color_slot after run_actionet) makes one trace and legend entry per distinct color: 5000 cells -> 4999 traces, 4.6 s (**Fixed**, see Most important). Continuous NaN values ignore na_color.
 - plot_qc_violin* with several arrays in keys raises TypeError (result dict keyed by arrays). **Fixed.**
-- compute_node_colors raises IndexError on scipy sparse arrays (csr_array); only sp.spmatrix is checked. Open until PL is merged (`layout.py`).
+- compute_node_colors raises IndexError on scipy sparse arrays (csr_array); only sp.spmatrix is checked. **Fixed.**
 - QC with lazy_transform densifies each block: chunk_size x genes x 8 B (about 2.2 GB at 8192 x 33k), for features="all" and the total pass of fraction/percent/ratio. **Fixed.**
 - Unknown palette names fall back to tab20 silently; order="random" is not seeded; with lets-plot vmin/vmax only clip (raster and Plotly fix the range); missing group labels become "nan" (features path) or "NA" (keys path); a missing groupby is reported only after the full pass.
 - plot_feature_expression: missing features warn only in imputed modes; "No features found in 'features_use'" is misleading with features_use=None; imputed modes always print impute_features progress (no verbose); the raster single_plot grid draws every feature twice; the 3D fallback is hard-coded to umap_3d_actionet.

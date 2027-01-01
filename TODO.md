@@ -32,13 +32,11 @@
 
 
 ## From the docs cleanup
-Fixed on branch `core-cleanup/docs-findings`, except for what is listed here. Minor open items are in
+Fixed, except for what is listed here. Minor open items are in
 `plans/DOCS_CLEANUP_FINDINGS.md` (those without a mark); the layout items are in
 `plans/core_cleanup/PL_umap_layout.md`.
-* After PL is merged
-  * `compute_node_colors` fails on `csr_array`: `sp.issparse` instead of `isinstance(obj, sp.spmatrix)`.
-  * About 790 ruff findings in `src/actionet` (mostly `Optional`/`Union` and import order):
-    `ruff check --fix` in one commit, listed in `.git-blame-ignore-revs`.
+* 64 ruff findings in `src/actionet` that have no safe automatic fix (mostly broad `except`,
+  closures in loops and style).
 * `annotate_archetypes(labels=...)` with missing labels: `TypeError`, or NaN as a category.
 * PerturbseqPipeline: `plans/PERTURBSEQ_PIPELINE_UPDATES.md`
 * Docs, deferred by the user
