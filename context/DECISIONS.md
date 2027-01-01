@@ -1515,8 +1515,9 @@ tier is T2 (it was `report`).
   (`plans/core_cleanup/PL_umap_layout_spec.md`) and not derived from uwot. uwot stays intact, the default and
   selectable until the new engine has been used in real work; there is no default flip before it is removed. The
   maintainer's sign-off starts the removal (PL Stage 3), with no fixed checklist; `PL_FIELD_TESTS.md` is the record.
-- The branch `feature/umap-layout` is for internal testing and does not ship before uwot is removed. Licensing work
-  (notices, `license-files`) waits until then.
+- Stage 1 was built on `feature/umap-layout` and merged into `dev-core-cleanup` on 2027-01-01 (user), before uwot's removal,
+  because other branches build on it. uwot stays the default there, and no release ships before uwot is removed. Licensing
+  work (notices, `license-files`) waits until then.
 - The build option `LIBACTIONET_WITH_UWOT` (default `ON`) leaves uwot out when `OFF`; `build_info()["layout_engines"]`
   lists the engines of a build. The private switch `ACTIONET_LAYOUT_ENGINE` opts in without code changes
   (`context/MAINTAINER_NOTES.md`).

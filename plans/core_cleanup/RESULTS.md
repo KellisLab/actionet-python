@@ -2772,8 +2772,8 @@ Changelog:
 
 - Branch `feature/umap-layout` in both repos; the engine was written in a clean-room clone on `feature/umap-layout-impl`.
   Plan: [PL_umap_layout.md](PL_umap_layout.md); spec: [PL_umap_layout_spec.md](PL_umap_layout_spec.md) (revision 4); decision:
-  `context/DECISIONS.md`, "A second layout engine beside uwot" (draft, D24). Not merged into `dev-core-cleanup`: it merges after
-  uwot is removed (Stage 3).
+  `context/DECISIONS.md`, "A second layout engine beside uwot" (draft, D24). Merged into `dev-core-cleanup` after Stage 1 (user,
+  2027-01-01), because other branches build on it; uwot stays the default, and Stage 3 removes it.
 - Machine: macOS arm64 (M4 Pro, 14 CPUs, 48 GB), Apple Clang, Accelerate, LLVM OpenMP. Linux: [linux_mkl/PL_LINUX_CHECK.md](linux_mkl/PL_LINUX_CHECK.md),
   not run yet.
 - Evidence: `tests/benchmark_results/core_cleanup/PL_reference/` (uwot, PL.1), `PL_gate/` (PL.5, with its addendum) and

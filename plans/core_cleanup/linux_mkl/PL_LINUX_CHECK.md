@@ -13,8 +13,8 @@ there:
    is at or below about 13 GB.
 4. **Quality and speed at full size**, against uwot on the same inputs.
 
-**Branch:** `feature/umap-layout` in both repos. It must be pushed first; every push needs the maintainer's approval. Base for
-comparisons: uwot on the same branch (`engine="uwot"`, the default). The machine of the P8 and P9 checks: a Xeon 8581C with 24 cores
+**Branch:** `dev-core-cleanup` in both repos, which has Stage 1 since 2027-01-01 (`feature/umap-layout` has the same code). Base
+for comparisons: uwot on the same branch (`engine="uwot"`, the default). The machine of the P8 and P9 checks: a Xeon 8581C with 24 cores
 and 48 threads.
 
 Results and work files go to:

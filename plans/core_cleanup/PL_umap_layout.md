@@ -1,9 +1,10 @@
 # PL - An independent UMAP layout beside uwot (feature branch; uwot removed later)
 
-**Status (2027-01-01):** Stage 1 near its end. The PL.5 gate passed on macOS and the maintainer
-signed off on internal use (2027-01-01); PL.6 is in progress, with the defaults decided after the
-gate ("PL.6 defaults"). Open in Stage 1: the Linux check ([PL_LINUX_CHECK.md](linux_mkl/PL_LINUX_CHECK.md)),
-which needs the branch pushed.
+**Status (2027-01-01):** Stage 1 done on macOS and **merged into `dev-core-cleanup`** (user,
+2027-01-01: other branches build on it). The PL.5 gate passed and the maintainer signed off on
+internal use; PL.6 is done, with the defaults decided after the gate ("PL.6 defaults"). uwot stays
+the default, and no release ships before it is removed. Open in Stage 1: the Linux check
+([PL_LINUX_CHECK.md](linux_mkl/PL_LINUX_CHECK.md)). Stages 2 and 3 continue from `dev-core-cleanup`.
 
 **Status (2026-12-31):** Stage 1 started. On 2026-12-31 the user restructured PL from a replacement
 into a feature. The new engine is built on its own branch and runs beside uwot. uwot stays intact, is
@@ -14,8 +15,10 @@ the code base and when uwot leaves ("What changed on 2026-12-31").
 
 **Repos:** both. `actionet-r` is untouched until Stage 3.
 **Branches:** `feature/umap-layout` in both repos, from the `dev-core-cleanup` tips (parent `2c7c20d`,
-libactionet `ccd4325`). It merges `dev-core-cleanup` in from time to time and merges back only after
-Stage 3. The clean-room work happens on `feature/umap-layout-impl` ("Working setup").
+libactionet `ccd4325`). It merged `dev-core-cleanup` in from time to time, and Stage 1 was merged back
+into `dev-core-cleanup` on 2027-01-01 (user), before Stage 3 as first planned, because other branches
+build on it. Later work (Stage 2 fixes, Stage 3) starts from `dev-core-cleanup`. The clean-room work
+happens on `feature/umap-layout-impl` ("Working setup").
 **Depends on:** P3 only:
 - `ExecutionPolicy`, `parallel_for_safe` / `ParallelGuard`, cancellation (`core/parallel.hpp`);
 - `SparseView` / `DenseView` (`core/views.hpp`);
@@ -34,7 +37,7 @@ Line numbers below were taken at parent `2c7c20d` and libactionet `ccd4325`. Re-
 | 0 | D17 (oriented color SVD) and D15 (pip-h5py CI leg) | own topic branches into `dev-core-cleanup` | merged there; the feature branch picks them up |
 | 1 | The new engine, opt-in: PL.1-PL.6 | `feature/umap-layout` | the PL.5 gate and your sign-off for internal use |
 | 2 | Field testing | `feature/umap-layout`, installs for internal users | your sign-off to remove uwot |
-| 3 | Removal of uwot, licensing, R adoption: PL.7 | `feature/umap-layout` | merge into `dev-core-cleanup` |
+| 3 | Removal of uwot, licensing, R adoption: PL.7 | a topic branch from `dev-core-cleanup` | merge into `dev-core-cleanup` |
 
 ## Goal
 
@@ -638,7 +641,7 @@ The branch merges `dev-core-cleanup` in from time to time. The maintainer's sign
 - **`actionet-r`:** the pin move (item `r-adoption` of the program plan), the glue switch in
   `wr_visualization.cpp` and `r_visualization.R`, and regenerated `RcppExports`.
 - The final `DECISIONS.md` entry, "UMAP layout implemented in libactionet". Then merge into
-  `dev-core-cleanup`.
+  `dev-core-cleanup` (Stage 1 is there since 2027-01-01).
 
 ---
 
@@ -695,7 +698,8 @@ The numbers are in [RESULTS.md](RESULTS.md), "PL - A second layout engine beside
 - **PL.6:** the defaults above ("PL.6 defaults"), spec revision 4, goldens `layout_actionet` and `colors_actionet`, the
   `layout_network` docstring, draft D24 entries, the R notes, [PL_FIELD_TESTS.md](PL_FIELD_TESTS.md). The gate on the final
   engine passes again (smallest slack +0.0090).
-- **Open in Stage 1:** the push of both branches (needs approval) and the Linux check.
+- **Merged** into `dev-core-cleanup` in both repos and pushed with `feature/umap-layout` (user, 2027-01-01).
+- **Open in Stage 1:** the Linux check.
 - **Follow-ups (not blocking):** balance of the pass-B schedule; scratch memory for layouts of other than 2 or 3 dimensions;
   in-place speed (only if field tests use it); the portable tier of the new goldens after the Linux check; a `.gitignore`
   exception for `tests/benchmark_results/` (results are added with `-f`).

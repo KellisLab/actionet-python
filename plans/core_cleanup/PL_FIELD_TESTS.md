@@ -6,7 +6,8 @@ is what that sign-off rests on; there is no fixed checklist.
 
 ## Opting in
 
-On a build of `feature/umap-layout` (`an.build_info()["layout_engines"]` lists `"actionet"`):
+On a build of `dev-core-cleanup` since 2027-01-01, or of `feature/umap-layout` (`an.build_info()["layout_engines"]` lists
+`"actionet"`):
 
 ```bash
 export ACTIONET_LAYOUT_ENGINE=actionet   # every layout_network and run_actionet call
@@ -48,5 +49,5 @@ points, a flat 3D layout, errors and warnings, time and memory.
 |---|---|---|---|---|---|---|---|
 | | | | | | | | |
 
-Issues go to the PL plan's Stage 2 section; fixes come from a clean-room agent on
-`feature/umap-layout-impl`.
+Issues go to the PL plan's Stage 2 section; fixes to the engine come from a clean-room agent, on a
+`feature/umap-layout-impl` branch taken from `dev-core-cleanup`.
