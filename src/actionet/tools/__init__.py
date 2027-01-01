@@ -3,18 +3,19 @@
 This subpackage collects the "everyday" helpers used across the rest
 of ACTIONet:
 
-- :mod:`scale` — :func:`scale`, :func:`l1_norm_scale`.
-- :mod:`aggregate` — :func:`aggregate_matrix`, :func:`aggregate_anndata`,
-  :func:`matrix_sums`.
-- :mod:`anndata` — :func:`anndata_to_matrix`, :func:`resolve_network`,
-  :func:`norm_method_to_int`, :func:`as_plain_labels`.
-- :mod:`guide_calling` — fit-first per-guide 2-component GMM guide-RNA
+- `_scale`: `scale`, `l1_norm_scale`.
+- `aggregate` — `aggregate_matrix`, `aggregate_anndata`,
+  `matrix_sums`.
+- `anndata` — `anndata_to_matrix`, `resolve_network`,
+  `norm_method_to_int`, `as_plain_labels`, `label_array`.
+- `guide_calling` — fit-first per-guide 2-component GMM guide-RNA
   calling for perturb-seq (cells x guides).
-- :mod:`batch_correction` — orthogonalization-based batch-effect and
+- `batch_correction` — orthogonalization-based batch-effect and
   basal-expression correction on ACTIONet reductions, including
   within-group batch designs.
 """
 
+from ._scale import l1_norm_scale, scale
 from .aggregate import aggregate_anndata, aggregate_matrix, matrix_sums
 from .anndata import (
     anndata_to_matrix,
@@ -34,7 +35,6 @@ from .guide_calling import (
     guide_call_gmm,
     sweep_guide_thresholds,
 )
-from .scale import l1_norm_scale, scale
 
 __all__ = [
     "aggregate_anndata",

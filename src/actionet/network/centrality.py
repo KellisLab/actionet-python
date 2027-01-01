@@ -1,6 +1,5 @@
 """Network centrality measures (coreness, PageRank, and label-aware variants)."""
 
-import warnings
 from typing import Literal, Optional, Tuple, Union
 
 import numpy as np
@@ -8,6 +7,7 @@ import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
 
+from .._warnings import warn
 from .. import _core
 from ..io.persist import persist_updates
 
@@ -30,11 +30,10 @@ def _encode_labels(raw_labels, n_cells: int) -> Tuple[np.ndarray, np.ndarray, in
     assignments[~missing] = dense_codes
     n_missing = int(missing.sum())
     if n_missing:
-        warnings.warn(
+        warn(
             f"{n_missing} of {n_cells} cells have a missing label; they get centrality 0 "
             "and are excluded from every label group.",
             UserWarning,
-            stacklevel=3,
         )
     return assignments, missing, n_groups
 
@@ -52,62 +51,77 @@ def compute_network_centrality(
     return_raw: bool = False,
     inplace: bool = True,
 ) -> Optional[Union[AnnData, np.ndarray]]:
-    """Compute network centrality scores.
-
-    Supports global measures (coreness, PageRank) and label-aware local
-    variants (local coreness, local PageRank).
-
-    For the local variants, ``labels`` (an ``obs`` key, or an array with one
-    entry per node) defines the groups. ``local_coreness`` is the coreness of
-    each node within the subgraph induced by its group, scaled by the group's
-    standard deviation. Cells with a missing label (NaN/None) get centrality 0,
-    belong to no group, and are excluded from every induced subgraph; a
-    ``UserWarning`` reports how many there are.
+    """Score the centrality of each cell in the cell network.
 
     Parameters
     ----------
     X : AnnData or scipy.sparse.spmatrix
-        Annotated data matrix containing a precomputed network in
-        ``X.obsp[network_key]``, or a square sparse adjacency matrix directly.
-        When a sparse matrix is passed, the raw centrality array is always
-        returned and ``network_key``, ``key_added``, ``return_raw``, and
-        ``inplace`` are ignored.
-    algorithm : {"coreness", "pagerank", "local_coreness", "local_pagerank"}, default "coreness"
-        Centrality measure to compute.
-    labels : str, array-like, or None, default None
-        Group labels required for ``"local_coreness"`` and ``"local_pagerank"``.
-        Can be an ``X.obs`` column name (when ``X`` is AnnData) or a 1D array
-        with one entry per node.
-    alpha : float, default 0.9
-        Damping factor for PageRank variants (clipped to ``[0.0, 0.99]``).
-    max_iter : int, default 5
-        Maximum diffusion iterations for PageRank variants.
-    tol : float, default 1e-8
-        Convergence tolerance for PageRank variants.
-    n_threads : int, default 0
-        Number of threads (0 = auto).
-    network_key : str, default "actionet"
-        Key in ``X.obsp`` containing the network (AnnData input only).
-    key_added : str or None, default None
-        Key in ``X.obs`` to store the centrality vector. Defaults to
-        ``f"{algorithm}_{network_key}"``.
-    return_raw : bool, default False
-        If ``True``, return the 1D centrality array directly without modifying
-        ``X`` (``inplace`` is ignored).
-    inplace : bool, default True
-        If ``True``, modify ``X`` in place and return ``None``. If ``False``,
-        return a modified copy. ``False`` is not supported for backed AnnData
-        unless ``return_raw=True``; use ``inplace=True`` or ``X.to_memory()``.
+        Cells x genes with the network in `X.obsp[network_key]`, in memory or backed; or the
+        network itself, cells x cells, in which case the scores are returned.
+    algorithm : str
+        One of `"coreness"`, `"pagerank"`, `"local_coreness"` or `"local_pagerank"`.
+        Centrality. `"coreness"`: the k-core number of the cell, from the edges without their
+        weights. `"pagerank"`: PageRank with the network normalized by column sums; the scores
+        sum to 1. The local versions score the cells within each group of `labels` (see Notes).
+    labels : str or numpy.ndarray or None
+        Local algorithms only: groups of the cells, a column of `X.obs` or an array with one
+        label per cell. Cells with a missing label get `0`.
+    alpha : float
+        PageRank only: damping factor, clipped to [0, 0.99]; the restart probability is
+        `1 - alpha`.
+    max_iter : int
+        PageRank only: largest number of diffusion steps after the first; diffusion stops
+        earlier once a step changes the scores by less than `tol`.
+    tol : float
+        PageRank only: tolerance of the early stop (see `max_iter`).
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    network_key : str
+        Key of the cell network in `X.obsp`, from [`build_network`][actionet.build_network].
+    key_added : str or None
+        Key of the results (see Returns). `None` uses `f"{algorithm}_{network_key}"`.
+    return_raw : bool
+        Return the scores instead of writing them into `X`; `inplace` is then ignored.
+    inplace : bool
+        Write the results into `X`. If `False`, write them into a copy and return it; not
+        available for a backed `X`.
 
     Returns
     -------
-    None
-        When ``X`` is AnnData, ``inplace=True``, and ``return_raw=False``.
-    AnnData
-        Modified copy of ``X`` when ``inplace=False`` and ``return_raw=False``.
-    np.ndarray
-        1D array of centrality scores (length ``n_nodes``) when
-        ``return_raw=True`` or when ``X`` is a sparse matrix.
+    AnnData, numpy.ndarray or None
+        The scores, one per cell (int32 for `"coreness"`, float64 otherwise), if `X` is a matrix
+        or `return_raw=True`; a copy with the results if `inplace=False`; otherwise `None`.
+        Results are written to:
+
+        - `X.obs[key_added]`: the score of each cell.
+
+        For a backed `X` the results are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
+
+    Raises
+    ------
+    ValueError
+        For an unknown `algorithm`, or a local algorithm without `labels`; if `X.obsp` has no
+        `network_key` or `X.obs` no `labels`; if `X` is a view of a backed object, or a backed
+        `X` was opened read-only; if `inplace=False` for a backed `X`.
+
+    Warns
+    -----
+    UserWarning
+        If some cells have a missing label (local algorithms).
+
+    See Also
+    --------
+    - [`build_network`][actionet.build_network]: Build the cell network.
+    - [`compute_network_diffusion`][actionet.compute_network_diffusion]: Diffuse scores over the
+      network.
+
+    Notes
+    -----
+    `"local_coreness"` is the coreness of a cell in the network of its group alone, divided by
+    the standard deviation of the coreness in that group. `"local_pagerank"` runs one PageRank
+    per group, restarted from the cells of the group and divided by its largest score; a cell
+    gets the score of its own group.
     """
     valid_algorithms = {"coreness", "pagerank", "local_coreness", "local_pagerank"}
     if algorithm not in valid_algorithms:
@@ -115,11 +129,12 @@ def compute_network_centrality(
             f"Invalid algorithm '{algorithm}'. Must be one of {sorted(valid_algorithms)}."
         )
 
+    from ..tools.anndata import label_array, require_copyable, resolve_network
+
     is_anndata = isinstance(X, AnnData)
 
     if is_anndata:
-        from ..tools.anndata import require_copyable, resolve_network
-        require_copyable(X, inplace or return_raw, "compute_network_centrality")
+        require_copyable(X, inplace, "compute_network_centrality", return_raw=return_raw)
         G = resolve_network(X, network_key)
     else:
         G = X
@@ -148,7 +163,7 @@ def compute_network_centrality(
                 raise ValueError(f"Labels column '{labels}' not found in adata.obs.")
             raw_labels = X.obs[labels].values
         else:
-            raw_labels = np.asarray(labels)
+            raw_labels = label_array(labels)
         if algorithm in ("local_coreness", "local_pagerank"):
             assignments, missing, n_groups = _encode_labels(raw_labels, n_cells)
 
@@ -194,8 +209,11 @@ def compute_network_centrality(
             col_max = scores.max(axis=0)
             col_max[col_max == 0] = 1.0
             scores /= col_max
-            centrality = scores.max(axis=1)
-            centrality[missing] = 0.0
+            # The score of the cell's own group. networkCentrality() of actionet-r takes the largest
+            # score over all groups.
+            centrality = np.zeros(n_cells, dtype=np.float64)
+            labeled = np.flatnonzero(~missing)
+            centrality[labeled] = scores[labeled, assignments[labeled]]
 
     centrality = centrality.ravel()
 

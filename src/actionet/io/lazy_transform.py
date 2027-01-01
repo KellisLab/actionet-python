@@ -16,22 +16,59 @@ from .operator import _backed_group_path
 
 
 class LazyTransform:
-    """Reusable lazy logcount transform state for backed matrix operators.
+    """Log-normalization of a backed `X`, applied to each value as it is read from the file.
 
-    The backed operators apply it exactly: each value read from the file becomes
-    ``log1p(row_scale * x) / ln(log_base)`` in double precision, and zeros stay
-    zero. Results equal those on data normalized with
-    :func:`~actionet.normalize_anndata` (``dtype_out="float64"``) to about
-    ``1e-12`` relative.
+    Passed as `lazy_transform` to a function such as [`reduce_kernel`][actionet.reduce_kernel],
+    it makes the function compute on `log1p(x * target_sum / s) / ln(log_base)` for every value
+    `x` of a cell whose values in the file sum to `s`, without a normalized copy of the matrix.
+    Zeros stay zero. Creating the transform reads the file once, for the sums of the cells.
+
+    [`create_lazy_transform`][actionet.create_lazy_transform] creates one as well, and can record
+    its parameters in `adata.uns`. The parameters `target_sum`, `log_base`, `pseudocount` and
+    `key` are attributes of the same names.
+
+    Parameters
+    ----------
+    adata : AnnData
+        A backed object, not a view. Its `X` is used; layers are not supported.
+    target_sum : float
+        Sum of the values of every cell after scaling.
+    log_base : float or None
+        Base of the logarithm. `None` uses the natural logarithm.
+    pseudocount : float
+        Added before the logarithm. Only `1` is supported.
+    key : str or None
+        Name of the transform, recorded as `lazy_transform_key` in the `uns` parameter records
+        of the reductions and corrections computed with it.
+    backed_chunk_size : int
+        Largest number of rows read at a time to sum the cells of a dense matrix. A sparse
+        matrix is summed in one pass over its stored values.
+    validation_samples : int
+        Number of cells, evenly spaced, whose sums are checked against the file each time the
+        transform is used.
+
+    Attributes
+    ----------
+    row_scale_factors : numpy.ndarray
+        Factor of each cell, `target_sum` divided by its sum (`0` for a cell whose sum is `0`).
+
+    Raises
+    ------
+    ValueError
+        If `adata` is not backed; if `target_sum` or `log_base` is not positive, `log_base` is
+        `1`, or `pseudocount` is not `1`.
 
     Notes
     -----
-    ``LazyTransform`` operates exclusively on ``.X``, the only matrix that
-    AnnData leaves on disk in backed mode.  It loads the layers into memory.
+    Results agree with those on the same data normalized by
+    [`normalize_anndata`][actionet.normalize_anndata] with `dtype_out="float64"`, up to rounding
+    ([lazy transforms][lazy-transforms]).
 
-    Create instances with :func:`create_lazy_transform`, which optionally
-    writes reconstruction parameters to ``adata.uns[key_added]`` so the
-    transform can be recreated identically after reopening the file.
+    A transform belongs to the matrix it was created for. A function that uses it raises
+    `ValueError` for the matrix of another file, if the matrix now has another shape, dtype or
+    number of stored values (after a subset, for example), or if the sums of the sampled cells
+    changed (after [`normalize_anndata`][actionet.normalize_anndata], for example). A change of
+    other cells only is not detected: create a new transform after `X` changed.
     """
 
     def __init__(
@@ -51,15 +88,21 @@ class LazyTransform:
             raise ValueError("`validation_samples` must be > 0.")
 
         _validate_lazy_transform_params(
-            lazy_target_sum=target_sum,
-            lazy_log_base=log_base,
-            lazy_pseudocount=pseudocount,
+            target_sum=target_sum,
+            log_base=log_base,
+            pseudocount=pseudocount,
         )
 
         source = MatrixSource(adata, layer=None)
         if not source.is_backed:
             raise ValueError(
                 "Lazy logcount transform is supported only for backed AnnData inputs."
+            )
+        if adata.is_view:
+            raise ValueError(
+                "A lazy transform cannot be created for a view of a backed AnnData: no function reads a "
+                "view with it. Subset the file with subset_anndata(), or make the view an object of its "
+                "own with materialize_backed()."
             )
 
         chunk_size = int(max(1, backed_chunk_size))
@@ -86,13 +129,11 @@ class LazyTransform:
 
         # Validation state used by downstream operators.
         # Always "/X": LazyTransform is restricted to .X (AnnData backed limitation).
-        self.source_group_path = _backed_group_path(None)
-        self.source_shape = (int(source.n_obs), int(source.n_vars))
-        self.matrix_fingerprint = _matrix_fingerprint(source)
-        self.validation_row_indices = np.ascontiguousarray(sample_indices, dtype=np.int64)
-        self.validation_row_sums = np.ascontiguousarray(sample_row_sums, dtype=np.float64)
-
-        self._validated = False
+        self._source_group_path = _backed_group_path(None)
+        self._source_shape = (int(source.n_obs), int(source.n_vars))
+        self._matrix_fingerprint = _matrix_fingerprint(source)
+        self._validation_row_indices = np.ascontiguousarray(sample_indices, dtype=np.int64)
+        self._validation_row_sums = np.ascontiguousarray(sample_row_sums, dtype=np.float64)
 
 
 def create_lazy_transform(
@@ -104,54 +145,73 @@ def create_lazy_transform(
     key_added: Optional[str] = None,
     backed_chunk_size: int = 8192,
     validation_samples: int = 16,
-) -> "LazyTransform":
-    """Create and initialize a reusable lazy transform for a backed matrix source.
+) -> LazyTransform:
+    """Create a log-normalization of a backed `X` that is applied as the matrix is read.
+
+    Pass the result as `lazy_transform` to the functions that take one, such as
+    [`reduce_kernel`][actionet.reduce_kernel] and [`run_svd`][actionet.run_svd]: they then compute
+    on `log1p(x * target_sum / s) / ln(log_base)` for every value `x` of a cell whose values in
+    the file sum to `s`, without a normalized copy of the matrix. Creating the transform reads the
+    file once, for the sums of the cells. See [`LazyTransform`][actionet.LazyTransform].
 
     Parameters
     ----------
     adata : AnnData
-        Backed AnnData object whose ``.X`` will be transformed on-the-fly.
-        Must be in backed (HDF5-streamed) mode.
+        A backed object, not a view. Its `X` is used; layers are not supported.
     target_sum : float
-        Per-cell normalization target (library-size scaling denominator).
+        Sum of the values of every cell after scaling.
     log_base : float or None
-        Logarithm base for the log1p step.  ``None`` uses natural log.
+        Base of the logarithm. `None` uses the natural logarithm.
     pseudocount : float
-        Pseudocount added before taking the log (currently only 1.0 is supported).
+        Added before the logarithm. Only `1` is supported.
     key_added : str or None
-        If provided, writes a plain dict of reconstruction parameters to
-        ``adata.uns[key_added]``.  This dict contains everything needed to
-        recreate an identical :class:`LazyTransform` after reopening the file:
-        ``target_sum``, ``log_base``, ``pseudocount``, ``backed_chunk_size``,
-        ``validation_samples``, and ``source_fingerprint`` (for verification).
-        The :class:`LazyTransform` object itself is **not** stored in ``.uns``
-        because it is not HDF5-serializable.
+        Key in `adata.uns` for the parameters of the transform (see Returns). It is also
+        recorded as `lazy_transform_key` in the `uns` parameter records of the reductions and
+        corrections computed with it. `None` writes nothing.
     backed_chunk_size : int
-        Row chunk size used when computing per-cell row sums during init.
-        Must be > 0.
+        Largest number of rows read at a time to sum the cells of a dense matrix. A sparse
+        matrix is summed in one pass over its stored values.
     validation_samples : int
-        Number of rows sampled for fingerprint validation at operator time.
-        Must be > 0.
+        Number of cells, evenly spaced, whose sums are checked against the file each time the
+        transform is used.
 
     Returns
     -------
     LazyTransform
-        Initialized transform object.  Hold this in a variable and pass it
-        as ``lazy_transform=`` to downstream functions
-        (:func:`~actionet.reduce_kernel`, :func:`~actionet.run_svd`, etc.).
+        The transform. With `key_added`, `adata.uns[key_added]` is set to a dict of the arguments
+        `target_sum`, `log_base`, `pseudocount`, `backed_chunk_size` and `validation_samples`,
+        and a description of the matrix, `source_fingerprint`. It is set on the object only and
+        reaches the file with the next rewrite, such as a stored result or
+        [`checkpoint_backed`][actionet.checkpoint_backed].
+
+    Raises
+    ------
+    ValueError
+        If `adata` is not backed; if `target_sum` or `log_base` is not positive, `log_base` is
+        `1`, or `pseudocount` is not `1`.
+
+    See Also
+    --------
+    - [`normalize_anndata`][actionet.normalize_anndata]: Normalize the matrix and store the result.
 
     Notes
     -----
-    Operates exclusively on ``.X``: AnnData loads the layers of a backed
-    object into memory, so there is nothing to stream.
+    A transform belongs to the matrix it was created for. A function that uses it raises
+    `ValueError` for the matrix of another file, if the matrix now has another shape, dtype or
+    number of stored values (after a subset, for example), or if the sums of the sampled cells
+    changed (after [`normalize_anndata`][actionet.normalize_anndata], for example). A change of
+    other cells only is not detected: create a new transform after `X` changed.
 
-    The transform is linked to the AnnData object's current state via a
-    fingerprint.  If the underlying matrix changes after initialization,
-    downstream operators will raise a ``ValueError`` at validation time.
+    The transform is not saved: in a new session, create it again, with the arguments recorded
+    in `adata.uns[key_added]`.
 
-    To recreate the transform after reopening a file, read back the params dict
-    from ``adata.uns[key_added]`` and call this function again with the same
-    arguments.
+    Examples
+    --------
+    >>> import anndata as ad
+    >>> import actionet as an
+    >>> adata = ad.read_h5ad("counts.h5ad", backed="r+")
+    >>> lazy = an.create_lazy_transform(adata)
+    >>> an.reduce_kernel(adata, n_components=30, lazy_transform=lazy)
     """
     transform = LazyTransform(
         adata,
@@ -163,13 +223,15 @@ def create_lazy_transform(
         validation_samples=validation_samples,
     )
     if key_added is not None:
+        # Only the arguments go into uns: the transform object cannot be written to an h5ad file.
+        # They are assigned to the object; a backed file gets them with its next rewrite.
         adata.uns[key_added] = {
             "target_sum": float(target_sum),
             "log_base": None if log_base is None else float(log_base),
             "pseudocount": float(pseudocount),
             "backed_chunk_size": int(backed_chunk_size),
             "validation_samples": int(validation_samples),
-            "source_fingerprint": dict(transform.matrix_fingerprint),
+            "source_fingerprint": dict(transform._matrix_fingerprint),
         }
     return transform
 
@@ -218,23 +280,16 @@ def _validate_lazy_transform(
 
 def _validate_lazy_transform_params(
     *,
-    lazy_target_sum: float,
-    lazy_log_base: Optional[float],
-    lazy_pseudocount: float,
+    target_sum: float,
+    log_base: Optional[float],
+    pseudocount: float,
 ) -> None:
-    if lazy_target_sum <= 0:
-        raise ValueError("`lazy_target_sum` must be > 0 when `lazy_logcounts=True`.")
-    if lazy_log_base is not None:
-        if lazy_log_base <= 0:
-            raise ValueError("`lazy_log_base` must be > 0 when provided.")
-        if np.isclose(lazy_log_base, 1.0):
-            raise ValueError("`lazy_log_base` cannot be 1.0.")
-    if lazy_pseudocount <= 0:
-        raise ValueError("`lazy_pseudocount` must be > 0 when `lazy_logcounts=True`.")
-    if not np.isclose(lazy_pseudocount, 1.0):
-        raise ValueError(
-            "Stage-1 lazy logcounts currently supports only `lazy_pseudocount=1.0`."
-        )
+    if target_sum <= 0:
+        raise ValueError("`target_sum` must be > 0.")
+    if log_base is not None and (log_base <= 0 or np.isclose(log_base, 1.0)):
+        raise ValueError("`log_base` must be > 0 and not 1.")
+    if not np.isclose(pseudocount, 1.0):
+        raise ValueError("A lazy transform supports only `pseudocount=1`.")
 
 
 def _matrix_nnz(source: MatrixSource) -> Optional[int]:
@@ -315,10 +370,10 @@ def _lazy_params_for_metadata(
         payload["lazy_log_base"] = float(lazy_transform.log_base)
     if lazy_transform.key is not None:
         payload["lazy_transform_key"] = str(lazy_transform.key)
-    if lazy_transform.matrix_fingerprint is not None:
-        payload["lazy_matrix_fingerprint"] = dict(lazy_transform.matrix_fingerprint)
+    if lazy_transform._matrix_fingerprint is not None:
+        payload["lazy_matrix_fingerprint"] = dict(lazy_transform._matrix_fingerprint)
         payload["lazy_transform_fingerprint"] = hashlib.sha256(
-            json.dumps(lazy_transform.matrix_fingerprint, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            json.dumps(lazy_transform._matrix_fingerprint, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()[:24]
     return payload
 
@@ -339,11 +394,11 @@ def _resolve_lazy_backed_transform(
 
     if not (
         lazy_transform.row_scale_factors is not None
-        and lazy_transform.matrix_fingerprint is not None
-        and lazy_transform.source_shape is not None
-        and lazy_transform.source_group_path is not None
-        and lazy_transform.validation_row_indices is not None
-        and lazy_transform.validation_row_sums is not None
+        and lazy_transform._matrix_fingerprint is not None
+        and lazy_transform._source_shape is not None
+        and lazy_transform._source_group_path is not None
+        and lazy_transform._validation_row_indices is not None
+        and lazy_transform._validation_row_sums is not None
     ):
         raise ValueError(
             "Lazy transform is not initialized. Recreate it with "
@@ -351,24 +406,24 @@ def _resolve_lazy_backed_transform(
         )
 
     current_group_path = _backed_group_path(source.layer)
-    if lazy_transform.source_group_path != current_group_path:
+    if lazy_transform._source_group_path != current_group_path:
         raise ValueError(
             "Lazy transform source mismatch: requested matrix path "
             f"'{current_group_path}' but transform targets "
-            f"'{lazy_transform.source_group_path}'. Recreate the lazy transform "
+            f"'{lazy_transform._source_group_path}'. Recreate the lazy transform "
             "for this source layer."
         )
 
     shape = (int(source.n_obs), int(source.n_vars))
-    if lazy_transform.source_shape != shape:
+    if lazy_transform._source_shape != shape:
         raise ValueError(
             "Lazy transform shape mismatch: current source has shape "
             f"{shape}, but transform was initialized with "
-            f"{lazy_transform.source_shape}. Recreate the lazy transform."
+            f"{lazy_transform._source_shape}. Recreate the lazy transform."
         )
 
     current_fingerprint = _matrix_fingerprint(source)
-    if current_fingerprint != lazy_transform.matrix_fingerprint:
+    if current_fingerprint != lazy_transform._matrix_fingerprint:
         raise ValueError(
             "Lazy transform fingerprint mismatch: source matrix metadata changed "
             "since transform initialization. Recreate the lazy transform."
@@ -381,22 +436,23 @@ def _resolve_lazy_backed_transform(
             "Recreate the lazy transform."
         )
 
-    if not lazy_transform._validated:
-        indices = np.asarray(lazy_transform.validation_row_indices, dtype=np.int64)
-        expected = np.asarray(lazy_transform.validation_row_sums, dtype=np.float64)
-        if indices.size != expected.size:
+    # The sampled row sums are compared on every use: a change of the values that keeps shape,
+    # dtype and nnz (normalize_anndata in place) passes the fingerprint, and the stale row scales
+    # would be applied without an error. Reading the sampled rows costs little next to a solve.
+    indices = np.asarray(lazy_transform._validation_row_indices, dtype=np.int64)
+    expected = np.asarray(lazy_transform._validation_row_sums, dtype=np.float64)
+    if indices.size != expected.size:
+        raise ValueError(
+            "Lazy transform validation state is corrupt (sample index/row-sum size mismatch). "
+            "Recreate the lazy transform."
+        )
+    if indices.size > 0:
+        observed = source.row_sums(row_indices=indices)
+        if not np.allclose(observed, expected, rtol=1e-8, atol=1e-8):
             raise ValueError(
-                "Lazy transform validation state is corrupt (sample index/row-sum size mismatch). "
-                "Recreate the lazy transform."
+                "Lazy transform validation failed: sampled source rows changed since "
+                "transform initialization. Recreate the lazy transform."
             )
-        if indices.size > 0:
-            observed = source.row_sums(row_indices=indices)
-            if not np.allclose(observed, expected, rtol=1e-8, atol=1e-8):
-                raise ValueError(
-                    "Lazy transform validation failed: sampled source rows changed since "
-                    "transform initialization. Recreate the lazy transform."
-                )
-        lazy_transform._validated = True
 
     return (
         np.ascontiguousarray(row_scale_factors, dtype=np.float64),

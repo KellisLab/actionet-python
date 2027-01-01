@@ -13,15 +13,14 @@ Both use :func:`actionet.io.rewrite.run_rewrite`.
 from __future__ import annotations
 
 import os
-import warnings
 
 import numpy as np
 from anndata import AnnData
 
+from .._warnings import warn
 from .backed_adapter import attach_values, backed_view_selection
 from .chunking import (
-    DEFAULT_BACKED_WRITE_CHUNK_SIZE,
-    validate_chunk_size,
+    resolve_write_chunk_size,
 )
 from .object_writer import copy_value
 from .persist import _ensure_backed_writable, is_backed_adata
@@ -69,11 +68,10 @@ def _warn_if_duplicates(idx: np.ndarray, *, name: str) -> None:
         return
     n_dupes = int(idx.size - np.unique(idx).size)
     if n_dupes > 0:
-        warnings.warn(
+        warn(
             f"{name} indices contain {n_dupes} duplicate(s); "
             "rows/columns will be repeated in the output",
             UserWarning,
-            stacklevel=3,
         )
 
 
@@ -121,41 +119,50 @@ def materialize_backed(
     adata: AnnData,
     filename: str | os.PathLike | None = None,
     *,
-    backed_write_chunk_size: int = DEFAULT_BACKED_WRITE_CHUNK_SIZE,
+    backed_write_chunk_size: int | None = None,
 ) -> None:
-    """Materialize a backed AnnData view into a standalone backed object.
+    """Turn a view of a backed object into a backed object of its own.
 
-    Turns a backed view (created by e.g. ``adata[1:1000, :]``) into a
-    proper backed AnnData (no longer a view).
-
-    If *adata* is already a non-view backed object this is a no-op.
+    The selection of the view is written to a file, and the view becomes a backed object on it:
+    `adata.is_view` is then `False`. Functions that reject views of backed objects accept it
+    ([views][backed-operators-views-shapes-and-open-errors]).
 
     Parameters
     ----------
     adata : AnnData
-        A backed AnnData view (``adata.is_view`` and ``adata.isbacked``).
-    filename : path-like or None
-        Destination HDF5 path.  When ``None`` (default), the parent backing
-        file is atomically rewritten in place.
-    backed_write_chunk_size : int, optional (default: 16384)
-        Maximum rows per native transfer batch. The native byte-buffer limit
-        may reduce the effective batch size. The rollback Python engine uses
-        this as its historical read/write stride.
+        A view of a backed object, such as `adata[mask]`. If `adata` is not a view, nothing is
+        done.
+    filename : str or os.PathLike or None
+        File to write the selection to; the new object is opened on it with `"r+"`, and the
+        parent is unchanged. `None` rewrites the file of the parent, and the parent becomes the
+        same selection. Go on with one of the two: a rewrite through it makes the other outdated.
+    backed_write_chunk_size : int or None
+        Largest number of rows (columns of a CSC file) that a rewrite of a backed file copies
+        at a time. `None` uses `16384`.
 
     Raises
     ------
     ValueError
-        If *adata* is not backed.
+        If `adata` is not backed, or is not a view and `filename` is given; if `filename` is `None`
+        and the parent was opened read-only.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    See Also
+    --------
+    - [`subset_anndata`][actionet.subset_anndata]: Subset an object, backed or in memory.
     """
-    backed_write_chunk_size = validate_chunk_size(
-        backed_write_chunk_size,
-        name="backed_write_chunk_size",
-    )
+    backed_write_chunk_size = resolve_write_chunk_size(backed_write_chunk_size)
     if not is_backed_adata(adata):
         raise ValueError(
             "materialize_backed requires a backed AnnData object."
         )
     if not getattr(adata, "is_view", False):
+        if filename is not None:
+            raise ValueError(
+                "materialize_backed writes the selection of a view to `filename`, but `adata` is not a view. "
+                "Write a copy of an object with subset_anndata(adata, inplace=False, output_file=...)."
+            )
         return
 
     rewrite_selection(adata, destination=filename, chunk_size=backed_write_chunk_size)
@@ -166,37 +173,42 @@ def subset_backed_inplace(
     obs_idx: np.ndarray | None = None,
     var_idx: np.ndarray | None = None,
     *,
-    backed_write_chunk_size: int = DEFAULT_BACKED_WRITE_CHUNK_SIZE,
+    backed_write_chunk_size: int | None = None,
 ) -> None:
-    """Subset a backed AnnData in-place by rewriting the backing file.
+    """Subset a backed `adata` in place, rewriting its file.
 
-    This is the only safe way to shrink the dimensions of a backed AnnData
-    object.  The backing HDF5 is atomically rewritten with only the
-    selected rows/columns, and the Python handle is refreshed so that
-    in-memory metadata and the on-disk file agree on shape.
+    The file is rewritten with the selected cells and genes, in the order given, and `adata`
+    becomes the subset. [`subset_anndata`][actionet.subset_anndata] does the same for backed and
+    in-memory objects, and can write the subset to another file.
 
     Parameters
     ----------
     adata : AnnData
-        A backed AnnData opened in ``r+`` mode.
-    obs_idx : ndarray of int64 or None
-        Row (cell) indices to keep.  ``None`` keeps all rows.
-    var_idx : ndarray of int64 or None
-        Column (feature) indices to keep.  ``None`` keeps all columns.
-    backed_write_chunk_size : int, optional (default: 16384)
-        Maximum rows per native transfer batch. The native byte-buffer limit
-        may reduce the effective batch size. The rollback Python engine uses
-        this as its historical read/write stride.
+        A backed object opened with `backed="r+"`. For a view, the indices select from the view,
+        the file of its parent is rewritten, and the parent becomes the same subset. Go on with
+        one of the two: a rewrite through it makes the other outdated.
+    obs_idx : array_like of int or bool or None
+        Cells to keep: 0-based indices, not negative, or a boolean mask. `None` keeps all cells.
+    var_idx : array_like of int or bool or None
+        Genes to keep: 0-based indices, not negative, or a boolean mask. `None` keeps all genes.
+    backed_write_chunk_size : int or None
+        Largest number of rows (columns of a CSC file) that a rewrite of a backed file copies
+        at a time. `None` uses `16384`.
 
     Raises
     ------
     ValueError
-        If *adata* is not backed or is read-only.
+        If `adata` is not backed, or a backed `adata` was opened read-only; if an index is out of
+        range, a mask does not have the length of its axis, or nothing is selected.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    Warns
+    -----
+    UserWarning
+        If an index is repeated. Its cell or gene is then repeated in the subset.
     """
-    backed_write_chunk_size = validate_chunk_size(
-        backed_write_chunk_size,
-        name="backed_write_chunk_size",
-    )
+    backed_write_chunk_size = resolve_write_chunk_size(backed_write_chunk_size)
     if not is_backed_adata(adata):
         raise ValueError(
             "subset_backed_inplace requires a backed AnnData object. "
@@ -231,6 +243,7 @@ def subset_backed_inplace(
     if var_idx.size == 0:
         raise ValueError("var_idx selects zero variables; empty AnnData is not supported")
 
+    # Selecting everything in order writes nothing, except for a view, which is materialized.
     whole = _is_identity_index(obs_idx, adata.n_obs) and _is_identity_index(var_idx, adata.n_vars)
     if not whole or adata.is_view:
         rewrite_selection(adata, obs_idx, var_idx, chunk_size=backed_write_chunk_size)

@@ -326,13 +326,13 @@ def test_lazy_logcounts_validation_errors(tmp_path):
     adata = make_test_adata(n_cells=24, n_genes=20, sparse_fmt="csr", seed=7)
     adata_backed = open_backed(tmp_path / "lazy_validation", adata.copy())
 
-    with pytest.raises(ValueError, match="lazy_target_sum"):
+    with pytest.raises(ValueError, match="target_sum"):
         an.create_lazy_transform(adata_backed, target_sum=0)
 
-    with pytest.raises(ValueError, match="lazy_log_base"):
+    with pytest.raises(ValueError, match="log_base"):
         an.create_lazy_transform(adata_backed, log_base=1.0)
 
-    with pytest.raises(ValueError, match="lazy_pseudocount"):
+    with pytest.raises(ValueError, match="pseudocount"):
         an.create_lazy_transform(adata_backed, pseudocount=0.5)
 
     with pytest.raises(ValueError, match="backed_chunk_size"):

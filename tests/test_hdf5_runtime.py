@@ -70,7 +70,7 @@ def test_two_libraries_warn_exactly_once(monkeypatch, installed_locks):
     assert "no concurrent HDF5 calls" in message
     assert "OS file locks" in message
     assert "filter plugins" in message
-    assert "HDF5: use a single libhdf5" in message
+    assert "installation/#use-a-single-libhdf5" in message
 
 
 def test_version_mismatch_warns(monkeypatch, installed_locks):

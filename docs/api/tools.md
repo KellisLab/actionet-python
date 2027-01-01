@@ -1,21 +1,17 @@
-# Tools
+# Utilities
 
-General-purpose matrix and `AnnData` utilities exposed for advanced users.
+Matrix and `AnnData` helpers, and the build report for bug reports.
 
-## Matrix utilities
+<!-- api-summary -->
 
-::: actionet.tools
-    options:
-      members:
-        - scale
-        - aggregate_matrix
-        - matrix_sums
+::: actionet.scale
 
-## AnnData helpers
+::: actionet.aggregate_matrix
 
-::: actionet.tools
-    options:
-      show_root_heading: false
-      members:
-        - anndata_to_matrix
-        - aggregate_anndata
+::: actionet.matrix_sums
+
+::: actionet.anndata_to_matrix
+
+::: actionet.aggregate_anndata
+
+::: actionet.build_info

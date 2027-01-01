@@ -1,12 +1,12 @@
-"""Advanced ACTIONet functions for lower-level control."""
+"""The steps of ACTION, and label propagation and centrality on the cell network."""
 
-import warnings
 from typing import Optional, List, Union
 import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
 
+from .._warnings import warn
 from .. import _core
 from ..io.persist import persist_updates
 
@@ -46,16 +46,15 @@ def _check_finite(**arrays) -> None:
                 raise ValueError(f"{name} has NaN or infinite values.")
 
 
-def _warn_if_k_max_lowered(k_max: int, k_max_effective: int, S_r: np.ndarray, stacklevel: int = 3) -> None:
+def _warn_if_k_max_lowered(k_max: int, k_max_effective: int, S_r: np.ndarray) -> None:
     """Report that an explicit *k_max* was more than *S_r* (cells x components) supports."""
     if k_max == -1 or k_max_effective >= k_max:
         return
     rank = f" and rank {k_max_effective}" if k_max_effective < min(S_r.shape) else ""
-    warnings.warn(
+    warn(
         f"k_max={k_max} was lowered to {k_max_effective}, the most archetypes a reduction with "
         f"n_components={S_r.shape[1]}{rank} ({S_r.shape[0]} cells) can separate.",
         UserWarning,
-        stacklevel=stacklevel,
     )
 
 
@@ -65,34 +64,42 @@ def run_archetypal_analysis(
     max_iter: int = 100,
     tolerance: float = 1e-6,
 ) -> dict:
-    """
-    Run archetypal analysis on data matrix.
+    """Run archetypal analysis of a matrix from initial archetypes.
+
+    Archetypes are mixtures of the columns of `data`, and each column is approximated by a mixture
+    of the archetypes. [`run_action`][actionet.run_action] runs this for each number of archetypes,
+    from columns chosen by [`run_spa`][actionet.run_spa].
 
     Parameters
     ----------
-    data
-        Input data matrix (features x observations).
-    W0
-        Initial archetype matrix (features x k).
-    max_iter
-        Maximum iterations (at least 1).
-    tolerance
-        Stop when the residual norm changes by less than this fraction of the
-        norm of ``data``. Values below machine epsilon (about 2.2e-16) turn
-        early stopping off.
+    data : numpy.ndarray
+        Data, features x observations; for a reduction, components x cells.
+    W0 : numpy.ndarray
+        Initial archetypes, features x k, such as columns of `data` chosen by
+        [`run_spa`][actionet.run_spa].
+    max_iter : int
+        Largest number of iterations.
+    tolerance : float
+        Stop when the residual norm changes by less than this fraction of the norm of `data`.
+        Below machine epsilon (about `2.2e-16`), the result is that of `max_iter` iterations.
 
     Returns
     -------
-    dict with keys:
-        - C: Archetype compositions (observations x k)
-        - H: Archetype weights (k x observations)
-        - W: Archetypes in original space
+    dict
+        - `"C"`: each archetype as a mixture of observations, observations x k; each column sums
+          to 1.
+        - `"H"`: the weights of each observation on the archetypes, k x observations; each column
+          sums to 1.
+        - `"W"`: the archetypes, `data @ C`, features x k.
 
     Raises
     ------
     ValueError
-        If the input has NaN or infinite values, ``max_iter`` is below 1 or
-        ``tolerance`` is NaN.
+        If `data` or `W0` has NaN or infinite values.
+
+    See Also
+    --------
+    - [`run_action`][actionet.run_action]: Find and merge archetypes over a range of k.
     """
     _check_aa_settings(max_iter, tolerance)
     _check_finite(data=data, W0=W0)
@@ -108,60 +115,64 @@ def decompose_action(
     n_threads: int = 0,
     verbose: bool = True,
 ) -> dict:
-    """
-    Run ACTION decomposition and return full trace of C and H matrices.
+    """Run archetypal analysis of a reduction for each number of archetypes in a range.
 
-    This is a lower-level function that returns results for all k values
-    without filtering or merging.
+    The first step of [`run_action`][actionet.run_action], before
+    [`collect_archetypes`][actionet.collect_archetypes] and
+    [`merge_archetypes`][actionet.merge_archetypes]. Each number of archetypes k starts from the
+    first k cells that [`run_spa`][actionet.run_spa] selects. Unlike `run_action`, it does not
+    scale the cells of `S_r`.
 
     Parameters
     ----------
-    S_r
-        Reduced kernel matrix (cells x components).
-    k_min
-        Minimum number of archetypes. Must be at least 2.
-    k_max
-        Maximum number of archetypes. Must be at least ``k_min``, or ``-1``
-        for the largest possible value: the rank of the reduction, normally
-        its number of components. Larger values are lowered to it, with a
-        warning.
-    max_iter
-        Maximum iterations for each number of archetypes (at least 1).
-    tolerance
-        Stop when the residual norm changes by less than this fraction of the
-        norm of ``S_r``. Values below machine epsilon (about 2.2e-16), like the
-        default, turn early stopping off.
-    n_threads
-        Number of threads (0=auto).
-    verbose
+    S_r : numpy.ndarray
+        The reduction, cells x components, such as `adata.obsm["action"]`.
+    k_min : int
+        Smallest number of archetypes, at least 2.
+    k_max : int
+        Largest number of archetypes, or `-1` for the most that `S_r` supports: its number of
+        components, fewer if its rank is lower. Larger values are lowered to that, with a warning.
+    max_iter : int
+        Largest number of iterations of archetypal analysis for each number of archetypes.
+    tolerance : float
+        Archetypal analysis stops when the residual norm changes by less than this fraction of the
+        norm of `S_r`. Below machine epsilon (about `2.2e-16`), as by default, the result is that
+        of `max_iter` iterations.
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    verbose : bool
         Print progress messages.
 
     Returns
     -------
-    dict with keys:
-        - k_min, k_max: The k range actually computed, after clamping
-        - selected_cols: For each k, the k cells (0-based) that start the
-          decomposition
-        - C: List of C matrices for k=k_min to k_max
-        - H: List of H matrices for k=k_min to k_max
-        - C_stacked: All C matrices column-stacked (n_cells x T)
-        - H_stacked: All H matrices row-stacked (T x n_cells)
-
-    Notes
-    -----
-    ``H_stacked`` is emitted here as ``T x n_cells`` for compatibility with
-    the C++ core.  The higher-level :func:`~actionet.action.run_action` wrapper
-    exposes the transposed ``n_cells x archetypes`` orientation in
-    ``adata.obsm``.
+    dict
+        - `"k_min"`, `"k_max"`: the range of k that was run.
+        - `"selected_cols"`: for each k, the k cells (0-based) that its archetypes start from.
+        - `"C"`: for each k, each archetype as a mixture of cells, cells x k.
+        - `"H"`: for each k, the weights of each cell on the archetypes, k x cells.
+        - `"C_stacked"`: the `C` of all k side by side, cells x archetypes.
+        - `"H_stacked"`: the `H` of all k one above the other, archetypes x cells: the transpose
+          of `adata.obsm["H_stacked"]` of `run_action`.
 
     Raises
     ------
     ValueError
-        If ``S_r`` has NaN or infinite values, or a parameter is out of range.
+        If `S_r` has NaN or infinite values; if `k_min` is below 2, above `k_max`, or above the
+        most archetypes that `S_r` supports.
+
+    Warns
+    -----
+    UserWarning
+        If `k_max` is lowered.
+
+    See Also
+    --------
+    - [`run_action`][actionet.run_action]: All steps in one call, on an `AnnData`.
     """
     _check_k_range(k_min, k_max)
     _check_aa_settings(max_iter, tolerance)
     _check_finite(S_r=S_r)
+    # H_stacked stays archetypes x cells, the orientation of the C++ core; run_action transposes.
     result = _core.decomp_action(S_r, k_min, k_max, max_iter, tolerance, n_threads, verbose)
     _warn_if_k_max_lowered(k_max, result["k_max"], S_r)
     return result
@@ -175,37 +186,44 @@ def collect_archetypes(
     n_threads: int = 0,
     verbose: bool = True,
 ) -> dict:
-    """
-    Filter and aggregate multi-level archetypes.
+    """Prune the archetypes of an ACTION decomposition over a range of k.
+
+    The second step of [`run_action`][actionet.run_action]. An archetype is dropped if its
+    specificity is below `specificity_threshold`, if it is a mixture of fewer than
+    `min_observations` cells, or if none of those cells has nearly the largest weight on it.
 
     Parameters
     ----------
-    C_stacked
-        Pre-stacked C matrix from decomp_action (n_cells x T).
-    H_stacked
-        Pre-stacked H matrix from decomp_action (T x n_cells).
-    specificity_threshold
-        Archetypes whose specificity z-score is below this are dropped. A more
-        negative value keeps more archetypes.
-    min_observations
-        Minimum observations per archetype.
-    n_threads
-        Number of threads (0=auto). It does not limit the correlations between
-        archetypes, which use the threads of the BLAS library.
-    verbose
+    C_stacked : numpy.ndarray
+        `C` of all archetypes, cells x archetypes, from
+        [`decompose_action`][actionet.decompose_action].
+    H_stacked : numpy.ndarray
+        `H` of all archetypes, archetypes x cells, from `decompose_action`.
+    specificity_threshold : float
+        Archetypes whose specificity, a z-score across all archetypes, is below this are dropped.
+        A lower value keeps more.
+    min_observations : int
+        Archetypes that are mixtures of fewer cells than this are dropped.
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads. The correlations between archetypes use
+        the threads of the BLAS library instead.
+    verbose : bool
         Print progress messages.
 
     Returns
     -------
-    dict with keys:
-        - selected_archs: Indices of selected archetypes
-        - C_stacked: Filtered stacked C matrix
-        - H_stacked: Filtered stacked H matrix
+    dict
+        - `"selected_archs"`: the indices (0-based) of the archetypes kept, a list.
+        - `"C_stacked"`, `"H_stacked"`: the inputs, restricted to those archetypes.
 
     Raises
     ------
     ValueError
-        If the input has NaN or infinite values, or no archetype is left.
+        If the input has NaN or infinite values, or every archetype is dropped.
+
+    See Also
+    --------
+    - [`run_action`][actionet.run_action]: All steps in one call, on an `AnnData`.
     """
     if np.isnan(specificity_threshold):
         raise ValueError("specificity_threshold must not be NaN.")
@@ -224,34 +242,44 @@ def merge_archetypes(
     n_threads: int = 0,
     verbose: bool = True,
 ) -> dict:
-    """
-    Identify and merge redundant archetypes.
+    """Merge redundant archetypes into a smaller set and assign each cell to one.
+
+    The last step of [`run_action`][actionet.run_action]. Representatives are chosen among the
+    archetypes, the weights of each cell on them are fitted again from `S_r`, and each cell is
+    assigned to the representative with its largest weight.
 
     Parameters
     ----------
-    S_r
-        Reduced kernel matrix (cells x components).
-    C_stacked
-        Stacked C matrix from collect_archetypes.
-    H_stacked
-        Stacked H matrix from collect_archetypes.
-    n_threads
-        Number of threads (0=auto).
-    verbose
+    S_r : numpy.ndarray
+        The reduction that was decomposed, cells x components.
+    C_stacked : numpy.ndarray
+        `C` of the archetypes, cells x archetypes, from
+        [`collect_archetypes`][actionet.collect_archetypes].
+    H_stacked : numpy.ndarray
+        `H` of the archetypes, archetypes x cells, from `collect_archetypes`.
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    verbose : bool
         Print progress messages.
 
     Returns
     -------
-    dict with keys:
-        - selected_archetypes: Indices of representative archetypes
-        - C_merged: Merged C matrix
-        - H_merged: Merged H matrix
-        - assigned_archetypes: Cell assignments to merged archetypes
+    dict
+        - `"selected_archetypes"`: the indices (0-based) of the representatives in `C_stacked`.
+        - `"C_merged"`: their columns of `C_stacked`, cells x merged archetypes.
+        - `"H_merged"`: the weights of each cell on them, merged archetypes x cells: the
+          transpose of `adata.obsm["H_merged"]` of `run_action`.
+        - `"assigned_archetypes"`: for each cell, the merged archetype with its largest weight,
+          0-based.
 
     Raises
     ------
     ValueError
         If the input has NaN or infinite values, or no archetypes.
+
+    See Also
+    --------
+    - [`run_action`][actionet.run_action]: All steps in one call, on an `AnnData`.
     """
     _check_finite(S_r=S_r, C_stacked=C_stacked, H_stacked=H_stacked)
     return _core.merge_archetypes(S_r, C_stacked, H_stacked, n_threads, verbose)
@@ -262,29 +290,35 @@ def run_simplex_regression(
     B: np.ndarray,
     compute_XtX: bool = False,
 ) -> np.ndarray:
-    """
-    Solve simplex-constrained regression: min ||AX - B|| s.t. simplex constraint.
+    """Solve `min ||A @ X - B||` with each column of `X` nonnegative and summing to 1.
+
+    Each column of `B` is approximated by a mixture of the columns of `A`, independently of the
+    others.
 
     Parameters
     ----------
-    A
-        Input matrix A in AX - B.
-    B
-        Input matrix B in AX - B.
-    compute_XtX
-        If True, compute ``A.T @ A`` once and use it for every column of ``B``,
-        which is faster when ``B`` has many columns. The solution is the same up
-        to rounding, and only the solution is returned.
+    A : numpy.ndarray
+        The points to mix, m x p.
+    B : numpy.ndarray
+        The points to approximate, m x n.
+    compute_XtX : bool
+        Compute `A.T @ A` once for all columns of `B`, which is faster when `B` has many columns.
+        The solution is the same up to rounding.
 
     Returns
     -------
-    X
-        Solution matrix (columns of A x columns of B).
+    numpy.ndarray
+        `X`, p x n.
+
+    Raises
+    ------
+    ValueError
+        If `A` and `B` have different numbers of rows.
 
     Notes
     -----
-    A column of ``B`` with NaN or infinite values gives a meaningless column of
-    ``X`` and does not affect the others.
+    Unlike the other ACTION functions, it does not check for NaN or infinite values: such a column
+    of `B` gives a meaningless column of `X` and does not affect the others.
     """
     return _core.run_simplex_regression(A, B, compute_XtX)
 
@@ -293,26 +327,34 @@ def run_spa(
     data: np.ndarray,
     k: int,
 ) -> dict:
-    """
-    Run successive projections algorithm (SPA) for separable NMF.
+    """Select columns of a matrix with the successive projections algorithm (SPA).
+
+    Each step picks the column with the largest norm after the columns picked before are
+    projected out. ACTION starts its archetypes from these columns.
 
     Parameters
     ----------
-    data
-        Input data matrix.
-    k
-        Number of candidate vertices.
+    data : numpy.ndarray
+        The matrix, features x observations; for a reduction, components x cells.
+    k : int
+        Number of columns to select, at least 1.
 
     Returns
     -------
-    dict with keys:
-        - selected_cols: Selected column indices (0-indexed)
-        - norms: Column norms
+    dict
+        - `"selected_cols"`: the selected columns, 0-based, in the order they were picked; fewer
+          than `k` only if nothing is left to project.
+        - `"norms"`: the squared norm of each selected column when it was picked, largest first.
+          Values near 0 mark picks past the rank of `data`.
 
     Raises
     ------
     ValueError
-        If ``data`` has NaN or infinite values.
+        If `data` has NaN or infinite values, or `k` is below 1.
+
+    See Also
+    --------
+    - [`run_action`][actionet.run_action]: Find and merge archetypes over a range of k.
     """
     _check_finite(data=data)
     return _core.run_spa(data, k)
@@ -345,13 +387,40 @@ def _resolve_fixed_labels(
         missing = positions == -1
         if missing.any():
             bad = np.asarray(fixed_labels)[missing][:5]
-            raise KeyError(
+            raise ValueError(
                 f"Some fixed_labels not found in adata.obs.index: {bad.tolist()}"
             )
         return positions.astype(np.intp)
 
     # Case 3: integer indices (0-indexed)
     return arr.astype(np.intp)
+
+
+def _unlabeled(labels) -> np.ndarray:
+    """Which labels mean "no label": missing values and negative integers, as for the specificity."""
+    series = pd.Series(labels)
+    missing = series.isna().to_numpy()
+    values = series.cat.categories if isinstance(series.dtype, pd.CategoricalDtype) else series
+    if pd.api.types.is_integer_dtype(values.dtype):
+        missing = missing | (series.astype(object).where(~missing, 0).to_numpy() < 0)
+    return missing
+
+
+def _propagate_labels(G, labels, *, lambda_param, iterations, sig_threshold, fixed_labels, n_threads, verbose):
+    """Label propagation on the values of *labels*; cells that stay unlabeled keep their value."""
+    unlabeled = _unlabeled(labels)
+    if unlabeled.all():
+        raise ValueError("No cell has a label: every value is missing or a negative integer.")
+    values = np.asarray(labels)
+    # The core propagates numeric codes, with -1 for no label.
+    categories, known = np.unique(values[~unlabeled], return_inverse=True)
+    codes = np.full(values.shape[0], -1.0)
+    codes[~unlabeled] = known
+    codes = _core.run_lpa(G, codes, lambda_param, iterations, sig_threshold, fixed_labels, n_threads, verbose)
+    propagated = values.copy()
+    labeled = codes >= 0
+    propagated[labeled] = categories[codes[labeled].astype(np.intp)]
+    return propagated
 
 
 def run_label_propagation(
@@ -368,73 +437,70 @@ def run_label_propagation(
     inplace: bool = True,
     verbose: bool = True,
 ) -> Optional[Union[AnnData, np.ndarray]]:
-    """
-    Run label propagation algorithm on network.
+    """Propagate cell labels over the cell network.
+
+    In each iteration, every cell takes the label that is most enriched among its neighbors, if
+    that enrichment is significant (`sig_threshold`). Cells in `fixed_labels` keep their label.
+    Cells without a label do not spread anything, but can receive a label.
 
     Parameters
     ----------
-    X
-        Either an AnnData object (network looked up from ``X.obsp[network_key]``)
-        or a raw sparse graph matrix to propagate over directly.  When a sparse
-        matrix is passed, the result is always returned as a raw array regardless
-        of ``return_raw``; ``inplace``, ``key_added``, and ``network_key`` are
-        ignored.
-    initial_labels
-        Initial label assignments. Can be:
-
-        - A string key into ``X.obs`` (only when ``X`` is AnnData).
-        - A list, pd.Series, or np.ndarray of labels (strings or integers).
-
-        Labels are internally factorized to numeric codes for the C++ backend
-        and decoded back to the original label space on return.
-    network_key
-        Key in ``X.obsp`` containing network.  Ignored when ``X`` is a sparse
-        matrix.
-    lambda_param
-        Propagation strength.
-    iterations
+    X : AnnData or scipy.sparse.spmatrix
+        Cells x genes with the network in `X.obsp[network_key]`, in memory or backed; or the
+        network itself, cells x cells. For a network, the labels are returned, and `network_key`,
+        `key_added`, `return_raw` and `inplace` are ignored.
+    initial_labels : str or array_like
+        Labels to start from: a column of `X.obs`, or one label per cell. Missing values and
+        negative integers mark cells without a label.
+    network_key : str
+        Key of the cell network in `X.obsp`, from [`build_network`][actionet.build_network].
+    lambda_param : float
+        Weight of the link of each cell to itself; larger values change fewer labels.
+    iterations : int
         Number of iterations.
-    sig_threshold
-        Significance threshold.
-    fixed_labels
-        Cells whose labels should remain fixed during propagation. Accepts:
-
-        - An integer array of 0-indexed cell positions.
-        - A boolean mask of length ``n_obs`` (``True`` = fixed).
-        - A ``pd.Index`` of observation names present in ``adata.obs.index``
-          (only valid when ``X`` is AnnData).
-    n_threads
-        Number of threads (0 = auto).
-    key_added
-        Key to store propagated labels in ``X.obs``.
-        Ignored when ``return_raw=True`` or when ``X`` is a sparse matrix.
-    return_raw : bool, default ``False``
-        If ``True``, return the propagated labels array directly instead of
-        writing to the AnnData.  Always treated as ``True`` when ``X`` is a
-        sparse matrix.  When ``True``, ``adata`` is never modified and
-        ``inplace`` is ignored.
-    inplace
-        If True, modifies the AnnData object in place. If False, returns a new
-        AnnData object with the results.  Ignored when ``return_raw=True`` or
-        when ``X`` is a sparse matrix.
-    verbose
+    sig_threshold : float
+        A cell takes a label only if its enrichment among the neighbors, as `-ln(p)`, is above
+        this.
+    fixed_labels : array_like or None
+        Cells that keep their initial label: 0-based positions, a boolean mask over the cells, or
+        a `pandas.Index` of names in `X.obs_names`. `None` fixes no cell.
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    key_added : str
+        Key of the results (see Returns).
+    return_raw : bool
+        Return the labels instead of writing them into `X`; `inplace` is then ignored.
+    inplace : bool
+        Write the results into `X`. If `False`, write them into a copy and return it; not
+        available for a backed `X`.
+    verbose : bool
         Print progress messages.
 
     Returns
     -------
-    None
-        When ``X`` is AnnData, ``inplace=True``, and ``return_raw=False``.
-    AnnData
-        A modified copy when ``inplace=False`` and ``return_raw=False``.
-    np.ndarray
-        Propagated labels array (in the original label space) when
-        ``return_raw=True`` or when ``X`` is a sparse matrix.
+    AnnData, numpy.ndarray or None
+        With `return_raw=True`, or for a network `X`, the propagated labels, one per cell, with
+        the values of `initial_labels`; a cell that receives no label keeps its value. Otherwise
+        they are written to `X.obs[key_added]`, and a copy is returned if `inplace=False`,
+        otherwise `None`. For a backed `X` the results are also saved to its file, unless [`set_auto_persist`][actionet.set_auto_persist] is off.
+
+    Raises
+    ------
+    ValueError
+        If `X.obsp` has no `network_key`, or `X.obs` no column `initial_labels`; if the number of
+        labels is not the number of cells, or no cell has a label; if `X` is a view of a backed object, or a backed `X`
+        was opened read-only; if `inplace=False` for a backed `X`.
+
+    See Also
+    --------
+    - [`build_network`][actionet.build_network]: Build the cell network.
     """
+    from ..tools.anndata import label_array, require_copyable, resolve_network
+
     is_anndata = isinstance(X, AnnData)
 
     if is_anndata:
-        from ..tools.anndata import require_copyable, resolve_network
-        require_copyable(X, inplace or return_raw, "run_label_propagation")
+        require_copyable(X, inplace, "run_label_propagation", return_raw=return_raw)
         G = resolve_network(X, network_key)
     else:
         G = X
@@ -449,23 +515,22 @@ def run_label_propagation(
             raise ValueError(f"Labels column '{initial_labels}' not found in X.obs.")
         raw_labels = X.obs[initial_labels].values
     else:
-        raw_labels = np.asarray(initial_labels)
-
-    categories, numeric_codes = np.unique(raw_labels, return_inverse=True)
-    numeric_codes = numeric_codes.astype(np.float64)
+        raw_labels = label_array(initial_labels)
 
     if fixed_labels is not None:
         fixed_labels = _resolve_fixed_labels(fixed_labels, X if is_anndata else None)
 
-    new_codes = _core.run_lpa(
-        G, numeric_codes, lambda_param, iterations,
-        sig_threshold, fixed_labels, n_threads, verbose
+    new_labels = _propagate_labels(
+        G, raw_labels, lambda_param=lambda_param, iterations=iterations, sig_threshold=sig_threshold,
+        fixed_labels=fixed_labels, n_threads=n_threads, verbose=verbose,
     )
-
-    new_labels = categories[new_codes.astype(np.intp)]
 
     if not is_anndata or return_raw:
         return new_labels
+
+    dtype = getattr(raw_labels, "dtype", None)
+    if pd.api.types.is_extension_array_dtype(dtype) and pd.api.types.is_numeric_dtype(dtype):
+        new_labels = pd.array(new_labels, dtype=dtype)  # nullable integers, which h5ad files can hold
 
     adata = X if inplace else X.copy()
     persist_updates(adata, obs={key_added: new_labels})
@@ -476,35 +541,55 @@ def run_label_propagation(
 
 def compute_archetype_centrality(
     adata: AnnData,
-    assignments: np.ndarray,
+    assignments: Union[str, np.ndarray],
     network_key: str = "actionet",
     key_added: str = "centrality",
     n_threads: int = 0,
 ) -> AnnData:
-    """
-    Compute centrality of vertices within archetype-induced subgraphs.
+    """Compute the centrality of each cell within its archetype in the cell network.
 
-    Equivalent to :func:`~actionet.network.compute_network_centrality` with
-    ``algorithm="local_coreness"`` and ``labels=assignments``. Cells with a
-    missing assignment get centrality 0 (with a ``UserWarning``).
+    The coreness of each cell in the subgraph of the cells with its assignment, divided by the
+    standard deviation of the coreness in that subgraph:
+    [`compute_network_centrality`][actionet.compute_network_centrality] with
+    `algorithm="local_coreness"` and `labels=assignments`.
 
     Parameters
     ----------
-    adata
-        Annotated data matrix with network.
-    assignments
-        Archetype assignments for each cell.
-    network_key
-        Key in adata.obsp containing network.
-    key_added
-        Key to store centrality in adata.obs.
-    n_threads
-        Number of threads (0 = all available). Results do not depend on it.
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    assignments : str or array_like
+        Archetype of each cell: a column of `adata.obs`, such as `"assigned_archetype"` from
+        [`run_action`][actionet.run_action], or one label per cell.
+    network_key : str
+        Key of the cell network in `adata.obsp`, from [`build_network`][actionet.build_network].
+    key_added : str
+        Key of the results (see Returns).
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads. Results do not depend on it.
 
     Returns
     -------
-    The input ``adata``, updated in place (and persisted when backed) with:
-        - adata.obs[key_added]: Centrality values
+    AnnData
+        `adata` itself, with the centrality of each cell in `adata.obs[key_added]`. For a backed
+        `adata` the results are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
+
+    Raises
+    ------
+    ValueError
+        If `adata.obsp` has no `network_key`, or `adata.obs` no column `assignments`; if
+        `assignments` does not have one entry per cell; if `adata` is a view of a backed object,
+        or a backed `adata` was opened read-only.
+
+    Warns
+    -----
+    UserWarning
+        If some cells have no assignment (NaN or `None`); their centrality is 0.
+
+    See Also
+    --------
+    - [`compute_network_centrality`][actionet.compute_network_centrality]: Other centralities of the
+      cells in the network.
     """
     from ..network.centrality import compute_network_centrality
 

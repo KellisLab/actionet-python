@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 from typing import Any, Literal, Optional, Sequence, Union
 
@@ -10,6 +9,8 @@ import numpy as np
 import pandas as pd
 from anndata import AnnData
 
+from .._warnings import warn
+from .._keys import missing_key
 from .utils import (
     apply_point_order,
     build_discrete_color_map,
@@ -58,13 +59,16 @@ _CMAP_DEFAULT = "magma"
 def _warn_cmap_ignored(kind: str, cmap) -> None:
     """Emit a warning when cmap is non-default but won't be used."""
     if cmap != _CMAP_DEFAULT and kind != "continuous":
-        warnings.warn(
+        warn(
             f"'cmap' parameter has no effect when color kind is '{kind}'. "
             f"cmap only applies to continuous color variables. "
             f"Use 'palette' to control categorical colors.",
             UserWarning,
-            stacklevel=3,
         )
+
+
+#: With `color_type="auto"`, integers with at most this many distinct values are labels.
+_MAX_INTEGER_CATEGORIES = 100
 
 
 def _classify_color_values(
@@ -86,6 +90,13 @@ def _classify_color_values(
 
     if series.dtype.name == "category":
         return series, "categorical", list(series.cat.categories)
+
+    is_label = pd.api.types.is_bool_dtype(series) or (
+        pd.api.types.is_integer_dtype(series) and series.nunique() <= _MAX_INTEGER_CATEGORIES
+    )
+    if is_label:
+        categorical = series.astype("category")
+        return categorical, "categorical", list(categorical.cat.categories)
 
     if pd.api.types.is_numeric_dtype(series):
         return series.to_numpy(), "continuous", None
@@ -112,8 +123,12 @@ def _resolve_color_input(
         if color_source is None:
             raise ValueError("color_source must be set when color is a key string.")
         if color_source == "obs":
+            if color not in adata.obs.columns:
+                raise missing_key("Column", color, "adata.obs", adata.obs.columns)
             return _classify_color_values(adata.obs[color], force=force)
         if color_source == "obsm":
+            if color not in adata.obsm:
+                raise missing_key("Key", color, "adata.obsm", adata.obsm.keys())
             values = np.asarray(adata.obsm[color])
             if values.ndim == 2 and values.shape[1] == 3:
                 return values, "rgb", None
@@ -562,81 +577,134 @@ def plot_umap(
     sampling_seed: int = 37,
     tooltips: Literal["none", "default"] = "none",
 ) -> Any:
-    """Plot a UMAP embedding with discrete or continuous coloring.
+    """Plot the cells on a 2D layout, colored by a variable, with lets-plot.
+
+    Colors are categorical (one per category, from `palette`), continuous (a gradient, from `cmap`)
+    or given as RGB values. Without `color`, cells have the colors in `adata.obsm[color_slot]`,
+    which [`run_actionet`][actionet.run_actionet] computes from its 3D layout. Needs the
+    [`plotting` extra][plotting] (`pip install ".[plotting]"`).
 
     Parameters
     ----------
-    adata
-        AnnData with a 2D embedding in ``adata.obsm[basis]``.
-    color
-        Color key string or vector-like values with length ``adata.n_obs``.
-    color_source
-        When ``color`` is a key string, where to resolve it from: ``"obs"`` or ``"obsm"``.
-    color_type
-        Override the automatic color classification. ``"auto"`` (default) infers the type
-        from the data: numeric arrays become continuous gradients, string/category arrays
-        become discrete. Use ``"categorical"`` to force discrete coloring for numeric
-        labels such as Leiden cluster integers. Use ``"continuous"`` to force gradient
-        coloring regardless of dtype.
-    basis
-        Key in ``adata.obsm`` containing 2D coordinates.
-    cmap
-        Continuous colormap name or list of hex color strings for gradient coloring.
-        Only applies when the resolved color variable is continuous; ignored for
-        categorical or RGB color modes. Built-in palettes: ``"viridis"``, ``"magma"``,
-        ``"inferno"``, ``"plasma"``, ``"cividis"``, ``"greys"``, ``"BlGrRd"``,
-        ``"RdYlBu"``, ``"Spectral"``. Any valid matplotlib colormap name is also
-        accepted when matplotlib is installed.
-    palette
-        Discrete palette name, list of colors, or dict mapping category to color.
-    size
-        Marker size.
-    alpha
-        Scalar alpha or per-point alpha vector (length ``adata.n_obs``).
-    legend
-        Whether to show the legend.
-    fig_size
-        Figure size in inches.
-    fig_dpi
-        DPI used to convert inches to pixels for lets-plot.
-    title
-        Optional plot title.
-    vmin, vmax
-        Optional clamping bounds for continuous values.
-    order
-        Overplot ordering: ``"random"``, ``"sort"`` (ascending), or explicit indices.
-        Continuous plots default to ``"sort"`` when ``None``.
-    na_color
-        Color for missing values when categorical or continuous values contain NA.
-    trans_attr
-        Continuous attribute used to compute point transparency.
-    trans_fac
-        Transparency scale factor for the logistic mapping.
-    trans_th
-        Z-score threshold for transparency mapping.
-    hide_na
-        If True, remove points with missing categorical labels.
-    color_slot
-        If no color specified, try ``adata.obsm[color_slot]`` for RGB colors.
-    text_labels
-        If True, add categorical label text at cluster centers.
-    text_label_size
-        Font size for text labels (points).
-    nudge_text
-        If True, apply a small offset to label positions.
-    sampling
-        lets-plot point sampling strategy. Defaults to ``"none"``.
-    sample_n
-        Number of sampled points when ``sampling="random"``.
-    sampling_seed
-        Seed used for lets-plot random sampling.
-    tooltips
-        lets-plot tooltip mode. Defaults to ``"none"`` for faster static rendering.
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    color : str or array_like of values or None
+        Values that color the cells: a key of `adata.obs` (or of `adata.obsm`, see `color_source`),
+        or one value per cell. Cells x 3 RGB values, or strings that all start with `#`, are used as
+        the colors. `None` uses `color_slot`.
+    color_source : str
+        One of `"obs"` or `"obsm"`.
+        Where a key `color` is looked up. A key of `adata.obsm` must hold cells x 3 RGB values.
+    color_type : str
+        One of `"auto"`, `"categorical"` or `"continuous"`.
+        One color per category, or a gradient. `"auto"` gives a gradient to numbers, except
+        integers with at most 100 distinct values, such as `obs["assigned_archetype"]`, and
+        categories to the rest.
+    basis : str
+        Key of the layout in `adata.obsm`; its first two columns are plotted. The default is the
+        2D layout of [`run_actionet`][actionet.run_actionet];
+        [`layout_network`][actionet.layout_network] writes `"X_umap"`.
+    cmap : str or list of str
+        Gradient of continuous values: a list of colors, or a name: `"viridis"`, `"magma"`,
+        `"inferno"`, `"plasma"`, `"cividis"`, `"greys"`, `"BlGrRd"`, `"RdYlBu"`, `"Spectral"` or any
+        matplotlib colormap.
+    palette : str or list of str or dict
+        Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
+        dict from category to color. A short list is repeated; categories missing from a dict, and
+        other names, get the colors of `"tab20"`.
+    size : float
+        Point size.
+    alpha : float or array_like of float
+        Opacity, from 0 (transparent) to 1: one value, or one per cell.
+    legend : bool
+        Show the legend.
+    fig_size : tuple of float
+        Size of the figure in inches, (width, height).
+    fig_dpi : float
+        Dots per inch; the figure is `fig_size` times `fig_dpi` pixels.
+    title : str or None
+        Title of the figure. `None` for no title.
+    vmin : float or None
+        Continuous values below it are drawn as `vmin`. `None` clips none.
+    vmax : float or None
+        Continuous values above it are drawn as `vmax`. `None` clips none.
+    order : str or array_like of int or None
+        Drawing order of the points with continuous values: `"sort"` draws the highest last (on
+        top), `"random"` in random order, and an array gives positions among the cells that have a
+        value. `None` uses `"sort"`.
+    na_color : str
+        Color of cells with a missing value.
+    trans_attr : str or array_like of float or None
+        Values, a key of `adata.obs` or one per cell, that make cells with low values transparent:
+        the opacity of a cell whose z-score `z` is below `trans_th` is multiplied by
+        `(1 + exp(-trans_fac * (z - trans_th))) ** -trans_fac`. `None` changes no opacity.
+    trans_fac : float
+        How fast cells fade below `trans_th` (see `trans_attr`).
+    trans_th : float
+        z-score of `trans_attr` below which cells fade.
+    hide_na : bool
+        Leave out the cells with a missing category.
+    color_slot : str or None
+        Key of `adata.obsm` with cells x 3 RGB colors, used when `color` is `None`;
+        [`run_actionet`][actionet.run_actionet] writes `"colors_actionet"`. Without it, all cells
+        have one color.
+    text_labels : bool
+        Write every category at the median position of its cells.
+    text_label_size : float
+        Font size of the labels.
+    nudge_text : bool
+        Shift the labels a little, by their rank, against overlaps.
+    sampling : str
+        `"random"` draws `sample_n` cells, chosen at random by lets-plot; `"none"` draws all.
+    sample_n : int or None
+        Number of cells drawn with `sampling="random"`, where it is required.
+    sampling_seed : int
+        Seed of `sampling="random"`.
+    tooltips : str
+        `"default"` shows the tooltips of lets-plot on hover; `"none"` renders faster.
 
     Returns
     -------
-    lets_plot.PlotSpec
-        A lets-plot object.
+    lets_plot.plot.core.PlotSpec
+        The lets-plot figure. A notebook shows it; `to_png(path)` and `to_pdf(path)` save it.
+
+    Raises
+    ------
+    ValueError
+        If `basis` is not in `adata.obsm` or has fewer than two columns, or for an unknown `cmap`
+        name; if `sampling="random"` without `sample_n`; if `color` is not in `adata.obs` (or
+        `adata.obsm`).
+    ImportError
+        If lets-plot is not installed.
+
+    Warns
+    -----
+    UserWarning
+        If `cmap` is not the default and the colors are not continuous; if `palette` has fewer
+        colors than there are categories (colors repeat).
+
+    See Also
+    --------
+    - [`plot_umap_raster`][actionet.plot_umap_raster]: The same plot with matplotlib, for many
+      cells.
+    - [`plot_umap_interactive`][actionet.plot_umap_interactive]: An interactive plot with Plotly.
+    - [`plot_feature_expression`][actionet.plot_feature_expression]: The expression of genes on the
+      layout.
+
+    Notes
+    -----
+    A notebook draws lets-plot figures with JavaScript; `LetsPlot.setup_html(no_js=True)` (from
+    `lets_plot`) shows them as static SVG images instead, without tooltips.
+
+    Every cell is a point of the figure, so the figures of many cells are large and slow to draw.
+    [`plot_umap_raster`][actionet.plot_umap_raster] draws them several times faster, and
+    `sampling="random"` draws a subset.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> an.run_actionet(adata)
+    >>> an.plot_umap(adata, color="assigned_archetype")
     """
 
     _validate_sampling_args(sampling, sample_n, tooltips)
@@ -800,86 +868,116 @@ def plot_umap_raster(
     nudge_text: bool = False,
     ax=None,
 ) -> Any:
-    """Plot a rasterized UMAP embedding using Matplotlib.
+    """Plot the cells on a 2D layout, colored by a variable, with matplotlib.
 
-    Scatter artists are drawn with ``rasterized=True`` so that point clouds
-    are embedded as bitmaps when saving to PDF or SVG while all other
-    elements (axes, legends, colorbars) remain crisp vectors.  The active
-    Matplotlib backend is used unchanged, making this compatible with
-    Jupyter, VS Code, interactive Qt/Tk sessions, and headless HPC
-    environments alike.
+    Same as [`plot_umap`][actionet.plot_umap], drawn with matplotlib: the points are a bitmap, also
+    in PDF and SVG files, which keeps the figures of many cells small and fast to draw. Needs the
+    [`plotting` extra][plotting] (`pip install ".[plotting]"`).
 
     Parameters
     ----------
-    adata
-        AnnData with a 2D embedding in ``adata.obsm[basis]``.
-    color
-        Color key string or vector-like values with length ``adata.n_obs``.
-    color_source
-        When ``color`` is a key string, where to resolve it from: ``"obs"`` or ``"obsm"``.
-    color_type
-        Override the automatic color classification. ``"auto"`` (default) infers the type
-        from the data: numeric arrays become continuous gradients, string/category arrays
-        become discrete. Use ``"categorical"`` to force discrete coloring for numeric
-        labels such as Leiden cluster integers. Use ``"continuous"`` to force gradient
-        coloring regardless of dtype.
-    basis
-        Key in ``adata.obsm`` containing 2D coordinates.
-    cmap
-        Continuous colormap name or list of hex color strings for gradient coloring.
-        Only applies when the resolved color variable is continuous; ignored for
-        categorical or RGB color modes. Built-in palettes: ``"viridis"``, ``"magma"``,
-        ``"inferno"``, ``"plasma"``, ``"cividis"``, ``"greys"``, ``"BlGrRd"``,
-        ``"RdYlBu"``, ``"Spectral"``. Any valid matplotlib colormap name is also
-        accepted when matplotlib is installed.
-    palette
-        Discrete palette name, list of colors, or dict mapping category to color.
-    size
-        Marker size (points² area passed to ``scatter``).
-    alpha
-        Scalar alpha or per-point alpha vector (length ``adata.n_obs``).
-    legend
-        Whether to show the legend.
-    fig_size
-        Figure size in inches as ``(width, height)``.
-    fig_dpi
-        Resolution in dots per inch for the created figure.
-    title
-        Optional plot title.
-    vmin, vmax
-        Optional clamping bounds for continuous values.
-    order
-        Overplot ordering: ``"random"``, ``"sort"`` (ascending), or explicit indices.
-        Continuous plots default to ``"sort"`` when ``None``.
-    na_color
-        Color for missing values when categorical or continuous values contain NA.
-    trans_attr
-        Continuous attribute used to compute point transparency.
-    trans_fac
-        Transparency scale factor for the logistic mapping.
-    trans_th
-        Z-score threshold for transparency mapping.
-    hide_na
-        If True, remove points with missing categorical labels.
-    color_slot
-        If no color specified, try ``adata.obsm[color_slot]`` for RGB colors.
-    text_labels
-        If True, add categorical label text at cluster centers.
-    text_label_size
-        Font size for text labels (points).
-    nudge_text
-        If True, apply a small offset to label positions.
-    ax
-        An existing :class:`matplotlib.axes.Axes` to draw into.  When
-        provided, ``fig_size`` and ``fig_dpi`` are ignored and the figure
-        that owns *ax* is returned.  When ``None`` (default) a new figure
-        is created via :class:`matplotlib.figure.Figure` (not registered
-        with pyplot, so the inline backend renders it exactly once).
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    color : str or array_like of values or None
+        Values that color the cells: a key of `adata.obs` (or of `adata.obsm`, see `color_source`),
+        or one value per cell. Cells x 3 RGB values, or strings that all start with `#`, are used as
+        the colors. `None` uses `color_slot`.
+    color_source : str
+        One of `"obs"` or `"obsm"`.
+        Where a key `color` is looked up. A key of `adata.obsm` must hold cells x 3 RGB values.
+    color_type : str
+        One of `"auto"`, `"categorical"` or `"continuous"`.
+        One color per category, or a gradient. `"auto"` gives a gradient to numbers, except
+        integers with at most 100 distinct values, such as `obs["assigned_archetype"]`, and
+        categories to the rest.
+    basis : str
+        Key of the layout in `adata.obsm`; its first two columns are plotted. The default is the
+        2D layout of [`run_actionet`][actionet.run_actionet];
+        [`layout_network`][actionet.layout_network] writes `"X_umap"`.
+    cmap : str or list of str
+        Gradient of continuous values: a list of colors, or a name: `"viridis"`, `"magma"`,
+        `"inferno"`, `"plasma"`, `"cividis"`, `"greys"`, `"BlGrRd"`, `"RdYlBu"`, `"Spectral"` or any
+        matplotlib colormap.
+    palette : str or list of str or dict
+        Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
+        dict from category to color. A short list is repeated; categories missing from a dict, and
+        other names, get the colors of `"tab20"`.
+    size : float
+        Point size: the diameter, in points.
+    alpha : float or array_like of float
+        Opacity, from 0 (transparent) to 1: one value, or one per cell.
+    legend : bool
+        Show the legend.
+    fig_size : tuple of float
+        Size of the figure in inches, (width, height).
+    fig_dpi : float
+        Dots per inch; the figure is `fig_size` times `fig_dpi` pixels.
+    title : str or None
+        Title of the figure. `None` for no title.
+    vmin : float or None
+        Continuous values below it are drawn as `vmin`. `None` clips none.
+    vmax : float or None
+        Continuous values above it are drawn as `vmax`. `None` clips none.
+    order : str or array_like of int or None
+        Drawing order of the points with continuous values: `"sort"` draws the highest last (on
+        top), `"random"` in random order, and an array gives positions among the cells that have a
+        value. `None` uses `"sort"`.
+    na_color : str
+        Color of cells with a missing value.
+    trans_attr : str or array_like of float or None
+        Values, a key of `adata.obs` or one per cell, that make cells with low values transparent:
+        the opacity of a cell whose z-score `z` is below `trans_th` is multiplied by
+        `(1 + exp(-trans_fac * (z - trans_th))) ** -trans_fac`. `None` changes no opacity.
+    trans_fac : float
+        How fast cells fade below `trans_th` (see `trans_attr`).
+    trans_th : float
+        z-score of `trans_attr` below which cells fade.
+    hide_na : bool
+        Leave out the cells with a missing category.
+    color_slot : str or None
+        Key of `adata.obsm` with cells x 3 RGB colors, used when `color` is `None`;
+        [`run_actionet`][actionet.run_actionet] writes `"colors_actionet"`. Without it, all cells
+        have one color.
+    text_labels : bool
+        Write every category at the median position of its cells.
+    text_label_size : float
+        Font size of the labels.
+    nudge_text : bool
+        Shift the labels a little, by their rank, against overlaps.
+    ax : matplotlib.axes.Axes or None
+        Axes to draw into; `fig_size` and `fig_dpi` are then not used. `None` draws into a new
+        figure.
 
     Returns
     -------
     matplotlib.figure.Figure
-        The figure containing the plot.
+        The figure: a new one, or that of `ax`.
+
+    Raises
+    ------
+    ValueError
+        If `basis` is not in `adata.obsm` or has fewer than two columns, or for an unknown `cmap`
+        name; if `color` is not in `adata.obs` (or `adata.obsm`).
+    ImportError
+        If matplotlib is not installed.
+
+    Warns
+    -----
+    UserWarning
+        If `cmap` is not the default and the colors are not continuous; if `palette` has fewer
+        colors than there are categories (colors repeat).
+
+    See Also
+    --------
+    - [`plot_umap`][actionet.plot_umap]: The same plot with lets-plot.
+    - [`plot_feature_expression_raster`][actionet.plot_feature_expression_raster]: The expression of
+      genes on the layout.
+
+    Notes
+    -----
+    The axes, labels and legend stay vectors in PDF and SVG files. A new figure is not managed by
+    pyplot: a notebook shows it when a cell returns it, and `fig.savefig(path)` saves it;
+    `plt.show()` does not show it.
     """
     if ax is None:
         try:
@@ -887,6 +985,10 @@ def plot_umap_raster(
             from matplotlib.figure import Figure
         except ImportError as exc:  # pragma: no cover - optional dependency
             raise ImportError("matplotlib is required for raster UMAP plotting.") from exc
+        # A bare Figure, not registered with pyplot, so that the inline backend shows it once
+        # (not again at the end of the cell); the active backend is left as it is, which works in
+        # Jupyter, VS Code, Qt/Tk sessions and headless jobs. Display in IPython relies on the
+        # formatter of `register_figure_display_formatter` (utils.py).
         fig = Figure(figsize=fig_size, dpi=fig_dpi, facecolor="white", layout="constrained")
         FigureCanvasAgg(fig)
         ax = fig.add_subplot(111)
@@ -955,69 +1057,103 @@ def plot_umap_interactive(
     trans_th: float = -0.5,
     plot_3d: bool = False,
 ) -> Any:
-    """Plot an interactive UMAP embedding using Plotly WebGL.
+    """Plot the cells on a 2D or 3D layout, colored by a variable, as an interactive Plotly figure.
+
+    Like [`plot_umap`][actionet.plot_umap], with zoom and hover, drawn with WebGL. Needs the
+    [`plotting` extra][plotting] (`pip install ".[plotting]"`).
 
     Parameters
     ----------
-    adata
-        AnnData with a 2D embedding in ``adata.obsm[basis]``.
-    color
-        Color key string or vector-like values with length ``adata.n_obs``.
-    color_source
-        When ``color`` is a key string, where to resolve it from: ``"obs"`` or ``"obsm"``.
-    color_type
-        Override the automatic color classification. ``"auto"`` (default) infers the type
-        from the data. Use ``"categorical"`` or ``"continuous"`` to force a specific mode.
-    basis
-        Key in ``adata.obsm`` containing 2D coordinates.
-    cmap
-        Continuous colormap name or list of hex color strings for gradient coloring.
-        Only applies when the resolved color variable is continuous; ignored for
-        categorical or RGB color modes. Built-in palettes: ``"viridis"``, ``"magma"``,
-        ``"inferno"``, ``"plasma"``, ``"cividis"``, ``"greys"``, ``"BlGrRd"``,
-        ``"RdYlBu"``, ``"Spectral"``. Any valid matplotlib colormap name is also
-        accepted when matplotlib is installed.
-    palette
-        Discrete palette name, list of colors, or dict mapping category to color.
-    size
-        Marker size in pixels.
-    alpha
-        Scalar opacity for all points (per-point alpha is not supported by Plotly WebGL).
-    legend
-        Whether to show the legend.
-    hover_text
-        Per-cell text to display on hover. Can be a key in ``adata.obs``, or any
-        array-like of length ``n_obs``. When ``None``, shows category labels
-        (if categorical coloring) or cell indices (1-based).
-    title
-        Optional plot title.
-    fig_size
-        Figure size as ``(width, height)`` in **pixels**. Defaults to
-        ``(None, None)`` so the plot resizes with its viewer container.
-        Pass explicit pixel integers to lock the width, the height, or both.
-    vmin, vmax
-        Optional clamping bounds for continuous values.
-    na_color
-        Color for missing values when categorical or continuous values contain NA.
-    hide_na
-        If True, remove points with missing categorical labels.
-    color_slot
-        If no color specified, try ``adata.obsm[color_slot]`` for RGB colors.
-    trans_attr
-        Continuous attribute used to compute point transparency (applied to scalar alpha).
-    trans_fac
-        Transparency scale factor for the logistic mapping.
-    trans_th
-        Z-score threshold for transparency mapping.
-    plot_3d
-        If True, render as a 3D scatter plot. Requires the basis to have at least 3
-        columns. When enabled, the function first tries ``basis`` with 3+ columns; if
-        the basis only has 2 columns it falls back to ``umap_3d_actionet`` if available.
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    color : str or array_like of values or None
+        Values that color the cells: a key of `adata.obs` (or of `adata.obsm`, see `color_source`),
+        or one value per cell. Cells x 3 RGB values, or strings that all start with `#`, are used as
+        the colors. `None` uses `color_slot`.
+    color_source : str
+        One of `"obs"` or `"obsm"`.
+        Where a key `color` is looked up. A key of `adata.obsm` must hold cells x 3 RGB values.
+    color_type : str
+        One of `"auto"`, `"categorical"` or `"continuous"`.
+        One color per category, or a gradient. `"auto"` gives a gradient to numbers, except
+        integers with at most 100 distinct values, such as `obs["assigned_archetype"]`, and
+        categories to the rest.
+    basis : str
+        Key of the layout in `adata.obsm`; its first two columns (three with `plot_3d`) are
+        plotted. The default is the 2D layout of [`run_actionet`][actionet.run_actionet];
+        [`layout_network`][actionet.layout_network] writes `"X_umap"`.
+    cmap : str or list of str
+        Gradient of continuous values: a list of colors, or a name: `"viridis"`, `"magma"`,
+        `"inferno"`, `"plasma"`, `"cividis"`, `"greys"`, `"BlGrRd"`, `"RdYlBu"`, `"Spectral"` or any
+        matplotlib colormap.
+    palette : str or list of str or dict
+        Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
+        dict from category to color. A short list is repeated; categories missing from a dict, and
+        other names, get the colors of `"tab20"`.
+    size : float
+        Point size, in pixels.
+    alpha : float or array_like of float
+        Opacity, from 0 (transparent) to 1: one value, or one per cell. Plotly draws all cells with
+        one opacity, the mean.
+    legend : bool
+        Show the legend of the categories. The color bar of continuous values is always shown.
+    hover_text : str or array_like of values or None
+        Text shown on hover: a key of `adata.obs`, or one value per cell. `None` shows the
+        category, or the position of the cell (from 1).
+    title : str or None
+        Title of the figure. `None` for no title.
+    fig_size : tuple of int or None
+        Size of the figure in pixels, (width, height). `None` follows the size of the notebook cell
+        or window.
+    vmin : float or None
+        Continuous values below it are drawn as `vmin`. `None` clips none.
+    vmax : float or None
+        Continuous values above it are drawn as `vmax`. `None` clips none.
+    na_color : str
+        Color of cells with a missing category.
+    hide_na : bool
+        Leave out the cells with a missing category.
+    color_slot : str or None
+        Key of `adata.obsm` with cells x 3 RGB colors, used when `color` is `None`;
+        [`run_actionet`][actionet.run_actionet] writes `"colors_actionet"`. Without it, all cells
+        have one color.
+    trans_attr : str or array_like of float or None
+        Values, a key of `adata.obs` or one per cell, that make cells with low values transparent:
+        the opacity of a cell whose z-score `z` is below `trans_th` is multiplied by
+        `(1 + exp(-trans_fac * (z - trans_th))) ** -trans_fac`. `None` changes no opacity. Here
+        the opacities are averaged (see `alpha`).
+    trans_fac : float
+        How fast cells fade below `trans_th` (see `trans_attr`).
+    trans_th : float
+        z-score of `trans_attr` below which cells fade.
+    plot_3d : bool
+        Plot the first three columns of `basis` in 3D. If `basis` has only two,
+        `adata.obsm["umap_3d_actionet"]`, the 3D layout of [`run_actionet`][actionet.run_actionet],
+        is plotted.
 
     Returns
     -------
     plotly.graph_objects.Figure
-        A Plotly figure object.
+        The Plotly figure. A notebook shows it; `write_html(path)` saves it.
+
+    Raises
+    ------
+    ValueError
+        If `basis` is not in `adata.obsm` or has too few columns, or for an unknown `cmap` name; if
+        `hover_text` does not have one value per cell; if `color` or `hover_text` is not in
+        `adata.obs` (or `adata.obsm`).
+    ImportError
+        If Plotly is not installed.
+
+    Warns
+    -----
+    UserWarning
+        If `cmap` is not the default and the colors are not continuous; if `palette` has fewer
+        colors than there are categories (colors repeat).
+
+    See Also
+    --------
+    - [`plot_umap`][actionet.plot_umap]: A static plot with lets-plot.
     """
 
     try:
@@ -1041,6 +1177,7 @@ def plot_umap_interactive(
         color_slot=color_slot,
         n_dims=n_dims,
         fallback_basis="umap_3d_actionet" if plot_3d else None,
+        # Plotly's WebGL traces take one opacity per trace, not one per point.
         alpha_reduction="mean",
     )
 
@@ -1057,16 +1194,16 @@ def plot_umap_interactive(
 
     color_args = {}
     category_orders_arg: dict = {}
+    marker: dict = {"size": size, "opacity": scalar_alpha}
     if ctx.kind == "none":
         plot_df["color"] = "default"
         color_args["color_discrete_map"] = {"default": "#4c72b0"}
         color_key = "color"
     elif ctx.kind == "rgb":
-        plot_df["color"] = _prepare_rgb_values(ctx.values)
-        color_args["color_discrete_map"] = {
-            value: value for value in plot_df["color"].unique().tolist()
-        }
-        color_key = "color"
+        # One trace with a color per point: a color column would make Plotly Express draw a
+        # trace, and a legend entry, for every distinct color (nearly one per cell).
+        marker["color"] = _prepare_rgb_values(ctx.values)
+        color_key = None
     elif ctx.kind == "categorical":
         _, labels, categories_out, color_map = _prepare_categorical_payload(
             ctx.values,
@@ -1134,7 +1271,7 @@ def plot_umap_interactive(
             **color_args,
         )
         fig.update_traces(
-            marker={"size": size, "opacity": scalar_alpha, "line": {"width": 0}},
+            marker={**marker, "line": {"width": 0}},
             hovertemplate="%{customdata[0]}<extra></extra>",
         )
         fig.update_layout(
@@ -1163,7 +1300,7 @@ def plot_umap_interactive(
             **color_args,
         )
         fig.update_traces(
-            marker={"size": size, "opacity": scalar_alpha},
+            marker=marker,
             hovertemplate="%{customdata[0]}<extra></extra>",
         )
         fig.update_layout(

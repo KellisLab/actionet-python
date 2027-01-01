@@ -155,6 +155,27 @@ def test_result_mode_behaviour():
 
 
 @requires_ext
+@pytest.mark.parametrize("explicit", [False, True], ids=["derived", "explicit"])
+@pytest.mark.parametrize("return_fits", [False, True])
+def test_auto_result_mode_reports_whether_fits_are_included(explicit, return_fits):
+    # Regression: auto mode without given thresholds returned the fits but reported "simple".
+    X = _small_sparse_matrix(seed=35)
+    thresholds = {}
+    if explicit:
+        thresholds = dict(
+            background_thresholds=np.zeros(X.shape[1]),
+            foreground_thresholds=np.ones(X.shape[1]),
+        )
+    res = an.guide_call_gmm(
+        X, result_mode="auto", return_fits=return_fits, min_counts=1, n_init=3, n_threads=1,
+        **thresholds,
+    )
+    expect_fits = return_fits or not explicit
+    assert ("fits" in res) is expect_fits
+    assert res["metadata"]["result_mode"] == ("full" if expect_fits else "simple")
+
+
+@requires_ext
 def test_backed_and_in_memory_fit_parity(tmp_path):
     X = _small_sparse_matrix(seed=44).tocsc()
     adata = ad.AnnData(X=X.copy())
@@ -326,6 +347,7 @@ def test_backed_guide_call_handles_retryable_open_conflict(tmp_path, monkeypatch
         background_thresholds_raw,
         foreground_thresholds_raw,
         backed_chunk_guides,
+        n_threads,
     ):
         assert resolved.kind == "operator"
         assert resolved.data is sentinel

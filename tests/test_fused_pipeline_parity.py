@@ -358,7 +358,8 @@ class TestAnnotateCellsEndToEnd:
         _, celltype_names = _encode_markers(markers, space.labels)
         celltype_arr = np.asarray(celltype_names)
 
-        legacy_labels = celltype_arr[legacy_labels_idx]
+        legacy_labels = celltype_arr[legacy_labels_idx].astype(object)
+        legacy_labels[~lp_leg.any(axis=1)] = None  # no evidence for any cell type
 
         np.testing.assert_array_equal(result["labels"], legacy_labels)
 

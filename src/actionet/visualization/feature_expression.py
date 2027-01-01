@@ -125,6 +125,8 @@ def _resolve_feature_profile(
     if len(marker_set) == 0:
         raise ValueError("No features found in 'features_use'.")
 
+    # `alpha=0` also means no imputation, for backward compatibility. The archetype mode does
+    # not use `alpha`, `layer`, `backed_chunk_size` or `lazy_transform` (not even validated).
     use_raw = method == "none" or (alpha == 0 and method != "archetypes")
 
     if use_raw:
@@ -215,77 +217,106 @@ def plot_feature_expression(
     backed_chunk_size: int = 8192,
     lazy_transform: Optional[LazyTransform] = None,
 ) -> Union[Any, dict[str, Any]]:
-    """Plot feature expression values on the UMAP embedding.
+    """Plot the expression of features on the 2D layout, one lets-plot figure per feature.
+
+    The expression is imputed first (see `method`), which smooths out dropouts. Each feature is
+    drawn by [`plot_umap`][actionet.plot_umap] as continuous values, with the feature as title; the
+    options of `plot_umap` that are not parameters here keep their defaults. Needs the
+    [`plotting` extra][plotting] (`pip install ".[plotting]"`).
 
     Parameters
     ----------
-    adata
-        AnnData with expression data and embedding in ``adata.obsm[basis]``.
-    features
-        Feature name or collection of features to plot.
-    features_use
-        Column in ``adata.var`` to use for feature matching.
-    method : {"diffusion", "pca", "archetypes", "none"}, default ``"diffusion"``
-        Imputation method passed to :func:`~actionet.network.impute_features`.
-
-        - ``"diffusion"`` — network diffusion smoothing.
-        - ``"pca"`` — PCA-based kernel smoothing.
-        - ``"archetypes"`` — fast archetype interpolation; requires
-          pre-computed profiles (run
-          :func:`~actionet.annotation.compute_archetype_feature_specificity`
-          first).
-        - ``"none"`` — raw expression, no imputation.
-
-        Setting ``alpha=0`` also forces raw mode regardless of ``method``
-        (except ``"archetypes"``), for backward compatibility.
-    alpha
-        Diffusion parameter used by ``method="diffusion"`` and ``method="pca"``.
-        Setting ``alpha=0`` disables imputation (equivalent to ``method="none"``).
-    layer
-        Layer to read expression from (``None`` uses ``.X``).
-        Used by ``method="diffusion"``, ``method="pca"``, and ``method="none"``.
-    trans_attr
-        Optional continuous attribute controlling transparency.
-    trans_th
-        Z-score threshold for transparency mapping.
-    trans_fac
-        Transparency scale factor for the logistic mapping.
-    cmap
-        Continuous colormap name or list of hex color strings for gradient coloring.
-        Built-in palettes: ``"viridis"``, ``"magma"``, ``"inferno"``, ``"plasma"``,
-        ``"cividis"``, ``"greys"``, ``"BlGrRd"``, ``"RdYlBu"``, ``"Spectral"``.
-        Any valid matplotlib colormap name is also accepted.
-    size
-        Marker size for UMAP scatter.
-    network_key
-        Key in ``adata.obsp`` for the ACTIONet network.
-    basis
-        Key in ``adata.obsm`` containing 2D coordinates.
-    single_plot
-        If True, arrange multiple plots into a grid.
-    legend
-        Whether to show the color legend.
-    sort_features
-        If True, sort matched features alphabetically.
-    archetype_profile_key : str, default ``"archetype_feat_profile"``
-        Key in ``adata.varm`` for archetype expression profiles.
-        Used only by ``method="archetypes"``.
-    archetype_matrix_key : str, default ``"H_merged"``
-        Key in ``adata.obsm`` for cell-archetype membership weights.
-        Used only by ``method="archetypes"``.
-    n_threads
-        Number of threads for imputation.
-    backed_chunk_size : int, default 8192
-        Number of rows per chunk when streaming backed AnnData.
-        Ignored for in-memory objects.
-    lazy_transform : LazyTransform, optional
-        Pre-built lazy logcount transform for backed AnnData inputs.
-        Create with :func:`~actionet.lazy_transform.create_lazy_transform`.
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    features : str or list of str
+        Name, or names, of the features to plot; nested lists are flattened. Names that are not
+        found are left out.
+    features_use : str or None
+        Column of `adata.var` with the names that `features` are matched against. `None` uses
+        `adata.var_names`.
+    method : str
+        One of `"diffusion"`, `"pca"`, `"archetypes"` or `"none"`.
+        Imputation, by [`impute_features`][actionet.impute_features]: diffusion over the network,
+        smoothing of the kernel reduction `"action"` over the network (`"pca"`), or a mix of the
+        profiles of the archetypes, with the weights of every cell (`"archetypes"`). `"none"` plots
+        the expression itself.
+    alpha : float
+        Depth of the imputation, in [0, 1], for `"diffusion"` and `"pca"`; `0` plots the
+        expression itself.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]). Not used by `"archetypes"`.
+    trans_attr : str or array_like of float or None
+        Values, a key of `adata.obs` or one per cell, that make cells with low values transparent:
+        the opacity of a cell whose z-score `z` is below `trans_th` is multiplied by
+        `(1 + exp(-trans_fac * (z - trans_th))) ** -trans_fac`. `None` changes no opacity.
+    trans_th : float
+        z-score of `trans_attr` below which cells fade.
+    trans_fac : float
+        How fast cells fade below `trans_th` (see `trans_attr`).
+    cmap : str or list of str
+        Gradient of continuous values: a list of colors, or a name: `"viridis"`, `"magma"`,
+        `"inferno"`, `"plasma"`, `"cividis"`, `"greys"`, `"BlGrRd"`, `"RdYlBu"`, `"Spectral"` or any
+        matplotlib colormap.
+    size : float
+        Point size.
+    network_key : str
+        Key of the network in `adata.obsp`, for `"diffusion"` and `"pca"`.
+    basis : str
+        Key of the layout in `adata.obsm`; its first two columns are plotted. The default is the
+        2D layout of [`run_actionet`][actionet.run_actionet];
+        [`layout_network`][actionet.layout_network] writes `"X_umap"`.
+    single_plot : bool
+        Return one figure with a grid of the features, instead of a dict of figures.
+    legend : bool
+        Show the legend.
+    sort_features : bool
+        Plot the features in alphabetical order, instead of the order given.
+    archetype_profile_key : str
+        Key of `adata.varm` with the expression profiles of the archetypes, genes x archetypes, for
+        `"archetypes"`; written by
+        [`compute_archetype_feature_specificity`][actionet.compute_archetype_feature_specificity].
+    archetype_matrix_key : str
+        Key of `adata.obsm` with the weights of the archetypes in every cell, cells x archetypes,
+        for `"archetypes"`; written by [`run_action`][actionet.run_action].
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+        Not used by `"archetypes"`.
 
     Returns
     -------
-    lets_plot.PlotSpec or dict
-        A lets-plot object, a grid if ``single_plot`` is True, or a dict of plots.
+    lets_plot.plot.core.PlotSpec or lets_plot.plot.subplots.SupPlotsSpec or dict
+        For one feature, its figure. For several, a dict from feature to figure, or with
+        `single_plot` one figure (`SupPlotsSpec`) with all of them.
+
+    Raises
+    ------
+    ValueError
+        If no feature is found, or `basis`, the network or the keys of `"archetypes"` are missing;
+        if `lazy_transform` is given with `layer` or for an in-memory `adata`.
+    ImportError
+        If lets-plot is not installed.
+
+    Warns
+    -----
+    UserWarning
+        If some of `features` are not found, when the expression is imputed.
+
+    See Also
+    --------
+    - [`plot_feature_expression_raster`][actionet.plot_feature_expression_raster]: The same plots
+      with matplotlib, for many cells.
+    - [`impute_features`][actionet.impute_features]: The imputed expression itself.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> an.plot_feature_expression(adata, ["CD3E", "MS4A1", "LYZ"], single_plot=True)
     """
 
     expr_profile = _resolve_feature_profile(
@@ -357,79 +388,105 @@ def plot_feature_expression_raster(
     backed_chunk_size: int = 8192,
     lazy_transform: Optional[LazyTransform] = None,
 ) -> Union[Any, dict[str, Any]]:
-    """Plot feature expression values on the UMAP embedding using a raster backend.
+    """Plot the expression of features on the 2D layout, one matplotlib figure per feature.
+
+    Same as [`plot_feature_expression`][actionet.plot_feature_expression], drawn with matplotlib
+    by [`plot_umap_raster`][actionet.plot_umap_raster]. Needs the [`plotting` extra][plotting]
+    (`pip install ".[plotting]"`).
 
     Parameters
     ----------
-    adata
-        AnnData with expression data and embedding in ``adata.obsm[basis]``.
-    features
-        Feature name or collection of features to plot.
-    features_use
-        Column in ``adata.var`` to use for feature matching.
-    method : {"diffusion", "pca", "archetypes", "none"}, default ``"diffusion"``
-        Imputation method passed to :func:`~actionet.network.impute_features`.
-
-        - ``"diffusion"`` — network diffusion smoothing.
-        - ``"pca"`` — PCA-based kernel smoothing.
-        - ``"archetypes"`` — fast archetype interpolation; requires
-          pre-computed profiles (run
-          :func:`~actionet.annotation.compute_archetype_feature_specificity`
-          first).
-        - ``"none"`` — raw expression, no imputation.
-
-        Setting ``alpha=0`` also forces raw mode regardless of ``method``
-        (except ``"archetypes"``), for backward compatibility.
-    alpha
-        Diffusion parameter used by ``method="diffusion"`` and ``method="pca"``.
-        Setting ``alpha=0`` disables imputation (equivalent to ``method="none"``).
-    layer
-        Layer to read expression from (``None`` uses ``.X``).
-        Used by ``method="diffusion"``, ``method="pca"``, and ``method="none"``.
-    trans_attr
-        Optional continuous attribute controlling transparency.
-    trans_th
-        Z-score threshold for transparency mapping.
-    trans_fac
-        Transparency scale factor for the logistic mapping.
-    cmap
-        Continuous colormap name or list of hex color strings for gradient coloring.
-        Built-in palettes: ``"viridis"``, ``"magma"``, ``"inferno"``, ``"plasma"``,
-        ``"cividis"``, ``"greys"``, ``"BlGrRd"``, ``"RdYlBu"``, ``"Spectral"``.
-        Any valid matplotlib colormap name is also accepted.
-    size
-        Marker size for UMAP scatter.
-    network_key
-        Key in ``adata.obsp`` for the ACTIONet network.
-    basis
-        Key in ``adata.obsm`` containing 2D coordinates.
-    single_plot
-        If True, arrange multiple plots into a single matplotlib figure.
-    legend
-        Whether to show the color legend.
-    sort_features
-        If True, sort matched features alphabetically.
-    archetype_profile_key : str, default ``"archetype_feat_profile"``
-        Key in ``adata.varm`` for archetype expression profiles.
-        Used only by ``method="archetypes"``.
-    archetype_matrix_key : str, default ``"H_merged"``
-        Key in ``adata.obsm`` for cell-archetype membership weights.
-        Used only by ``method="archetypes"``.
-    n_threads
-        Number of threads for imputation.
-    backed_chunk_size : int, default 8192
-        Number of rows per chunk when streaming backed AnnData.
-        Ignored for in-memory objects.
-    lazy_transform : LazyTransform, optional
-        Pre-built lazy logcount transform for backed AnnData inputs.
-        Create with :func:`~actionet.lazy_transform.create_lazy_transform`.
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    features : str or list of str
+        Name, or names, of the features to plot; nested lists are flattened. Names that are not
+        found are left out.
+    features_use : str or None
+        Column of `adata.var` with the names that `features` are matched against. `None` uses
+        `adata.var_names`.
+    method : str
+        One of `"diffusion"`, `"pca"`, `"archetypes"` or `"none"`.
+        Imputation, by [`impute_features`][actionet.impute_features]: diffusion over the network,
+        smoothing of the kernel reduction `"action"` over the network (`"pca"`), or a mix of the
+        profiles of the archetypes, with the weights of every cell (`"archetypes"`). `"none"` plots
+        the expression itself.
+    alpha : float
+        Depth of the imputation, in [0, 1], for `"diffusion"` and `"pca"`; `0` plots the
+        expression itself.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]). Not used by `"archetypes"`.
+    trans_attr : str or array_like of float or None
+        Values, a key of `adata.obs` or one per cell, that make cells with low values transparent:
+        the opacity of a cell whose z-score `z` is below `trans_th` is multiplied by
+        `(1 + exp(-trans_fac * (z - trans_th))) ** -trans_fac`. `None` changes no opacity.
+    trans_th : float
+        z-score of `trans_attr` below which cells fade.
+    trans_fac : float
+        How fast cells fade below `trans_th` (see `trans_attr`).
+    cmap : str or list of str
+        Gradient of continuous values: a list of colors, or a name: `"viridis"`, `"magma"`,
+        `"inferno"`, `"plasma"`, `"cividis"`, `"greys"`, `"BlGrRd"`, `"RdYlBu"`, `"Spectral"` or any
+        matplotlib colormap.
+    size : float
+        Point size: the diameter, in points.
+    network_key : str
+        Key of the network in `adata.obsp`, for `"diffusion"` and `"pca"`.
+    basis : str
+        Key of the layout in `adata.obsm`; its first two columns are plotted. The default is the
+        2D layout of [`run_actionet`][actionet.run_actionet];
+        [`layout_network`][actionet.layout_network] writes `"X_umap"`.
+    single_plot : bool
+        Return one figure with a grid of the features, 6 x 5 inches each, instead of a dict of
+        figures. In the grid, the point size is divided by the number of rows.
+    legend : bool
+        Show the legend.
+    sort_features : bool
+        Plot the features in alphabetical order, instead of the order given.
+    archetype_profile_key : str
+        Key of `adata.varm` with the expression profiles of the archetypes, genes x archetypes, for
+        `"archetypes"`; written by
+        [`compute_archetype_feature_specificity`][actionet.compute_archetype_feature_specificity].
+    archetype_matrix_key : str
+        Key of `adata.obsm` with the weights of the archetypes in every cell, cells x archetypes,
+        for `"archetypes"`; written by [`run_action`][actionet.run_action].
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+        Not used by `"archetypes"`.
 
     Returns
     -------
     matplotlib.figure.Figure or dict
-        A matplotlib ``Figure`` when ``single_plot=True`` (or when a single
-        feature is requested), otherwise a dict mapping feature name to the
-        corresponding raster plot returned by :func:`plot_umap_raster`.
+        For one feature, its figure. For several, a dict from feature to figure, or with
+        `single_plot` one figure with all of them.
+
+    Raises
+    ------
+    ValueError
+        If no feature is found, or `basis`, the network or the keys of `"archetypes"` are missing;
+        if `lazy_transform` is given with `layer` or for an in-memory `adata`.
+    ImportError
+        If matplotlib is not installed.
+
+    Warns
+    -----
+    UserWarning
+        If some of `features` are not found, when the expression is imputed.
+
+    See Also
+    --------
+    - [`plot_feature_expression`][actionet.plot_feature_expression]: The same plots with lets-plot.
+    - [`impute_features`][actionet.impute_features]: The imputed expression itself.
+
+    Notes
+    -----
+    A new figure is not managed by pyplot: a notebook shows it when a cell returns it, and
+    `fig.savefig(path)` saves it; `plt.show()` does not show it.
     """
 
     expr_profile = _resolve_feature_profile(

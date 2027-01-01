@@ -1,14 +1,14 @@
 name: Docs
 
-# Build the MkDocs + Material site and deploy to GitHub Pages.
+# Builds the MkDocs site with --strict: a broken link, an undocumented public name or a docstring
+# that griffe cannot parse fails the build. Pull requests only build; pushes to dev deploy the site
+# to the gh-pages branch.
 #
-# One-time manual step (only after this workflow's first successful run):
-#   GitHub repo Settings > Pages
-#     Source: Deploy from a branch
-#     Branch: gh-pages / (root)
+# mkdocstrings reads the Python sources statically, so the C++ extension is not built and the
+# submodule is not checked out.
 #
-# The workflow builds the C++ extension (actionet._core) so that
-# mkdocstrings can import the package to render docstrings.
+# One-time manual step, after the first deploy:
+#   GitHub repo Settings > Pages > Source: Deploy from a branch, Branch: gh-pages / (root)
 
 on:
   push:
@@ -16,51 +16,52 @@ on:
     paths:
       - "docs/**"
       - "mkdocs.yml"
-      - "src/actionet/**"
+      - "src/actionet/**.py"
+      - "pyproject.toml"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    branches: [dev, main, dev-core-cleanup]
+    paths:
+      - "docs/**"
+      - "mkdocs.yml"
+      - "src/actionet/**.py"
       - "pyproject.toml"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
-
-permissions:
-  contents: write
 
 concurrency:
   group: docs-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-and-deploy:
-    name: Build and deploy docs
+  docs:
+    name: Build (and deploy from dev)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
           fetch-depth: 0
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
-      - name: Install build prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake libhdf5-dev libomp-dev libopenblas-dev liblapack-dev
-
-      - name: Build extension and install docs deps
+      - name: Install docs dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install --no-build-isolation -e ".[docs]"
+          python -m pip install --group docs
 
-      - name: Smoke test (import)
-        run: |
-          python -c "import actionet; print('actionet', actionet.__version__)"
+      - name: Build
+        if: github.event_name == 'pull_request'
+        run: mkdocs build --strict
 
-      - name: Configure git identity for gh-deploy
+      - name: Build and deploy to gh-pages
+        if: github.event_name != 'pull_request'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-
-      - name: Build and deploy to gh-pages
-        run: mkdocs gh-deploy --force
+          mkdocs gh-deploy --strict --force

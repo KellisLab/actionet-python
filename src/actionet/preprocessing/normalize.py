@@ -1,6 +1,5 @@
 """Total-count normalization for AnnData (in-memory and backed)."""
 
-import warnings
 from typing import Optional
 
 import h5py
@@ -8,6 +7,7 @@ import numpy as np
 from anndata import AnnData
 from scipy.sparse import issparse
 
+from .._warnings import warn
 from ..io.anndata_io import copy_h5_attrs
 from ..io.backed_adapter import BackedAnnDataAdapter
 from ..io.chunking import (
@@ -30,12 +30,10 @@ _ENTRIES_PER_PIECE = 1 << 24
 
 
 def _safe_row_scale(target_sum: float, row_sums: np.ndarray) -> np.ndarray:
-    """Return ``target_sum / row_sums`` with zero rows mapped to zero scale.
+    """Return ``target_sum / row_sums``, with a scale of 0 for rows whose sum is <= 0.
 
-    All five normalize paths in this module share the same divide-with-guard
-    pattern: rows whose sum is <= 0 get a scale of 0 (so their data survives
-    unchanged, effectively skipping normalization for those rows). Factoring
-    the idiom out keeps the arithmetic in one place.
+    Every normalize path in this module uses it. A row with a scale of 0 becomes zero: unchanged
+    if its values are zero, as they are for counts.
     """
     return np.divide(
         target_sum,
@@ -58,67 +56,93 @@ def normalize_anndata(
     layer_added: str | None = None,
     backed_write_chunk_size: int | None = None,
 ) -> Optional[AnnData]:
-    """Total-count normalization with optional log transform.
+    """Scale every cell to the same total count, then log-transform the values.
 
-    Mimics the R ``normalize.ace`` function: each cell's counts are scaled
-    to *target_sum*, then (by default) a ``log(x + pseudocount)`` transform
-    is applied.  Works for both in-memory and HDF5-backed AnnData objects.
+    Each value is divided by the total of its cell and multiplied by `target_sum`; a cell whose
+    total is zero stays zero. With `log_transform`, each nonzero value `x` then becomes
+    `log(x + pseudocount) / ln(log_base)`. The result replaces the matrix it is computed from,
+    `X` or `layer`, unless `layer_added` is given.
 
-    A backed object is written to its file again with the normalized matrix,
-    atomically and as it is in memory: edits made since the last write are
-    saved too, also with :func:`actionet.set_auto_persist` off.  ``X`` is
-    streamed from the file.  With ``layer_added``, the new layer shares the
-    ``indices`` of ``X`` in the file.
+    For a backed `adata` with `inplace=True`, the file is rewritten with the result, also if
+    [`set_auto_persist`][actionet.set_auto_persist] is off, and with the edits made to the object
+    since it was last written
+    ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]).
+    A backed `X` is normalized from its file, without loading it into memory; a result in a layer
+    is then loaded, as AnnData holds layers in memory.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix.
-    target_sum : float, optional (default: 1e4)
-        Target total count per cell after scaling.
-    log_transform : bool, optional (default: True)
-        If ``True``, apply ``log(x + pseudocount)`` (optionally with a custom
-        base) after scaling.  Set to ``False`` for scaling only.
-    log_base : float or None, optional (default: None)
-        Logarithm base for the log step.  ``None`` uses the natural logarithm.
-        Ignored when *log_transform* is ``False``.
-    pseudocount : float, optional (default: 1.0)
-        Value added to each scaled count before taking the log.  Must be
-        positive when *log_transform* is ``True``.  The default of ``1.0``
-        is identical to the classic ``log1p`` transform.  Ignored when
-        *log_transform* is ``False``.
-    layer : str or None, optional (default: None)
-        Layer to normalize.  ``None`` uses ``adata.X``.
-    backed_chunk_size : int, optional (default: 8192)
-        Number of rows per chunk for backed row-stat computation
-        (read/compute path). Ignored for in-memory objects.
-    dtype_out : str, optional (default: "float32")
-        Output dtype for backed normalization blocks.
-    inplace : bool, optional (default: True)
-        If ``True``, normalize in place and return ``None``; otherwise
-        return a modified copy.
-    layer_added : str or None, optional (default: None)
-        If provided, write normalized values to ``adata.layers[layer_added]``
-        instead of overwriting the input matrix. In backed mode this requires
-        a writable handle (``backed='r+'``), and any existing
-        ``layers[layer_added]`` is overwritten.
-    backed_write_chunk_size : int or None, optional (default: None)
-        Number of rows per transform/write chunk in backed mode. ``None``
-        uses the shared write default of ``16384``. Atlas-scale HDF5 writes
-        may benefit from starting with ``32768``; larger values use
-        proportionally more temporary memory.
+        Cells x genes, in memory or backed.
+    target_sum : float
+        Total of every cell after scaling.
+    log_transform : bool
+        Log-transform the scaled values. If `False`, only scale them.
+    log_base : float or None
+        Base of the logarithm, not `1`. `None` uses the natural logarithm.
+    pseudocount : float
+        Value added to nonzero values before the logarithm; `1` gives `log1p`. Must be positive
+        with `log_transform` (see Notes).
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    backed_chunk_size : int
+        Largest number of rows summed at a time for the totals of the cells of a backed `adata`;
+        a sparse `X` is summed without it. `8192` by default.
+    dtype_out : str
+        Data type of the result for a backed `adata`: `"float32"` or `"float64"`. For an
+        in-memory `adata` the result is `float64`.
+    inplace : bool
+        Change `adata` itself. If `False`, return the result as a new object, in memory also for
+        a backed `adata`, and leave `adata` unchanged.
+    layer_added : str or None
+        Layer to write the result to, replacing a layer of that name. `None` replaces the
+        matrix of `layer`.
+    backed_write_chunk_size : int or None
+        Largest number of rows (columns of a CSC file) that a rewrite of a backed file copies
+        at a time. `None` uses `16384`.
 
     Returns
     -------
     AnnData or None
-        Modified copy if ``inplace=False``, otherwise ``None``.
+        The normalized copy if `inplace=False`, otherwise `None`. The result is in `adata.X`,
+        `adata.layers[layer]` or `adata.layers[layer_added]`. In memory a sparse result is CSR;
+        a backed `X` keeps its format.
 
     Raises
     ------
     ValueError
-        If ``target_sum`` or ``log_base`` is not positive, if ``pseudocount``
-        is not positive when *log_transform* is ``True``, if ``layer_added``
-        equals ``layer``, or if a backed AnnData object is read-only.
+        If `target_sum` or `log_base` is not positive, `log_base` is 1, `dtype_out` is another type, `pseudocount` is not positive with
+        `log_transform`, or `layer_added` equals `layer`; if `inplace=True` and `adata` is a view of
+        a backed object, or a backed `adata` was opened read-only; if `layer` is not in
+        `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    Warns
+    -----
+    UserWarning
+        If `log_transform=True` and an in-memory sparse matrix has negative values, whose
+        logarithm can be NaN.
+
+    See Also
+    --------
+    - [`create_lazy_transform`][actionet.create_lazy_transform]: Normalize a backed `X` as it
+      is read, without rewriting the file.
+
+    Notes
+    -----
+    Zeros stay zero, in sparse and dense matrices alike. With `pseudocount=1` this is what the
+    formula gives; with another `pseudocount` the formula would give `log(pseudocount)`. With
+    `pseudocount` below 1, small nonzero values become negative, and so smaller than the zeros.
+
+    A backed file normalized with `dtype_out="float64"` and the same data in memory agree up to
+    rounding.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> an.normalize_anndata(adata, layer_added="logcounts")  # the counts stay in X
     """
     backed_chunk_size, backed_write_chunk_size = resolve_backed_write_chunk_size(
         backed_chunk_size,
@@ -127,14 +151,16 @@ def normalize_anndata(
 
     if target_sum <= 0:
         raise ValueError("target_sum must be positive.")
-    if log_base is not None and log_base <= 0:
-        raise ValueError("log_base must be positive.")
+    if log_base is not None and (log_base <= 0 or np.isclose(log_base, 1.0)):
+        raise ValueError("log_base must be positive and not 1.")
     if log_transform and pseudocount <= 0:
         raise ValueError("`pseudocount` must be > 0 when `log_transform=True`.")
     if layer_added is not None and layer is not None and layer_added == layer:
         raise ValueError("`layer_added` must differ from `layer`.")
 
     out_dtype = np.dtype(dtype_out)
+    if out_dtype not in (np.dtype(np.float32), np.dtype(np.float64)):
+        raise ValueError(f"dtype_out must be 'float32' or 'float64', got {dtype_out!r}.")
 
     if not inplace:
         if getattr(adata, "isbacked", False):
@@ -169,14 +195,15 @@ def normalize_anndata(
 def _apply_log_transform(arr, pseudocount: float, log_scale: Optional[float]) -> None:
     """In-place log transform: ``log(arr + pseudocount) / log(base)``.
 
-    When *pseudocount* is 1.0 (the default), the faster ``np.log1p`` kernel
-    is used so existing behaviour is bit-for-bit identical.
+    With a *pseudocount* of 1.0 (the default) it is ``np.log1p``, exact for small values. Zeros stay
+    zero for every pseudocount, so that sparse and dense storage give the same matrix.
     """
     if np.isclose(pseudocount, 1.0):
         np.log1p(arr, out=arr)
     else:
-        arr += pseudocount
-        np.log(arr, out=arr)
+        nonzero = arr != 0
+        np.add(arr, pseudocount, out=arr, where=nonzero)
+        np.log(arr, out=arr, where=nonzero)
     if log_scale is not None and not np.isclose(log_scale, 1.0):
         arr *= log_scale
 
@@ -204,11 +231,10 @@ def _normalize_matrix_in_memory(
 
             if log_transform:
                 if X.data.min() < 0:
-                    warnings.warn(
+                    warn(
                         f"Matrix contains negative values (min={X.data.min():.4g}). "
                         "log transform is only meaningful for non-negative data; "
                         "results may contain NaN.",
-                        stacklevel=2,
                     )
                 log_scale = 1.0 if log_base is None else 1.0 / np.log(log_base)
                 _apply_log_transform(X.data, pseudocount, log_scale)

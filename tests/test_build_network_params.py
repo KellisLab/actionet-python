@@ -113,11 +113,11 @@ class TestValidation:
 
     def test_core_rejects_m_below_two(self):
         H = _make_embedding(100, 6, seed=8)
-        with pytest.raises(RuntimeError, match="M must be at least 2"):
+        with pytest.raises(ValueError, match="M must be at least 2"):
             _core_build(H, "knn", M=1)
 
     @pytest.mark.parametrize("name", ["M", "efc", "ef"])
     def test_core_rejects_negative(self, name):
         H = _make_embedding(100, 6, seed=9)
-        with pytest.raises(RuntimeError):
+        with pytest.raises(ValueError):
             _core_build(H, "knn", **{name: -1})

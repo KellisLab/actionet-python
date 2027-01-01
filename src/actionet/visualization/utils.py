@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import warnings
 from typing import Mapping, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
 from anndata import AnnData
+
+from .._warnings import warn
 
 
 _DEFAULT_DISCRETE = [
@@ -239,12 +240,11 @@ def build_discrete_color_map(
         raise TypeError("Unsupported palette specification.")
 
     if len(colors) < len(categories):
-        warnings.warn(
+        warn(
             f"Palette has {len(colors)} color(s) but {len(categories)} categories were found. "
             "Colors will be cycled, causing some categories to share the same color. "
             "Pass a larger palette to avoid ambiguity.",
             UserWarning,
-            stacklevel=3,
         )
         repeats = (len(categories) // len(colors)) + 1
         colors = (colors * repeats)[: len(categories)]

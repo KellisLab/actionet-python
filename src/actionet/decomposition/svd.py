@@ -9,13 +9,13 @@ import contextlib
 import logging
 import os
 import shutil
-import warnings
 from typing import Any, Iterator, Optional, Union
 
 import numpy as np
 import scipy.sparse as sp
 from anndata import AnnData
 
+from .._warnings import warn
 from .. import _core
 from ..io.compression import (
     format_compression_summary,
@@ -46,6 +46,8 @@ _SVD_ALGORITHM_TO_ID = {
     "halko": 1,
 }
 _SVD_ID_TO_ALGORITHM = {v: k for k, v in _SVD_ALGORITHM_TO_ID.items()}
+# The backend of the parameter records and of run_svd's full result: a slot for GPU dispatch,
+# always "cpu" for now.
 _SVD_BACKEND_CPU = "cpu"
 
 
@@ -68,11 +70,10 @@ def _warn_if_not_converged(diagnostics: dict, *, context: str) -> None:
     if diagnostics["svd_converged"]:
         return
     n_restarts = diagnostics["svd_n_restarts"]
-    warnings.warn(
+    warn(
         f"{context}: Lanczos did not converge in {n_restarts} restarts; the result is the "
         "approximation from the last cycle. Increase `max_iter`.",
         RuntimeWarning,
-        stacklevel=3,
     )
 
 
@@ -226,7 +227,7 @@ def _maybe_decompress_backed_path(
         free_bytes = shutil.disk_usage(os.path.dirname(temp_path)).free
         required_bytes = int(1.05 * _decoded_bytes(adata, layer)) + (1 << 20)
         if free_bytes < required_bytes:
-            warnings.warn(
+            warn(
                 (
                     f"{context}: insufficient disk for auto-decompression in {os.path.dirname(temp_path)} "
                     f"(need ~{required_bytes / 1e9:.1f} GB free, have {free_bytes / 1e9:.1f} GB). "
@@ -234,7 +235,6 @@ def _maybe_decompress_backed_path(
                     "The environment variable ACTIONET_SCRATCH_DIR chooses another directory."
                 ),
                 UserWarning,
-                stacklevel=5,  # the caller of the function that enters _open_solver_operator
             )
             os.remove(temp_path)
             return None
@@ -318,7 +318,7 @@ def _open_solver_operator(
             adata,
             layer=source.layer,
             context=context,
-            chunk_size=chunk_size,
+            backed_chunk_size=chunk_size,
             row_scale_factors=row_scale_factors,
             apply_log1p=apply_log1p,
             log_scale=log_scale,
@@ -357,105 +357,96 @@ def run_svd(
     backed_resident: Union[bool, str] = "auto",
     backed_resident_budget_mb: Optional[float] = None,
 ) -> dict:
-    """Compute truncated SVD decomposition.
+    """Compute the truncated SVD of a cells x genes matrix.
+
+    The singular values and vectors of the matrix as it is, without the centering of
+    [`reduce_kernel`][actionet.reduce_kernel]. Nothing is written into an `AnnData`.
 
     Parameters
     ----------
-    X : AnnData, np.ndarray, or scipy.sparse matrix
-        Input data. Backed (HDF5-streamed) inputs must be a backed AnnData;
-        raw h5py-backed matrix handles are not supported.
+    X : AnnData or numpy.ndarray or scipy.sparse.spmatrix
+        Cells x genes: an `AnnData`, in memory or backed, or a dense or sparse matrix. For a
+        backed object, pass the `AnnData`, not its `X`.
     n_components : int
-        Number of singular values/vectors to compute (at least 1).
-    algorithm : str or None
-        SVD algorithm: ``"auto"``, ``"lanczos"``, or ``"halko"``.
-        ``"auto"`` selects based on matrix properties and storage mode.
-        Sparse inputs with ``nnz > 2^31 - 1`` are supported directly by
-        Lanczos; per-axis row/column counts must still fit in ``INT_MAX``.
+        Number of components. A matrix with few rows or columns gives fewer, at most
+        `min(n_rows, n_cols) - 1`.
+    algorithm : str
+        One of `"auto"`, `"lanczos"` or `"halko"`.
+        Solver. `"auto"` uses Halko for dense data and for backed objects, Lanczos otherwise.
+        Halko's weakest components can be a few percent off; pass `"lanczos"` when they matter.
     max_iter : int
-        Maximum iterations for iterative solvers (0 = solver default).
+        Lanczos: the most restarts (`1000` if `0`); Halko: the power iterations (`5` if `0`).
     seed : int
-        Random seed.
+        Seed of the random start of the solver.
     verbose : bool
         Print progress messages.
     return_operator_compatible : bool
-        If True, return only ``{"u", "d", "v"}`` suitable for
-        :func:`.kernel.reduce_kernel_from_svd`.
+        Return only `"u"`, `"d"` and `"v"`. `False` adds the solver and its diagnostics.
     backed_chunk_size : int
-        Row/element chunk size for backed **read/compute** streaming
-        (default ``8192``).
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
     layer : str or None
-        Layer to use when ``X`` is an AnnData (None uses ``.X``). AnnData
-        holds the layers of a backed object in memory; the solve uses that
-        copy, which may differ from the file, and the ``backed_*`` options
-        then have no effect.
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
     allow_compressed : bool
-        Allow compressed backed storage without decompression.
+        Read a compressed backed matrix as it is. If `False`, it is first decompressed to a
+        temporary file, which the many passes of a solve read faster.
     backed_target_chunk_mb : float or None
-        Target chunk size in MiB for backed I/O (None = auto).
+        Target size in MiB of a block of a backed matrix in memory. `None` chooses it from
+        `backed_chunk_size` and the matrix.
     backed_n_threads : int
-        Thread count for backed operator compute loops (0 = auto).
-        Only used for backed (operator) execution paths.
+        Number of threads for a matrix that is read from a backed file. `0` uses all OpenMP
+        threads.
     lazy_transform : LazyTransform or None
-        Pre-computed lazy transform for backed AnnData inputs.
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
     backed_write_chunk_size : int or None
-        Row/element chunk size for write-heavy backed preparation, currently
-        automatic decompression. ``None`` (default) uses the shared write
-        default of ``16384``. Atlas-scale HDF5 rewrites may benefit from
-        starting with ``32768``; larger values use proportionally more
-        temporary memory.
-    backed_resident : bool or "auto"
-        Whether a backed **sparse** matrix is kept in memory after the first
-        pass of the solve, so that the remaining passes (5 of Halko's 6 over
-        a CSR file with at least as many cells as genes, 11 of its 12
-        otherwise, about 27 of Lanczos's 28) read nothing. Results are bitwise
-        the same either way; only time and memory change.
-
-        - ``"auto"`` (default): kept if the decoded matrix fits the budget.
-          Decoded, a matrix takes 12 bytes per stored value (float64 values,
-          int32 indices): 0.8 GB for 65 million values, 6.2 GB for 519
-          million. The default budget is a quarter of the memory limit of the
-          process (the physical memory, or the limit of its cgroup: a SLURM
-          job or a container) and at most half of the memory that is
-          available when the solve starts.
-        - ``False``: never kept. Memory use stays at a few hundred MB, and
-          every pass reads the file.
-        - ``True``: always kept, whatever its size.
-
-        The memory is freed when the solve ends. Dense backed matrices are
-        always read from the file; the option has no effect on them.
-        In-memory inputs, and layers of a backed AnnData, ignore it.
+        Largest number of rows (columns of a CSC file) copied at a time to decompress a compressed
+        backed matrix (see `allow_compressed`). `None` uses `16384`.
+    backed_resident : bool or str
+        Keep a backed sparse matrix in memory between passes, which changes no result; `"auto"`
+        does so within the budget ([resident mode][keeping-the-matrix-in-memory-during-a-solve]).
     backed_resident_budget_mb : float or None
-        Budget in MiB for ``backed_resident="auto"``, replacing the default
-        budget. It is taken as given, without regard to the memory of the
-        machine. Ignored for ``True`` and ``False``.
+        Memory budget in MiB for `backed_resident="auto"`. `None` uses the smaller of a quarter
+        of the memory limit and half of the available memory.
 
     Returns
     -------
     dict
-        SVD result with keys ``"u"`` (left singular vectors, cells x k),
-        ``"d"`` (singular values), ``"v"`` (right singular vectors,
-        features x k).
+        `"u"` (cells x components), `"d"` (the singular values, largest first) and `"v"` (genes x
+        components). With `return_operator_compatible=False`, also the solver used and its
+        diagnostics, among them `"svd_converged"` (`False` if Lanczos stopped at `max_iter`).
 
-        When ``return_operator_compatible=False``, the result additionally
-        carries provenance metadata and solver diagnostics alongside ``"u"``,
-        ``"d"``, ``"v"``:
-
-        - ``svd_algorithm``: integer id of the SVD algorithm actually used
-          (``0`` = Lanczos, ``1`` = Halko).
-        - ``svd_algorithm_name``: human-readable name for the resolved id.
-        - ``svd_backend_requested`` / ``svd_backend_resolved``: SVD backend
-          slot for future GPU dispatch. Both are currently ``"cpu"``.
-        - ``svd_converged``: False when Lanczos reached ``max_iter`` before
-          converging (always True for Halko).
-        - ``svd_n_restarts``: Lanczos restarts (0 for Halko).
-        - ``svd_n_matvec``: products with the matrix or its transpose,
-          counted per vector.
+    Raises
+    ------
+    ValueError
+        If `X` is a view of a backed object, or for an unknown `algorithm`; if `layer` is not in
+        `X.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
 
     Warns
     -----
     RuntimeWarning
-        If Lanczos does not converge within ``max_iter`` iterations. The
-        result is then the approximation from the last iteration.
+        If Lanczos does not converge within `max_iter` restarts.
+    UserWarning
+        If the disk lacks space to decompress a compressed backed matrix (it is then read
+        compressed).
+
+    See Also
+    --------
+    - [`reduce_kernel`][actionet.reduce_kernel]: The SVD of the centered matrix, for ACTION.
+
+    Notes
+    -----
+    Runs with the same seed give the same results; for sparse input, whatever the number of
+    threads. A backed file and the same matrix in memory agree up to rounding.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> svd = an.run_svd(adata, n_components=30)
+    >>> svd["u"].shape  # cells x 30
     """
     backed_chunk_size, backed_write_chunk_size = resolve_backed_write_chunk_size(
         backed_chunk_size,

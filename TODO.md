@@ -1,10 +1,8 @@
 ## Primary
-* Update agents-generated docstrings. Some have undesired commentary.
 * Finalize batch correction defaults.
 * Consolidate plotting paths with render backend (lets_plot or matplotlib)
 * NaN and Inf support for _anndata_io
 * Recreate LazyTransform from uns
-* Documentation audit
 * Numerical precision inconsistency
   * Mix of float32 and float64 (mainly in operator, sometimes in-mem) causes drift within and across modes
   * C++ uses 64-bit, R/Rcpp does also — always consistent
@@ -33,7 +31,31 @@
 * Python `compute_feature_specificity()` in-mem is still garbage (maybe not?)
 
 
+## From the docs cleanup
+Fixed on branch `core-cleanup/docs-findings`, except for what is listed here. Minor open items are in
+`plans/DOCS_CLEANUP_FINDINGS.md` (those without a mark); the layout items are in
+`plans/core_cleanup/PL_umap_layout.md`.
+* After PL is merged
+  * `compute_node_colors` fails on `csr_array`: `sp.issparse` instead of `isinstance(obj, sp.spmatrix)`.
+  * About 790 ruff findings in `src/actionet` (mostly `Optional`/`Union` and import order):
+    `ruff check --fix` in one commit, listed in `.git-blame-ignore-revs`.
+* `annotate_archetypes(labels=...)` with missing labels: `TypeError`, or NaN as a category.
+* PerturbseqPipeline: `plans/PERTURBSEQ_PIPELINE_UPDATES.md`
+* Docs, deferred by the user
+  * `CHANGELOG.md`: the entries wait in `context/MAINTAINER_NOTES.md`, "For the future changelog".
+  * Guides and tutorials: `docs/guides/backed_mode.md` is long and keeps timings of one machine;
+    `docs/architecture.md` and the benchmark pages were not reviewed.
+  * Publish the R mapping (`context/MAINTAINER_NOTES.md`, "R front-end") once the port is complete.
+  * The PyPI name `actionet` belongs to the earlier ACTIONet 0.4.1.
+  * First deploy of the docs site: enable GitHub Pages on the `gh-pages` branch
+    (`.github/workflows/docs.yml`).
+
 ## Done
+* Findings of the docs cleanup: errors, early checks, `verbose`, parameter names, labels, annotation,
+  storage-independent normalization, subsets, memory of the lazy QC (2026-12-31)
+* Docstrings rewritten from the code, with a style guide (`context/DOCSTRING_STYLE.md`) that
+  `mkdocs build --strict` enforces; maintainer content moved to `context/MAINTAINER_NOTES.md`
+* Documentation audit: docs site, installation, quick start, README (docs cleanup, 2026-12-31)
 * ARMA_DONT_USE_WRAPPER multiple redefinition
 * Parallel specificity bug (fixed???)
 * Standardize key args

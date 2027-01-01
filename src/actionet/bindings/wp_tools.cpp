@@ -582,7 +582,8 @@ py::dict sweep_guide_thresholds_quantile(py::array_t<double> weights,
 /// Returns background and foreground binary indicator matrices.
 py::dict apply_guide_thresholds_sparse(py::object X,
                                        py::array_t<double> background_thresholds,
-                                       py::array_t<double> foreground_thresholds) {
+                                       py::array_t<double> foreground_thresholds,
+                                       int n_threads = 0) {
     arma::sp_mat X_sp = scipy_to_arma_sparse(X);
     arma::vec bg = numpy_to_arma_vec(background_thresholds);
     arma::vec fg = numpy_to_arma_vec(foreground_thresholds);
@@ -590,7 +591,7 @@ py::dict apply_guide_thresholds_sparse(py::object X,
     arma::field<arma::sp_mat> out;
     {
         py::gil_scoped_release release;
-        out = actionet::applyGuideThresholds(X_sp, bg, fg);
+        out = actionet::applyGuideThresholds(X_sp, bg, fg, n_threads);
     }
 
     py::dict result;
@@ -761,7 +762,8 @@ void init_tools(py::module_ &m) {
 
     m.def("apply_guide_thresholds_sparse", &apply_guide_thresholds_sparse,
           "Apply per-guide thresholds to sparse counts",
-          py::arg("X"), py::arg("background_thresholds"), py::arg("foreground_thresholds"));
+          py::arg("X"), py::arg("background_thresholds"), py::arg("foreground_thresholds"),
+          py::arg("n_threads") = 0);
 
     m.def("apply_guide_thresholds_backed_operator", &apply_guide_thresholds_backed_operator,
           "Apply per-guide thresholds to backed operators",

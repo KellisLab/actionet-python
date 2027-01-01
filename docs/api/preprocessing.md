@@ -1,15 +1,19 @@
 # Preprocessing
 
-Import, filtering, subsetting, and normalization utilities that operate on
-`AnnData` objects (including backed / HDF5-streamed inputs).
+Import, filter, subset and normalize `AnnData` objects, in memory or backed.
 
-::: actionet.preprocessing
-    options:
-      members:
-        - import_anndata_generic
-        - filter_anndata
-        - compute_filter_masks
-        - apply_filter
-        - subset_anndata
-        - normalize_anndata
-        - decompress_backed_storage
+<!-- api-summary -->
+
+::: actionet.import_anndata_generic
+
+::: actionet.filter_anndata
+
+::: actionet.compute_filter_masks
+
+::: actionet.apply_filter
+
+::: actionet.subset_anndata
+
+::: actionet.normalize_anndata
+
+::: actionet.decompress_backed_storage

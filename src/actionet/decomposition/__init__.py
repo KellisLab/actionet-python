@@ -1,10 +1,10 @@
 """Decomposition of expression matrices.
 
-Two public modules mirroring libactionet's ``decomposition/``:
+Two public modules mirroring libactionet's `decomposition/`:
 
-- :mod:`svd` — :func:`run_svd` (truncated SVD dispatcher).
-- :mod:`kernel` — :func:`reduce_kernel`, :func:`reduce_kernel_from_svd`,
-  :func:`smooth_kernel` (ACTIONet kernel matrix construction).
+- `svd` — `run_svd` (truncated SVD dispatcher).
+- `kernel` — `reduce_kernel`, `reduce_kernel_from_svd`,
+  `smooth_kernel` (ACTIONet kernel matrix construction).
 """
 
 from .kernel import reduce_kernel, reduce_kernel_from_svd, smooth_kernel

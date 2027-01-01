@@ -34,9 +34,8 @@ from ..io.operator import _backed_group_path, open_backed_operator_for
 from ..io.rewrite import run_rewrite, scratch_file
 from ..io.chunking import (
     DEFAULT_BACKED_READ_CHUNK_SIZE,
-    DEFAULT_BACKED_WRITE_CHUNK_SIZE,
     resolve_backed_write_chunk_size,
-    validate_chunk_size,
+    resolve_write_chunk_size,
 )
 
 
@@ -210,7 +209,7 @@ def _iterate_filter_native(
     with contextlib.ExitStack() as stack:
         try:
             op = stack.enter_context(
-                open_backed_operator_for(adata, layer=layer, context=context, chunk_size=chunk_size,
+                open_backed_operator_for(adata, layer=layer, context=context, backed_chunk_size=chunk_size,
                                          resident="auto" if info["filtered"] else False)
             )
         except Exception as error:
@@ -235,7 +234,7 @@ def _iterate_filter_native(
 
 def compute_filter_masks(
     adata: AnnData,
-    layer_name: str | None = None,
+    layer: str | None = None,
     *,
     min_cells_per_feat: int | float | None = None,
     min_feats_per_cell: int | None = None,
@@ -243,48 +242,66 @@ def compute_filter_masks(
     max_umis_per_cell: int | None = None,
     backed_chunk_size: int = DEFAULT_BACKED_READ_CHUNK_SIZE,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Compute iterative filtering masks without modifying *adata*.
+    """Find the cells and genes that pass quality thresholds, without changing `adata`.
 
-    Alternately evaluates cell and feature QC thresholds until the set of
-    passing cells/features stabilises (typically 1--3 iterations).
+    All thresholds are applied together, then again to the cells and genes that passed, until an
+    iteration removes nothing. A gene is detected in a cell if the matrix stores a value for it;
+    for a sparse matrix, stored zeros count. A threshold that is `None` is not applied.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix.
-    layer_name : str or None, optional (default: None)
-        Layer to compute statistics from.  ``None`` uses ``adata.X``.
-    min_cells_per_feat : int or float or None, optional
-        Minimum cells expressing a feature.  A ``float`` in ``(0, 1)``
-        is interpreted as a fraction of the current number of passing cells.
-    min_feats_per_cell : int or None, optional
-        Minimum features detected per cell.
-    min_umis_per_cell : int or None, optional
-        Minimum total UMI count per cell.
-    max_umis_per_cell : int or None, optional
-        Maximum total UMI count per cell.
-    backed_chunk_size : int, optional (default: 8192)
-        Rows per streaming chunk (backed mode only). Read-only path.
+        Cells x genes, in memory or backed.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    min_cells_per_feat : int or float or None
+        Fewest cells in which a gene is detected. A float between 0 and 1 is a fraction of the
+        cells that passed so far, rounded up.
+    min_feats_per_cell : int or None
+        Fewest genes detected in a cell.
+    min_umis_per_cell : int or None
+        Smallest total of a cell: the sum of its values over the genes that passed so far.
+    max_umis_per_cell : int or None
+        Largest total of a cell, as `min_umis_per_cell`.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
 
     Returns
     -------
-    obs_mask : ndarray of bool, shape ``(n_obs,)``
-    var_mask : ndarray of bool, shape ``(n_vars,)``
+    obs_mask : numpy.ndarray
+        Boolean, one value per cell: `True` for the cells that pass.
+    var_mask : numpy.ndarray
+        Boolean, one value per gene: `True` for the genes that pass.
+
+    Raises
+    ------
+    ValueError
+        If `layer` is not in `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    See Also
+    --------
+    - [`apply_filter`][actionet.apply_filter]: Keep the cells and genes of the masks.
+    - [`filter_anndata`][actionet.filter_anndata]: Compute the masks and apply them in one call.
 
     Notes
     -----
-    Stored entries count as expressed, explicit zeros included. A backed sparse matrix is
-    read by the native engine (:envvar:`ACTIONET_BACKED_IO_ENGINE`), once per iteration.
-    A compressed one is read once in total if the decoded matrix fits the budget of
-    ``backed_resident="auto"`` of :func:`run_svd`; it then stays in memory until the function
-    returns.
+    A backed `X` is read from its file once per iteration. A compressed one is kept in memory
+    between iterations if it fits the budget of
+    [resident mode][keeping-the-matrix-in-memory-during-a-solve].
     """
+    # A threshold of 0 removes nothing, like None.
     if min_feats_per_cell is not None and min_feats_per_cell == 0:
         min_feats_per_cell = None
     if min_cells_per_feat is not None and min_cells_per_feat == 0:
         min_cells_per_feat = None
 
-    source = MatrixSource(adata, layer=layer_name)
+    source = MatrixSource(adata, layer=layer)
+    # Not validated here (filter_anndata validates it). It also sizes the row blocks of an
+    # in-memory matrix, and the Python path adapts it to the selection of a backed sparse one.
     chunk_size = int(max(1, backed_chunk_size))
 
     iterate = partial(
@@ -296,6 +313,8 @@ def compute_filter_masks(
         max_umis_per_cell=max_umis_per_cell,
     )
     with_sums = min_umis_per_cell is not None or max_umis_per_cell is not None
+    # A backed sparse matrix in the file is counted by a native operator, one pass per iteration;
+    # everything else (and ACTIONET_BACKED_IO_ENGINE=python) by row chunks.
     kept = _iterate_filter_native(source, iterate, chunk_size=chunk_size, with_sums=with_sums)
     if kept is None:
         kept = iterate(lambda obs_idx, var_idx: _chunked_filter_stats(source, obs_idx, var_idx, chunk_size))
@@ -344,6 +363,13 @@ def _coerce_to_int_idx(
     return idx
 
 
+def _check_not_empty(obs_idx: np.ndarray, var_idx: np.ndarray) -> None:
+    if obs_idx.size == 0 or var_idx.size == 0:
+        raise ValueError(
+            "Subset selects zero observations or variables; empty AnnData is not supported"
+        )
+
+
 def _new_backed_subset(
     adata: AnnData,
     obs_idx: np.ndarray,
@@ -366,6 +392,14 @@ def _new_backed_subset(
     return attach_values(None, os.fspath(output_file), values)
 
 
+def _subset_backed_object(adata, obs_idx, var_idx, output_file: str | None, chunk_size: int) -> None:
+    """Make a backed object the selected part of itself, in its own file or in ``output_file``."""
+    if output_file is None:
+        subset_backed_inplace(adata, obs_idx, var_idx, backed_write_chunk_size=chunk_size)
+    else:
+        rewrite_selection(adata, obs_idx, var_idx, output_file, chunk_size=chunk_size)
+
+
 def subset_anndata(
     adata: AnnData,
     obs_idx: np.ndarray | None = None,
@@ -373,53 +407,71 @@ def subset_anndata(
     *,
     inplace: bool = True,
     output_file: str | None = None,
-    backed_write_chunk_size: int = DEFAULT_BACKED_WRITE_CHUNK_SIZE,
+    backed_write_chunk_size: int | None = None,
 ) -> AnnData | None:
-    """Subset an AnnData safely on both axes (backed and in-memory).
+    """Keep selected cells and genes of an `AnnData`, in memory or backed.
 
-    This is the recommended way to shrink a backed AnnData object.
-    For backed objects the HDF5 file is atomically rewritten so that the
-    on-disk dimensions match the Python object.  For in-memory objects
-    the subset is a standard copy.
+    For a backed `adata` this subsets the file, where `adata[mask]` only gives a view. The new
+    file also holds the edits made to the object since it was last written
+    ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]).
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix.
-    obs_idx : ndarray or None, optional
-        Cells to keep -- boolean mask *or* integer index array.
-        ``None`` keeps all cells.
-    var_idx : ndarray or None, optional
-        Features to keep -- boolean mask *or* integer index array.
-        ``None`` keeps all features.
-    inplace : bool, optional (default: True)
-        If ``True``, modify *adata* in place and return ``None``.
-        If ``False``, return a new AnnData (see ``output_file`` for backed
-        objects).
-    output_file : str or None, optional
-        Only used when *adata* is backed and ``inplace=False``.
-        If ``None``, the filtered data is written to a temporary file,
-        loaded into memory, and the temporary file is deleted — the
-        returned AnnData is **in-memory**.
-        If a path is given, the filtered data is written to that path and
-        a new **backed** AnnData opened at that path is returned.  The
-        returned handle is always opened in ``r+`` (read-write) mode,
-        regardless of the mode of the input object.
-        Ignored for in-memory objects and when ``inplace=True``.
-    backed_write_chunk_size : int, optional (default: 16384)
-        Maximum rows per native transfer batch. The native byte-buffer limit
-        may reduce the effective batch size. The rollback Python engine uses
-        this as its historical read/write stride.
+        Cells x genes, in memory or backed.
+    obs_idx : numpy.ndarray or None
+        Cells to keep: a boolean mask, or 0-based positions in the order to keep them. A
+        repeated position repeats the cell. `None` keeps all cells.
+    var_idx : numpy.ndarray or None
+        Genes to keep, as `obs_idx`. `None` keeps all genes.
+    inplace : bool
+        Subset `adata` itself. If `False`, return the subset as a new object and leave `adata`
+        unchanged (see `output_file`).
+    output_file : str or None
+        For a backed `adata`: the file to write the subset to, which is then opened with
+        `"r+"`. Ignored for an in-memory `adata`.
+
+        - `inplace=True`: `adata` becomes the backed object of `output_file`, and its own file
+          is unchanged. `None` subsets its own file.
+        - `inplace=False`: the backed object of `output_file` is returned. `None` returns the
+          subset in memory ([temporary files][safe-rewrites-and-temporary-files]).
+    backed_write_chunk_size : int or None
+        Largest number of rows (columns of a CSC file) that a rewrite of a backed file copies
+        at a time. `None` uses `16384`.
 
     Returns
     -------
     AnnData or None
-        ``None`` when ``inplace=True``; modified copy otherwise.
+        `None` if `inplace=True`; otherwise the subset, in memory or as the backed object of
+        `output_file`, opened with `"r+"`.
+
+    Raises
+    ------
+    ValueError
+        If the selection keeps no cell or no gene, has a position that is negative or out of
+        range, or is a mask of the wrong length; if `inplace=True`, `output_file` is `None`, and
+        a backed `adata` was opened read-only; if `inplace=False` and `output_file` is the file
+        of `adata`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    Warns
+    -----
+    UserWarning
+        If a position repeats.
+
+    See Also
+    --------
+    - [`apply_filter`][actionet.apply_filter]: Subset with two boolean masks.
+
+    Examples
+    --------
+    >>> import anndata as ad
+    >>> import actionet as an
+    >>> adata = ad.read_h5ad("counts.h5ad", backed="r+")
+    >>> an.subset_anndata(adata, (adata.obs["sample"] == "A").to_numpy())  # rewrites the file
     """
-    backed_write_chunk_size = validate_chunk_size(
-        backed_write_chunk_size,
-        name="backed_write_chunk_size",
-    )
+    backed_write_chunk_size = resolve_write_chunk_size(backed_write_chunk_size)
     obs_int = (
         _coerce_to_int_idx(obs_idx, adata.n_obs, name="obs")
         if obs_idx is not None
@@ -431,14 +483,11 @@ def subset_anndata(
         else np.arange(adata.n_vars, dtype=np.int64)
     )
 
-    if obs_int.size == 0 or var_int.size == 0:
-        raise ValueError(
-            "Subset selects zero observations or variables; empty AnnData is not supported"
-        )
+    _check_not_empty(obs_int, var_int)
 
     if is_backed_adata(adata):
         if inplace:
-            subset_backed_inplace(adata, obs_int, var_int, backed_write_chunk_size=backed_write_chunk_size)
+            _subset_backed_object(adata, obs_int, var_int, output_file, backed_write_chunk_size)
             return None
         return _new_backed_subset(adata, obs_int, var_int, output_file, backed_write_chunk_size)
 
@@ -456,6 +505,21 @@ def subset_anndata(
 # ---------------------------------------------------------------------------
 
 
+def _selector_positions(selector, axis_size: int, *, name: str) -> np.ndarray:
+    """The positions that ``adata[selector]`` keeps.
+
+    A boolean mask must have one value per position; any other array holds positions, negative
+    ones counted from the end, as in numpy and anndata.
+    """
+    arr = np.asarray(selector)
+    if arr.dtype != bool and pd.api.types.is_bool_dtype(getattr(selector, "dtype", None)):
+        arr = arr.astype(bool)  # pandas "boolean" arrays convert to object
+    idx = _normalize_index_array(arr, axis_size, name=name, allow_negative=True)
+    if arr.dtype != bool:
+        _warn_if_duplicates(idx, name=name)
+    return idx
+
+
 def apply_filter(
     adata: AnnData,
     obs_mask: np.ndarray,
@@ -463,67 +527,90 @@ def apply_filter(
     *,
     inplace: bool = True,
     output_file: str | None = None,
-    backed_write_chunk_size: int = DEFAULT_BACKED_WRITE_CHUNK_SIZE,
+    backed_write_chunk_size: int | None = None,
 ) -> AnnData | None:
-    """Subset *adata* using precomputed boolean masks.
+    """Keep the cells and genes selected by two boolean masks.
+
+    Masks as [`compute_filter_masks`][actionet.compute_filter_masks] returns them. For a backed
+    `adata` the subset is written as a new file, which also holds the edits made to the object
+    since it was last written
+    ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]).
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix.
-    obs_mask : ndarray of bool, shape ``(n_obs,)``
-        Cells to keep.
-    var_mask : ndarray of bool, shape ``(n_vars,)``
-        Features to keep.
-    inplace : bool, optional (default: True)
-        If True, modify *adata* in place (returns ``None``).
-        If False, return a new (possibly in-memory) AnnData.
-    output_file : str or None, optional
-        For backed AnnData, write the filtered result to this path. Bulk
-        matrix transfer runs through the native H5AD engine when supported
-        and falls back to the constant-memory Python writer otherwise
-        (see :envvar:`ACTIONET_BACKED_IO_ENGINE`). If ``None`` and
-        ``inplace=True``, the backing file is overwritten in place. If
-        ``None`` and ``inplace=False``, an in-memory AnnData is returned
-        and the source backing file is left unchanged. Ignored for
-        in-memory objects.
-    backed_write_chunk_size : int, optional (default: 16384)
-        Maximum rows per native transfer batch. The native byte-buffer limit
-        may reduce the effective batch size. The rollback Python engine uses
-        this as its historical read/write stride.
+        Cells x genes, in memory or backed.
+    obs_mask : numpy.ndarray
+        Boolean, one value per cell: the cells to keep. An integer array is read as 0-based
+        positions, as `adata[obs_mask]` reads it.
+    var_mask : numpy.ndarray
+        Boolean, one value per gene: the genes to keep, or positions, as `obs_mask`.
+    inplace : bool
+        Subset `adata` itself. If `False`, return the subset as a new object and leave `adata`
+        unchanged (see `output_file`).
+    output_file : str or None
+        For a backed `adata`: the file to write the subset to, which is then opened with
+        `"r+"`. Ignored for an in-memory `adata`.
+
+        - `inplace=True`: `adata` becomes the backed object of `output_file`, and its own file
+          is unchanged. `None` subsets its own file.
+        - `inplace=False`: the backed object of `output_file` is returned. `None` returns the
+          subset in memory ([temporary files][safe-rewrites-and-temporary-files]).
+    backed_write_chunk_size : int or None
+        Largest number of rows (columns of a CSC file) that a rewrite of a backed file copies
+        at a time. `None` uses `16384`.
+
+    Returns
+    -------
+    AnnData or None
+        `None` if `inplace=True`; otherwise the subset, in memory or backed by `output_file`.
+
+    Raises
+    ------
+    ValueError
+        If a mask has the wrong length, a position is out of range, or no cell or no gene is
+        kept; if `inplace=True`, `output_file` is `None`, and a backed `adata` was opened
+        read-only; if `inplace=False` and `output_file` is the file of `adata`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    Warns
+    -----
+    UserWarning
+        If a position repeats.
+
+    See Also
+    --------
+    - [`compute_filter_masks`][actionet.compute_filter_masks]: Masks of quality thresholds.
+    - [`subset_anndata`][actionet.subset_anndata]: Subset with masks or positions.
     """
-    backed_write_chunk_size = validate_chunk_size(
-        backed_write_chunk_size,
-        name="backed_write_chunk_size",
-    )
-    obs_idx = np.where(obs_mask)[0].astype(np.int64)
-    var_idx = np.where(var_mask)[0].astype(np.int64)
+    backed_write_chunk_size = resolve_write_chunk_size(backed_write_chunk_size)
+    obs_idx = _selector_positions(obs_mask, adata.n_obs, name="obs_mask")
+    var_idx = _selector_positions(var_mask, adata.n_vars, name="var_mask")
+    _check_not_empty(obs_idx, var_idx)
     if is_backed_adata(adata):
         if not inplace:
             return _new_backed_subset(adata, obs_idx, var_idx, output_file, backed_write_chunk_size)
-        if output_file is None:
-            subset_backed_inplace(adata, obs_idx, var_idx, backed_write_chunk_size=backed_write_chunk_size)
-        else:
-            rewrite_selection(adata, obs_idx, var_idx, output_file, chunk_size=backed_write_chunk_size)
+        _subset_backed_object(adata, obs_idx, var_idx, output_file, backed_write_chunk_size)
         return None
 
     # In-memory path.
     if inplace:
-        subset = adata[obs_mask, var_mask].copy()
+        subset = adata[obs_idx, var_idx].copy()
         init_from_inmemory(adata, subset)
         return None
 
-    return adata[obs_mask, var_mask].copy()
+    return adata[obs_idx, var_idx].copy()
 
 
 # ---------------------------------------------------------------------------
-# filter_anndata (backward-compatible wrapper)
+# filter_anndata: compute_filter_masks, then apply_filter
 # ---------------------------------------------------------------------------
 
 
 def filter_anndata(
     adata: AnnData,
-    layer_name: str | None = None,
+    layer: str | None = None,
     min_cells_per_feat: int | float | None = None,
     min_feats_per_cell: int | None = None,
     min_umis_per_cell: int | None = None,
@@ -533,40 +620,67 @@ def filter_anndata(
     backed_chunk_size: int = DEFAULT_BACKED_READ_CHUNK_SIZE,
     backed_write_chunk_size: int | None = None,
 ) -> Union[AnnData, dict, None]:
-    """Iterative QC filtering -- backed-safe, single-pass per iteration.
+    """Remove the cells and genes that fail quality thresholds.
 
-    Thin wrapper around :func:`compute_filter_masks` and
-    :func:`apply_filter`.  Iteratively removes cells and features that
-    fail specified thresholds until the dimensions stabilise.
+    All thresholds are applied together, then again to the cells and genes that passed, until an
+    iteration removes nothing ([`compute_filter_masks`][actionet.compute_filter_masks]). A gene
+    is detected in a cell if the matrix stores a value for it; for a sparse matrix, stored zeros
+    count. A threshold that is `None` is not applied. For a backed `adata` the subset is written
+    as a new file, which also holds the edits made to the object since it was last written
+    ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]).
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix.
-    layer_name : str or None, optional (default: None)
-        Layer to compute statistics from.  ``None`` uses ``adata.X``.
-    min_cells_per_feat : int or float or None, optional
-        Minimum cells expressing a feature.  A ``float`` in ``(0, 1)``
-        is interpreted as a fraction of the current number of passing
-        cells (recomputed each iteration), not of the original ``n_obs``.
-    min_feats_per_cell : int or None, optional
-        Minimum features detected per cell.
-    min_umis_per_cell : int or None, optional
-        Minimum total UMI count per cell.
-    max_umis_per_cell : int or None, optional
-        Maximum total UMI count per cell.
-    inplace : bool, optional (default: True)
-        Subset ``adata`` in place.  When False, return a new object.
-    filter_adata : bool, optional (default: True)
-        If True, apply the filter.  If False, return a dict of masks.
-    backed_chunk_size : int, optional (default: 8192)
-        Rows per streaming chunk while computing backed filter statistics
-        (read-only path).
-    backed_write_chunk_size : int or None, optional (default: None)
-        Maximum rows per native transfer batch. ``None`` uses the shared
-        default of ``16384``; the native byte-buffer limit may reduce the
-        effective batch size. The rollback Python engine uses this as its
-        historical read/write stride.
+        Cells x genes, in memory or backed.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    min_cells_per_feat : int or float or None
+        Fewest cells in which a gene is detected. A float between 0 and 1 is a fraction of the
+        cells that passed so far, rounded up.
+    min_feats_per_cell : int or None
+        Fewest genes detected in a cell.
+    min_umis_per_cell : int or None
+        Smallest total of a cell: the sum of its values over the genes that passed so far.
+    max_umis_per_cell : int or None
+        Largest total of a cell, as `min_umis_per_cell`.
+    inplace : bool
+        Change `adata` itself. If `False`, return the result as a new object, in memory also for
+        a backed `adata`, and leave `adata` unchanged.
+    filter_adata : bool
+        Apply the filter. If `False`, only return the masks, as tables.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
+    backed_write_chunk_size : int or None
+        Largest number of rows (columns of a CSC file) that a rewrite of a backed file copies
+        at a time. `None` uses `16384`.
+
+    Returns
+    -------
+    AnnData, dict or None
+        With `filter_adata=True`, `None` if `inplace=True`, otherwise the filtered copy. With
+        `filter_adata=False`, a dict of two data frames, `"fil_obs"` for the cells and
+        `"fil_vars"` for the genes, with the columns `name`, `idx` (the 0-based position) and
+        `mask` (`True` if it passes).
+
+    Raises
+    ------
+    ValueError
+        If no cell or no gene passes; if `inplace=True` and a backed `adata` was opened read-only; if `layer` is not in `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    See Also
+    --------
+    - [`compute_filter_masks`][actionet.compute_filter_masks]: Only compute the masks.
+    - [`apply_filter`][actionet.apply_filter]: Apply masks.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> an.filter_anndata(adata, min_feats_per_cell=200, min_cells_per_feat=3)
     """
     backed_chunk_size, backed_write_chunk_size = resolve_backed_write_chunk_size(
         backed_chunk_size,
@@ -575,7 +689,7 @@ def filter_anndata(
 
     obs_mask, var_mask = compute_filter_masks(
         adata,
-        layer_name=layer_name,
+        layer=layer,
         min_cells_per_feat=min_cells_per_feat,
         min_feats_per_cell=min_feats_per_cell,
         min_umis_per_cell=min_umis_per_cell,

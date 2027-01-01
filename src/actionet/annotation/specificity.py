@@ -1,8 +1,4 @@
-"""Specificity APIs and helpers.
-
-This module centralizes feature/archetype specificity logic that was previously
-embedded in ``core.py``.
-"""
+"""Feature specificity of groups of cells and of archetypes."""
 
 from __future__ import annotations
 
@@ -16,7 +12,7 @@ from .. import _core
 from ..io.chunking import validate_chunk_size
 from ..io.persist import persist_updates
 from ..io.matrix_source import MatrixSource
-from ..tools.anndata import anndata_to_matrix, as_plain_labels, require_copyable
+from ..tools.anndata import anndata_to_matrix, as_plain_labels, label_array, require_copyable
 from ..io.operator import open_backed_operator_for
 from ..io.lazy_transform import (
     LazyTransform,
@@ -30,6 +26,7 @@ def _run_specificity_backed(
     chunk_size: int,
     n_threads: int,
     lazy_transform: Optional[LazyTransform],
+    verbose: bool,
     H: Optional[np.ndarray] = None,
     labels_int: Optional[np.ndarray] = None,
 ) -> dict:
@@ -39,19 +36,18 @@ def _run_specificity_backed(
         source.adata,
         layer=source.layer,
         context=f"compute_feature_specificity_{kind}",
-        chunk_size=chunk_size,
+        backed_chunk_size=chunk_size,
         lazy_transform=lazy_transform,
-        source=source,
         n_threads=n_threads,
     ) as op:
         if source.is_sparse:
             if H is not None:
-                return _core.archetype_feature_specificity_backed_operator(op, H, n_threads)
-            return _core.compute_feature_specificity_backed_operator(op, labels_int, n_threads)
+                return _core.archetype_feature_specificity_backed_operator(op, H, n_threads, verbose)
+            return _core.compute_feature_specificity_backed_operator(op, labels_int, n_threads, verbose)
         if H is not None:
-            result = _core.archetype_feature_specificity_backed_dense_operator(op, H, n_threads)
+            result = _core.archetype_feature_specificity_backed_dense_operator(op, H, n_threads, verbose)
             return {key: result[key] for key in ("archetypes", "upper_significance", "lower_significance")}
-        return _core.compute_feature_specificity_backed_dense_operator(op, labels_int, n_threads)
+        return _core.compute_feature_specificity_backed_dense_operator(op, labels_int, n_threads, verbose)
 
 
 def _encode_labels_for_specificity(labels_arr: np.ndarray, n_obs: int) -> np.ndarray:
@@ -134,71 +130,91 @@ def compute_feature_specificity(
     backed_chunk_size: int = 8192,
     return_raw: bool = False,
     lazy_transform: Optional[LazyTransform] = None,
+    verbose: bool = True,
 ) -> Optional[Union[AnnData, dict]]:
-    """Compute feature specificity scores for discrete cluster labels.
+    """Score how specifically each gene is expressed in each group of cells.
 
-    For each cluster, scores each feature (gene) by how specifically it is
-    expressed in cells belonging to that cluster relative to all other clusters.
-    Results are stored in ``adata.varm`` under keys derived from ``key_added``.
+    Each gene gets two scores per group, `-log10` p-values from a Bernstein bound: the upper
+    score for expression in the group above what the gene's expression in all cells predicts,
+    the lower score for expression below it.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix (cells x genes).
-    labels : str or np.ndarray
-        Cluster labels for each cell.  If a string, must be a key in
-        ``adata.obs``.  If an array, must have length equal to the number
-        of observations.  Non-negative integer values are treated as valid
-        cluster ids; negative values are treated as unassigned.  Non-integer
-        labels are encoded via pandas ``Categorical``.
-    layer : str, optional
-        Layer of ``adata`` to use as the expression matrix.  If ``None``,
-        ``adata.X`` is used.  A layer of a backed object is used as AnnData
-        holds it in memory.
-        If the smallest value is negative, the scores are those of the matrix
-        minus that value.  For sparse input this shifts the stored values
-        only: zeros that are not stored stay 0.
-    n_threads : int, default 0
-        Number of threads for the C++ backend.  ``0`` lets the backend choose.
-    key_added : str, default ``"specificity"``
-        Prefix for the keys written to ``adata.varm``:
-
-        - ``<key_added>_profile`` — average expression profile per cluster
-          (genes x clusters).
-        - ``<key_added>_upper`` — upper-tail specificity scores
-          (genes x clusters).
-        - ``<key_added>_lower`` — lower-tail specificity scores
-          (genes x clusters).
-    inplace : bool, default ``True``
-        If ``True``, write results into ``adata`` and return ``None``.
-        If ``False``, operate on a copy of ``adata`` and return it.
-        ``False`` is not supported for backed AnnData unless ``return_raw=True``.
-        Ignored when ``return_raw=True``.
-    backed_chunk_size : int, default 8192
-        Row chunk size used when streaming a backed (HDF5-on-disk) AnnData.
-    return_raw : bool, default ``False``
-        If ``True``, return the raw result dict from the C++ backend instead of
-        writing to ``adata``.  The dict contains keys ``"average_profile"``,
-        ``"upper_significance"``, and ``"lower_significance"``.
-        When ``True``, ``adata`` is never modified and ``inplace`` is ignored.
-    lazy_transform : LazyTransform, optional
-        Pre-built lazy logcount transform for backed AnnData inputs.
-        When provided, the backed operator applies per-row normalization
-        (target-sum scaling) and log1p on-the-fly without requiring a
-        persisted ``logcounts`` layer.  Only valid when ``layer=None``
-        and the input is backed.  Create with
-        :func:`~actionet.lazy_transform.create_lazy_transform`.
+        Cells x genes, in memory or backed.
+    labels : str or array_like
+        Group of each cell: a column of `adata.obs`, or an array of length `n_obs`. Missing
+        values and negative integers mark cells that belong to no group; these still count
+        among all cells.
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    key_added : str
+        Key of the results (see Returns).
+    inplace : bool
+        Write the results into `adata`. If `False`, write them into a copy and return it; not
+        available for a backed `adata`. Ignored with `return_raw=True`.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
+    return_raw : bool
+        Return the results as a dict instead of writing them into `adata` (see Returns).
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+    verbose : bool
+        Print progress messages.
 
     Returns
     -------
-    None
-        When ``inplace=True`` (default).
-    AnnData
-        A modified copy of ``adata`` when ``inplace=False``.
-    dict
-        Raw C++ result dict when ``return_raw=True``.
+    AnnData, dict or None
+        A copy with the results if `inplace=False`, otherwise `None`. Results are written to:
+
+        - `adata.varm[f"{key_added}_profile"]`: the mean expression of each gene in each
+          group, genes x groups.
+        - `adata.varm[f"{key_added}_upper"]`, `adata.varm[f"{key_added}_lower"]`: the upper
+          and lower scores, genes x groups.
+
+        The columns are the groups in the sorted order of their labels; the order of the
+        categories of a categorical column is not used. For a backed `adata` the results are
+        also saved to its file, unless [`set_auto_persist`][actionet.set_auto_persist] is off.
+        With `return_raw=True`, `adata` is not changed, and a dict is returned with the same
+        arrays as `"average_profile"`, `"upper_significance"` and `"lower_significance"`.
+
+    Raises
+    ------
+    ValueError
+        If `labels` is not a column of `adata.obs` or does not have a label per cell; if
+        `inplace=False` for a backed `adata`; if `adata` is a view of a backed object, or a backed
+        `adata` was opened read-only; if `layer` is not in `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    See Also
+    --------
+    - [`find_markers`][actionet.find_markers]: Rank the marker genes of each group.
+    - [`compute_archetype_feature_specificity`][actionet.compute_archetype_feature_specificity]: The
+      same scores for archetypes.
+    - [`annotate_clusters`][actionet.annotate_clusters]: Assign cell types to the groups from these
+      scores.
+
+    Notes
+    -----
+    The scores are defined for values of at least 0. A dense matrix whose minimum is not 0 is
+    scored as the matrix minus its minimum, and so is a sparse matrix with negative values,
+    except that only its stored values are shifted: zeros that are not stored stay 0. The
+    profiles are those of the shifted matrix, and a sparse and a dense copy of one matrix with
+    negative values give different results.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> an.compute_feature_specificity(adata, labels="leiden")
+    >>> adata.varm["specificity_upper"].shape  # genes x clusters
     """
-    require_copyable(adata, inplace or return_raw, "compute_feature_specificity")
+    require_copyable(adata, inplace, "compute_feature_specificity", return_raw=return_raw)
 
     backed_chunk_size = validate_chunk_size(backed_chunk_size, name="backed_chunk_size")
     source = MatrixSource(adata, layer=layer)
@@ -209,7 +225,7 @@ def compute_feature_specificity(
             raise ValueError(f"Labels '{labels}' not found in adata.obs.")
         labels_arr = adata.obs[labels].values
     else:
-        labels_arr = np.asarray(labels)
+        labels_arr = label_array(labels)
 
     labels_arr = as_plain_labels(labels_arr)
 
@@ -221,14 +237,15 @@ def compute_feature_specificity(
             chunk_size=backed_chunk_size,
             n_threads=n_threads,
             lazy_transform=lazy_transform,
+            verbose=verbose,
             labels_int=labels_int,
         )
     else:
         S = anndata_to_matrix(adata, layer=layer)  # cells x genes, native
         if sp.issparse(S):
-            result = _core.compute_feature_specificity_sparse(S, labels_int, n_threads)
+            result = _core.compute_feature_specificity_sparse(S, labels_int, n_threads, verbose)
         else:
-            result = _core.compute_feature_specificity_dense(S, labels_int, n_threads)
+            result = _core.compute_feature_specificity_dense(S, labels_int, n_threads, verbose)
 
     if return_raw:
         return result
@@ -259,68 +276,81 @@ def compute_archetype_feature_specificity(
     backed_chunk_size: int = 8192,
     return_raw: bool = False,
     lazy_transform: Optional[LazyTransform] = None,
+    verbose: bool = True,
 ) -> Optional[Union[AnnData, dict]]:
-    """Compute feature specificity scores for archetypes using archetype footprint matrix.
+    """Score how specifically each gene is expressed in each archetype.
 
-    For each archetype, scores each feature (gene) by how specifically it is
-    expressed in cells with high membership in that archetype.  Results are
-    stored in ``adata.varm`` under keys derived from ``key_added``.
+    The scores of [`compute_feature_specificity`][actionet.compute_feature_specificity], with
+    each group replaced by an archetype and the membership of a cell in the group by its
+    membership in the archetype.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix (cells x genes).
-    archetype_key : str or np.ndarray, default ``"archetype_footprint"``
-        Key in ``adata.obsm`` holding the archetype membership matrix
-        (cells x archetypes), or the matrix itself as an ndarray.
-    layer : str, optional
-        Layer of ``adata`` to use as the expression matrix.  If ``None``,
-        ``adata.X`` is used.  A layer of a backed object is used as AnnData
-        holds it in memory.
-        If the smallest value is negative, the scores are those of the matrix
-        minus that value.  For sparse input this shifts the stored values
-        only: zeros that are not stored stay 0.
-    n_threads : int, default 0
-        Number of threads for the C++ backend.  ``0`` lets the backend choose.
-    key_added : str, default ``"archetype"``
-        Prefix for the keys written to ``adata.varm``:
-
-        - ``<key_added>_feat_profile`` — average expression profile per archetype
-          (genes x archetypes).
-        - ``<key_added>_feat_specificity_upper`` — upper-tail specificity scores
-          (genes x archetypes).
-        - ``<key_added>_feat_specificity_lower`` — lower-tail specificity scores
-          (genes x archetypes).
-    inplace : bool, default ``True``
-        If ``True``, write results into ``adata`` and return ``None``.
-        If ``False``, operate on a copy of ``adata`` and return it.
-        ``False`` is not supported for backed AnnData unless ``return_raw=True``.
-        Ignored when ``return_raw=True``.
-    backed_chunk_size : int, default 8192
-        Row chunk size used when streaming a backed (HDF5-on-disk) AnnData.
-    return_raw : bool, default ``False``
-        If ``True``, return the raw result dict from the C++ backend instead of
-        writing to ``adata``.  The dict contains keys ``"archetypes"``,
-        ``"upper_significance"``, and ``"lower_significance"``.
-        When ``True``, ``adata`` is never modified and ``inplace`` is ignored.
-    lazy_transform : LazyTransform, optional
-        Pre-built lazy logcount transform for backed AnnData inputs.
-        When provided, the backed operator applies per-row normalization
-        (target-sum scaling) and log1p on-the-fly without requiring a
-        persisted ``logcounts`` layer.  Only valid when ``layer=None``
-        and the input is backed.  Create with
-        :func:`~actionet.lazy_transform.create_lazy_transform`.
+        Cells x genes, in memory or backed.
+    archetype_key : str or numpy.ndarray
+        Membership of the cells in the archetypes, cells x archetypes: a key of `adata.obsm`
+        or the matrix. The default is the smoothed membership written by
+        [`run_actionet`][actionet.run_actionet].
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    n_threads : int
+        Number of threads. `0` uses all OpenMP threads.
+    key_added : str
+        Key of the results (see Returns).
+    inplace : bool
+        Write the results into `adata`. If `False`, write them into a copy and return it; not
+        available for a backed `adata`. Ignored with `return_raw=True`.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
+    return_raw : bool
+        Return the results as a dict instead of writing them into `adata` (see Returns).
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+    verbose : bool
+        Print progress messages.
 
     Returns
     -------
-    None
-        When ``inplace=True`` (default).
-    AnnData
-        A modified copy of ``adata`` when ``inplace=False``.
-    dict
-        Raw C++ result dict when ``return_raw=True``.
+    AnnData, dict or None
+        A copy with the results if `inplace=False`, otherwise `None`. Results are written to:
+
+        - `adata.varm[f"{key_added}_feat_profile"]`: the mean expression of each gene,
+          weighted by the membership in each archetype, genes x archetypes.
+        - `adata.varm[f"{key_added}_feat_specificity_upper"]`,
+          `adata.varm[f"{key_added}_feat_specificity_lower"]`: the upper and lower scores,
+          genes x archetypes.
+
+        For a backed `adata` the results are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off. With `return_raw=True`,
+        `adata` is not changed, and a dict is returned with the same arrays as
+        `"archetypes"`, `"upper_significance"` and `"lower_significance"`.
+
+    Raises
+    ------
+    ValueError
+        If `archetype_key` is not in `adata.obsm`, or the matrix does not have a row per cell; if
+        `inplace=False` for a backed `adata`; if `adata` is a view of a backed object, or a backed
+        `adata` was opened read-only; if `layer` is not in `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
+
+    See Also
+    --------
+    - [`compute_feature_specificity`][actionet.compute_feature_specificity]: The same scores for
+      groups of cells.
+    - [`annotate_archetypes`][actionet.annotate_archetypes]: Assign cell types to the archetypes
+      from these scores.
+
+    Notes
+    -----
+    Matrices with negative values are scored as in
+    [`compute_feature_specificity`][actionet.compute_feature_specificity] (see its Notes).
     """
-    require_copyable(adata, inplace or return_raw, "compute_archetype_feature_specificity")
+    require_copyable(adata, inplace, "compute_archetype_feature_specificity", return_raw=return_raw)
 
     backed_chunk_size = validate_chunk_size(backed_chunk_size, name="backed_chunk_size")
     source = MatrixSource(adata, layer=layer)
@@ -341,14 +371,15 @@ def compute_archetype_feature_specificity(
             chunk_size=backed_chunk_size,
             n_threads=n_threads,
             lazy_transform=lazy_transform,
+            verbose=verbose,
             H=H,
         )
     else:
         S = anndata_to_matrix(adata, layer=layer)  # cells x genes, native
         if sp.issparse(S):
-            result = _core.archetype_feature_specificity_sparse(S, H, n_threads)
+            result = _core.archetype_feature_specificity_sparse(S, H, n_threads, verbose)
         else:
-            result = _core.archetype_feature_specificity_dense(S, H, n_threads)
+            result = _core.archetype_feature_specificity_dense(S, H, n_threads, verbose)
 
     if return_raw:
         return result

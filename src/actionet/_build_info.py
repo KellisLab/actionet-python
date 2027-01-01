@@ -23,59 +23,61 @@ _SECTION_TITLES = {
 
 
 def build_info(print_: bool = False) -> dict:
-    """Return how the ``actionet`` extension was built and what it loaded.
+    """Report how `actionet` was built and which libraries the process loaded.
+
+    Include the printed report, `actionet.build_info(print_=True)`, when you report a problem.
+    [Check the installation][check-the-installation] explains what to look for in it.
 
     Parameters
     ----------
-    print_
-        Also print a readable, sectioned report.
+    print_ : bool
+        Also print the report, in sections.
 
     Returns
     -------
     dict
-        Nested dict with the keys:
+        The report. Each entry is a dict of fields, except `version`, `layout_engines` and `cuda`:
 
-        - ``version``: package version the extension was built as.
-        - ``git``: ``actionet_python`` and ``libactionet``, each
-          ``{"sha", "dirty"}`` at configure time (``"unknown"`` / ``None``
-          without git).
-        - ``compiler``: ``id``, ``version``, ``build_type``, ``cxx_flags``,
-          ``march`` (``-march=``/``-mcpu=`` value or ``"default"``),
-          ``lto_core``, ``lto_library``.
-        - ``blas``: ``vendor``, ``bla_vendor``, ``libraries``,
-          ``lapack_libraries``, ``cblas_include_dir``, ``mkl_headers``
-          (``LIBACTIONET_BLAS_MKL``), ``accelerate``, ``mkl_rt``, and
-          ``mkl_threading_layer`` / ``mkl_interface_layer``: ``None`` unless
-          linked against ``mkl_rt``, else ``{"status", "requested",
-          "effective", "env"}`` where status is ``applied``,
-          ``not_applied`` (MKL was initialized earlier, e.g. by an MKL-linked
-          numpy), ``skipped_env`` (``MKL_THREADING_LAYER`` /
-          ``MKL_INTERFACE_LAYER`` set) or ``symbol_missing``.
-        - ``openmp``: ``runtime`` (GNU, INTEL, LLVM), ``library`` (linked at
-          build time), ``version`` (``_OPENMP``), ``max_threads``,
-          ``resolved_library`` (image providing ``omp_get_max_threads``),
-          ``loaded_runtimes``.
-        - ``armadillo``: ``version``, ``arma_64bit_word``,
-          ``openmp_threads`` (``ARMA_OPENMP_THREADS``), ``no_debug``,
-          ``use_openmp``, ``blas_long_long``.
-        - ``simd``: ``jsd``, the version of the ``jsd`` network distance chosen
-          for this CPU at runtime (``avx512``, ``avx2``, ``sse2``, ``neon`` or
-          ``generic``); ``hnswlib``, the compile-time level of the ``l2`` and
-          ``ip`` distances (``avx512``, ``avx``, ``sse`` or ``none``); and the
-          compile-time ``macros``.
-        - ``hdf5``: ``compile_version``, ``runtime_version``,
-          ``resolved_library`` (image providing ``H5get_libversion``),
-          ``loaded_libraries`` (core libhdf5 copies in the process).
-        - ``layout_engines``: the ``layout_network`` engines compiled in
-          (``"uwot"`` unless built with ``LIBACTIONET_WITH_UWOT=OFF``).
-        - ``cuda``: ``False``.
-        - ``python``: ``version``, ``implementation``, ``platform``,
-          ``executable``, versions of numpy, scipy, h5py and anndata, and
-          ``h5py_hdf5_version``.
+        - `version`: the version of the package.
+        - `git`: for `actionet_python` and `libactionet`, the commit that was built (`sha`)
+          and whether its checkout had changes (`dirty`).
+        - `compiler`: the compiler, build type and flags; `march`, the `-march` or `-mcpu`
+          value (`"default"` for a portable build); and whether link-time optimization was on.
+        - `blas`: the BLAS and LAPACK libraries that were linked. With MKL's `mkl_rt`,
+          `mkl_threading_layer` and `mkl_interface_layer` say whether `actionet` could select
+          MKL's layers at import (`status`), and which layers are in effect; both are `None`
+          without `mkl_rt`.
+        - `openmp`: the OpenMP runtime that was linked, `max_threads`, and `loaded_runtimes`,
+          the OpenMP runtimes loaded in the process. One is expected.
+        - `armadillo`: the version and settings of the Armadillo library.
+        - `simd`: the SIMD instructions of the network distances: `jsd`, chosen for this CPU
+          at run time, and `hnswlib`, the level of the `l2` and `ip` distances, fixed at build
+          time.
+        - `hdf5`: the HDF5 version of the build (`compile_version`) and the loaded one
+          (`runtime_version`), and `loaded_libraries`, the libhdf5 copies loaded in the
+          process, h5py's included.
+        - `layout_engines`: the engines of [`layout_network`][actionet.layout_network] in this
+          build, `"uwot"` and `"actionet"`; a build with `LIBACTIONET_WITH_UWOT=OFF` has only
+          `"actionet"`.
+        - `cuda`: `False`; GPU support is not available yet.
+        - `python`: the Python version, platform and executable, the versions of NumPy, SciPy,
+          h5py and AnnData, and `h5py_hdf5_version`, the HDF5 version of h5py.
 
-        Loaded-library lists hold real paths. h5py is imported first, so
-        its libhdf5 is listed when it differs from the extension's.
+    Notes
+    -----
+    In the `hdf5` section, `loaded_libraries` should list one library, and `runtime_version`
+    should equal `h5py_hdf5_version` of the `python` section. Otherwise h5py and `actionet`
+    use two copies of HDF5, which share neither locks nor compression filters; see
+    [use a single libhdf5][use-a-single-libhdf5].
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> info = an.build_info(print_=True)
+    >>> info["hdf5"]["loaded_libraries"]
     """
+    # _python_info imports h5py first, so that loaded_libraries lists its libhdf5 when it is
+    # another copy than the extension's. The lists of loaded libraries hold real paths.
     python = _python_info()
     from . import _core
 
@@ -87,7 +89,7 @@ def build_info(print_: bool = False) -> dict:
 
 
 def format_build_info(info: Mapping[str, Any]) -> str:
-    """Format a :func:`build_info` dict as a sectioned text report."""
+    """Format a `build_info` dict as a text report in sections."""
     lines = ["ACTIONet build info", "==================="]
     scalars = {key: value for key, value in info.items() if not isinstance(value, Mapping)}
     lines.extend(_format_mapping(scalars, indent=0))

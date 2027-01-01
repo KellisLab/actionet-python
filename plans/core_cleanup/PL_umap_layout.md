@@ -249,6 +249,26 @@ belong to D17.
 - P6.9, the layout part: the new engine's progress honors `verbose` and writes to stderr.
 - P6.12 (color orientation): D17, on its own branch.
 
+## Work taken over from the docs cleanup (2026-12-31)
+
+The docs cleanup (branch `docs-cleanup`) rewrote every public docstring except that of
+`layout_network`, which PL replaces. Its findings that belong to the layout
+(`plans/DOCS_CLEANUP_FINDINGS.md`):
+
+- **Default keys disagree** (user-visible). `layout_network` writes `obsm["X_umap"]` by default, but
+  `plot_umap*` and `plot_feature_expression*` read `basis="umap_2d_actionet"`, which only
+  `run_actionet` writes. `compute_node_colors` writes `obsm[f"colors_{embedding_key}"]`, but
+  `plot_umap` reads `color_slot="colors_actionet"`. PL.4 decides one set of defaults (it changes
+  output keys, so it needs the user's approval) and updates those docstrings.
+- `run_actionet(layout_epochs=1)` gives the 3D layout `layout_epochs // 2 = 0` epochs, which the core
+  reads as automatic (500 or 200), more than the 2D layout gets.
+- `run_actionet` checks `layout_method` and a one-column `layout_init_key` only at step 5, after
+  the earlier steps have written their results.
+- `layout_network` prints "Optimization finished" whatever `verbose` is (P6.9 covers the C++ side).
+- `plot_feature_expression`'s 3D fallback is hard-coded to `obsm["umap_3d_actionet"]`.
+- The comment before `_core.compute_node_colors` in `src/actionet/visualization/layout.py` describes
+  the mapping to Lab; after D17 it should say that the singular vectors are oriented first.
+
 ---
 
 ## Design (of the new engine; unchanged except where marked)
@@ -525,6 +545,10 @@ first run.
   - a check that batch output is equal at 1 and 4 threads.
 - **Records:** a draft entry in both `DECISIONS.md` files, `RESULTS.md`, and the R notes in
   `src/libactionet/TODO.md`.
+- **Docs.** The `layout_network` docstring (which the docs cleanup left to PL), and the layout
+  parameters of `run_actionet`, follow `context/DOCSTRING_STYLE.md` (the reference is
+  `src/actionet/decomposition/kernel.py`). `mkdocs build --strict` checks them
+  (`docs/hooks/check_docstrings.py`).
 - **Field-test log.** New `PL_FIELD_TESTS.md`. Internal users opt in with
   `ACTIONET_LAYOUT_ENGINE=actionet`. The Perturb-seq pipeline needs no code change: its defaults
   `rng_type=""` and `grain_size=1` don't warn.

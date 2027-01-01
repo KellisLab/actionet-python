@@ -15,7 +15,8 @@ The check also decides how native HDF5 calls are kept apart from h5py's
 from __future__ import annotations
 
 import threading
-import warnings
+
+from .._warnings import warn
 
 _checked = False
 # The first callers of several threads wait here until the check has run and the lock is installed.
@@ -23,7 +24,14 @@ _check_lock = threading.Lock()
 
 
 class HDF5RuntimeWarning(UserWarning):
-    """More than one HDF5 library is in use in this process."""
+    """More than one HDF5 library is in use in this process.
+
+    Emitted once per process, by the first backed operation, when h5py and the extension of
+    actionet load different copies of libhdf5, or different versions of it. This is common
+    after `pip install h5py`. Backed operations still work, but the two copies share neither
+    locks nor compression filters ([use a single libhdf5][use-a-single-libhdf5]). In-memory
+    analyses are not affected.
+    """
 
 
 def check_hdf5_runtime() -> None:
@@ -54,7 +62,7 @@ def check_hdf5_runtime() -> None:
         # in a ``finally``: after Ctrl-C the next call has to try again.
         _checked = True
     if message is not None:
-        warnings.warn(message, HDF5RuntimeWarning, stacklevel=2)
+        warn(message, HDF5RuntimeWarning)
 
 def _install_h5py_lock() -> None:
     """Make ``h5py._objects.phil`` the outer lock of ``_core``'s HDF5 sections.
@@ -95,8 +103,8 @@ def _mismatch_message() -> str | None:
         "'no concurrent HDF5 calls' rule cannot be enforced across them; opens "
         "of the same file through different copies interact only through OS "
         "file locks; and HDF5 filter plugins visible to one copy may be missing "
-        "in the other. Use a single libhdf5: see 'HDF5: use a single libhdf5' "
-        "in the actionet README."
+        "in the other. Use a single libhdf5: see "
+        "https://kellislab.github.io/actionet-python/installation/#use-a-single-libhdf5"
     )
 
 

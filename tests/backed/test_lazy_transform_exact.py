@@ -271,7 +271,7 @@ def _lazy_and_persisted(tmp_path, monkeypatch, fmt, engine, log_base):
     try:
         transform = an.create_lazy_transform(backed, target_sum=1e4, log_base=log_base)
         with open_backed_operator_for(
-            backed, layer=None, context="test_lazy_exact", chunk_size=64, lazy_transform=transform,
+            backed, layer=None, context="test_lazy_exact", backed_chunk_size=64, lazy_transform=transform,
         ) as op:
             lazy = _core.backed_take_columns(op, cols)
             lazy_stats = _core._debug.backed_row_stats(op)
@@ -315,11 +315,11 @@ def test_lazy_equals_persisted_float64_normalize(tmp_path, monkeypatch, fmt, eng
 
 
 def test_native_transform_keeps_log_of_other_pseudocounts(tmp_path, monkeypatch):
-    """Only pseudocount 1 is a log1p; others stay ``log(x + pseudocount)`` in both engines."""
+    """Only pseudocount 1 is a log1p; others are ``log(x + pseudocount)``, 0 for zeros, in both engines."""
     X = _counts()
     row_sums = X.sum(axis=1)
     scale = np.divide(1e4, row_sums, out=np.zeros_like(row_sums), where=row_sums > 0)
-    expected = np.log(X * scale[:, None] + 0.5)
+    expected = np.where(X != 0, np.log(X * scale[:, None] + 0.5), 0.0)
     for engine in ("native", "python"):
         monkeypatch.setenv("ACTIONET_BACKED_IO_ENGINE", engine)
         path = write_anndata(tmp_path / f"pseudo_{engine}.h5ad", X)

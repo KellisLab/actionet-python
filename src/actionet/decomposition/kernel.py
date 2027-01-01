@@ -4,12 +4,12 @@ Wraps the C++ reduce_kernel primitive for both in-memory and backed
 inputs, with optional lazy transforms and precomputed SVDs.
 """
 
-import warnings
 from typing import Literal, Optional, Union
 
 import numpy as np
 from anndata import AnnData
 
+from .._warnings import warn
 from .. import _core
 from .._reduction_params import load_reduction_params, reduction_params_key
 from ..io.lazy_transform import (
@@ -37,6 +37,13 @@ from .svd import (
 )
 
 
+def _check_svd_result(svd_result) -> None:
+    """Raise if a result of `run_svd` lacks one of the arrays that the kernel needs."""
+    missing = [repr(key) for key in ("u", "d", "v") if key not in svd_result]
+    if missing:
+        raise ValueError(f"The SVD result lacks {', '.join(missing)}; pass the dict that run_svd returns.")
+
+
 def reduce_kernel(
     adata: AnnData,
     n_components: int = 30,
@@ -57,118 +64,114 @@ def reduce_kernel(
     backed_resident: Union[bool, str] = "auto",
     backed_resident_budget_mb: Optional[float] = None,
 ) -> Optional[AnnData]:
-    """Compute low-rank kernel reduction and persist outputs to AnnData.
+    """Compute the kernel reduction of a cells x genes matrix.
 
-    The reduction is the truncated SVD of the expression matrix after the
-    gene-mean direction and each cell's mean are removed, with the left
-    singular vectors rounded to a fine grid and scaled by the singular values.
+    The reduction is the truncated SVD of the matrix after the mean gene profile is projected out
+    of every cell and each cell is centered. Its cell factors, scaled by the singular values, are
+    the input of [`run_action`][actionet.run_action].
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix (cells x features). Supports both in-memory and
-        backed (HDF5-streamed) AnnData objects.
+        Cells x genes, in memory or backed.
     n_components : int
-        Number of SVD components to retain (at least 1).
+        Number of components. A matrix with few cells or genes gives fewer, at most
+        `min(n_cells, n_genes) - 1`.
     layer : str or None
-        Layer to use (None uses ``.X``). A layer of a backed object is used as
-        AnnData holds it in memory; the ``backed_*`` options then have no
-        effect.
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
     key_added : str
-        Base key under which to store results in ``adata.obsm``, ``adata.varm``,
-        and ``adata.uns``.
-    svd_algorithm : str or None
-        SVD algorithm: ``"auto"``, ``"lanczos"``, or ``"halko"``.
-        ``"auto"`` selects based on matrix properties and storage mode
-        (sparse in-memory → Lanczos; dense in-memory and all backed inputs →
-        Halko). Sparse inputs with ``nnz > 2^31 - 1`` are supported directly
-        by Lanczos; per-axis row/column counts must fit in ``INT_MAX``.
-        Lanczos is accurate to about 1e-6. Halko's weakest components can be a
-        few percent off at its defaults (up to 4% at 30 components on real
-        data); pass ``"lanczos"`` when that matters.
+        Key of the results (see Returns).
+    svd_algorithm : str
+        One of `"auto"`, `"lanczos"` or `"halko"`.
+        Solver. `"auto"` uses Halko for dense data and for backed objects, Lanczos otherwise.
+        Halko's weakest components can be a few percent off; pass `"lanczos"` when they matter.
     max_iter : int
-        Maximum iterations for iterative SVD solvers (0 = solver default).
+        Lanczos: the most restarts (`1000` if `0`); Halko: the power iterations (`5` if `0`).
     seed : int
-        Random seed for reproducibility.
+        Seed of the random start of the solver.
     verbose : bool
         Print progress messages.
     precomputed_svd : dict or None
-        Pre-computed SVD of the uncentered matrix with keys ``"u"``, ``"d"``,
-        ``"v"``. The kernel is then a low-rank update of that truncated SVD
-        instead of a solve of the centered matrix, and its last component is
-        unreliable: it misses the part of the matrix the SVD discarded. The
-        output keeps the width of the supplied SVD; *n_components* is ignored.
+        Truncated SVD of the matrix from [`run_svd`][actionet.run_svd] to build the reduction from,
+        instead of solving; the reduction then has its width and an unreliable last component.
     backed_chunk_size : int
-        Row/element chunk size for backed **read/compute** streaming
-        (default ``8192``).
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
     allow_compressed : bool
-        If True, allow compressed backed storage (may be slower). If False
-        (default), auto-decompresses to a temporary file.
+        Read a compressed backed matrix as it is. If `False`, it is first decompressed to a
+        temporary file, which the many passes of a solve read faster.
     inplace : bool
-        Modify adata in place or return a copy.
+        Write the results into `adata`. If `False`, write them into a copy and return it; not
+        available for a backed `adata`.
     backed_target_chunk_mb : float or None
-        Target chunk size in MiB for backed I/O (None = auto).
+        Target size in MiB of a block of a backed matrix in memory. `None` chooses it from
+        `backed_chunk_size` and the matrix.
     backed_n_threads : int
-        Thread count for backed operator compute loops (0 = auto).
+        Number of threads for a matrix that is read from a backed file. `0` uses all OpenMP
+        threads.
     lazy_transform : LazyTransform or None
-        Pre-computed lazy transform for backed inputs on ``.X`` only.
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
     backed_write_chunk_size : int or None
-        Row/element chunk size for write-heavy backed preparation, currently
-        automatic decompression. ``None`` (default) uses the shared write
-        default of ``16384``. A first tuning value for atlas-scale rewrites
-        is ``32768``, with proportional temporary-memory growth.
-    backed_resident : bool or "auto"
-        Whether a backed **sparse** matrix is kept in memory after the first
-        of the 7 or 13 (Halko) or 30 to 40 (Lanczos) passes of the reduction,
-        so that the others read nothing. Results are bitwise the same either way.
-        ``"auto"`` (default) keeps it if it fits the budget: decoded, a matrix
-        takes 12 bytes per stored value, and the default budget is a quarter
-        of the memory limit of the process and at most half of the memory
-        available now. ``False`` never keeps it; ``True`` always does. The
-        memory is freed when the reduction ends. Dense backed matrices and
-        in-memory inputs ignore the option. See :func:`.svd.run_svd`.
+        Largest number of rows (columns of a CSC file) copied at a time to decompress a compressed
+        backed matrix (see `allow_compressed`). `None` uses `16384`.
+    backed_resident : bool or str
+        Keep a backed sparse matrix in memory between passes, which changes no result; `"auto"`
+        does so within the budget ([resident mode][keeping-the-matrix-in-memory-during-a-solve]).
     backed_resident_budget_mb : float or None
-        Budget in MiB for ``backed_resident="auto"``, replacing the default.
+        Memory budget in MiB for `backed_resident="auto"`. `None` uses the smaller of a quarter
+        of the memory limit and half of the available memory.
 
     Returns
     -------
-    None or AnnData
-        None if ``inplace=True``; modified copy if ``inplace=False``.
+    AnnData or None
+        A copy with the results if `inplace=False`, otherwise `None`. Results are written to:
 
-    Notes
-    -----
-    ``adata.uns[f"{key_added}_reduction_params"]`` contains:
+        - `adata.obsm[key_added]`: the cell factors, cells x components.
+        - `adata.varm[f"{key_added}_U"]`: the gene loadings, genes x components.
+        - `adata.varm[f"{key_added}_A"]`, `adata.obsm[f"{key_added}_B"]`: the centering; the
+          reduction is that of `X + B @ A.T`.
+        - `adata.uns[f"{key_added}_reduction_params"]`: the parameters of the run, among them
+          `sigma` (the singular values); without `precomputed_svd`, also the diagnostics of the
+          solver, such as `svd_converged`.
 
-    - ``sigma``: singular values used to build the kernel.
-    - ``n_components``: number of components requested.
-    - ``n_components_resolved``: number of components returned (smaller when the
-      request exceeds what the matrix or the precomputed SVD allows).
-    - ``layer``: the layer reduced (None for ``.X``).
-    - ``svd_algorithm``: integer id of the SVD algorithm actually used
-      (``0`` = Lanczos, ``1`` = Halko). ``None`` when ``precomputed_svd`` was
-      supplied and no in-house SVD was run.
-    - ``svd_algorithm_name``: human-readable name for ``svd_algorithm``
-      (``"none"`` when a precomputed SVD was used).
-    - ``svd_backend_requested`` / ``svd_backend_resolved``: SVD backend
-      slot for future GPU dispatch. Both are currently ``"cpu"``.
-    - ``used_precomputed_svd``: True when the caller supplied
-      ``precomputed_svd``.
-    - ``operator_mode``: True when the kernel ran over a backed HDF5
-      operator (streaming path) instead of an in-memory matrix. False for
-      layers, which AnnData holds in memory.
-    - ``max_iter``, ``seed``: the solver settings requested, and
-      ``svd_converged``, ``svd_n_restarts``, ``svd_n_matvec``: its
-      diagnostics (see :func:`.svd.run_svd`). All absent when
-      ``precomputed_svd`` was supplied.
-    - Lazy-transform provenance (``lazy_row_scale`` etc.) when
-      ``lazy_transform`` is supplied.
+        For a backed `adata` the results are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
+
+    Raises
+    ------
+    ValueError
+        If `adata` is a view of a backed object or was opened read-only, if `inplace=False` for a
+        backed `adata`, or for an unknown `svd_algorithm`; if `layer` is not in `adata.layers`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
 
     Warns
     -----
     RuntimeWarning
-        If Lanczos does not converge within ``max_iter`` iterations.
+        If Lanczos does not converge within `max_iter` restarts.
     UserWarning
-        If ``precomputed_svd`` is supplied.
+        If `precomputed_svd` is given, or the disk lacks space to decompress a compressed backed
+        matrix (it is then read compressed).
+
+    See Also
+    --------
+    - [`run_svd`][actionet.run_svd]: Truncated SVD of the matrix as it is.
+    - [`smooth_kernel`][actionet.smooth_kernel]: Smooth the cell factors over the cell network.
+    - [`run_action`][actionet.run_action]: Find archetypes in the reduction.
+
+    Notes
+    -----
+    Runs with the same seed give the same results; for sparse input, whatever the number of
+    threads. A backed file and the same matrix in memory agree up to rounding.
+
+    Examples
+    --------
+    >>> import actionet as an
+    >>> an.normalize_anndata(adata)
+    >>> an.reduce_kernel(adata, n_components=30)
+    >>> adata.obsm["action"].shape  # cells x 30
     """
     backed_chunk_size, backed_write_chunk_size = resolve_backed_write_chunk_size(
         backed_chunk_size,
@@ -187,11 +190,11 @@ def reduce_kernel(
 
     used_precomputed_svd = precomputed_svd is not None
     if used_precomputed_svd:
-        warnings.warn(
+        _check_svd_result(precomputed_svd)
+        warn(
             "reduce_kernel: with `precomputed_svd` the kernel is a low-rank update of a truncated "
             "SVD, and its last component is unreliable. Omit `precomputed_svd` to solve for the kernel directly.",
             UserWarning,
-            stacklevel=2,
         )
     use_operator = source.reads_file
     algorithm_name = _normalize_algorithm(svd_algorithm, context="svd_algorithm")
@@ -252,6 +255,8 @@ def reduce_kernel(
     params = {
         "sigma": sigma,
         "n_components": n_components,
+        # The core computes at most min(shape) - 1 components with Lanczos, min(shape) - 2 with
+        # Halko; a precomputed SVD keeps its width.
         "n_components_resolved": int(sigma.size),
         "layer": layer,
         # No in-house solver ran for a precomputed SVD: None / "none".
@@ -272,6 +277,8 @@ def reduce_kernel(
     persist_updates(
         adata,
         obsm={
+            # S_r: the core rounds the left singular vectors to multiples of
+            # 0.01 / sqrt(n_cells) to suppress numerical noise, then scales them by sigma.
             key_added: result["S_r"],
             f"{key_added}_B": result["B"],
         },
@@ -302,18 +309,76 @@ def reduce_kernel_from_svd(
     backed_resident: Union[bool, str] = "auto",
     backed_resident_budget_mb: Optional[float] = None,
 ) -> Optional[AnnData]:
-    """Compute reduced kernel using a precomputed SVD result.
+    """Compute the kernel reduction of a cells x genes matrix from its truncated SVD.
 
-    The last component is unreliable; see ``precomputed_svd`` in
-    :func:`reduce_kernel`.
+    The same as [`reduce_kernel`][actionet.reduce_kernel] with `precomputed_svd=svd_result`: the
+    reduction is built from the SVD instead of solved for. It has as many components as the SVD,
+    and its last component is unreliable.
 
-    Thin wrapper around :func:`reduce_kernel` that infers ``n_components``
-    from the SVD result and passes it as ``precomputed_svd``. Its
-    ``backed_write_chunk_size`` has the same auto-decompression semantics as
-    :func:`reduce_kernel`; ``None`` uses the shared write default of
-    ``16384`` (see :func:`reduce_kernel`). ``backed_resident`` and
-    ``backed_resident_budget_mb`` are those of :func:`reduce_kernel`.
+    Parameters
+    ----------
+    adata : AnnData
+        Cells x genes, in memory or backed.
+    svd_result : dict
+        Truncated SVD of the matrix, as [`run_svd`][actionet.run_svd] returns it: `"u"` (cells x
+        components), `"d"` and `"v"` (genes x components).
+    layer : str or None
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]).
+    key_added : str
+        Key of the results (see Returns).
+    verbose : bool
+        Print progress messages.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from a backed file.
+        `8192` by default.
+    inplace : bool
+        Write the results into `adata`. If `False`, write them into a copy and return it; not
+        available for a backed `adata`.
+    lazy_transform : LazyTransform or None
+        Normalization of a backed `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
+    backed_target_chunk_mb : float or None
+        Target size in MiB of a block of a backed matrix in memory. `None` chooses it from
+        `backed_chunk_size` and the matrix.
+    backed_n_threads : int
+        Number of threads for a matrix that is read from a backed file. `0` uses all OpenMP
+        threads.
+    backed_write_chunk_size : int or None
+        Largest number of rows (columns of a CSC file) copied at a time to decompress a compressed
+        backed matrix, which this function always does. `None` uses `16384`.
+    backed_resident : bool or str
+        Keep a backed sparse matrix in memory between passes, which changes no result; `"auto"`
+        does so within the budget ([resident mode][keeping-the-matrix-in-memory-during-a-solve]).
+    backed_resident_budget_mb : float or None
+        Memory budget in MiB for `backed_resident="auto"`. `None` uses the smaller of a quarter
+        of the memory limit and half of the available memory.
+
+    Returns
+    -------
+    AnnData or None
+        A copy with the results if `inplace=False`, otherwise `None`. The results are those of
+        [`reduce_kernel`][actionet.reduce_kernel], without solver diagnostics.
+
+    Raises
+    ------
+    ValueError
+        If `adata` is a view of a backed object or was opened read-only, or if `inplace=False` for a
+        backed `adata`; if `svd_result` lacks `"u"`, `"d"` or `"v"`, or `layer` is not in
+        `adata.layers`.
+
+    Warns
+    -----
+    UserWarning
+        Always, because the last component is unreliable. Also if the disk lacks space to
+        decompress a compressed backed matrix (it is then read compressed).
+
+    See Also
+    --------
+    - [`reduce_kernel`][actionet.reduce_kernel]: Solve for the kernel reduction directly.
     """
+    _check_svd_result(svd_result)
+    # No solver runs: svd_algorithm, max_iter and seed are placeholders.
     return reduce_kernel(
         adata=adata,
         n_components=int(np.asarray(svd_result["d"]).size),
@@ -346,44 +411,68 @@ def smooth_kernel(
     key_added: str = "action_smoothed",
     return_raw: bool = False,
 ) -> Union[AnnData, dict]:
-    """Smooth the reduced kernel over the network.
+    """Smooth the cell factors of a kernel reduction over the cell network.
 
-    Applies network diffusion to the reduced representation, which can
-    improve downstream analysis by leveraging local structure.
-
-    The centering of :func:`reduce_kernel` is undone first, so the smoothed
-    components describe the uncentered matrix. Batch and basal corrections are
-    kept: the smoothed reduction has none of the directions they removed.
+    The centering of [`reduce_kernel`][actionet.reduce_kernel] is undone first; batch and basal
+    corrections are kept. The cell factors of that matrix are then diffused over the network, a
+    PageRank with restart probability `1 - alpha`, and scaled by the singular values.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix with network and reduction.
+        Cells x genes, in memory or backed.
     network_key : str
-        Key in adata.obsp containing network.
+        Key of the cell network in `adata.obsp`, from [`build_network`][actionet.build_network].
     reduction_key : str
-        Key in adata.obsm containing reduction to smooth.
+        Key of the reduction in `adata.obsm`, from [`reduce_kernel`][actionet.reduce_kernel] or a
+        correction.
     alpha : float
-        Diffusion parameter.
+        Damping factor of the diffusion, in [0, 1]. `0` returns the factors unsmoothed; larger
+        values smooth more.
     max_iter : int
-        Number of iterations.
+        Largest number of diffusion steps after the first; diffusion stops earlier once a step
+        changes the factors by less than `1e-8`.
     norm_method : str or int
-        Normalization method.
+        Normalization of the network: `"pagerank"` (`0`) by column sums, `1` by row sums, and
+        `"pagerank_sym"` (`2`) by the square roots of both.
     n_threads : int
-        Number of threads.
+        Number of threads. `0` uses all OpenMP threads.
     key_added : str
-        Key to store smoothed reduction.
+        Key of the result in `adata.obsm`.
     return_raw : bool
-        If True, return raw diffusion outputs instead of updating adata.
+        Return the intermediate results instead of writing into `adata` (see Returns).
 
     Returns
     -------
     AnnData or dict
-        Returns the updated ``adata`` with ``adata.obsm[key_added]`` populated
-        (or returns raw dict if ``return_raw=True``).
+        `adata`, with the smoothed cell factors in `adata.obsm[key_added]`, cells x components.
+        For a backed `adata` they are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off. With `return_raw=True`, `adata`
+        is not changed, and a dict is returned with the smoothed factors `"H"`, the
+        intermediates `"V_smooth"` and `"SVD_out"`, and the gene loadings `"U"`.
+
+    Raises
+    ------
+    ValueError
+        If `adata.obsp` has no `network_key`, `adata.obsm` no `reduction_key` or `adata.uns` no
+        parameter record of it, or for an unknown `norm_method`.
+
+    Warns
+    -----
+    UserWarning
+        If `adata.varm[f"{reduction_key}_A"]` does not start with the centering of
+        [`reduce_kernel`][actionet.reduce_kernel]; all its columns are then undone.
+
+    See Also
+    --------
+    - [`reduce_kernel`][actionet.reduce_kernel]: Compute the reduction that is smoothed.
+    - [`build_network`][actionet.build_network]: Build the cell network.
+    - [`impute_features`][actionet.impute_features]: Impute expression, also from the smoothed
+      reduction.
     """
     from ..tools.anndata import norm_method_to_int, resolve_network
 
+    require_copyable(adata, True, "smooth_kernel", return_raw=return_raw)
     norm_method_code = norm_method_to_int(norm_method)
     if not 0 <= alpha <= 1:
         raise ValueError(f"'alpha' must be in [0, 1], got {alpha}.")
@@ -411,11 +500,10 @@ def smooth_kernel(
     if A.shape[1] >= 2 and (A[:, 1] == 1.0).all():
         A, B = A[:, :2], B[:, :2]
     elif A.shape[1] > 0:
-        warnings.warn(
+        warn(
             f"smooth_kernel: varm['{reduction_key}_A'] does not start with the centering columns of "
             "reduce_kernel. All its columns are reversed, including those of a correction.",
             UserWarning,
-            stacklevel=2,
         )
 
     # A corrected reduction can have fewer nonzero singular values than components.

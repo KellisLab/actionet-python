@@ -1,20 +1,10 @@
-# API Reference
+# API reference
 
-The Python public API is defined by the `__all__` list in
-[`src/actionet/__init__.py`](https://github.com/KellisLab/actionet-python/blob/dev/src/actionet/__init__.py).
-Anything not listed there should be considered private and may change without
-notice.
+The public API is what `actionet` exports in `__all__`, plus the few names of `actionet.io`
+documented on the [I/O page](io.md). Everything else may change without notice.
 
-Use the sidebar to browse by topic, or the search box (top right) to jump to a
-specific function.
+```python
+import actionet as an
+```
 
-## Everything at a glance
-
-::: actionet
-    options:
-      show_root_heading: false
-      show_source: false
-      members_order: source
-      filters:
-        - "!^_"
-        - "!^__version__$"
+<!-- api-index -->

@@ -8,6 +8,7 @@ from anndata import AnnData
 import numpy as np
 import scipy.sparse as sp
 
+from .._warnings import warn
 from ..io.persist import persist_updates
 
 
@@ -20,6 +21,33 @@ def _normalize_objective(objective_function: str) -> str:
     if _obj_lower == "cpm":
         return "CPM"
     raise ValueError("`objective_function` must be one of {'modularity', 'CPM'}")
+
+
+def _undirected(adjacency, label: str):
+    """The network, or for an asymmetric one the larger weight of each pair of cells, with a warning."""
+    if not sp.issparse(adjacency):
+        merged = np.maximum(adjacency, adjacency.T)
+        change, largest = np.max(merged - adjacency, initial=0.0), np.max(np.abs(adjacency), initial=0.0)
+    else:
+        transposed = adjacency.T.tocsr()
+        if (
+            np.array_equal(transposed.indptr, adjacency.indptr)
+            and np.array_equal(transposed.indices, adjacency.indices)
+            and np.array_equal(transposed.data, adjacency.data)
+        ):
+            return adjacency
+        merged = adjacency.maximum(transposed).tocsr()
+        difference = (merged - adjacency).tocsr()
+        change = np.max(difference.data, initial=0.0)
+        largest = np.max(np.abs(adjacency.data), initial=0.0)
+    if change <= 1e-6 * largest:  # rounding
+        return adjacency
+    warn(
+        f"{label} is not symmetric. It is clustered as an undirected network, with the larger weight "
+        "of each pair of cells.",
+        UserWarning,
+    )
+    return merged
 
 
 def _leiden_membership(
@@ -59,14 +87,9 @@ def _leiden_membership(
         adjacency = np.asarray(adjacency)
         if not np.isfinite(adjacency).all():
             raise ValueError(f"{label} contains non-finite edge weights.")
+    adjacency = _undirected(adjacency, label)
 
-    try:
-        import igraph
-    except ImportError as exc:  # pragma: no cover - optional dependency
-        raise ImportError(
-            "igraph is required for cluster_network(). "
-            "Install with `pip install igraph` or `conda install -c conda-forge python-igraph`."
-        ) from exc
+    import igraph  # takes long to import, and only this function needs it
 
     # Build the graph from COO edges rather than via Weighted_Adjacency, which
     # materialises a Python-level dense or slow COO roundtrip regardless of
@@ -143,62 +166,85 @@ def cluster_network(
     return_raw: bool = False,
     inplace: bool = True,
 ) -> Optional[Union[AnnData, np.ndarray]]:
-    """
-    Cluster a precomputed cell-cell graph with Leiden using only ``adata.obsp``.
+    """Cluster the cells on the cell network with the Leiden algorithm.
 
-    This mirrors ``actionet-r::clusterNetwork()`` behavior while avoiding Scanpy's
-    full AnnData-oriented clustering path. The function operates directly on
-    ``adata.obsp[network_key]`` and optional initial labels.
+    Leiden (igraph) runs on the edge weights of `adata.obsp[network_key]`. Clusters are numbered
+    `1, 2, ...` by decreasing size; the cells of clusters smaller than `min_size` get `0`.
 
     Parameters
     ----------
     adata : AnnData
-        Annotated data matrix with a precomputed network in
-        ``adata.obsp[network_key]``.
-    objective_function : {"modularity", "CPM", "cpm"}, default "modularity"
-        Leiden quality function.
-    resolution_parameter : float, default 1.0
-        Leiden resolution parameter (must be > 0).
-    initial_membership : str, np.ndarray, or None, default None
-        Optional starting cluster labels: an ``adata.obs`` column name or a 1D
-        array of length ``adata.n_obs``.
-    n_iterations : int, default 3
-        Number of Leiden iterations (positive integer, or ``-1`` to iterate
-        until convergence).
-    min_size : int, default 3
-        Minimum cluster size; smaller clusters are assigned label ``0``.
-        Retained clusters are numbered ``1..k`` by decreasing size.
-    network_key : str, default "actionet"
-        Key in ``adata.obsp`` containing the cell-cell graph.
-    key_added : str or None, default None
-        Key in ``adata.obs`` for cluster labels; parameters are stored in
-        ``adata.uns[f"{key_added}_params"]``. Defaults to
-        ``f"leiden_{network_key}"``.
-    beta : float, default 0.01
-        Randomness parameter in Leiden's refinement phase.
-    random_state : int or None, default 0
-        Seed for igraph's random number generator (``None`` leaves it unset).
-    return_raw : bool, default False
-        If ``True``, return the 1D int32 cluster label array directly without
-        modifying ``adata`` (``inplace`` is ignored).
-    inplace : bool, default True
-        If ``True``, modify ``adata`` in place and return ``None``. If
-        ``False``, return a modified copy. ``False`` is not supported for
-        backed AnnData unless ``return_raw=True``; use ``inplace=True`` or
-        ``adata.to_memory()``.
+        Cells x genes, in memory or backed.
+    objective_function : str
+        One of `"modularity"`, `"CPM"` or `"cpm"`.
+        Quality that Leiden maximizes: the modularity, or the Constant Potts Model.
+    resolution_parameter : float
+        Resolution, above 0; larger values give more and smaller clusters. For `"CPM"`, it is
+        about the smallest density of edge weight within a cluster; the `"jsd"` weights of
+        [`build_network`][actionet.build_network] are at most 1, so values well below `1` are
+        needed (`1` leaves every cell alone).
+    initial_membership : str or numpy.ndarray or None
+        Clusters to start from: a column of `adata.obs`, or an array with one label per cell.
+        `None` starts from one cluster per cell.
+    n_iterations : int
+        Number of iterations of Leiden; a negative value iterates until an iteration changes no
+        cluster.
+    min_size : int
+        Smallest size of a cluster; the cells of smaller clusters get the label `0`.
+    network_key : str
+        Key of the cell network in `adata.obsp`, from [`build_network`][actionet.build_network].
+        It is read as undirected: of an asymmetric network, the larger weight of each pair of
+        cells is used, with a warning.
+    key_added : str or None
+        Key of the results (see Returns). `None` uses `f"leiden_{network_key}"`.
+    beta : float
+        Randomness of the refinement step of Leiden.
+    random_state : int or None
+        Seed of the random numbers of igraph. `None` leaves its random number generator as it is.
+    return_raw : bool
+        Return the labels instead of writing them into `adata`; `inplace` is then ignored.
+    inplace : bool
+        Write the results into `adata`. If `False`, write them into a copy and return it; not
+        available for a backed `adata`.
 
     Returns
     -------
-    None
-        When ``inplace=True`` and ``return_raw=False``.
-    AnnData
-        Modified copy of ``adata`` when ``inplace=False`` and
-        ``return_raw=False``.
-    np.ndarray
-        1D int32 array of cluster assignments when ``return_raw=True``.
+    AnnData, numpy.ndarray or None
+        The labels, an int32 array with one entry per cell, if `return_raw=True`; a copy with
+        the results if `inplace=False`; otherwise `None`. Results are written to:
+
+        - `adata.obs[key_added]`: the cluster of each cell, int32, `0` for small clusters.
+        - `adata.uns[f"{key_added}_params"]`: the parameters of the run; with `"modularity"`,
+          also the modularity of the clusters, `modularity`.
+
+        For a backed `adata` the results are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
+
+    Raises
+    ------
+    ValueError
+        If `adata.obsp` has no `network_key` or `adata.obs` no `initial_membership`, or the
+        initial labels have missing values; for an unknown `objective_function`; if `adata` is a
+        view of a backed object, or a backed `adata` was opened read-only; if `inplace=False`
+        for a backed `adata`.
+
+    Warns
+    -----
+    UserWarning
+        If the network is not symmetric.
+
+    See Also
+    --------
+    - [`build_network`][actionet.build_network]: Build the cell network.
+    - [`annotate_clusters`][actionet.annotate_clusters]: Annotate the clusters with known marker
+      genes.
+
+    Notes
+    -----
+    Runs with the same `random_state` and input give the same clusters.
     """
     from ..tools.anndata import require_copyable, resolve_network
-    require_copyable(adata, inplace or return_raw, "cluster_network")
+    require_copyable(adata, inplace, "cluster_network", return_raw=return_raw)
 
     if resolution_parameter <= 0:
         raise ValueError("`resolution_parameter` must be > 0.")
@@ -251,6 +297,7 @@ def cluster_network(
         _, init_membership = np.unique(_encoded, return_inverse=True)
         init_membership = np.asarray(init_membership, dtype=np.int64)
 
+    # Leiden through igraph directly, not scanpy.tl.leiden: only the network in obsp is needed.
     clusters, modularity = _leiden_membership(
         adjacency,
         objective=objective,

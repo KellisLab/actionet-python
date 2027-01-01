@@ -376,7 +376,7 @@ def test_many_short_passes_leave_no_thread(files):
 def test_open_backed_operator_for_passes_the_option(tmp_path):
     a = backed_adata(tmp_path)
     for value, want in ((None, _core.BACKED_PREFETCH_DEFAULT), (True, True), (False, False)):
-        with an.io.operator.open_backed_operator_for(a, layer=None, context="test", chunk_size=16, prefetch=value) as op:
+        with an.io.operator.open_backed_operator_for(a, layer=None, context="test", backed_chunk_size=16, prefetch=value) as op:
             assert op.prefetch is want
     a.file.close()
 

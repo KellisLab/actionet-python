@@ -106,7 +106,7 @@ def test_run_svd_routes_compute_and_write_chunks(
 
     @contextlib.contextmanager
     def fake_open(*args, **kwargs):
-        observed["compute"] = kwargs["chunk_size"]
+        observed["compute"] = kwargs["backed_chunk_size"]
         yield object()
 
     def fake_run(*args, **kwargs):
@@ -154,7 +154,7 @@ def test_reduce_kernel_routes_compute_and_write_chunks(
 
     @contextlib.contextmanager
     def fake_open(*args, **kwargs):
-        observed["compute"] = kwargs["chunk_size"]
+        observed["compute"] = kwargs["backed_chunk_size"]
         yield object()
 
     def fake_reduce(*args, **kwargs):

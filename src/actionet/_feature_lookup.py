@@ -8,13 +8,14 @@ produce identical index mappings.
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 from typing import List, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
 from anndata import AnnData
+
+from ._warnings import warn
 
 
 @dataclass(frozen=True)
@@ -182,22 +183,20 @@ def resolve_requested_features(
 
     if missing_names:
         ctx = f" ({context})" if context else ""
-        warnings.warn(
+        warn(
             f"Features missing{ctx}: {', '.join(missing_names)}",
             UserWarning,
-            stacklevel=3,
         )
 
     if space.has_duplicates:
         hit_dups = [n for n in matched_names if n in space.duplicated_labels]
         if hit_dups:
             ctx = f" ({context})" if context else ""
-            warnings.warn(
+            warn(
                 f"Requested features have duplicate entries in the feature "
                 f"labels{ctx}; using first occurrence for: "
                 f"{', '.join(hit_dups)}",
                 UserWarning,
-                stacklevel=3,
             )
 
     return ResolvedFeatures(

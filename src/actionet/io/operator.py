@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import time
-import warnings
 from typing import Any, Generator, Optional
 
 import numpy as np
 from anndata import AnnData
 
+from .._warnings import warn
 from .._core import BackedFileLockError
 from ._hdf5_runtime import check_hdf5_runtime
 from ._resident import check_resident_arguments, resolve_resident_budget
@@ -75,11 +75,10 @@ def _restore_backed_handle(
     try:
         BackedAnnDataAdapter(adata).restore_file_handle(saved_mode)
     except Exception as exc:
-        warnings.warn(
+        warn(
             f"{context}: failed to reopen backed AnnData handle in mode "
             f"'{saved_mode}' ({type(exc).__name__}: {exc})",
             UserWarning,
-            stacklevel=3,
         )
 
 
@@ -267,9 +266,8 @@ def open_backed_operator_for(
     *,
     layer: Optional[str],
     context: str,
-    chunk_size: int,
+    backed_chunk_size: int,
     lazy_transform: Optional[Any] = None,
-    source: Optional[Any] = None,
     row_scale_factors: Optional[np.ndarray] = None,
     apply_log1p: bool = False,
     log_scale: float = 1.0,
@@ -283,132 +281,104 @@ def open_backed_operator_for(
     fuse_normal: Optional[bool] = None,
     prefetch: Optional[bool] = None,
 ) -> Generator[Any, None, None]:
-    """Open a backed operator for the ``.X`` (or a named layer) of ``adata``.
+    """Open a native operator on the backed `X`, or a layer, of `adata`, for a `with` block.
 
-    The operator reads the **file**. AnnData holds the layers of a backed object
-    in memory, where they may differ from the file; use this function for a layer
-    only if :attr:`MatrixSource.reads_file` is true for it.
-
-    Consolidates the common preamble used by every backed-operator call site:
-
-    - rejects AnnData views,
-    - resolves the HDF5 group path from ``layer``,
-    - optionally resolves lazy-transform parameters from ``lazy_transform``
-      (overrides any explicit ``row_scale_factors`` / ``apply_log1p`` / ``log_scale``),
-    - opens a lock-safe backed operator via :func:`_open_backed_operator`,
-    - checks that the operator has the shape of ``adata``.
+    The operator reads the matrix from the file, block by block; it is what the functions of
+    actionet that stream a backed matrix use. AnnData's handle on the file is closed while the
+    operator is open: inside the block, do not read `adata.X` or other values of `adata` that
+    are handles into the file. At the end of the block the operator is closed and the handle
+    opened again. See [backed operators][backed-operators-views-shapes-and-open-errors].
 
     Parameters
     ----------
-    adata
-        Backed AnnData, not a view. Its file handle is released while the
-        operator is open, and restored afterwards.
-    layer
-        Name of the layer, or ``None`` for ``.X``.
-    context
-        Name of the calling function, for error messages.
-    chunk_size
-        Largest number of rows (columns of a CSC file) in a block. A positive
-        integer.
-    lazy_transform
-        :class:`~actionet.LazyTransform` to apply to the values that are read.
-    row_scale_factors, apply_log1p, log_scale
-        The transform given directly: every value becomes
-        ``log1p(row_scale * x) * log_scale``, or ``row_scale * x`` without
-        ``apply_log1p``.
-    io_target_chunk_bytes
-        Target size of a block in bytes. ``None`` or 0: chosen from the matrix.
-    n_threads
-        Threads of the operator. ``None`` or 0: all.
-    retry_attempts, retry_backoff_seconds
-        How often an open is tried while another handle holds the file, and the
-        wait after the first failed attempt; it grows with every attempt.
-    file_path
-        Override for the source file path. Defaults to ``str(adata.filename)``.
-        Used e.g. by ``reduce_kernel`` / ``run_svd`` when routing through a
-        temporary uncompressed copy.
-    source
-        Pre-built :class:`MatrixSource`. Only consulted when ``lazy_transform``
-        is not None; passed through to avoid a redundant reconstruction.
-    resident
-        Whether a sparse operator keeps the decoded matrix in memory once it
-        has read it, so that later passes read nothing. Results are bitwise
-        the same either way.
+    adata : AnnData
+        A backed object, not a view.
+    layer : str or None
+        Layer of the file to read. `None` reads `X`. The layer in the file can differ from
+        `adata.layers` ([layers of a backed object][layers-of-a-backed-object]).
+    context : str
+        Name of the caller, for error messages.
+    backed_chunk_size : int
+        Largest number of rows (columns of a CSC file) in a block read from the file.
+    lazy_transform : LazyTransform or None
+        Normalization of `X` as it is read, from
+        [`create_lazy_transform`][actionet.create_lazy_transform]. It replaces
+        `row_scale_factors`, `apply_log1p` and `log_scale`.
+    row_scale_factors : numpy.ndarray or None
+        Factor of each row, by which its values are multiplied as they are read. `None` scales
+        nothing.
+    apply_log1p : bool
+        Transform every value to `log1p(row_scale * x) * log_scale` as it is read.
+    log_scale : float
+        Factor applied after `log1p`, such as `1 / ln(2)` for a base-2 logarithm. Used only with
+        `apply_log1p`.
+    file_path : str or None
+        File to read instead of that of `adata`, such as a decompressed copy of it. `None` uses
+        `adata.filename`.
+    io_target_chunk_bytes : int or None
+        Target size in bytes of a block in memory. `None` or `0` chooses it from `chunk_size`
+        and the matrix.
+    n_threads : int or None
+        Number of threads of the operator. `None` or `0` uses all OpenMP threads.
+    retry_attempts : int
+        Number of opens tried while another handle holds the file.
+    retry_backoff_seconds : float
+        Wait in seconds after the first failed open; every further wait is longer by as much.
+    resident : bool or str
+        Keep a sparse matrix in memory once a pass has read it, so that later passes read
+        nothing; results do not change. `"auto"` does so within the budget
+        ([resident mode][keeping-the-matrix-in-memory-during-a-solve]). No effect on a dense
+        matrix.
+    resident_budget_bytes : int or None
+        Memory budget in bytes for `resident="auto"`, taken as given. `None` uses the smaller of
+        a quarter of the memory limit and half of the available memory.
+    fuse_normal : bool or None
+        Compute the two products of a Halko power iteration in one pass over a CSR file with at
+        least as many cells as genes; results agree up to rounding
+        ([the fused pass][passes-over-the-file-and-the-fused-pass]). `False` makes results
+        bitwise those of in-memory input. `None` uses `True`.
+    prefetch : bool or None
+        Read the next block of a sparse matrix on a thread of its own while the current one is
+        used ([reading ahead][reading-ahead]); results do not change. `None` uses `True`.
 
-        - ``False`` (default): nothing is kept. Right for consumers that make
-          one pass (column takes, specificity, row statistics).
-        - ``"auto"``: kept if the decoded matrix (12 bytes per stored value
-          for float64 values with int32 indices) fits the budget:
-          ``resident_budget_bytes``, or by default a quarter of the memory
-          limit of the process and at most half of the memory that is
-          available now (:mod:`actionet.io._resident`).
-        - ``True``: kept whatever its size.
-
-        The memory is freed when the ``with`` block ends. Dense matrices are
-        always streamed; the option is accepted and has no effect on them.
-    resident_budget_bytes
-        Budget in bytes for ``resident="auto"``, taken as given. ``None`` uses
-        the default budget.
-    fuse_normal
-        Whether a sparse operator may compute a normal product (``S P`` and
-        ``S' S P``) in one pass over the file instead of two. ``None``
-        (default) leaves the default of the core,
-        ``_core.BACKED_FUSE_NORMAL_DEFAULT``, which is ``True``.
-
-        - An operator fuses exactly when the file is **CSR** and has **at
-          least as many cells as genes** (``op.normal_matmat_is_fused``).
-          Halko then runs its fused variant on it: one pass per power
-          iteration instead of two. The product has the same bits either way,
-          and for this shape the fused solve is the unfused one in another
-          order of operations: results agree up to rounding (1e-14 in the
-          singular values on 200,000 cells).
-        - A CSR file with fewer cells than genes, a CSC file and a dense
-          matrix do not fuse, also with ``True``: for a wide matrix the fused
-          solve would be another approximation than the unfused one. There is
-          no way to force it, and no need to.
-        - ``False`` forces the unfused path for every file. Results are then
-          bitwise those of in-memory input.
-        - Lanczos ignores the option.
-
-        The rule depends on the storage format and the shape only, never on
-        ``resident``, the chunk size or the thread count.
-    prefetch
-        Whether a pass over a sparse matrix reads the next block of the file on
-        a thread of its own while the current one is decoded and used. ``None``
-        (default) leaves the default of the core,
-        ``_core.BACKED_PREFETCH_DEFAULT``, which is ``True``. Results are
-        bitwise the same either way. A pass holds one more block of raw data,
-        and an operator that would compute on every CPU of the process uses one
-        thread less. Column takes do not read ahead, and dense matrices ignore
-        the option.
-
-    Yields the backed operator handle for use inside a ``with`` block.
+    Yields
+    ------
+    BackedSparseMatrixOperator or BackedDenseMatrixOperator
+        The operator, open until the `with` block ends. Its attributes describe it: `shape`,
+        `normal_matmat_is_fused`, and for a sparse matrix `is_csr` and `resident_bytes`.
 
     Raises
     ------
     ValueError
-        If ``adata`` is a view: the operator reads the matrix of the file, so
-        it would silently ignore the view's selection. Also if the matrix in
-        the file does not have the shape of ``adata``; the operator is closed
-        before the error is raised. Also for a ``resident`` other than
-        ``True``, ``False`` and ``"auto"``, and for a ``resident_budget_bytes``
-        that is not a non-negative integer.
-    BackedFileLockError
-        If another handle still holds the file after ``retry_attempts`` opens
-        (see :func:`_open_backed_operator`). A ``RuntimeError`` subclass.
+        If `adata` is a view of a backed object, or the matrix in the file does not have the
+        shape of `adata`; if `lazy_transform` was created for another matrix; for a `resident`
+        other than `True`, `False` and `"auto"`.
+    actionet.io.BackedFileLockError
+        If another handle still holds the file after `retry_attempts` opens.
+    RuntimeError
+        If the file or the layer does not exist, or the file cannot be read as HDF5.
+
+    Examples
+    --------
+    >>> from actionet.io import open_backed_operator_for
+    >>> with open_backed_operator_for(adata, layer=None, context="example", backed_chunk_size=8192) as op:
+    ...     print(op.shape, op.normal_matmat_is_fused)
     """
+    # The preamble of every backed-operator call site: reject views, resolve the HDF5 group of
+    # `layer` and the parameters of `lazy_transform` (which override the explicit ones), open the
+    # operator through _open_backed_operator (which releases AnnData's handle and retries lock
+    # errors), and check its shape against `adata`. Internal callers open a layer only when
+    # `MatrixSource(adata, layer).reads_file` is true; otherwise the layer in memory is current.
     reject_backed_view(adata, context=context)
-    chunk_size = validate_chunk_size(chunk_size, name="backed_chunk_size")
+    backed_chunk_size = validate_chunk_size(backed_chunk_size, name="backed_chunk_size")
     check_resident_arguments(resident, resident_budget_bytes)
 
     if lazy_transform is not None:
         from .matrix_source import MatrixSource
         from .lazy_transform import _resolve_lazy_backed_transform
 
-        if source is None:
-            source = MatrixSource(adata, layer=layer)
         row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
-            source,
+            MatrixSource(adata, layer=layer),
             lazy_transform=lazy_transform,
         )
 
@@ -423,7 +393,7 @@ def open_backed_operator_for(
         file_path=resolved_file_path,
         group_path=group_path,
         context=context,
-        chunk_size=chunk_size,
+        chunk_size=backed_chunk_size,
         row_scale_factors=row_scale_factors,
         apply_log1p=apply_log1p,
         log_scale=log_scale,
