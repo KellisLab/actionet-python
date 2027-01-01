@@ -541,7 +541,7 @@ def run_label_propagation(
 
 def compute_archetype_centrality(
     adata: AnnData,
-    assignments: np.ndarray,
+    assignments: Union[str, np.ndarray],
     network_key: str = "actionet",
     key_added: str = "centrality",
     n_threads: int = 0,

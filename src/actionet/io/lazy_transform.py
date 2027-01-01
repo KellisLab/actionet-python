@@ -88,9 +88,9 @@ class LazyTransform:
             raise ValueError("`validation_samples` must be > 0.")
 
         _validate_lazy_transform_params(
-            lazy_target_sum=target_sum,
-            lazy_log_base=log_base,
-            lazy_pseudocount=pseudocount,
+            target_sum=target_sum,
+            log_base=log_base,
+            pseudocount=pseudocount,
         )
 
         source = MatrixSource(adata, layer=None)
@@ -129,11 +129,11 @@ class LazyTransform:
 
         # Validation state used by downstream operators.
         # Always "/X": LazyTransform is restricted to .X (AnnData backed limitation).
-        self.source_group_path = _backed_group_path(None)
-        self.source_shape = (int(source.n_obs), int(source.n_vars))
-        self.matrix_fingerprint = _matrix_fingerprint(source)
-        self.validation_row_indices = np.ascontiguousarray(sample_indices, dtype=np.int64)
-        self.validation_row_sums = np.ascontiguousarray(sample_row_sums, dtype=np.float64)
+        self._source_group_path = _backed_group_path(None)
+        self._source_shape = (int(source.n_obs), int(source.n_vars))
+        self._matrix_fingerprint = _matrix_fingerprint(source)
+        self._validation_row_indices = np.ascontiguousarray(sample_indices, dtype=np.int64)
+        self._validation_row_sums = np.ascontiguousarray(sample_row_sums, dtype=np.float64)
 
 
 def create_lazy_transform(
@@ -145,7 +145,7 @@ def create_lazy_transform(
     key_added: Optional[str] = None,
     backed_chunk_size: int = 8192,
     validation_samples: int = 16,
-) -> "LazyTransform":
+) -> LazyTransform:
     """Create a log-normalization of a backed `X` that is applied as the matrix is read.
 
     Pass the result as `lazy_transform` to the functions that take one, such as
@@ -231,7 +231,7 @@ def create_lazy_transform(
             "pseudocount": float(pseudocount),
             "backed_chunk_size": int(backed_chunk_size),
             "validation_samples": int(validation_samples),
-            "source_fingerprint": dict(transform.matrix_fingerprint),
+            "source_fingerprint": dict(transform._matrix_fingerprint),
         }
     return transform
 
@@ -280,23 +280,16 @@ def _validate_lazy_transform(
 
 def _validate_lazy_transform_params(
     *,
-    lazy_target_sum: float,
-    lazy_log_base: Optional[float],
-    lazy_pseudocount: float,
+    target_sum: float,
+    log_base: Optional[float],
+    pseudocount: float,
 ) -> None:
-    if lazy_target_sum <= 0:
-        raise ValueError("`lazy_target_sum` must be > 0 when `lazy_logcounts=True`.")
-    if lazy_log_base is not None:
-        if lazy_log_base <= 0:
-            raise ValueError("`lazy_log_base` must be > 0 when provided.")
-        if np.isclose(lazy_log_base, 1.0):
-            raise ValueError("`lazy_log_base` cannot be 1.0.")
-    if lazy_pseudocount <= 0:
-        raise ValueError("`lazy_pseudocount` must be > 0 when `lazy_logcounts=True`.")
-    if not np.isclose(lazy_pseudocount, 1.0):
-        raise ValueError(
-            "Stage-1 lazy logcounts currently supports only `lazy_pseudocount=1.0`."
-        )
+    if target_sum <= 0:
+        raise ValueError("`target_sum` must be > 0.")
+    if log_base is not None and (log_base <= 0 or np.isclose(log_base, 1.0)):
+        raise ValueError("`log_base` must be > 0 and not 1.")
+    if not np.isclose(pseudocount, 1.0):
+        raise ValueError("A lazy transform supports only `pseudocount=1`.")
 
 
 def _matrix_nnz(source: MatrixSource) -> Optional[int]:
@@ -377,10 +370,10 @@ def _lazy_params_for_metadata(
         payload["lazy_log_base"] = float(lazy_transform.log_base)
     if lazy_transform.key is not None:
         payload["lazy_transform_key"] = str(lazy_transform.key)
-    if lazy_transform.matrix_fingerprint is not None:
-        payload["lazy_matrix_fingerprint"] = dict(lazy_transform.matrix_fingerprint)
+    if lazy_transform._matrix_fingerprint is not None:
+        payload["lazy_matrix_fingerprint"] = dict(lazy_transform._matrix_fingerprint)
         payload["lazy_transform_fingerprint"] = hashlib.sha256(
-            json.dumps(lazy_transform.matrix_fingerprint, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            json.dumps(lazy_transform._matrix_fingerprint, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()[:24]
     return payload
 
@@ -401,11 +394,11 @@ def _resolve_lazy_backed_transform(
 
     if not (
         lazy_transform.row_scale_factors is not None
-        and lazy_transform.matrix_fingerprint is not None
-        and lazy_transform.source_shape is not None
-        and lazy_transform.source_group_path is not None
-        and lazy_transform.validation_row_indices is not None
-        and lazy_transform.validation_row_sums is not None
+        and lazy_transform._matrix_fingerprint is not None
+        and lazy_transform._source_shape is not None
+        and lazy_transform._source_group_path is not None
+        and lazy_transform._validation_row_indices is not None
+        and lazy_transform._validation_row_sums is not None
     ):
         raise ValueError(
             "Lazy transform is not initialized. Recreate it with "
@@ -413,24 +406,24 @@ def _resolve_lazy_backed_transform(
         )
 
     current_group_path = _backed_group_path(source.layer)
-    if lazy_transform.source_group_path != current_group_path:
+    if lazy_transform._source_group_path != current_group_path:
         raise ValueError(
             "Lazy transform source mismatch: requested matrix path "
             f"'{current_group_path}' but transform targets "
-            f"'{lazy_transform.source_group_path}'. Recreate the lazy transform "
+            f"'{lazy_transform._source_group_path}'. Recreate the lazy transform "
             "for this source layer."
         )
 
     shape = (int(source.n_obs), int(source.n_vars))
-    if lazy_transform.source_shape != shape:
+    if lazy_transform._source_shape != shape:
         raise ValueError(
             "Lazy transform shape mismatch: current source has shape "
             f"{shape}, but transform was initialized with "
-            f"{lazy_transform.source_shape}. Recreate the lazy transform."
+            f"{lazy_transform._source_shape}. Recreate the lazy transform."
         )
 
     current_fingerprint = _matrix_fingerprint(source)
-    if current_fingerprint != lazy_transform.matrix_fingerprint:
+    if current_fingerprint != lazy_transform._matrix_fingerprint:
         raise ValueError(
             "Lazy transform fingerprint mismatch: source matrix metadata changed "
             "since transform initialization. Recreate the lazy transform."
@@ -446,8 +439,8 @@ def _resolve_lazy_backed_transform(
     # The sampled row sums are compared on every use: a change of the values that keeps shape,
     # dtype and nnz (normalize_anndata in place) passes the fingerprint, and the stale row scales
     # would be applied without an error. Reading the sampled rows costs little next to a solve.
-    indices = np.asarray(lazy_transform.validation_row_indices, dtype=np.int64)
-    expected = np.asarray(lazy_transform.validation_row_sums, dtype=np.float64)
+    indices = np.asarray(lazy_transform._validation_row_indices, dtype=np.int64)
+    expected = np.asarray(lazy_transform._validation_row_sums, dtype=np.float64)
     if indices.size != expected.size:
         raise ValueError(
             "Lazy transform validation state is corrupt (sample index/row-sum size mismatch). "

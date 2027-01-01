@@ -163,7 +163,6 @@ def read_columns(
         context=context,
         backed_chunk_size=chunk_size,
         lazy_transform=lazy_transform,
-        source=source,
         n_threads=n_threads,
     ) as op:
         return _core.backed_take_columns(

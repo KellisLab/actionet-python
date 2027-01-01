@@ -197,3 +197,18 @@ def test_groups_left_out_by_min_count_are_a_warning(capsys):
     assert list(out.obs_names) == ["common"]
     assert caught[0].filename == __file__
     assert capsys.readouterr().out == ""
+
+
+def test_missing_path_in_the_file_prints_no_hdf5_error_stack(open_backed, capfd):
+    """The stack goes to stderr, next to an error that already says what is missing."""
+    path = str(open_backed("r").filename)
+    with pytest.raises(RuntimeError, match="path not found: /layers/nope"):
+        _core.create_backed_operator(file_path=path, group_path="/layers/nope")
+    assert "HDF5-DIAG" not in capfd.readouterr().err
+
+
+def test_lazy_transform_errors_name_the_parameters(open_backed):
+    adata = open_backed()
+    for options, name in [({"target_sum": 0}, "target_sum"), ({"log_base": 1}, "log_base"), ({"pseudocount": 2}, "pseudocount")]:
+        with pytest.raises(ValueError, match=f"`{name}"):
+            an.create_lazy_transform(adata, **options)

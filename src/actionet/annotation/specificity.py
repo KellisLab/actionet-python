@@ -38,7 +38,6 @@ def _run_specificity_backed(
         context=f"compute_feature_specificity_{kind}",
         backed_chunk_size=chunk_size,
         lazy_transform=lazy_transform,
-        source=source,
         n_threads=n_threads,
     ) as op:
         if source.is_sparse:

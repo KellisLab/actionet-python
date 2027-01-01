@@ -358,3 +358,6 @@ started.
 - Violin plots of several arrays return a dict with the keys `"values_0"`, ... or the name of the
   Series.
 - `import_anndata_generic` without headers names the columns `"0"`, `"1"`, ... (str, not int).
+- `open_backed_operator_for` has no `source` parameter, and the attributes that a `LazyTransform` uses
+  to check its matrix (`source_shape`, `matrix_fingerprint`, `validation_row_indices`, ...) are
+  private.

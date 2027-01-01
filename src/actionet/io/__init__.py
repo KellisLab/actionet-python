@@ -2,15 +2,15 @@
 
 This subpackage groups all code that manages HDF5-backed AnnData state:
 
-- :mod:`compression` — compression policy dataclass + h5ad introspection.
-- :mod:`matrix_source` — unified matrix access abstraction (dense/sparse/backed).
-- :mod:`operator` — factory for C++ ``BackedDenseMatrixOperator`` /
-  ``BackedSparseMatrixOperator`` bindings; :class:`BackedFileLockError`.
-- :mod:`lazy_transform` — deferred normalization/scaling wrapper for backed matrices.
-- :mod:`persist` — in-memory + eager disk write of annotation results.
-- :mod:`checkpoint` — explicit flush + optional file compaction.
-- :mod:`subset` — atomic row/column subsetting and view materialization.
-- :mod:`anndata_io` — HDF5 primitives for writing annotation results.
+- `compression` — compression policy dataclass + h5ad introspection.
+- `matrix_source` — unified matrix access abstraction (dense/sparse/backed).
+- `operator` — factory for C++ `BackedDenseMatrixOperator` /
+  `BackedSparseMatrixOperator` bindings; `BackedFileLockError`.
+- `lazy_transform` — deferred normalization/scaling wrapper for backed matrices.
+- `persist` — in-memory + eager disk write of annotation results.
+- `checkpoint` — explicit flush + optional file compaction.
+- `subset` — atomic row/column subsetting and view materialization.
+- `anndata_io` — HDF5 primitives for writing annotation results.
 """
 
 from .compression import (  # noqa: F401 (internal, importable by name)

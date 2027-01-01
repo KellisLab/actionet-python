@@ -470,11 +470,8 @@ def annotate_cells(
     - [`find_markers`][actionet.find_markers]: Find the markers of known groups.
     """
 
-    # This function is much more verbose than the R version and generally disgusting
-    # because pybind cannot pass matrices by reference and have them be modified
-    # in memory like with Rcpp. Objects must be translated and passed by copy.
-    # Low cost operations that can be done by libactionet are done here because
-    # the cost to compute is cheaper than the cost to translate and pass by copy.
+    # Small products and sums are computed here rather than in the core: what crosses the binding
+    # is copied, and copying the expression matrix costs more than these do.
 
     if method not in ("vision", "actionet"):
         raise ValueError(f"Unknown method: {method}. Must be 'vision' or 'actionet'.")
@@ -526,7 +523,6 @@ def annotate_cells(
                 context="annotate_cells",
                 backed_chunk_size=backed_chunk_size,
                 lazy_transform=lazy_transform,
-                source=source,
                 n_threads=n_threads,
             ) as op:
                 if use_enrichment:

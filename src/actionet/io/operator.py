@@ -268,7 +268,6 @@ def open_backed_operator_for(
     context: str,
     backed_chunk_size: int,
     lazy_transform: Optional[Any] = None,
-    source: Optional[Any] = None,
     row_scale_factors: Optional[np.ndarray] = None,
     apply_log1p: bool = False,
     log_scale: float = 1.0,
@@ -305,8 +304,6 @@ def open_backed_operator_for(
         Normalization of `X` as it is read, from
         [`create_lazy_transform`][actionet.create_lazy_transform]. It replaces
         `row_scale_factors`, `apply_log1p` and `log_scale`.
-    source : MatrixSource or None
-        For internal use with `lazy_transform`. `None` is right for other callers.
     row_scale_factors : numpy.ndarray or None
         Factor of each row, by which its values are multiplied as they are read. `None` scales
         nothing.
@@ -380,10 +377,8 @@ def open_backed_operator_for(
         from .matrix_source import MatrixSource
         from .lazy_transform import _resolve_lazy_backed_transform
 
-        if source is None:
-            source = MatrixSource(adata, layer=layer)
         row_scale_factors, apply_log1p, log_scale = _resolve_lazy_backed_transform(
-            source,
+            MatrixSource(adata, layer=layer),
             lazy_transform=lazy_transform,
         )
 
