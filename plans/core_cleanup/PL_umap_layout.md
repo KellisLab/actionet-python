@@ -99,7 +99,7 @@ Decided after the PL.5 gate and its addendum (`tests/benchmark_results/core_clea
 - **`approx_pow` has no effect** with the new engine: it always computes the power exactly (no
   consistent speed difference, quality within 0.0005; spec §5.5). The keyword stays for uwot and for
   callers that pass it (the Perturb-seq pipeline); it is recorded for uwot only. At removal it
-  becomes a deprecated no-op. **Since the Linux check** (user, 2027-01-01; spec revision 5) the one
+  becomes a deprecated no-op, and the release after removes it ("After Stage 3"). **Since the Linux check** (user, 2027-01-01; spec revision 5) the one
   power comes from tables set up once per call, within one ulp, because glibc's `powf` left one
   thread slower than uwot ("Faster power, clean room" in Results).
 - **In-place mode stays an opt-in** (`batch=False`, SGD). Against uwot's in-place mode it is at least as
@@ -635,8 +635,12 @@ The branch merges `dev-core-cleanup` in from time to time. The maintainer's sign
 - Delete the licensing scope and its glue, the `uwot` and `pcg` entries of `vendor/vendored.toml`, the
   build option, `wp_layout_uwot.cpp` and the `requires_uwot` tests.
 - `engine` defaults to `"actionet"`, and `"uwot"` raises a message that names the removal.
-- `pcg_rand`, `rng_type` and `grain_size` become no-ops that raise a `DeprecationWarning`. `leopold`,
-  `leopold2`, `ai` and `aj` are removed.
+- `approx_pow`, `pcg_rand`, `rng_type` and `grain_size` become no-ops that raise a `DeprecationWarning`
+  when they are passed. Their defaults become `None`, because `approx_pow=True` and `pcg_rand=True`
+  would otherwise warn on every call. The warning names the release that removes them (below).
+  `approx_pow` has had no effect with the new engine since PL.6: after the faster power (spec
+  revision 5) it has one power, within one ulp. It survives to Stage 3 only because uwot uses it.
+  `leopold`, `leopold2`, `ai` and `aj` are removed.
 - `layoutNetwork(G, init, UmapLayoutParams, ExecutionPolicy)` forwards to `layoutUmap`, for R.
 - Regenerate the `layout` and `colors` goldens from the new engine (T3), and fold in the `*_actionet`
   steps.
@@ -647,6 +651,19 @@ The branch merges `dev-core-cleanup` in from time to time. The maintainer's sign
   `wr_visualization.cpp` and `r_visualization.R`, and regenerated `RcppExports`.
 - The final `DECISIONS.md` entry, "UMAP layout implemented in libactionet". Then merge into
   `dev-core-cleanup` (Stage 1 is there since 2027-01-01).
+
+## After Stage 3: removal of the deprecated arguments
+
+In the release after the one that ships Stage 3, remove `approx_pow`, `pcg_rand`, `rng_type` and
+`grain_size` from `layout_network`, `run_actionet` (if it passes them) and their records in
+`uns[f"{key_added}_params"]`. Passing one then raises `TypeError`, as for any unknown keyword.
+- Before that: check whether the Perturb-seq pipeline passes any of them. Goal item 3 lists
+  `grain_size` and `rng_type`; "PL.6 defaults" says it passes `approx_pow`. Read
+  `secondary_analysis.py` again and, if needed, drop them there first.
+- `actionet-r`: the same arguments of `layoutNetwork`, in the same release, with its own deprecation
+  in the Stage 3 release.
+- Tests: the deprecation tests of Stage 3 become tests that the keywords are gone. The future
+  changelog (`context/MAINTAINER_NOTES.md`) lists the removal.
 
 ---
 
@@ -678,6 +695,8 @@ python tests/core_cleanup/perf_baseline.py --steps layout --datasets scale_25k,s
   one.
 - `THIRD_PARTY_NOTICES.md` ships.
 - `actionet-r` has moved.
+- `approx_pow`, `pcg_rand`, `rng_type` and `grain_size` warn when passed, and are removed in the next
+  release ("After Stage 3").
 
 ## Risks
 
