@@ -195,3 +195,47 @@ def test_gate_layout_values_gates_layout_items():
     assert not harness.compare("ungated", moved, gold, "T0", tol).hard_failures
     assert harness.compare("layout", moved, gold, "T0", tol).hard_failures
     assert not harness.compare("layout", gold, gold, "T0", tol).hard_failures
+
+
+def _fingerprint(system="Linux", machine="x86_64", avx2=False):
+    return {"system": system, "machine": machine, "core_build_info": {"simd": {"macros": {"__AVX2__": avx2}}}}
+
+
+def test_layout_values_are_gated_on_linux_x86_64_only(monkeypatch):
+    """A baseline Linux build that moves the layout fails; other platforms and AVX2 builds report it."""
+    monkeypatch.delenv("ACTIONET_GOLDEN_TIER", raising=False)
+    gdir = harness.GOLDEN_ROOT / "synthetic_small"
+    golden, manifest, tol = harness.load_step(gdir, "layout"), harness.load_manifest(gdir), harness.load_tolerances(gdir)
+    moved = {name: Item(item.kind, item.value * np.linspace(1, 1.01, item.value.shape[0])[:, None])
+             if item.kind == "layout" else item for name, item in golden.items.items()}
+    for fp, gated in [(_fingerprint(), True), (_fingerprint(avx2=True), False),
+                      (_fingerprint("Darwin", "arm64"), False)]:
+        monkeypatch.setattr(harness, "environment_fingerprint", lambda threads, fp=fp: fp)
+        plan = harness.resolve_expectation("layout", manifest, 1, tol)
+        assert plan.mode == "portable"
+        assert harness.compare("layout", golden, golden, plan.policy, tol).ok
+        result = harness.compare("layout", moved, golden, plan.policy, tol)
+        assert bool(result.hard_failures) is gated, fp
+        assert bool(result.soft_failures) is not gated, fp
+
+
+def test_fingerprint_ignores_the_commit_but_not_the_compiler(monkeypatch):
+    monkeypatch.delenv("ACTIONET_GOLDEN_TIER", raising=False)
+    info = harness._core_build_info()
+    reference = harness.fingerprint_id(harness.environment_fingerprint(1))
+
+    def with_info(**changes):
+        monkeypatch.setattr(harness, "_core_build_info", lambda: {**info, **changes})
+        return harness.fingerprint_id(harness.environment_fingerprint(1))
+
+    assert with_info(git={"actionet_python": {"sha": "0", "dirty": True}}, version="9") == reference
+    assert with_info(openmp={**info["openmp"], "max_threads": 999}) == reference
+    assert with_info(compiler={**info["compiler"], "version": "0"}) != reference
+
+
+def test_the_layout_golden_matches_in_its_own_environment(monkeypatch):
+    monkeypatch.delenv("ACTIONET_GOLDEN_TIER", raising=False)
+    manifest = harness.load_manifest(harness.GOLDEN_ROOT / "synthetic_small")
+    assert harness.fingerprint_id(manifest["fingerprint"]) == manifest["fingerprint_id"]
+    monkeypatch.setattr(harness, "environment_fingerprint", lambda threads: manifest["fingerprint"])
+    assert harness.resolve_expectation("layout", manifest, 1).mode == "exact"

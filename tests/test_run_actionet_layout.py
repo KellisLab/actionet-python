@@ -3,6 +3,7 @@
 import anndata as ad
 import numpy as np
 import pytest
+import scipy.sparse as sp
 
 import actionet as an
 from actionet import pipeline
@@ -14,6 +15,11 @@ def pipeline_input():
     adata = ad.AnnData(np.zeros((150, 1), dtype=np.float32))
     adata.obsm["action"] = rng.normal(size=(150, 6)) + 3 * (np.arange(150) % 3 == 0)[:, None]
     adata.obsm["init1"] = rng.normal(size=(150, 1))
+    adata.obsm["init3"] = np.where(rng.random((150, 3)) < 0.7, rng.normal(size=(150, 3)), 0.0)
+    for name, column in (("nan_x", 0), ("nan_z", 2)):
+        adata.obsm[name] = adata.obsm["init3"].copy()
+        adata.obsm[name][4, column] = np.nan
+    adata.obsm["inf_sparse"] = sp.csr_matrix(np.where(np.isnan(adata.obsm["nan_x"]), np.inf, adata.obsm["nan_x"]))
     return adata
 
 
@@ -55,21 +61,46 @@ def test_layout_engine_is_not_an_argument(pipeline_input):
 
 
 @pytest.mark.parametrize(
-    "options, message",
+    "options, message, error",
     [
-        ({"layout_method": "nope"}, "layout_method"),
-        ({"layout_method": "leopold"}, "layout_method"),
-        ({"layout_epochs": -1}, "layout_epochs"),
-        ({"layout_init_key": "missing"}, "not found"),
-        ({"layout_init_key": "init1"}, "at least 2 columns"),
+        ({"layout_method": "nope"}, "layout_method", ValueError),
+        ({"layout_method": "leopold"}, "layout_method", ValueError),
+        ({"layout_epochs": -1}, "layout_epochs", ValueError),
+        ({"layout_epochs": 70000}, "n_epochs", ValueError),
+        ({"layout_min_dist": 3.0}, "min_dist", ValueError),
+        ({"layout_min_dist": -1.0}, "min_dist", ValueError),
+        ({"layout_spread": 0.0}, "spread", ValueError),
+        ({"seed": 1.5}, "seed", TypeError),
+        ({"seed": 2**64}, "seed", ValueError),
+        ({"layout_init_key": "missing"}, "not found", ValueError),
+        ({"layout_init_key": "init1"}, "at least 2 columns", ValueError),
+        ({"layout_init_key": "nan_x"}, "must be finite", ValueError),
+        ({"layout_init_key": "nan_z"}, "must be finite", ValueError),
+        ({"layout_init_key": "inf_sparse"}, "must be finite", ValueError),
     ],
 )
-def test_bad_layout_arguments_raise_before_the_first_step(monkeypatch, pipeline_input, options, message):
+def test_bad_layout_arguments_raise_before_the_first_step(monkeypatch, pipeline_input, options, message, error):
     def step_1(*args, **kwargs):
         raise AssertionError("step 1 started")
 
     monkeypatch.setattr(pipeline, "run_action", step_1)
     before = set(pipeline_input.obsm) | set(pipeline_input.uns)
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(error, match=message):
         an.run_actionet(pipeline_input, k_max=4, verbose=False, **options)
     assert set(pipeline_input.obsm) | set(pipeline_input.uns) == before
+
+
+def test_a_third_column_that_no_layout_reads_is_not_checked(pipeline_input):
+    an.run_actionet(pipeline_input, k_max=4, layout_init_key="nan_z", layout_3d=False, layout_epochs=4, n_threads=1,
+                    verbose=False)
+    assert np.isfinite(pipeline_input.obsm["umap_2d_actionet"]).all()
+
+
+@pytest.mark.parametrize("make", [sp.csr_matrix, sp.csc_matrix, sp.csr_array])
+def test_sparse_initial_coordinates_give_the_layouts_of_dense_ones(pipeline_input, make):
+    sparse = pipeline_input.copy()
+    sparse.obsm["init3"] = make(sparse.obsm["init3"])
+    for adata in (pipeline_input, sparse):
+        an.run_actionet(adata, k_max=4, layout_init_key="init3", layout_epochs=6, n_threads=1, verbose=False)
+    for key in ("umap_2d_actionet", "umap_3d_actionet", "colors_actionet"):
+        np.testing.assert_array_equal(sparse.obsm[key], pipeline_input.obsm[key])

@@ -317,17 +317,6 @@
       "libopenblas.so.0"
     ],
     "core_build_info": {
-      "version": "0.5.0",
-      "git": {
-        "actionet_python": {
-          "sha": "e31e7a3",
-          "dirty": false
-        },
-        "libactionet": {
-          "sha": "59998ec",
-          "dirty": false
-        }
-      },
       "compiler": {
         "id": "GNU",
         "version": "13.3.0",
@@ -358,7 +347,6 @@
         "runtime": "GNU",
         "library": "/usr/lib/gcc/x86_64-linux-gnu/13/libgomp.so",
         "version": 201511,
-        "max_threads": 1,
         "resolved_library": "/usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0",
         "loaded_runtimes": [
           "/usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0"
@@ -386,23 +374,14 @@
       "hdf5": {
         "compile_version": "1.10.10",
         "runtime_version": "1.10.10",
-        "resolved_library": "/usr/lib/x86_64-linux-gnu/libhdf5_serial.so.103.4.0",
-        "loaded_libraries": [
-          "/data/actionet_pl_check/work/venv_gm/lib/python3.12/site-packages/h5py.libs/libhdf5-9e18f0c6.so.320.0.0",
-          "/usr/lib/x86_64-linux-gnu/libhdf5_serial.so.103.4.0"
-        ]
+        "resolved_library": "/usr/lib/x86_64-linux-gnu/libhdf5_serial.so.103.4.0"
       },
-      "layout_engines": [
-        "uwot",
-        "actionet"
-      ],
       "cuda": false
     },
     "backed_io_engine": "auto",
-    "layout_engine": "default",
     "threads": 1
   },
-  "fingerprint_id": "01ead3bb72196685",
+  "fingerprint_id": "b9d531b69461d352",
   "steps": {
     "reduce_kernel": {
       "file": "reduce_kernel.npz",
@@ -465,7 +444,7 @@
       "n_items": 3,
       "bytes": 24567,
       "warnings": [],
-      "fingerprint_id": "01ead3bb72196685",
+      "fingerprint_id": "b9d531b69461d352",
       "actionet_python_sha": "e31e7a3ae2873deed43a61820e77c85523c60efd",
       "libactionet_sha": "59998ec14a28c71d228496b8dc2a638e047f17c0",
       "threads": 1

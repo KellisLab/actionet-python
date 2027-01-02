@@ -6,6 +6,7 @@ from typing import Literal
 import numpy as np
 from anndata import AnnData
 
+from . import _core
 from ._progress import report_progress
 from .action import (
     run_action,
@@ -28,6 +29,7 @@ from .visualization import (
     compute_node_colors,
     layout_network,
 )
+from .visualization.layout import _dense_columns, _engine_seed
 
 _LAYOUT_METHODS = ("umap", "tumap", "largevis")
 
@@ -139,9 +141,9 @@ def run_actionet(
         `"umap"` only: smallest distance between cells in the layout, relative to
         `layout_spread`.
     layout_init_key : str or None
-        Key of the start of the layouts in `adata.obsm`, cells x 2 or more; its first columns
-        are used, z-scored. `None` uses `"archetype_footprint"`, the footprints of step 4. With
-        2 columns, the 3D layout starts from a third column of small seeded noise.
+        Key of the start of the layouts in `adata.obsm`, cells x 2 or more, dense or sparse; its
+        first columns are used, z-scored. `None` uses `"archetype_footprint"`, the footprints of
+        step 4. With 2 columns, the 3D layout starts from a third column of small seeded noise.
     layout_3d : bool
         Also compute the 3D layout and the colors.
     layout_parallel : bool
@@ -198,9 +200,10 @@ def run_actionet(
     ------
     ValueError
         If `adata.obsm` has no `reduction_key` or `layout_init_key`, or `layout_init_key` has
-        fewer than 2 columns; if `layout_method` is not one of its values; if
-        `adata` is a view of a backed object, or a backed `adata` was opened read-only; if
-        `inplace=False` for a backed `adata`.
+        fewer than 2 columns or values that are not finite; if `layout_method` is not one of its
+        values, or a layout setting is out of range (`layout_min_dist` above `2 * layout_spread`,
+        for example); if `adata` is a view of a backed object, or a backed `adata` was opened
+        read-only; if `inplace=False` for a backed `adata`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -248,6 +251,14 @@ def run_actionet(
         raise ValueError(f"`layout_epochs` must be non-negative; got {layout_epochs}.")
     # Half the epochs of the 2D layout, at least 1; `0` stays `0`, the automatic number.
     layout_epochs_3d = max(1, layout_epochs // 2) if layout_epochs > 0 else 0
+    layout_seed = _engine_seed(seed)
+    _core.resolve_umap_layout(
+        adata.n_obs,
+        method=layout_method,
+        spread=layout_spread,
+        min_dist=layout_min_dist,
+        n_epochs=layout_epochs,
+    )
     if layout_init_key is not None:
         if layout_init_key not in adata.obsm:
             raise ValueError(
@@ -258,6 +269,14 @@ def run_actionet(
             raise ValueError(
                 f"`adata.obsm['{layout_init_key}']` must have at least 2 columns for the layouts; "
                 f"got shape {init_shape}."
+            )
+        # Checked as the layouts get them: a column with a NaN or an infinity is NaN after `scale`.
+        with np.errstate(all="ignore"):
+            init_scaled = scale(_dense_columns(adata.obsm[layout_init_key], 3 if layout_3d else 2))
+        if not np.isfinite(init_scaled).all():
+            raise ValueError(
+                f"The columns of `adata.obsm['{layout_init_key}']` that the layouts start from must "
+                "be finite."
             )
     if not inplace:
         adata = adata.copy()
@@ -339,7 +358,7 @@ def run_actionet(
         report_progress(f"Computing 2D {layout_method.upper()} layout...", verbose)
         # Only the columns the layouts use are copied and scaled. `scale` works per column, and a
         # C-order copy keeps its sums in the same order as a copy of the whole matrix did.
-        initial_coordinates = np.asarray(adata.obsm[layout_init_key or "archetype_footprint"])
+        initial_coordinates = _dense_columns(adata.obsm[layout_init_key or "archetype_footprint"], 3)
 
         layout_2d_key = f"{layout_method}_2d_{network_key}"
         layout_network(
@@ -362,8 +381,8 @@ def run_actionet(
         if layout_3d:
             report_progress(f"Computing 3D {layout_method.upper()} layout...", verbose)
 
-            # Warm-start: xy from converged 2D; z from the init matrix's 3rd column,
-            # or zeros if it has two.
+            # Warm-start: xy from converged 2D; z from the init matrix's 3rd column, or the
+            # jitter below if it has two.
             initial_coordinates_3d = np.column_stack([
                 adata.obsm[layout_2d_key],
                 initial_coordinates[:, 2] if initial_coordinates.shape[1] > 2 else np.zeros(adata.n_obs)
@@ -372,7 +391,7 @@ def run_actionet(
             if initial_coordinates.shape[1] < 3:
                 # D9: a flat z column would stay flat (every z-difference is 0), so it gets a
                 # seeded N(0, 1e-4) jitter, added after `scale`.
-                jitter = np.random.default_rng(operator.index(seed) % 2**64).normal(loc=0.0, scale=1e-4, size=adata.n_obs)
+                jitter = np.random.default_rng(layout_seed).normal(loc=0.0, scale=1e-4, size=adata.n_obs)
                 initial_coordinates_3d[:, 2] += jitter
 
             layout_3d_key = f"{layout_method}_3d_{network_key}"

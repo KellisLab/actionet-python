@@ -1496,8 +1496,8 @@ tier is T2 (it was `report`).
   `colors_{embedding_key}` pass `key_added=None`.
 - With another `network_key`, `run_actionet` still writes `colors_{network_key}` (it passes the key); the default of
   `compute_node_colors` stays `"colors_actionet"`.
-- `layout_network` writes no parameter record on this branch, so no `uns` key follows. PL's record must use the
-  resolved key.
+- The parameter record that `layout_network` has written since PL, `uns[f"{key_added}_params"]`, uses the resolved
+  key: `"umap_2d_actionet_params"` with the defaults.
 - PerturbseqPipeline passes `key_added="umap"` and is unaffected.
 
 **Effect:** T0. The golden harness passes every key explicitly; no golden changed.

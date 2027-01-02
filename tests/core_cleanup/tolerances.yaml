@@ -14,7 +14,9 @@
 #   T0|T1|T2|T3   hard: the test fails if the item is outside the tier
 #   soft:T0|soft:T1|soft:T2  the test xfails (non-strict) instead of failing
 #   report        same as soft:T2
-# The most specific matching glob wins. In the exact mode (fingerprint matches)
+# The most specific matching glob wins. `steps.<step>.portable_on.<system>-<machine>`
+# (Linux-x86_64, for example) replaces `portable` on that platform; a build for AVX2
+# CPUs is `<system>-<machine>-avx2`. In the exact mode (fingerprint matches)
 # every item must be T0. ACTIONET_GOLDEN_TIER=T0..T3 forces one tier for all.
 #
 # Per-step overrides of the numeric tolerances are possible with
@@ -34,7 +36,7 @@ T2:
   subspace: {max_sin: 1.0e-6}  # sin of the largest principal angle between column spaces
   embedding: {rtol: 1.0e-6, max_outlier_frac: 0.0}  # per-column sign-aligned, scaled as `float`
   graph_csr: {min_jaccard: 0.999, min_weight_corr: 0.99999}  # weight corr over shared edges
-  layout: {max_procrustes: 1.0e-6}  # layout items only gate on shape + finiteness unless T3
+  layout: {max_procrustes: 1.0e-6}  # only of steps with gate_layout_values
 
 steps:
   reduce_kernel:
@@ -55,15 +57,17 @@ steps:
   diffusion:
     portable: {"*": "T2"}
   layout:
-    # The batch layout is bitwise equal for every thread count, so its values are gated: exact (T0)
-    # on the machine of the golden (Linux x86-64, GCC 13, OpenBLAS). Across platforms they are not
-    # portable: the Linux x86-64 builds (GCC 13, Clang 18, MKL, conda-forge GCC 16) agree bitwise
-    # with each other, but macOS arm64 differs from them by a Procrustes error of 0.097 in 2D and
+    # The golden is from Linux x86-64 (GCC 13, OpenBLAS). Its values are gated on that platform: the
+    # builds of the PL Linux check (GCC 13, Clang 18, MKL, conda-forge GCC 16) agree bitwise with
+    # each other, and every Python leg of CI (conda-forge GCC 15) was within T2 before the gate
+    # (run 53267447867, 2027-01-02). Elsewhere they are not portable: macOS arm64 differs from them by a Procrustes error of 0.097 in 2D and
     # 0.0048 in 3D with the same inputs, and a build with FMA moves them (PL Linux check,
-    # 2027-01-01); macOS against this golden: 0.081 and 0.011. So values are reported (xfail), and
-    # a wrong shape or a non-finite value fails.
+    # 2027-01-01); macOS against this golden: 0.081 and 0.011. So there, values are reported
+    # (xfail), and a wrong shape or a non-finite value fails.
     gate_layout_values: true
     portable: {"*": "report"}
+    portable_on:
+      Linux-x86_64: {"*": "T2", "input/counts_sha256": "T0"}
   colors:
     # Golden-fed from layout. compute_node_colors orients its SVD since D17 (2026-12-31), so
     # LAPACK's signs no longer change the colors: colors_layout is T1 on Linux (GCC, Clang, MKL,

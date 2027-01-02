@@ -52,10 +52,17 @@ def _engine_seed(seed: Any) -> int:
     return value % 2**64
 
 
+def _dense_columns(coordinates: Any, n_columns: int) -> np.ndarray:
+    """The first `n_columns` columns of 2D `coordinates`; only those of a sparse matrix are made dense."""
+    if sp.issparse(coordinates):
+        return coordinates.tocsr()[:, :n_columns].toarray()
+    return np.asarray(coordinates)[:, :n_columns]
+
+
 def layout_network(
     adata: AnnData,
     network_key: str = "actionet",
-    initial_coords: str | np.ndarray | None = None,
+    initial_coords: str | np.ndarray | sp.spmatrix | None = None,
     layer: str | None = None,
     method: Literal["umap", "tumap", "largevis"] = "umap",
     n_components: int = 2,
@@ -93,8 +100,8 @@ def layout_network(
         Key of the network in `adata.obsp`.
     initial_coords : str or array_like or None
         Start of the layout: a key of `adata.obsm`, or the coordinates, cells x `n_components`
-        or more; the first `n_components` columns are used. `None` uses the z-scored left
-        singular vectors of `layer`.
+        or more, dense or sparse; the first `n_components` columns are used. `None` uses the
+        z-scored left singular vectors of `layer`.
     layer : str or None
         Layer of the singular vectors when `initial_coords` is `None`. `None` uses `X`.
     method : str
@@ -140,7 +147,8 @@ def layout_network(
         Seed of the random numbers of the layout, and of the singular vectors when
         `initial_coords` is `None`.
     n_threads : int
-        Number of threads. `0` uses all OpenMP threads.
+        Number of threads. `0` uses all OpenMP threads. The singular vectors of
+        `initial_coords=None` are computed without this limit.
     verbose : bool
         Print progress messages.
     key_added : str or None
@@ -168,8 +176,9 @@ def layout_network(
     ------
     ValueError
         If `adata.obsp` has no `network_key`, or `initial_coords` is missing from `adata.obsm`
-        or has too few columns; if `method` is not one of its values, or `opt_method="sgd"` is
-        given with `batch=True`; if `adata` is a view of a backed object, or a backed `adata` was
+        or has too few columns; if `method` is not one of its values, `opt_method="sgd"` is
+        given with `batch=True`, or a number is out of range (`min_dist` above `2 * spread`, for
+        example); if `adata` is a view of a backed object, or a backed `adata` was
         opened read-only.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
@@ -197,6 +206,24 @@ def layout_network(
     # Before the SVD initialization below, so that bad arguments cost nothing.
     optimizer = _optimizer(opt_method, batch)
     engine_seed = _engine_seed(seed)
+    parameters = {
+        "method": method,
+        "n_components": n_components,
+        "spread": spread,
+        "min_dist": min_dist,
+        "a": a,
+        "b": b,
+        "n_epochs": n_epochs,
+        "learning_rate": learning_rate,
+        "repulsion_strength": repulsion_strength,
+        "negative_sample_rate": negative_sample_rate,
+        "batch": batch,
+        "alpha": alpha,
+        "beta1": beta1,
+        "beta2": beta2,
+        "eps": eps,
+    }
+    _core.resolve_umap_layout(adata.n_obs, **parameters)
 
     from ..tools.anndata import require_copyable, resolve_network
     require_copyable(adata, inplace, "layout_network")
@@ -215,13 +242,17 @@ def layout_network(
                 print("Computing initial coordinates from adata.X via SVD")
 
         k = max(3, n_components)
+        # The solver's seed is a C int; a seed outside its range is folded into it.
+        svd_seed = operator.index(seed)
+        if not -(2**31) <= svd_seed < 2**31:
+            svd_seed %= 2**31
         svd_result = run_svd(
             adata,
             n_components=k,
             layer=layer,
             algorithm=None,
             max_iter=0,
-            seed=seed,
+            seed=svd_seed,
             verbose=verbose,
             return_operator_compatible=True,
         )
@@ -235,11 +266,12 @@ def layout_network(
         if initial_coords not in adata.obsm:
             raise ValueError(f"Initial coordinates '{initial_coords}' not found in adata.obsm.")
         initial_coords = adata.obsm[initial_coords]
-    else:
-        # initial_coords is a numpy array
+    if not sp.issparse(initial_coords):
         initial_coords = np.asarray(initial_coords)
 
     # Validate initial_coords shape
+    if initial_coords.ndim != 2:
+        raise ValueError(f"initial_coords must have 2 dimensions, got {initial_coords.ndim}")
     if initial_coords.shape[0] != adata.n_obs:
         raise ValueError(
             f"Number of rows in initial_coords ({initial_coords.shape[0]}) "
@@ -256,22 +288,8 @@ def layout_network(
     # columns the layout uses, without a copy. It prints its progress to stderr, only if `verbose`.
     coords, used = _core.layout_umap(
         G=G,
-        initial_coords=np.asarray(initial_coords)[:, :n_components],
-        method=method,
-        n_components=n_components,
-        spread=spread,
-        min_dist=min_dist,
-        a=a,
-        b=b,
-        n_epochs=n_epochs,
-        learning_rate=learning_rate,
-        repulsion_strength=repulsion_strength,
-        negative_sample_rate=negative_sample_rate,
-        batch=batch,
-        alpha=alpha,
-        beta1=beta1,
-        beta2=beta2,
-        eps=eps,
+        initial_coords=_dense_columns(initial_coords, n_components),
+        **parameters,
         seed=engine_seed,
         thread_no=n_threads,
         verbose=verbose,

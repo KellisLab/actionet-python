@@ -1,6 +1,6 @@
 """layout_network (spec plans/core_cleanup/PL_umap_layout_spec.md, §16.2).
 
-Tests P1-P16.
+Tests P1-P12 and P14-P16; P13 tested a switch that is gone.
 """
 
 import math
@@ -11,14 +11,12 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 from scipy.spatial import cKDTree
-
-import actionet as an
-import actionet.pipeline as pipeline
-from actionet import _core
-from actionet.visualization import layout as layout_module
-
 from test_const_inputs import _call_and_check
 from test_parallel_safety import MAX_LATENCY, _interrupt_latency
+
+import actionet as an
+from actionet import _core, pipeline
+from actionet.visualization import layout as layout_module
 
 METHODS = ["umap", "tumap", "largevis"]
 N_OBS = 300
@@ -152,6 +150,33 @@ def test_input_forms_give_the_same_layout():
     }
     for label, (G, init) in forms.items():
         np.testing.assert_array_equal(_run(G, init), reference, err_msg=label)
+
+
+@pytest.mark.parametrize(
+    "make, stored",
+    [(sp.csr_matrix, True), (sp.csc_matrix, True), (sp.csr_array, True), (sp.csr_matrix, False), (sp.coo_matrix, False)],
+)  # AnnData stores no COO matrix
+def test_sparse_initial_coords_give_the_layout_of_dense_ones(adata, make, stored):
+    dense = np.where(np.abs(adata.obsm["init"]) > 0.5, adata.obsm["init"], 0.0)
+    sparse = make(dense)
+    if stored:
+        adata.obsm["sparse"] = sparse
+    for n_components in (2, 3):
+        reference = _layout(adata, initial_coords=dense, n_components=n_components, key_added="X_dense")
+        coords = _layout(adata, initial_coords="sparse" if stored else sparse, n_components=n_components,
+                         key_added="X_sparse")
+        np.testing.assert_array_equal(coords, reference)
+
+
+def test_initial_coords_of_the_wrong_shape_raise(adata):
+    for bad, message in [
+        (np.zeros(N_OBS), "2 dimensions"),
+        (np.zeros((N_OBS, 1)), "columns"),
+        (sp.csr_matrix((N_OBS, 1)), "columns"),
+        (sp.csr_matrix((N_OBS - 1, 2)), "rows"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            _layout(adata, initial_coords=bad)
 
 
 # ---- P6, P7, P8: interrupts, const inputs, silence -----------------------------------------------------
@@ -350,20 +375,7 @@ def test_quality_floors(ring, config):
     assert np_ >= 0.2 and np_ >= 10 * init_np
 
 
-# ---- P13, P14: the removed attraction switch, and numpy seeds ------------------------------------------------
-
-
-def test_attraction_scale_variable_has_no_effect(adata, monkeypatch):
-    """The attraction weight of batch mode is always 2; the benchmark switch of PL.5 is gone."""
-    monkeypatch.delenv("ACTIONET_LAYOUT_ATTRACTION_SCALE", raising=False)
-    default = _layout(adata, key_added="X_default").copy()
-    default_inplace = _layout(adata, batch=False, key_added="X_default_ip").copy()
-    for value in ["1", "0", "abc"]:
-        monkeypatch.setenv("ACTIONET_LAYOUT_ATTRACTION_SCALE", value)
-        assert _layout(adata, key_added="X_env").tobytes() == default.tobytes()
-        assert _layout(adata, batch=False, key_added="X_env_ip").tobytes() == default_inplace.tobytes()
-        for key in ("X_default_params", "X_env_params", "X_env_ip_params"):
-            assert not any("attraction" in name for name in adata.uns[key])
+# ---- P14: seeds -------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("seed", [np.int64(5), np.int64(-1), np.uint64(7), np.int32(3), True])
@@ -401,6 +413,27 @@ def test_seeds_at_the_ends_of_the_range_round_trip(adata, seed, tmp_path):
     path = tmp_path / "seed.h5ad"
     adata.write_h5ad(path)
     assert int(ad.read_h5ad(path).uns[f"{_default_key()}_params"]["seed"]) == seed
+
+
+@pytest.mark.parametrize("seed", [2**31 - 1, 2**31, 2**63, 2**64 - 1, -(2**31), -(2**63), np.uint64(2**63)])
+def test_the_svd_start_takes_every_seed(adata, seed):
+    an.layout_network(adata, seed=seed, n_epochs=5, n_threads=1, verbose=False)
+    assert np.isfinite(adata.obsm[_default_key()]).all()
+    assert adata.uns[f"{_default_key()}_params"]["seed"] == int(seed)
+
+
+@pytest.mark.parametrize("seed, expected", [(0, 0), (7, 7), (-3, -3), (2**31 - 1, 2**31 - 1), (2**31 + 5, 5)])
+def test_the_svd_gets_a_seed_in_its_range(adata, monkeypatch, seed, expected):
+    seen = []
+    original = layout_module.run_svd
+
+    def recording(*args, **kwargs):
+        seen.append(kwargs["seed"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(layout_module, "run_svd", recording)
+    an.layout_network(adata, seed=seed, n_epochs=2, n_threads=1, verbose=False)
+    assert seen == [expected]
 
 
 def test_seeds_change_the_layout(adata):
@@ -457,6 +490,52 @@ def test_optimizer_errors_come_before_the_svd_init(adata, monkeypatch, opt_metho
     with pytest.raises(error, match="opt_method"):
         an.layout_network(adata, initial_coords=None, opt_method=opt_method, batch=batch, verbose=False)
     assert _stored(adata) == before
+
+
+BAD_NUMBERS = [
+    {"min_dist": 3.0},
+    {"min_dist": -1.0},
+    {"min_dist": np.nan},
+    {"spread": 0.0},
+    {"n_epochs": -1},
+    {"n_epochs": 70000},
+    {"n_components": 0},
+    {"learning_rate": 0.0},
+    {"repulsion_strength": -1.0},
+    {"negative_sample_rate": 0.0},
+    {"a": 1.0},
+    {"alpha": 0.0},
+    {"beta1": 1.0},
+    {"beta2": 1.0},
+    {"eps": 0.0},
+]
+
+
+@pytest.mark.parametrize("bad", BAD_NUMBERS, ids=lambda bad: "-".join(f"{k}={v}" for k, v in bad.items()))
+def test_numeric_errors_come_before_the_svd_init(adata, monkeypatch, bad):
+    def no_svd(*args, **kwargs):
+        raise AssertionError("the SVD init ran")
+
+    monkeypatch.setattr(layout_module, "run_svd", no_svd)
+    _forbid_the_layout(monkeypatch)
+    before = _stored(adata)
+    with pytest.raises(ValueError, match=next(iter(bad))):
+        an.layout_network(adata, initial_coords=None, verbose=False, **bad)
+    assert _stored(adata) == before
+
+
+def test_the_check_has_the_defaults_of_layout_network():
+    import inspect
+
+    defaults = {name: p.default for name, p in inspect.signature(an.layout_network).parameters.items()}
+    names = ["method", "n_components", "spread", "min_dist", "a", "b", "n_epochs", "learning_rate",
+             "repulsion_strength", "negative_sample_rate", "batch", "alpha", "beta1", "beta2", "eps"]
+    signature = _core.resolve_umap_layout.__doc__.splitlines()[0]
+    for name in names:
+        shown = signature.split(f" {name}: ")[1].split(" = ")[1].split(",")[0].split(")")[0].strip("'")
+        assert type(defaults[name])(shown if shown not in ("True", "False") else shown == "True") == defaults[name], name
+    given = {name: defaults[name] for name in names}
+    assert _core.resolve_umap_layout(N_OBS) == _core.resolve_umap_layout(N_OBS, **given)
 
 
 @pytest.mark.parametrize("batch", [True, False])

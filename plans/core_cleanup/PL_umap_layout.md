@@ -685,6 +685,23 @@ selector that defaults to `"actionet"`, a `layoutNetwork` forwarder and the R ad
   into `dev-core-cleanup` in both repos and bump the submodule, each with the user's approval (**done,
   2027-01-02**).
 
+## Audit after completion (2027-01-02)
+
+Findings of a cleanup audit of PL, all fixed on `dev-core-cleanup`. Layouts and colors are unchanged (T0, macOS:
+63 arrays of `layout_network` and `run_actionet`, against `478915c`).
+
+- **Checks before expensive steps.** `_core.resolve_umap_layout` exposes `resolveUmapLayout`. `layout_network` calls it
+  before the SVD start, and `run_actionet` before step 1, where it also checks `seed` and that the columns of
+  `layout_init_key` are finite. Before, only the method, a negative epoch count and the shape were checked there.
+- **Sparse starts.** `initial_coords` and `layout_init_key` take sparse coordinates (user, 2027-01-02).
+- **Seeds of the SVD start.** A seed outside the solver's C int range is folded into it; it raised `TypeError`.
+- **Golden gate.** The `layout` values are a hard T2 on Linux x86-64 (`portable_on` in `tolerances.yaml`), where all
+  seven Python legs of CI were already within T2 (run 53267447867), and reported elsewhere. The harness's fingerprint
+  leaves out the commit, so exact mode can match on the machine of a capture.
+- **Benchmark.** `benchmark_layout_quality.py` writes to `data/layout_quality` by default and refuses the committed
+  result directories. Its step-size mode and the attraction switch are gone.
+- **Leftovers.** The last pcg include (`_EXCLUDE/extra/stats_misc_ext.*`, libactionet) and test P13 are removed.
+
 ---
 
 ## Validation

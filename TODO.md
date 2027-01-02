@@ -20,6 +20,7 @@
   * `reattach` in `src/actionet/io/backed_adapter.py` uses `adata._layers` and the other private dicts, because
     anndata 0.12 checks every value on access, which fails for a handle into a closed file.
 ## Secondary
+* Umap in-place mdoe speedup.
 * Consolidate normalization code-paths
 * Add network centrality to run_actionet?
 * Lazy transform in-memory?

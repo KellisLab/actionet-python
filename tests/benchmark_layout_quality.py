@@ -41,12 +41,15 @@ Against the uwot reference on the same inputs (PL.5)::
 The PL.5 gate (commands in ``tests/benchmark_results/core_cleanup/PL_gate/README.md``) also uses:
 
 - ``--reference DIR``: compare with the uwot runs of another results directory (``PL_reference``);
-- ``--layout-kwargs JSON`` and ``--set-env KEY=VALUE``: a variant (other ``layout_network`` arguments, or
-  a private switch such as ``ACTIONET_LAYOUT_ATTRACTION_SCALE``) in its own ``--out``;
+- ``--layout-kwargs JSON`` and ``--set-env KEY=VALUE``: a variant (other ``layout_network`` arguments or
+  environment variables) in its own ``--out``;
 - ``--timing``: seed 0, the arms (``--engines`` or ``--timing-arms``) back to back in each repeat, with
   the load average and the cores other processes keep busy recorded, and loaded pairs repeated;
-- ``--step-size --observer BIN``: per-epoch step sizes from ``PL_gate/step_size_observer.cpp``;
 - ``--figures --reference-coords DIR``: side-by-side PNGs of uwot and actionet.
+
+The gate's step-size mode and attraction switch worked only with the engine of the gate and are gone;
+``PL_gate/README.md`` names the commit. Results go to ``data/layout_quality`` by default. The committed
+results (``PL_reference``, ``PL_gate``, ``PL_linux``) are refused as ``--out``: their engines no longer exist.
 
 The a/b reference grid only::
 
@@ -88,9 +91,11 @@ FORMAT_VERSION = 1
 PREP_VERSION = 1
 METRICS_VERSION = 1
 
-DEFAULT_OUT = REPO_ROOT / "tests" / "benchmark_results" / "core_cleanup" / "PL_reference"
+RESULTS_ROOT = REPO_ROOT / "tests" / "benchmark_results" / "core_cleanup"
+FROZEN_RESULTS = tuple(RESULTS_ROOT / name for name in ("PL_reference", "PL_gate", "PL_linux"))
+DEFAULT_OUT = REPO_ROOT / "data" / "layout_quality" / "results"
 DEFAULT_CACHE = REPO_ROOT / "data" / "pl_reference_cache"
-DEFAULT_COORDS = REPO_ROOT / "data" / "pl_reference"
+DEFAULT_COORDS = REPO_ROOT / "data" / "layout_quality" / "coords"
 
 ENGINES = ("actionet",)
 BENCH_DATASETS = ("small_full", "scale_subset_25k", "scale_subset_200k")
@@ -358,16 +363,11 @@ def _prepare_main(dataset: str, cache_dir: str, threads: int) -> None:
     write_json(out / "prep.json", info)
 
 
-PRIVATE_ENV_VARS = ("ACTIONET_LAYOUT_ATTRACTION_SCALE",)
-
-
 def child_env(threads: int, extra: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
-    """The parent's environment with the thread variables set; the private layout switches come only from ``extra``."""
+    """The parent's environment with the thread variables set, and ``extra``."""
     env = dict(os.environ)
     for k in THREAD_ENV_VARS:
         env[k] = str(int(threads))
-    for k in PRIVATE_ENV_VARS:  # switches are set per run (--set-env)
-        env.pop(k, None)
     env.update(extra or {})
     env["PYTHONUNBUFFERED"] = "1"
     return env
@@ -948,31 +948,6 @@ def timing_comparisons(tset: Mapping[str, Any], base_arm: str) -> List[Dict[str,
     return out
 
 
-def step_size_rows(out_dir: Path) -> List[Dict[str, Any]]:
-    out = []
-    sdir = out_dir / "step_size"
-    if not sdir.is_dir():
-        return out
-    for f in sorted(sdir.glob("*.json")):
-        d = json.loads(f.read_text())
-        ep = d["epochs"]
-        n = len(ep)
-        picks = {"first": 0, "middle": n // 2, "last": n - 1}
-        row = {"file": f.name, "dataset": d.get("dataset"), "mode": d["mode"], "alpha0": d["alpha0"],
-               "n_epochs": d["n_epochs"], "threads": d["threads"], "seed": d["seed"],
-               "replay_vs_engine_mismatches": d["replay_vs_engine_mismatches"], "engine_ok": d["engine_ok"],
-               "replay_finite": d["replay_finite"],
-               "max_over_epochs": {"max_rel": max(e["max_rel"] for e in ep), "p99_rel": max(e["p99_rel"] for e in ep),
-                                   "epoch_of_max": max(ep, key=lambda e: e["max_rel"])["epoch"]}}
-        for name, i in picks.items():
-            row[name] = {"epoch": ep[i]["epoch"], "max_rel": ep[i]["max_rel"], "p99_rel": ep[i]["p99_rel"]}
-        metrics = d.get("metrics")
-        if metrics:
-            row["metrics"] = metrics
-        out.append(row)
-    return out
-
-
 def summarize(out_dir: Path, coords_root: Path, max_coords_kb: float = 1024,
               reference: Optional[Path] = None) -> Dict[str, Any]:
     runs = load_runs(out_dir) if (out_dir / "runs").is_dir() else []
@@ -1009,7 +984,6 @@ def summarize(out_dir: Path, coords_root: Path, max_coords_kb: float = 1024,
         "inputs_sha256": {r["dataset"]: r.get("inputs_sha256") for r in ok},
         "timing": timing_rows(out_dir),
         "variants": variant_rows(out_dir, pooled_rows, uwot_pooled),
-        "step_size": step_size_rows(out_dir),
     }
     # The timing runs of the default layout must give the bytes of the quality runs (actionet) and of the
     # reference runs (uwot, the T0 check of the engine that PL leaves unchanged).
@@ -1146,7 +1120,7 @@ def render_markdown(s: Mapping[str, Any]) -> str:
         body.append([r["dataset"], r["engine"], r["seed"], f"{r['dims']}D", ",".join(map(str, r["threads"])),
                      "yes" if r["bitwise_equal"] else "no", extra])
     lines += _table(["dataset", "engine", "seed", "dims", "threads", "bitwise equal",
-                     f"Procrustes vs lowest thread count"], body)
+                     "Procrustes vs lowest thread count"], body)
     if s["gate"]:
         lines += ["", "## PL.5 checks against uwot", ""]
         q = [r for r in s["gate"] if r["check"] == "quality"]
@@ -1175,7 +1149,7 @@ def render_markdown(s: Mapping[str, Any]) -> str:
 
 
 def _render_extra(s: Mapping[str, Any]) -> List[str]:
-    """Sections for the reference check, interleaved timing, variants and step sizes (PL.5)."""
+    """Sections for the reference check, interleaved timing and variants (PL.5)."""
     lines: List[str] = []
     if s.get("reference_check"):
         lines += ["", "## Inputs shared with the reference", "",
@@ -1229,26 +1203,6 @@ def _render_extra(s: Mapping[str, Any]) -> List[str]:
             body.append(cells)
         lines += [""] + _table(["variant", "change", "engine", "dataset", "dims", "seeds", "neighborhood pres.",
                                 "label purity", "trustworthiness", "wall s"], body)
-    if s.get("step_size"):
-        lines += ["", "## Step sizes per epoch (§16.3)", "",
-                  "|y_after - y_before| per coordinate over the layout's per-axis standard deviation before the "
-                  "step: maximum and 99th percentile, at the first, middle and last epochs, and the largest over "
-                  "all epochs. The replay uses the engine's own stages; `replay = engine` says whether it gives "
-                  "the engine's bytes."]
-        body = []
-        for r in s["step_size"]:
-            cells = [r["dataset"], r["mode"], f"{r['alpha0']:g}", r["threads"]]
-            for name in ("first", "middle", "last"):
-                cells.append(f"{r[name]['max_rel']:.3g} / {r[name]['p99_rel']:.3g}")
-            cells.append(f"{r['max_over_epochs']['max_rel']:.3g} (epoch {r['max_over_epochs']['epoch_of_max']}) / "
-                         f"{r['max_over_epochs']['p99_rel']:.3g}")
-            cells.append("yes" if r["replay_vs_engine_mismatches"] == 0 else f"no ({r['replay_vs_engine_mismatches']})")
-            m = r.get("metrics") or {}
-            cells.append(" / ".join(f"{m[k]:.4f}" for k in QUALITY_METRICS if m.get(k) is not None) or "-")
-            body.append(cells)
-        lines += [""] + _table(["dataset", "mode", "alpha0", "threads", "first max / p99", "middle max / p99",
-                                "last max / p99", "all epochs max / p99", "replay = engine",
-                                "np / lp / tw of the result"], body)
     return lines
 
 
@@ -1298,8 +1252,8 @@ def export_small_coords(ok_runs: Sequence[Mapping[str, Any]], coords_root: Path,
 
 
 def write_sha256sums(ok_runs: Sequence[Mapping[str, Any]], coords_root: Path, out_dir: Path) -> None:
-    """SHA-256 of every coordinate file under ``coords_root`` (runs, timing and variants; not the observer inputs)."""
-    skip = {"_tmp", "logs", "step_size_inputs", "_mpl"}
+    """SHA-256 of every coordinate file under ``coords_root`` (runs, timing and variants)."""
+    skip = {"_tmp", "logs", "_mpl"}
     entries = []
     if coords_root.is_dir():
         for path in sorted(coords_root.rglob("*.npy")):
@@ -1363,7 +1317,7 @@ def write_ab_grid(out_dir: Path) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Interleaved timing, step sizes and figures (PL.5)
+# Interleaved timing and figures (PL.5)
 # ---------------------------------------------------------------------------
 
 
@@ -1420,54 +1374,6 @@ def run_timing(datasets: Sequence[str], threads: Sequence[int], arms: Sequence[M
                         break
                     print(f"[layout-quality] timing {ds} t{thr} rep{rep}: external load {ext}; repeating the pair",
                           flush=True)
-
-
-def _parse_modes(value: str) -> List[Tuple[str, float]]:
-    out = []
-    for item in _str_list(value):
-        mode, _, alpha = item.partition("@")
-        if mode not in ("adam", "sgd", "inplace"):
-            raise ValueError(f"step-size mode must be adam, sgd or inplace (optionally @alpha), got {item!r}")
-        out.append((mode, float(alpha) if alpha else -1.0))
-    return out
-
-
-def run_step_size(datasets: Sequence[str], cache_root: Path, coords_root: Path, out_dir: Path, observer: Path,
-                  modes: Sequence[Tuple[str, float]], epochs: int, seed: int, threads: int,
-                  timeout_s: float) -> None:
-    """Run the step-size observer (PL_gate/step_size_observer.cpp) on each dataset's 2D pipeline init."""
-    import scipy.sparse as sp
-
-    import actionet as an
-
-    for ds in datasets:
-        d = cache_root / ds
-        G = sp.load_npz(d / "graph.npz").tocsr()
-        F = np.load(d / "footprint.npy")
-        init = np.ascontiguousarray(np.asarray(an.scale(F.copy()))[:, :2], dtype=np.float64)
-        inp = coords_root / "step_size_inputs" / ds
-        inp.mkdir(parents=True, exist_ok=True)
-        if G.indptr.dtype != np.int32 or G.indices.dtype != np.int32:
-            raise ValueError(f"{ds}: the observer reads int32 CSR indices")
-        (inp / "meta.txt").write_text(f"{G.shape[0]} 2 {G.nnz}\n")
-        G.indptr.astype(np.int32).tofile(inp / "indptr.i32")
-        G.indices.astype(np.int32).tofile(inp / "indices.i32")
-        G.data.astype(np.float32).tofile(inp / "data.f32")
-        init.tofile(inp / "init.f64")
-        for mode, alpha in modes:
-            tag = f"{ds}__{mode}" + ("" if alpha < 0 else f"__alpha{alpha:g}")
-            target = out_dir / "step_size" / f"{tag}.json"
-            target.parent.mkdir(parents=True, exist_ok=True)
-            cmd = [str(observer), str(inp), mode, str(epochs), str(seed), str(threads), repr(alpha), str(target)]
-            t0 = time.perf_counter()
-            proc = subprocess.run(cmd, capture_output=True, text=True, env=child_env(threads), timeout=timeout_s)
-            if proc.returncode != 0:
-                raise RuntimeError(f"observer failed for {tag}: {proc.stderr.strip()}")
-            doc = json.loads(target.read_text())
-            doc.update(dataset=ds, wall_s=round(time.perf_counter() - t0, 2), observer=observer.name,
-                       inputs_sha256=json.loads((d / "prep.json").read_text()).get("sha256"))
-            write_json(target, doc)
-            print(f"[layout-quality] step sizes {tag}: {proc.stdout.strip()}", flush=True)
 
 
 def _save_png_small(fig, target: Path, dpi: int) -> None:
@@ -1589,7 +1495,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                    help="results directory whose uwot runs the summary compares against (e.g. PL_reference)")
     p.add_argument("--layout-kwargs", default="{}", help="JSON of extra layout_network arguments (a variant)")
     p.add_argument("--set-env", action="append", default=[], metavar="KEY=VALUE",
-                   help="environment of the child runs, e.g. ACTIONET_LAYOUT_ATTRACTION_SCALE=1 (repeatable)")
+                   help="environment of the child runs, e.g. OMP_PROC_BIND=true (repeatable)")
     p.add_argument("--timing", action="store_true",
                    help="interleaved timing: seed 0, the arms alternate within each repeat (see --timing-arms)")
     p.add_argument("--timing-name", default="timing", help="subdirectory of --out and --coords-dir for --timing")
@@ -1601,15 +1507,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         "processes kept more cores busy")
     p.add_argument("--load-wait-max", type=float, default=1200, help="--timing: longest wait for a quiet machine (s)")
     p.add_argument("--pair-retries", type=int, default=2, help="--timing: repeats of a loaded pair")
-    p.add_argument("--step-size", action="store_true", help="run the step-size observer (--observer) on --datasets")
-    p.add_argument("--observer", type=Path, default=None, help="step_size_observer binary")
-    p.add_argument("--step-modes", default="adam,sgd,inplace", help="adam, sgd, inplace, each optionally @alpha")
     p.add_argument("--figures", action="store_true", help="side-by-side PNGs of uwot and actionet into --out/figures")
     p.add_argument("--reference-coords", type=Path, default=None, help="--figures: coordinates of the uwot runs")
     p.add_argument("--figure-threads", type=int, default=14)
     args = p.parse_args(argv)
 
     out_dir: Path = args.out
+    resolved = out_dir.resolve()
+    for frozen in FROZEN_RESULTS:
+        if resolved == frozen or frozen in resolved.parents:
+            p.error(f"--out {out_dir} holds committed results that cannot be regenerated; choose another directory")
     out_dir.mkdir(parents=True, exist_ok=True)
     if args.ab_grid:
         path = write_ab_grid(out_dir)
@@ -1648,13 +1555,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             p.error("--figures needs --reference-coords")
         make_figures(datasets, args.cache_dir, args.reference_coords, args.coords_dir, out_dir, args.figure_threads, 0)
         return 0
-    if args.step_size:
-        if args.observer is None:
-            p.error("--step-size needs --observer")
-        run_step_size(datasets, args.cache_dir, args.coords_dir, out_dir, args.observer.resolve(),
-                      _parse_modes(args.step_modes), args.epochs, seeds[0], threads[0], args.timeout)
-        return 0
-
     if args.timing:
         arms = json.loads(args.timing_arms) if args.timing_arms else [{"name": e, "engine": e} for e in engines]
         for arm in arms:

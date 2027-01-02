@@ -791,6 +791,30 @@ def _core_build_info() -> Optional[Any]:
     return None
 
 
+def _environment_build_info(info: Optional[Any]) -> Optional[Any]:
+    """``build_info()`` without what does not describe the environment: the commit and version
+    (the golden tests compare commits), the OpenMP default thread count (``threads`` records the
+    one used) and the install paths of the loaded HDF5 copies."""
+    if not isinstance(info, dict):
+        return info
+    out = {k: copy.deepcopy(v) for k, v in info.items() if k not in ("git", "version")}
+    for section, key in (("openmp", "max_threads"), ("hdf5", "loaded_libraries")):
+        if isinstance(out.get(section), dict):
+            out[section].pop(key, None)
+    return out
+
+
+def build_platform(fp: Mapping[str, Any]) -> str:
+    """``<system>-<machine>`` of a fingerprint, the keys of ``portable_on`` in ``tolerances.yaml``.
+
+    A build for AVX2 CPUs (``-march=native``, for example) gets the suffix ``-avx2``: it has fused
+    multiply-adds, which round differently from the baseline build.
+    """
+    name = f"{fp.get('system')}-{fp.get('machine')}"
+    macros = ((fp.get("core_build_info") or {}).get("simd") or {}).get("macros") or {}
+    return f"{name}-avx2" if macros.get("__AVX2__") else name
+
+
 def environment_fingerprint(threads: int) -> Dict[str, Any]:
     """Fields that must all match a manifest for the exact (T0) comparison mode."""
     blas = _numpy_blas().get("blas") or {}
@@ -802,7 +826,7 @@ def environment_fingerprint(threads: int) -> Dict[str, Any]:
         "scipy": __import__("scipy").__version__,
         "numpy_blas": f"{blas.get('name')} {blas.get('version')}" if isinstance(blas, dict) else str(blas),
         "core_runtime_libs": _runtime_libs(),
-        "core_build_info": _core_build_info(),
+        "core_build_info": _environment_build_info(_core_build_info()),
         "backed_io_engine": os.environ.get("ACTIONET_BACKED_IO_ENGINE", "auto").strip().lower() or "auto",
         "threads": int(threads),
     }
@@ -833,7 +857,7 @@ def environment_info(threads: int) -> Dict[str, Any]:
         "threadpoolctl": threadpool,
         "core_linked_libraries": libs,
         "openmp_runtime": [p for p in libs if any(k in p.lower() for k in ("omp", "gomp", "iomp"))],
-        "core_build_info": fp["core_build_info"],
+        "core_build_info": _core_build_info(),
         "threads": int(threads),
         "cpu_count": os.cpu_count(),
         "platform": platform.platform(),
@@ -915,7 +939,7 @@ DEFAULT_TOLERANCES: Dict[str, Any] = {
     # ``portable`` = expectations when the environment fingerprint differs from the
     # golden manifest (other platform/BLAS/thread count). Values: T0|T1|T2|T3 (hard),
     # soft:T0|soft:T1|soft:T2 (xfail instead of fail), report (= soft:T2). Most specific
-    # matching glob wins.
+    # matching glob wins. ``portable_on`` replaces it on the named platforms (``build_platform``).
     "steps": {
         "reduce_kernel": {"portable": {"*": "soft:T2", "input/counts_sha256": "T0", "input/normalized_digest": "T3"}},
         "reduce_kernel_backed": {"portable": {"*": "report", "input/counts_sha256": "T0", "*/normalized_digest": "T3"}},
@@ -923,10 +947,13 @@ DEFAULT_TOLERANCES: Dict[str, Any] = {
         "build_network": {"portable": {"*": "report", "input/counts_sha256": "T0"}},
         "centrality": {"portable": {"*": "T2"}},
         "diffusion": {"portable": {"*": "T2"}},
-        # The batch layout is exact on the golden's machine for every thread count, so its values
-        # are gated there; across platforms they are not portable (reported; shape and finiteness
-        # fail).
-        "layout": {"gate_layout_values": True, "portable": {"*": "report"}},
+        # The golden is from Linux x86-64, where every baseline build gives its values; on other
+        # platforms they are reported (shape and finiteness fail).
+        "layout": {
+            "gate_layout_values": True,
+            "portable": {"*": "report"},
+            "portable_on": {"Linux-x86_64": {"*": "T2", "input/counts_sha256": "T0"}},
+        },
         # compute_node_colors orients its SVD (D17), so its signs no longer depend on LAPACK
         "colors": {"portable": {"*": "T2"}},
         "batch_correction": {
@@ -1031,7 +1058,8 @@ def resolve_expectation(step: str, manifest: Mapping[str, Any], threads: int,
 
     ``ACTIONET_GOLDEN_TIER=T0|T1|T2|T3`` forces one tier for every item. Otherwise
     the mode is ``exact`` (everything T0) when the current environment fingerprint
-    equals the one recorded for the step, else ``portable`` (per-step policy).
+    equals the one recorded for the step, else ``portable`` (per-step policy, by platform where
+    the step has a ``portable_on`` entry for it).
     """
     env = os.environ if env is None else env
     tol = tolerances or DEFAULT_TOLERANCES
@@ -1046,7 +1074,8 @@ def resolve_expectation(step: str, manifest: Mapping[str, Any], threads: int,
         return ExpectationPlan("exact", "T0", "environment fingerprint matches the golden manifest")
     recorded = manifest.get("fingerprint", {})
     diffs = sorted(k for k in set(recorded) | set(current) if recorded.get(k) != current.get(k))
-    policy = (tol.get("steps", {}).get(step, {}) or {}).get("portable", {"*": "soft:T2"})
+    step_tol = tol.get("steps", {}).get(step, {}) or {}
+    policy = (step_tol.get("portable_on") or {}).get(build_platform(current)) or step_tol.get("portable", {"*": "soft:T2"})
     return ExpectationPlan("portable", policy, "fingerprint differs in: " + ", ".join(diffs))
 
 

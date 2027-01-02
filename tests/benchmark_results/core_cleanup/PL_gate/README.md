@@ -56,6 +56,9 @@ python $B --figures --datasets small_full,scale_subset_25k,scale_subset_200k --o
 python $B --summarize-only --out $G --coords-dir data/pl_gate --reference $REF
 ```
 
+The script's `--step-size` mode, which ran the observer, was removed on 2027-01-02, and the engines it compared
+before that; the last commit with the mode is `478915c`. The script also refuses this directory as `--out` now.
+
 **The step-size observer** is `step_size_observer.cpp`. It replays the engine of the gate (libactionet `30586c1`); PL.6
 removed batch SGD (`sgd_pass`) and the approximate power, so it no longer compiles against later engines, and the `sgd`
 step modes and batch-SGD variants of the commands below apply to the gate's engine only. The engine has no per-epoch hook, so this small

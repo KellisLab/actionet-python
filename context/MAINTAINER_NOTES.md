@@ -228,7 +228,8 @@ groups, which for a cell between groups can be that of another group.
 `runACTIONet()` ends with `archetypeFeatureSpecificity` on `archetype_footprint` (layer
 `logcounts`); `run_actionet()` does not (`compute_archetype_feature_specificity` reads
 `archetype_footprint` by default). R halves `layout_epochs` as a float and requires a third column
-of the footprints for the 3D start; Python uses `// 2` and zeros. R passes explicit HNSW values
+of the footprints for the 3D start; Python uses `max(1, n // 2)` and, for a start with two
+columns, a third one of seeded N(0, 1e-4) noise. R passes explicit HNSW values
 (16/200/200); Python resolves `None` in the core, which differs only for `knn` (400/500 at
 `k=100`). Python adds `layout_init_key`, `network_deterministic`, `verbose` and `inplace`.
 
@@ -375,12 +376,13 @@ started.
   `obsm["colors_actionet"]` by default, the key that `plot_umap` reads; it wrote
   `obsm[f"colors_{embedding_key}"]`, which `key_added=None` still gives.
 - `layout_network` also writes its parameters, `uns[f"{key_added}_params"]`.
-- `run_actionet` checks `layout_method`, `layout_epochs` and the shape of
-  `layout_init_key` before its first step, so bad layout arguments no longer leave the results of
-  the earlier steps behind. `layout_method` is lowercased, and so are the keys it names.
+- `run_actionet` checks its layout arguments, `seed` and the coordinates of `layout_init_key`
+  before its first step, so bad ones no longer leave the results of the earlier steps behind.
+  `layout_network` checks its arguments before it computes its own start. `layout_method` is lowercased, and so are the keys it names.
 - `run_actionet(layout_epochs=1)` gives the 3D layout 1 epoch; it gave it `0`, the automatic
   number (500 or 200).
 - `compute_node_colors` takes sparse arrays (`csr_array`) and sparse coordinates in `obsm`.
+  `layout_network(initial_coords=)` and `run_actionet(layout_init_key=)` take sparse coordinates too.
 - `annotate_archetypes(labels=...)`: cells with a missing label or a negative integer count for no
   label. `None` raised `TypeError`, and NaN and negative integers were labels of their own.
 - The UMAP layout is libactionet's own (`layoutUmap`); the uwot-based layout is removed. Layouts,

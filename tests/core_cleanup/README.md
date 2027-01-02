@@ -92,10 +92,11 @@ Each `.npz` holds named items with a kind that selects the comparison rule:
 | `svd_sigma` | bitwise | as float | max relative difference < 1e-6 |
 | `graph_csr` | identical CSR | same edge set, weights at T1 | Jaccard >= 0.999 and weight correlation over shared edges >= 0.99999 |
 | `colors` | bitwise | as float | max abs difference < 1e-6 |
-| `layout` | bitwise | as float | Procrustes error < 1e-6 (reported only) |
+| `layout` | bitwise | as float | Procrustes error < 1e-6 |
 
-T3 means "outside T2": reported, never failing. `layout` items gate only on shape
-and finiteness, at any expected tier other than T3.
+T3 means "outside T2": reported, never failing. `layout` items gate on shape and
+finiteness at any expected tier other than T3, and on their values only in steps that
+set `gate_layout_values`, as `layout` does.
 
 Every step also records `input/counts_sha256` (hard T0 everywhere) so a changed
 synthetic generator (numpy RNG streams) shows up as such.
@@ -105,21 +106,26 @@ synthetic generator (numpy RNG streams) shows up as such.
 The manifest records an environment fingerprint: OS, machine, `platform.platform()`,
 numpy/scipy versions, numpy BLAS, the BLAS/OpenMP libraries linked by `_core`,
 `_core.build_info()` (when present), `ACTIONET_BACKED_IO_ENGINE` and the thread count.
+Of `build_info()` it leaves out the git SHAs, the version, the OpenMP default thread
+count and the paths of the loaded HDF5 copies, which do not describe the environment;
+the manifest's own `core_build_info` keeps them.
 
 - **exact**: the fingerprint matches the step's manifest entry, so every item must be T0.
 - **portable**: anything differs (another platform, a BLAS update, another thread
   count, another `ACTIONET_BACKED_IO_ENGINE`). Per-step policies from
   `tolerances.yaml` apply. Hard expectations fail the test; `soft:` expectations
-  xfail (non-strict) with the comparison details.
+  xfail (non-strict) with the comparison details. `portable_on` replaces a step's policy
+  on one platform: the values of `layout` are a hard T2 on Linux x86-64, where CI runs,
+  and reported elsewhere.
   Policies are conservative where cross-platform behavior is not verified yet
   (HNSW SIMD distances); tighten them once a second platform has been checked.
 - **forced**: `ACTIONET_GOLDEN_TIER=T0|T1|T2|T3` applies one tier to every item.
 
-Known limitation (2026-12-08): exact mode never triggers against the committed goldens. Their P0
-manifests have `core_build_info = None`, while later builds report `_core.build_info()`, which includes
-the git SHAs. Golden runs at later commits therefore use portable mode; show T0 with
-`ACTIONET_GOLDEN_TIER=T0` or `capture_goldens.py --classify`. Follow-up: record `core_build_info` in the
-manifests, or compare a fingerprint without the git SHA.
+Exact mode needs the environment of the capture, so in practice it triggers only on the machine
+that captured a step. Until 2027-01-02 it never did, because the fingerprint held the git SHAs. The
+`layout` entry of `synthetic_small` was converted to the new fingerprint from its recorded one;
+the other steps match again once they are recaptured. To show T0 elsewhere, use
+`ACTIONET_GOLDEN_TIER=T0` or `capture_goldens.py --classify`.
 
 | Variable | Effect |
 |---|---|
