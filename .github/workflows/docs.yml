@@ -1,11 +1,7 @@
 name: Docs
 
-# Build the MkDocs + Material site and deploy to GitHub Pages.
-#
-# One-time manual step (only after this workflow's first successful run):
-#   GitHub repo Settings > Pages
-#     Source: Deploy from a branch
-#     Branch: gh-pages / (root)
+# Build the MkDocs + Material site and save it as a downloadable Actions artifact.
+# Generated documentation is not committed to the repository.
 #
 # The workflow builds the C++ extension (actionet._core) so that
 # mkdocstrings can import the package to render docstrings.
@@ -22,7 +18,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: docs-${{ github.ref }}
@@ -30,13 +26,13 @@ concurrency:
 
 jobs:
   build-and-deploy:
-    name: Build and deploy docs
+    name: Build docs
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -57,10 +53,12 @@ jobs:
         run: |
           python -c "import actionet; print('actionet', actionet.__version__)"
 
-      - name: Configure git identity for gh-deploy
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+      - name: Build
+        run: mkdocs build
 
-      - name: Build and deploy to gh-pages
-        run: mkdocs gh-deploy --force
+      - name: Save built docs
+        uses: actions/upload-artifact@v7
+        with:
+          name: docs-site
+          path: site/
+          if-no-files-found: error
