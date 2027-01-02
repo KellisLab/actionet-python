@@ -25,7 +25,7 @@ The Perturb-seq pipeline needs no code change; the variable is enough. Its defau
   `layout_epochs` to both.
 - Batch mode (`batch=True`) with Adam. The layout is bitwise the same for every number of threads on
   one machine.
-- `approx_pow` is ignored (the power is computed exactly, as fast).
+- `approx_pow` is ignored (the power is always within one unit in the last place of the exact value).
 
 ## Known differences from uwot
 

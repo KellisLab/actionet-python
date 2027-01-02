@@ -1529,7 +1529,10 @@ tier is T2 (it was `report`).
   - batch mode uses Adam only: batch SGD is removed, because at the default step it fails in both engines (label
     purity 0.557 and 0.556 against 0.994 on 25k cells), at a step of 0.01 it still trails Adam, and it is no faster;
     `opt_method="sgd"` with `batch=True` raises `ValueError`;
-  - `approx_pow` is ignored: the exact power is as fast and the quality is equal;
+  - `approx_pow` is ignored: the engine has one power, within one unit in the last place of the float power. Until
+    2027-01-01 it was `std::pow`, as fast as an approximation on macOS; on Linux (glibc) that left one thread at
+    1.05-1.23x uwot's time, so the power now comes from tables set up once per call (user, after the Linux check;
+    spec revision 5): 0.81-0.90x uwot's time on one thread, with quality and determinism unchanged;
   - in-place mode (`batch=False`, SGD) stays an option; it is 1.2-1.4x slower than uwot's and at least as good; whether
     it survives the removal depends on its use;
   - `run_actionet` runs 200 epochs in 2D (100 in 3D) with the new engine when `layout_epochs` is `None`; uwot keeps

@@ -120,7 +120,8 @@ def layout_network(
         Number of cells drawn as non-neighbors for each neighbor that moves a cell.
     approx_pow : bool
         With `engine="uwot"`, approximate the power in the gradient of `"umap"`, which is
-        faster. `engine="actionet"` always computes it exactly, as fast, and ignores this.
+        faster. `engine="actionet"` ignores this: its power is always within one unit in the
+        last place of the exact value, and fast.
     pcg_rand : bool
         `engine="uwot"` only: the PCG random number generator if `True`, else Tausworthe.
         `rng_type` takes precedence.
