@@ -9,6 +9,8 @@ OpenBLAS unless named. Coordinates, logs and the input caches: `/data/actionet_p
 - `goldens/`: the classification of `layout_actionet` and `colors_actionet` against the macOS goldens, per build, fed and unfed.
 - `step4_cross_platform.md`: step 4. `speed_probe.txt`: Finding 1 (25k, one thread, uwot with and without `approx_pow`, portable and `-march=native`).
 - `build_info/`: `build_info()` of the six builds. `inputs/`: `prep.json` of each input cache; the atlas's records how it was built (Finding 3).
+- `faster_power/`: the follow-up to Finding 1 (parent `88a04fe`, libactionet `05ce89c`, full build): the new engine's quality and
+  determinism at threads 4, 16, 48 against this check's uwot runs (`--reference`), the interleaved timing against uwot, and one atlas run.
 - `scripts/`: the environment (`env.sh`), the suites, the golden captures, the benchmark commands (`step2.sh`), the atlas cache
   (`prep_atlas_backed.py`), step 4 and the speed probe.
 

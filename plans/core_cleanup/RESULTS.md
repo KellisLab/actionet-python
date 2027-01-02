@@ -2828,6 +2828,10 @@ memory is accepted; a clean-room agent gives the engine a faster power.
   than 0.005.
 - **Speed, interleaved:** 0.61-0.93x uwot at 16 and 48 threads, but **1.05-1.23x at one thread**. The exact power: uwot's approximation saves 28% with
   glibc and nothing on macOS; against uwot with the exact power the new engine takes 0.88x.
+- **Faster power (after the check; user decision, clean room, spec revision 5, libactionet `05ce89c`):** `s^(b-1)` from tables set up once per call,
+  within one ulp. New / uwot, interleaved: **0.81-0.90x at one thread**, 0.49-0.72x at 16 and 48; atlas 2D at 48 threads 454 s (uwot 671 s). Quality
+  18 of 18 (every mean within 0.0010 of before), bitwise across thread counts; ctest and the suites pass. `layout_actionet` and `colors_actionet`
+  recaptured (Linux).
 - **Across platforms:** against the macOS goldens the new layout is T3 (Procrustes 0.097 in 2D); a build with FMA moves it to 0.0066. The portable
   tier of `layout_actionet` is now `report` (values reported, shape and finiteness fail), `colors_actionet` `T2` (measured T1). End to end on
   `small_full`, both engines differ from macOS like two seeds, with the same metrics.

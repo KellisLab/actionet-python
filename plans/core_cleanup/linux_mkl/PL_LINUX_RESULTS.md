@@ -9,6 +9,7 @@ threads, 188 GB. Summaries: `tests/benchmark_results/core_cleanup/PL_linux/` (RE
 
 1. **One thread: 1.05-1.23x uwot's time** (expected: no slower in any cell). The cause is the exact power: uwot's default approximation saves 28% with
    glibc, nothing on macOS. Against uwot with the exact power the new engine is faster (0.88x). From 16 threads on it is faster than uwot (0.61-0.93x).
+   **Fixed after the check** by a faster power (clean room): 0.81-0.90x at one thread, 0.49-0.72x at 16 and 48 ("Follow-up").
 2. **Atlas: 17.7 GB** (target about 13 GB; uwot 79.7 GB). The cost per edge is that of 200k (16 bytes); the atlas graph is denser than the target assumed.
 
 The portable tier of the new goldens is set (below). 200 epochs are enough for the atlas (3b).
@@ -133,6 +134,7 @@ engine is faster. The probe: 25k, one thread, 2D, 100 epochs, pinned to one core
 - `-march=native` saves the new engine 5%, so vector width is not the cause.
 - Why the new engine wins from 16 threads on was not measured; its edge data are 4.5 times smaller.
 - **Decision (user, 2027-01-01):** a clean-room agent gives the engine a faster power, with a spec revision (the plan's provenance protocol).
+  Done: one thread now 0.81-0.90x uwot's time ("Follow-up: the faster power" below).
 
 ## Finding 2: atlas memory is above the target, in proportion to the edges
 
@@ -152,6 +154,34 @@ cells. But the `k*nn` network's degree grows with the number of cells (its candi
 
 `inputs/prep_atlas.json` records both. **For the benchmark:** read the atlas backed and use the lazy transform, or document that the atlas needs more
 than 188 GB; and build large networks with `deterministic=False`. Not changed here.
+
+## Follow-up: the faster power (2027-01-01)
+
+After Finding 1, a clean-room implementer changed the power (libactionet `05ce89c`, spec revision 5; its record is "Faster power, clean room" in
+the Results of [PL_umap_layout.md](../PL_umap_layout.md)). Since `b - 1` is fixed for a call, `s^(b-1)` comes from two tables set up once per
+call (10 KB): the exponent field gives a power of 2, the top 8 mantissa bits a cell with a cubic in the remaining bits. The result is within one
+unit in the last place of the correctly rounded float power; zero, subnormal, infinite and negative `s` keep `std::pow`. The implementer
+rejected `exp2f(e * log2f(s))` (no faster than `powf` here) and its own log2/exp2 polynomials (slower).
+
+Checked here in a full build (with uwot) at parent `88a04fe` / libactionet `05ce89c`, against this check's uwot runs
+(`PL_linux/faster_power/`):
+
+- **Tests:** ctest 25 of 25; Python 3,283 passed in both engine modes, `tests/core_cleanup` 25 passed and the `layout_actionet` xfail; 0 warnings.
+- **Quality:** 18 of 18 rows (smallest slack +0.0099, as before); every mean within 0.0010 of the engine's before the change (most within 0.0003).
+  Bitwise equal across 4, 16 and 48 threads in all 18 groups. Atlas, 48 threads: the same metrics to 4 digits (2D label purity 0.7042).
+- **Speed, interleaved against uwot** (new / uwot; 12 pairs, none repeated for load):
+
+  | Dataset | Dims | 1 thread | 16 threads | 48 threads |
+  |---|---|---|---|---|
+  | 25k | 2D | 29.5 / 32.6 s = **0.90** | 0.69 | 0.72 |
+  | 25k | 3D | 0.84 | 0.61 | 0.58 |
+  | 200k | 2D | 609 / 734 s = **0.83** | 0.59 | 0.54 |
+  | 200k | 3D | 0.81 | 0.55 | 0.49 |
+
+  Before the change: 1.05-1.23 at one thread, 0.61-0.93 at 16 and 48. The expectation of step 3 now holds in every cell.
+- **Atlas, 48 threads, 2D:** 454 s (before 582-595 s; uwot 671 s), 17.7 GB as before.
+- Not re-checked: macOS (Apple's `powf` and Apple clang's FMA contraction; the implementer bounds the error with and without FMA), the builds
+  other than GCC, and the goldens, which were recaptured after the merge.
 
 ## Not run
 

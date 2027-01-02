@@ -99,7 +99,9 @@ Decided after the PL.5 gate and its addendum (`tests/benchmark_results/core_clea
 - **`approx_pow` has no effect** with the new engine: it always computes the power exactly (no
   consistent speed difference, quality within 0.0005; spec §5.5). The keyword stays for uwot and for
   callers that pass it (the Perturb-seq pipeline); it is recorded for uwot only. At removal it
-  becomes a deprecated no-op.
+  becomes a deprecated no-op. **Since the Linux check** (user, 2027-01-01; spec revision 5) the one
+  power comes from tables set up once per call, within one ulp, because glibc's `powf` left one
+  thread slower than uwot ("Faster power, clean room" in Results).
 - **In-place mode stays an opt-in** (`batch=False`, SGD). Against uwot's in-place mode it is at least as
   good (neighborhood preservation clearly higher) and 1.2-1.4x slower at 14 threads, the one
   configuration where the new engine is slower. Its speed is not worked on unless field tests use it;
@@ -709,7 +711,10 @@ The numbers are in [RESULTS.md](RESULTS.md), "PL - A second layout engine beside
   Decisions (user, 2027-01-01):
   - **Faster power, clean room.** On one thread the new engine takes 1.05-1.23x uwot's time (0.61-0.93x from 16 threads
     on). uwot's approximate power saves 28% with glibc; against uwot with the exact power the new engine takes 0.88x. A
-    clean-room agent gives the engine a faster power, with a spec revision.
+    clean-room agent gives the engine a faster power, with a spec revision. **Done** (libactionet `05ce89c`, spec
+    revision 5, "Faster power, clean room" below): 0.81-0.90x uwot at one thread and 0.49-0.72x at 16 and 48, checked
+    by the orchestrator in a full build; `layout_actionet` and `colors_actionet` recaptured on Linux. Open: a macOS
+    re-check (Apple's `powf`, `bench_umap_power`, the one-thread probe).
   - **Atlas memory accepted.** The atlas layout takes 17.7 GB (uwot 79.7 GB), above the target of about 13 GB, at the 16
     bytes per edge of 200k; the `k*nn` graph of 1.48M cells has 1.1 billion edges.
   - Open, not decided: the benchmark's atlas input recipe needs more than 188 GB, and `deterministic=True` networks take

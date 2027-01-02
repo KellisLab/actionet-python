@@ -24,105 +24,101 @@
       "seed": 0
     }
   },
-  "created_utc": "2027-01-01T08:20:48Z",
+  "created_utc": "2027-01-02T04:16:47Z",
   "feed_from": "tests/core_cleanup/goldens/synthetic_small",
   "git": {
     "actionet-python": {
-      "sha": "db27b6d5aee0d85ff845824841ab1d534b2b4a66",
-      "dirty": false,
-      "branch": "feature/umap-layout"
+      "sha": "e31e7a3ae2873deed43a61820e77c85523c60efd",
+      "dirty": true,
+      "branch": "HEAD"
     },
     "libactionet": {
-      "sha": "6ebb50c3bf142d3b9aceabc3d8f099c5c2587f8d",
+      "sha": "59998ec14a28c71d228496b8dc2a638e047f17c0",
       "dirty": false,
-      "branch": "feature/umap-layout"
+      "branch": "HEAD"
     }
   },
   "versions": {
-    "python": "3.14.5",
+    "python": "3.12.3",
     "actionet": "0.5.0",
-    "numpy": "2.5.4",
+    "numpy": "2.6.0",
     "scipy": "1.18.1",
-    "anndata": "0.13.4",
+    "anndata": "0.13.5",
     "h5py": "3.16.0",
-    "pandas": "3.1.0",
+    "pandas": "3.1.2",
     "psutil": "7.2.2",
     "threadpoolctl": "3.8.0"
   },
   "numpy_config": {
     "Compilers": {
       "c": {
-        "name": "clang",
-        "linker": "ld64",
-        "version": "15.0.0",
+        "name": "gcc",
+        "linker": "ld.bfd",
+        "version": "14.2.1",
         "commands": "cc"
       },
       "cython": {
         "name": "cython",
         "linker": "cython",
-        "version": "3.3.0",
+        "version": "3.3.1",
         "commands": "cython"
       },
       "c++": {
-        "name": "clang",
-        "linker": "ld64",
-        "version": "15.0.0",
+        "name": "gcc",
+        "linker": "ld.bfd",
+        "version": "14.2.1",
         "commands": "c++"
       }
     },
     "Machine Information": {
       "host": {
-        "cpu": "aarch64",
-        "family": "aarch64",
+        "cpu": "x86_64",
+        "family": "x86_64",
         "endian": "little",
-        "system": "darwin"
+        "system": "linux"
       },
       "build": {
-        "cpu": "aarch64",
-        "family": "aarch64",
+        "cpu": "x86_64",
+        "family": "x86_64",
         "endian": "little",
-        "system": "darwin"
+        "system": "linux"
       }
     },
     "Build Dependencies": {
       "blas": {
-        "name": "accelerate",
+        "name": "scipy-openblas",
         "found": true,
-        "version": "unknown",
-        "detection method": "system",
-        "include directory": "unknown",
-        "lib directory": "unknown",
-        "openblas configuration": "unknown",
-        "pc file directory": "unknown"
+        "version": "0.3.34.481.7",
+        "detection method": "pkgconfig",
+        "include directory": "/opt/_internal/cpython-3.12.16/lib/python3.12/site-packages/scipy_openblas64/include",
+        "lib directory": "/opt/_internal/cpython-3.12.16/lib/python3.12/site-packages/scipy_openblas64/lib",
+        "openblas configuration": "USE_64BITINT=1 DYNAMIC_ARCH=1 DYNAMIC_OLDER= NO_CBLAS= NO_LAPACK= NO_LAPACKE= NO_AFFINITY=1 USE_OPENMP= PRESCOTT MAX_THREADS=64",
+        "pc file directory": "/project/.openblas"
       },
       "lapack": {
-        "name": "accelerate",
+        "name": "scipy-openblas",
         "found": true,
-        "version": "unknown",
-        "detection method": "system",
-        "include directory": "unknown",
-        "lib directory": "unknown",
-        "openblas configuration": "unknown",
-        "pc file directory": "unknown"
+        "version": "0.3.34.481.7",
+        "detection method": "pkgconfig",
+        "include directory": "/opt/_internal/cpython-3.12.16/lib/python3.12/site-packages/scipy_openblas64/include",
+        "lib directory": "/opt/_internal/cpython-3.12.16/lib/python3.12/site-packages/scipy_openblas64/lib",
+        "openblas configuration": "USE_64BITINT=1 DYNAMIC_ARCH=1 DYNAMIC_OLDER= NO_CBLAS= NO_LAPACK= NO_LAPACKE= NO_AFFINITY=1 USE_OPENMP= PRESCOTT MAX_THREADS=64",
+        "pc file directory": "/project/.openblas"
       }
     },
     "Python Information": {
-      "path": "/private/var/folders/s6/5hzmn6lx4dz5nxs7k_0slzph0000gn/T/build-env-buaiw__1/bin/python",
-      "version": "3.14"
+      "path": "/opt/python/cp312-cp312/bin/python",
+      "version": "3.12"
     },
     "SIMD Extensions": {
       "baseline": [
-        "NEON",
-        "NEON_FP16",
-        "NEON_VFPV4",
-        "ASIMD"
+        "X86_V2"
       ],
       "found": [
-        "ASIMDHP",
-        "ASIMDDP"
-      ],
-      "not found": [
-        "ASIMDFHM"
+        "X86_V3",
+        "X86_V4",
+        "AVX512_ICL",
+        "AVX512_SPR"
       ]
     }
   },
@@ -130,37 +126,104 @@
     {
       "user_api": "openmp",
       "internal_api": "openmp",
-      "num_threads": 14,
-      "prefix": "libomp",
-      "filepath": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
+      "num_threads": 1,
+      "prefix": "libgomp",
+      "filepath": "/usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0",
       "version": null
+    },
+    {
+      "user_api": "blas",
+      "internal_api": "openblas",
+      "num_threads": 1,
+      "prefix": "libscipy_openblas",
+      "filepath": "/data/actionet_pl_check/work/venv_gm/lib/python3.12/site-packages/numpy.libs/libscipy_openblas64_-e63a137d.so",
+      "version": "0.3.34.481.7",
+      "threading_layer": "pthreads",
+      "architecture": "SkylakeX"
+    },
+    {
+      "user_api": "blas",
+      "internal_api": "openblas",
+      "num_threads": 1,
+      "prefix": "libopenblas",
+      "filepath": "/usr/lib/x86_64-linux-gnu/openblas-pthread/libopenblasp-r0.3.26.so",
+      "version": "0.3.26",
+      "threading_layer": "pthreads",
+      "architecture": "Cooperlake"
+    },
+    {
+      "user_api": "blas",
+      "internal_api": "openblas",
+      "num_threads": 1,
+      "prefix": "libscipy_openblas",
+      "filepath": "/data/actionet_pl_check/work/venv_gm/lib/python3.12/site-packages/scipy.libs/libscipy_openblas-5f890258.so",
+      "version": "0.3.31.dev",
+      "threading_layer": "pthreads",
+      "architecture": "SkylakeX"
     }
   ],
   "core_linked_libraries": [
-    "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
-    "/usr/lib/libSystem.B.dylib",
-    "/opt/homebrew/opt/hdf5/lib/libhdf5.320.dylib",
-    "/opt/homebrew/opt/libomp/lib/libomp.dylib",
-    "/usr/lib/libc++.1.dylib"
+    "linux-vdso.so.1",
+    "/lib/x86_64-linux-gnu/libopenblas.so.0",
+    "/lib/x86_64-linux-gnu/libhdf5_serial.so.103",
+    "/lib/x86_64-linux-gnu/libgomp.so.1",
+    "/lib/x86_64-linux-gnu/libstdc++.so.6",
+    "/lib/x86_64-linux-gnu/libm.so.6",
+    "/lib/x86_64-linux-gnu/libgcc_s.so.1",
+    "/lib/x86_64-linux-gnu/libc.so.6",
+    "/lib64/ld-linux-x86-64.so.2",
+    "/lib/x86_64-linux-gnu/libgfortran.so.5",
+    "/lib/x86_64-linux-gnu/libcrypto.so.3",
+    "/lib/x86_64-linux-gnu/libcurl.so.4",
+    "/lib/x86_64-linux-gnu/libsz.so.2",
+    "/lib/x86_64-linux-gnu/libz.so.1",
+    "/lib/x86_64-linux-gnu/libnghttp2.so.14",
+    "/lib/x86_64-linux-gnu/libidn2.so.0",
+    "/lib/x86_64-linux-gnu/librtmp.so.1",
+    "/lib/x86_64-linux-gnu/libssh.so.4",
+    "/lib/x86_64-linux-gnu/libpsl.so.5",
+    "/lib/x86_64-linux-gnu/libssl.so.3",
+    "/lib/x86_64-linux-gnu/libgssapi_krb5.so.2",
+    "/lib/x86_64-linux-gnu/libldap.so.2",
+    "/lib/x86_64-linux-gnu/liblber.so.2",
+    "/lib/x86_64-linux-gnu/libzstd.so.1",
+    "/lib/x86_64-linux-gnu/libbrotlidec.so.1",
+    "/lib/x86_64-linux-gnu/libaec.so.0",
+    "/lib/x86_64-linux-gnu/libunistring.so.5",
+    "/lib/x86_64-linux-gnu/libgnutls.so.30",
+    "/lib/x86_64-linux-gnu/libhogweed.so.6",
+    "/lib/x86_64-linux-gnu/libnettle.so.8",
+    "/lib/x86_64-linux-gnu/libgmp.so.10",
+    "/lib/x86_64-linux-gnu/libkrb5.so.3",
+    "/lib/x86_64-linux-gnu/libk5crypto.so.3",
+    "/lib/x86_64-linux-gnu/libcom_err.so.2",
+    "/lib/x86_64-linux-gnu/libkrb5support.so.0",
+    "/lib/x86_64-linux-gnu/libsasl2.so.2",
+    "/lib/x86_64-linux-gnu/libbrotlicommon.so.1",
+    "/lib/x86_64-linux-gnu/libp11-kit.so.0",
+    "/lib/x86_64-linux-gnu/libtasn1.so.6",
+    "/lib/x86_64-linux-gnu/libkeyutils.so.1",
+    "/lib/x86_64-linux-gnu/libresolv.so.2",
+    "/lib/x86_64-linux-gnu/libffi.so.8"
   ],
   "openmp_runtime": [
-    "/opt/homebrew/opt/libomp/lib/libomp.dylib"
+    "/lib/x86_64-linux-gnu/libgomp.so.1"
   ],
   "core_build_info": {
     "version": "0.5.0",
     "git": {
       "actionet_python": {
-        "sha": "94c9ac7",
-        "dirty": true
+        "sha": "e31e7a3",
+        "dirty": false
       },
       "libactionet": {
-        "sha": "6ebb50c",
+        "sha": "59998ec",
         "dirty": false
       }
     },
     "compiler": {
-      "id": "AppleClang",
-      "version": "21.0.0.21000503",
+      "id": "GNU",
+      "version": "13.3.0",
       "build_type": "Release",
       "cxx_flags": "-O3 -DNDEBUG",
       "march": "default",
@@ -168,31 +231,30 @@
       "lto_library": false
     },
     "blas": {
-      "vendor": "Accelerate",
-      "bla_vendor": "All",
+      "vendor": "OpenBLAS",
+      "bla_vendor": "OpenBLAS",
       "libraries": [
-        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework"
+        "/usr/lib/x86_64-linux-gnu/libopenblas.so"
       ],
       "lapack_libraries": [
-        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework",
-        "-lm",
-        "-ldl"
+        "/usr/lib/x86_64-linux-gnu/libopenblas.so",
+        "/usr/lib/x86_64-linux-gnu/libopenblas.so"
       ],
-      "cblas_include_dir": "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework/Versions/Current/Frameworks/vecLib.framework/Headers",
+      "cblas_include_dir": "/usr/include/x86_64-linux-gnu",
       "mkl_headers": false,
-      "accelerate": true,
+      "accelerate": false,
       "mkl_rt": false,
       "mkl_threading_layer": null,
       "mkl_interface_layer": null
     },
     "openmp": {
-      "runtime": "LLVM",
-      "library": "/opt/homebrew/opt/libomp/lib/libomp.dylib",
-      "version": 202011,
-      "max_threads": 14,
-      "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
+      "runtime": "GNU",
+      "library": "/usr/lib/gcc/x86_64-linux-gnu/13/libgomp.so",
+      "version": 201511,
+      "max_threads": 1,
+      "resolved_library": "/usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0",
       "loaded_runtimes": [
-        "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib"
+        "/usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0"
       ]
     },
     "armadillo": {
@@ -204,23 +266,23 @@
       "blas_long_long": false
     },
     "simd": {
-      "hnswlib": "none",
-      "jsd": "neon",
+      "hnswlib": "sse",
+      "jsd": "avx512",
       "macros": {
         "__AVX512F__": false,
         "__AVX2__": false,
         "__AVX__": false,
-        "__SSE2__": false,
-        "__ARM_NEON": true
+        "__SSE2__": true,
+        "__ARM_NEON": false
       }
     },
     "hdf5": {
-      "compile_version": "2.3.1",
-      "runtime_version": "2.3.1",
-      "resolved_library": "/opt/homebrew/Cellar/hdf5/2.3.1/lib/libhdf5.320.3.1.dylib",
+      "compile_version": "1.10.10",
+      "runtime_version": "1.10.10",
+      "resolved_library": "/usr/lib/x86_64-linux-gnu/libhdf5_serial.so.103.4.0",
       "loaded_libraries": [
-        "/Users/sebastian/Documents/git_projects/actionet-python-umap/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib",
-        "/opt/homebrew/Cellar/hdf5/2.3.1/lib/libhdf5.320.3.1.dylib"
+        "/data/actionet_pl_check/work/venv_gm/lib/python3.12/site-packages/h5py.libs/libhdf5-9e18f0c6.so.320.0.0",
+        "/usr/lib/x86_64-linux-gnu/libhdf5_serial.so.103.4.0"
       ]
     },
     "layout_engines": [
@@ -230,13 +292,13 @@
     "cuda": false
   },
   "threads": 1,
-  "cpu_count": 14,
-  "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
-  "machine": "arm64",
-  "system": "Darwin",
+  "cpu_count": 48,
+  "platform": "Linux-7.0.0-1022-gcp-x86_64-with-glibc2.39",
+  "machine": "x86_64",
+  "system": "Linux",
   "env": {
-    "OMP_NUM_THREADS": null,
-    "OPENBLAS_NUM_THREADS": null,
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
     "MKL_NUM_THREADS": null,
     "VECLIB_MAXIMUM_THREADS": null,
     "ACTIONET_BACKED_IO_ENGINE": null,
@@ -244,31 +306,31 @@
     "ACTIONET_HARNESS_THREADS": null
   },
   "fingerprint": {
-    "system": "Darwin",
-    "machine": "arm64",
-    "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
-    "numpy": "2.5.4",
+    "system": "Linux",
+    "machine": "x86_64",
+    "platform": "Linux-7.0.0-1022-gcp-x86_64-with-glibc2.39",
+    "numpy": "2.6.0",
     "scipy": "1.18.1",
-    "numpy_blas": "accelerate unknown",
+    "numpy_blas": "scipy-openblas 0.3.34.481.7",
     "core_runtime_libs": [
-      "Accelerate",
-      "libomp.dylib"
+      "libgomp.so.1",
+      "libopenblas.so.0"
     ],
     "core_build_info": {
       "version": "0.5.0",
       "git": {
         "actionet_python": {
-          "sha": "94c9ac7",
-          "dirty": true
+          "sha": "e31e7a3",
+          "dirty": false
         },
         "libactionet": {
-          "sha": "6ebb50c",
+          "sha": "59998ec",
           "dirty": false
         }
       },
       "compiler": {
-        "id": "AppleClang",
-        "version": "21.0.0.21000503",
+        "id": "GNU",
+        "version": "13.3.0",
         "build_type": "Release",
         "cxx_flags": "-O3 -DNDEBUG",
         "march": "default",
@@ -276,31 +338,30 @@
         "lto_library": false
       },
       "blas": {
-        "vendor": "Accelerate",
-        "bla_vendor": "All",
+        "vendor": "OpenBLAS",
+        "bla_vendor": "OpenBLAS",
         "libraries": [
-          "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework"
+          "/usr/lib/x86_64-linux-gnu/libopenblas.so"
         ],
         "lapack_libraries": [
-          "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework",
-          "-lm",
-          "-ldl"
+          "/usr/lib/x86_64-linux-gnu/libopenblas.so",
+          "/usr/lib/x86_64-linux-gnu/libopenblas.so"
         ],
-        "cblas_include_dir": "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework/Versions/Current/Frameworks/vecLib.framework/Headers",
+        "cblas_include_dir": "/usr/include/x86_64-linux-gnu",
         "mkl_headers": false,
-        "accelerate": true,
+        "accelerate": false,
         "mkl_rt": false,
         "mkl_threading_layer": null,
         "mkl_interface_layer": null
       },
       "openmp": {
-        "runtime": "LLVM",
-        "library": "/opt/homebrew/opt/libomp/lib/libomp.dylib",
-        "version": 202011,
-        "max_threads": 14,
-        "resolved_library": "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib",
+        "runtime": "GNU",
+        "library": "/usr/lib/gcc/x86_64-linux-gnu/13/libgomp.so",
+        "version": 201511,
+        "max_threads": 1,
+        "resolved_library": "/usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0",
         "loaded_runtimes": [
-          "/opt/homebrew/Cellar/libomp/23.1.8/lib/libomp.dylib"
+          "/usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0"
         ]
       },
       "armadillo": {
@@ -312,23 +373,23 @@
         "blas_long_long": false
       },
       "simd": {
-        "hnswlib": "none",
-        "jsd": "neon",
+        "hnswlib": "sse",
+        "jsd": "avx512",
         "macros": {
           "__AVX512F__": false,
           "__AVX2__": false,
           "__AVX__": false,
-          "__SSE2__": false,
-          "__ARM_NEON": true
+          "__SSE2__": true,
+          "__ARM_NEON": false
         }
       },
       "hdf5": {
-        "compile_version": "2.3.1",
-        "runtime_version": "2.3.1",
-        "resolved_library": "/opt/homebrew/Cellar/hdf5/2.3.1/lib/libhdf5.320.3.1.dylib",
+        "compile_version": "1.10.10",
+        "runtime_version": "1.10.10",
+        "resolved_library": "/usr/lib/x86_64-linux-gnu/libhdf5_serial.so.103.4.0",
         "loaded_libraries": [
-          "/Users/sebastian/Documents/git_projects/actionet-python-umap/.venv/lib/python3.14/site-packages/h5py/.dylibs/libhdf5.320.0.0.dylib",
-          "/opt/homebrew/Cellar/hdf5/2.3.1/lib/libhdf5.320.3.1.dylib"
+          "/data/actionet_pl_check/work/venv_gm/lib/python3.12/site-packages/h5py.libs/libhdf5-9e18f0c6.so.320.0.0",
+          "/usr/lib/x86_64-linux-gnu/libhdf5_serial.so.103.4.0"
         ]
       },
       "layout_engines": [
@@ -341,7 +402,7 @@
     "layout_engine": "default",
     "threads": 1
   },
-  "fingerprint_id": "4959222f590d2584",
+  "fingerprint_id": "01ead3bb72196685",
   "steps": {
     "reduce_kernel": {
       "file": "reduce_kernel.npz",
@@ -422,24 +483,24 @@
     },
     "layout_actionet": {
       "file": "layout_actionet.npz",
-      "seconds": 1.496,
+      "seconds": 2.485,
       "n_items": 3,
-      "bytes": 24355,
+      "bytes": 24580,
       "warnings": [],
-      "fingerprint_id": "4959222f590d2584",
-      "actionet_python_sha": "db27b6d5aee0d85ff845824841ab1d534b2b4a66",
-      "libactionet_sha": "6ebb50c3bf142d3b9aceabc3d8f099c5c2587f8d",
+      "fingerprint_id": "01ead3bb72196685",
+      "actionet_python_sha": "e31e7a3ae2873deed43a61820e77c85523c60efd",
+      "libactionet_sha": "59998ec14a28c71d228496b8dc2a638e047f17c0",
       "threads": 1
     },
     "colors_actionet": {
       "file": "colors_actionet.npz",
-      "seconds": 0.001,
+      "seconds": 0.008,
       "n_items": 2,
-      "bytes": 17116,
+      "bytes": 17182,
       "warnings": [],
-      "fingerprint_id": "4959222f590d2584",
-      "actionet_python_sha": "db27b6d5aee0d85ff845824841ab1d534b2b4a66",
-      "libactionet_sha": "6ebb50c3bf142d3b9aceabc3d8f099c5c2587f8d",
+      "fingerprint_id": "01ead3bb72196685",
+      "actionet_python_sha": "e31e7a3ae2873deed43a61820e77c85523c60efd",
+      "libactionet_sha": "59998ec14a28c71d228496b8dc2a638e047f17c0",
       "threads": 1
     },
     "batch_correction": {
