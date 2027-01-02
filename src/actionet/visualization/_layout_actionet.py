@@ -17,8 +17,9 @@ Rules of this engine, next to the uwot engine's:
   gate, where it broke the layouts at the default step and matched Adam at no step size tried.
 - The in-place mode (`batch=False`) is plain SGD, with `opt_method` "adam" (the default) or "sgd" alike,
   and is deterministic only on one thread.
-- `approx_pow` is accepted and has no effect: the engine always computes the power exactly. It is not
-  warned about, because its default is `True`.
+- `approx_pow` is accepted and has no effect: the engine always computes the power the same way, within
+  one unit in the last place and faster than `std::pow` (spec §5.5). It is not warned about, because its
+  default is `True`.
 - The attraction of batch mode always has weight 2, the balance of the in-place mode. The engine's
   `UmapLayoutParams::batch_attraction_scale` exists for the C++ tests and is not passed from Python.
 - `seed` is any integer in [-2**63, 2**64), Python or numpy (`bool` too), reduced modulo 2**64. Floats

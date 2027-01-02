@@ -1,7 +1,7 @@
 # PL — Clean-Room Specification: UMAP, t-UMAP and LargeVis Layout Engine (`layoutUmap`)
 
-**Status:** Revision 4, after the PL.5 gate: the maintainer's decisions on the attraction factor, `approx_pow` and batch SGD. Implemented on `feature/umap-layout-impl`.
-**Date:** 2027-01-01 (revisions 1-3: 2026-12-31).
+**Status:** Revision 5, after the Linux check: a faster power $s^{b-1}$, from tables set up once per call (§5.5). Implemented on `feature/umap-layout-impl`.
+**Date:** 2027-01-01 (revisions 1-3: 2026-12-31; revision 4: 2027-01-01).
 **Parent plan:** [PL_umap_layout.md](PL_umap_layout.md) ("Design", "Provenance protocol", PL.3, PL.4).
 **Model:** [PI_lanczos_spec.md](PI_lanczos_spec.md).
 **Reviews:** provenance review (§18); technical review ([PL_umap_layout_spec_techreview.md](PL_umap_layout_spec_techreview.md)).
@@ -17,7 +17,19 @@
 | 1 | `55d6780` | Applies the provenance review (§18, findings 1-6), the technical review (S1-S11 and the nits, except N16 and N17; see "Review items not applied" below), the maintainer's decisions on Q1-Q9 (§2.5), and the PL.2 seam of commit `938bc3a`. |
 | 2 | `75062b4` | Applies the technical review's "Revision 1 check" (R1-R7). The provenance review approved revision 1 (§18, "Revision 1 check"). |
 | 3 | `ce7c686` | Applies the clean code review of the implementation against revision 2. That review found no correctness bug in the engine, but it showed that some spec items were unsound or incomplete. The numbers "finding 1"-"finding 12" below refer to its report. |
-| 4 | (this file) | Applies the maintainer's three decisions from the PL.5 gate (2027-01-01): the batch attraction factor is fixed at 2, `approx_pow` has no effect, and batch SGD is removed. |
+| 4 | `284f0ae` (follow-ups `6028eb3`, `94c9ac7`) | Applies the maintainer's three decisions from the PL.5 gate (2027-01-01): the batch attraction factor is fixed at 2, `approx_pow` has no effect, and batch SGD is removed. |
+| 5 | (this file) | Applies the user's decision after the Linux check (2027-01-01, Finding 1): the power $s^{b-1}$ is computed from tables set up once per call, within one unit in the last place, instead of by the float `std::pow`. One code path; `approx_pow` still has no effect. |
+
+Revision 5 in detail. The evidence is in the parent plan's Results ("Faster power, clean room") and in `plans/core_cleanup/linux_mkl/PL_LINUX_RESULTS.md`, Finding 1.
+- **Decision** (user, 2027-01-01): a clean-room agent gives the engine a faster power, with a spec revision. On Linux (Xeon 8581C, glibc, portable GCC 13 build) one thread took 1.05-1.23x uwot's time, and uwot's approximate power saved it 28%; on macOS the float `std::pow` had been as fast as an approximation (revision 4).
+- **The power** (§5.5). $Q = s^{e}$, $e = b_f - 1$, from two tables set up once per call: $2^{(E-127)e}$ for the exponent field $E$ of $s$, and per cell of the top 8 mantissa bits a cubic in the other 15 bits, $c_i^e$ times the binomial series of $(1 + r)^e$ to $r^3$, $|r| \le 2^{-9}$. Evaluated in double and rounded to float once. Zero, subnormal, infinite, NaN and negative $s$ keep the float `std::pow`.
+- **Error bound** (`tests/umap_power_check.py` in libactionet). Against $s^e$ in long double, with and without fused multiply-add: at most $2^{-24} \times 1.0000$ relative ($5.96 \cdot 10^{-8}$) for fitted $b$ ($e \in [-0.21, 2.89]$), at most $2^{-24} \times 1.31$ ($7.8 \cdot 10^{-8}$) for given $b \in [10^{-3}, 16]$ ($e \in [-0.999, 15]$), and never more than 1 ulp from the correctly rounded float; the truncation of the series contributes at most $1.1 \cdot 10^{-12}$ and $2.0 \cdot 10^{-8}$. The float `std::pow` of glibc is within 1 ulp too; the two differ on 52 of 65,536 benchmark values.
+- **Speed** (portable GCC 13 build, one pinned core, 25k cells, 2D, 100 epochs, the `layout_network` call, three interleaved repeats): 40.13 s before, 29.34 s after (0.73x; uwot with its approximate power 32.8 s in the Linux check). Alone, the power takes 1.95 ns per call against 5.6 ns for `std::pow` (chained: 14.1 against 20.2 ns). At 16 and 48 threads, 25k and 200k, 2D and 3D: 0.74-0.80x. The parent plan has the numbers and the rejected candidates.
+- **Quality** (`small_full`, 25k, 200k; 2D and 3D; seeds 0-2; threads 1, 4, 16, 48): 18 of 18 rows within the PL.5 margin of uwot, smallest slack +0.0099 as before; every change from the engine before is within ±0.0003, except small_full 3D neighbourhood preservation (-0.0010, one seed, about the row's seed standard deviation). Batch output stays bitwise equal across thread counts.
+- **One code path.** `approx_pow` still has no effect: the power is as accurate as the float `std::pow` and faster, so the keyword has nothing left to choose.
+- **Cross-platform.** $Q$ no longer depends on the platform's `powf`. The tables come from `std::exp2` and `std::pow` in double, and the cubic may be contracted to fused multiply-adds (arm64); either changes $Q$ only for values within about $10^{-16}$ relative of a float rounding boundary (§5.5, §13).
+- **Sections changed:** the status, the revision history, §1.3, §1.4 (the two new test files), §3.2 (the revision 4 note), §5.5 (rewritten), §13, §14 (the table's memory), §16.1 (U2 gains item 5).
+- **Unchanged:** every other formula, constant, contract and test. `tumap` and `largevis` layouts are bitwise unchanged; `umap` layouts change, because a $Q$ that differs by one unit in the last place changes the trajectory.
 
 Revision 4 in detail. The evidence is in `tests/benchmark_results/core_cleanup/PL_gate/`: `README.md`, `summary.md`, `variants/` and `addendum/README.md`.
 - **Attraction factor fixed at 2** (§2.5 Q1, §7.2).
@@ -243,6 +255,12 @@ The web tool returns a model-written summary of a page, with short excerpts. It 
   - the range of the fitted $a$ over `spread` $\in [10^{-3}, 10^{3}]$;
   - the numpy integer-seed behaviour of R1.
 
+**Revision 5 reading and checks** (written by the clean-room implementer, from the user's decision after the Linux check). No source of §1.2 was consulted and no web page was opened: the power of §5.5 is derived here from the IEEE-754 representation of a float and the binomial series, and its bound is computed.
+- the brief: the decision, the Linux check's black-box timings (uwot with and without its approximate power, the new engine, a `-march=native` build), and the constraints;
+- `plans/core_cleanup/linux_mkl/PL_LINUX_RESULTS.md`, `tests/benchmark_results/core_cleanup/PL_linux/quality/summary.md` (uwot as black-box numbers only), `PL_linux/speed_probe.txt` and `PL_linux/scripts/speed_probe.py`;
+- this spec and the parent plan, and the implementation on `feature/umap-layout-impl`; the full list is in the parent plan's Results ("Faster power, clean room");
+- computations (scratch scripts, and `tests/umap_power_check.py` and `tests/bench_umap_power.cpp` in libactionet): the count of power calls of the 25k probe ($2.0 \cdot 10^{9}$), the engine's time with nine variants of the power (the float `std::pow` and a wrong no-op floor among them), Remez fits of $\log_2$ and $2^f$ for the rejected polynomial candidate, and the error bound of §5.5.
+
 **Revision 4 reading and checks** (written by the clean-room implementer, from the maintainer's decisions; no formula, constant or source changes):
 - the maintainer's brief with the three decisions and their evidence;
 - the PL.5 gate results in `tests/benchmark_results/core_cleanup/PL_gate/`: `README.md`, `summary.md` (the sections "Interleaved timing (`timing_approx_pow`)", "Variants" and "Step sizes per epoch"), the folder list of `variants/`, and `addendum/README.md`. They report uwot only as black-box numbers;
@@ -271,6 +289,7 @@ No web page was consulted for revision 4.
 - New `src/libactionet/include/visualization/umap_layout.hpp`.
 - New `src/libactionet/src/visualization/{umap_layout.cpp, _umap_gradients.hpp, _umap_optimizers.hpp, _umap_rng.hpp, umap_curve_fit.hpp, umap_curve_fit.cpp}`. The library's `file(GLOB_RECURSE SOURCES_VISUALIZATION ... src/visualization/*.cpp)` picks the `.cpp` files up, so `src/libactionet/CMakeLists.txt` needs no change.
 - New `src/libactionet/tests/test_umap_layout.cpp`, and its registration in `src/libactionet/tests/CMakeLists.txt`.
+- Revision 5: new `src/libactionet/tests/umap_power_check.py` (the bound of §5.5) and `src/libactionet/tests/bench_umap_power.cpp` (a benchmark, registered in the same `CMakeLists.txt` without a test).
 - `src/libactionet/include/libactionet.hpp`: one include line (`visualization/umap_layout.hpp`).
 - Parent `CMakeLists.txt`: add `src/actionet/bindings/wp_layout_umap.cpp` to `WRAPPER_SOURCES`, unconditionally.
 - `src/actionet/bindings/_core.cpp`: one init call for the new binding, and its declaration.
@@ -440,7 +459,7 @@ Defaults match the public Python defaults of `layout_network` wherever the param
 | `seed` | `std::uint64_t` | `0` | any | `seed` |
 | `verbose` | `bool` | `true` | | `verbose` |
 
-**Revision 4.** The fields `approx_pow` and `optimizer` (with the enum `UmapOptimizer`) are removed. The power is always exact (§5.5), batch mode steps with Adam and the in-place mode with SGD (§9). Python's `approx_pow` and `opt_method` are handled by `compute_layout` (§15.2).
+**Revision 4.** The fields `approx_pow` and `optimizer` (with the enum `UmapOptimizer`) are removed. The power is always exact (§5.5), batch mode steps with Adam and the in-place mode with SGD (§9). Python's `approx_pow` and `opt_method` are handled by `compute_layout` (§15.2). **Revision 5:** the power is computed from tables, within one unit in the last place, still by one code path and without a field (§5.5).
 
 **Float-safe ranges (S6).** The engine rounds these values to float.
 - `eps` $\ge$ `FLT_MIN` keeps $\epsilon_f > 0$, so Adam never computes $0/(0 + 0)$.
@@ -688,7 +707,34 @@ $$\kappa_{\text{att}}(s) = -\frac{2}{1 + s}, \qquad \kappa_{\text{rep}}(s) = \fr
 
 ### 5.5 The power $Q = s^{b-1}$ (`umap` only)
 
-With $b_f$ rounded once (§5.1), $b_f - 1$ in float, $Q$ = `std::pow(s, b_f - 1)` with float arguments (the float overload). Its relative error for $P = Q s$ is at most $1.2 \cdot 10^{-7}$ (measured in float32 over $10^{-8} \le s \le 10^{8}$).
+Let $e = b_f - 1$ in float, with $b_f$ rounded once (§5.1). $e$ is fixed for a call, so the work that depends on it is done once per call, in two tables (revision 5; **Choice**, derived here from the IEEE-754 representation of a float and the binomial series, with no cited source).
+
+**Decomposition.** A float $s > 0$ with exponent field $E \in [1, 254]$ (a normal float) is
+$$s = 2^{E - 127}\,\big(c_i + x \cdot 2^{-23}\big), \qquad c_i = 1 + \frac{i + 1/2}{256},$$
+where $i$ is its top 8 mantissa bits (the cell, $0 \le i < 256$) and $x$ its low 15 mantissa bits minus $2^{14}$, an integer in $[-2^{14}, 2^{14})$. So, with $r = x\,2^{-23}/c_i$, $|r| \le 2^{-9}$:
+$$s^e = 2^{(E-127)e} \cdot c_i^{\,e} \cdot (1 + r)^e, \qquad (1 + r)^e = 1 + e\,r + \tbinom{e}{2} r^2 + \tbinom{e}{3} r^3 + R_4, \quad |R_4| \lesssim \big|\tbinom{e}{4}\big|\, r^4.$$
+
+**Tables** (in double, set up once per call; 10 KB, shared read-only by the threads):
+- $S_E = 2^{(E-127)e}$ for $E = 1, \dots, 254$, as `std::exp2((E - 127) * e)`; the product $(E - 127)e$ is exact in double.
+- For each cell $i$, the cubic $p_i(x) = c_i^e\,\big(1 + e\,r + \binom{e}{2} r^2 + \binom{e}{3} r^3\big)$ as a polynomial in $x$: with $q_i = 2^{-23}/c_i$ and $C_i = c_i^e$ (`std::pow(c_i, e)` in double), its coefficients are $\pi_{i,0} = C_i$, $\pi_{i,1} = C_i\,e\,q_i$, $\pi_{i,2} = C_i\binom{e}{2}q_i^2$, $\pi_{i,3} = C_i\binom{e}{3}q_i^3$, with $\binom{e}{2} = e(e-1)/2$ and $\binom{e}{3} = \binom{e}{2}(e-2)/3$.
+
+**Evaluation** of one power, from the bits of $s$: $p = \pi_{i,0} + x\,(\pi_{i,1} + x\,(\pi_{i,2} + x\,\pi_{i,3}))$ in double, then $Q$ = `(float)`$(S_E \cdot p)$, rounded once. Overflow gives $+\infty$ and results below `FLT_MIN` round as floats do. Every normal $s$ takes this path; the others (exponent field 0 or 255, or the sign bit set: zero, subnormal, infinite, NaN, negative) take `std::pow(s, e)` with float arguments, as in revisions 1-4. In the engine $s > 0$, so this concerns infinite $s$ and subnormal $s$, which needs two points within about $10^{-19}$ of each other.
+
+**Accuracy** (`tests/umap_power_check.py` in libactionet: every mantissa of $[1, 2)$ and random floats over the whole normal range, 17 exponents per range in its default run, against $s^e$ in long double; the engine's double arithmetic replayed without and with fused multiply-add):
+- The truncation $R_4$ contributes at most $1.1 \cdot 10^{-12}$ relative for fitted $b$ ($e \in [-0.21, 2.89]$, §11.5) and $2.0 \cdot 10^{-8}$ for given $b \in [10^{-3}, 16]$ ($e \in [-0.999, 15]$, §3.2); the table entries and the double arithmetic add about $10^{-15}$.
+- $Q$: at most $2^{-24} \times 1.0000$ ($5.96 \cdot 10^{-8}$) relative for fitted $b$, at most $2^{-24} \times 1.31$ ($7.8 \cdot 10^{-8}$) for given $b$, and never more than one unit in the last place from the correctly rounded float, with and without fused multiply-add. $P = Q s$ adds one rounding.
+- Exact: $Q = 1$ at $s = 1$ and for $e = 0$; $4^{1.5} = 8$.
+- The float `std::pow` of revisions 1-4 is within 1 ulp as well (glibc); the two differ on 52 of the 65,536 values of the benchmark (`tests/bench_umap_power.cpp`). U2(5) tests the bound.
+
+**Platforms.** $Q$ no longer depends on the platform's `powf`. The tables come from `std::exp2` and `std::pow` in double, within one unit in the last place of double on glibc and Apple's libm, and the cubic may be contracted to fused multiply-adds (portable arm64 builds do; Apple clang emits three). Either moves the double value by about $10^{-16}$ relative, which changes $Q$ only when $S_E\,p$ lies that close to a float rounding boundary. Layouts still differ across platforms through contraction elsewhere (§13).
+
+**Determinism.** $Q$ is a pure function of $s$ and the call's tables, by the same instructions for every normal $s$, so batch mode stays bitwise identical for every thread count (§7.4).
+
+**Why** (revision 5; parent plan, Results, "Faster power, clean room"). On Linux the float `std::pow` (glibc) cost the engine about 11 ns per power: 40.1 s of a one-thread 25k layout, against 17.7 s for `tumap`, which computes the same terms without a power (2.0 billion powers). Measured in the engine: `exp2f((b_f - 1) * log2f(s))` 41.2 s; a double polynomial of $\log_2$ and $2^f$ (Remez, error $\le 3 \cdot 10^{-10}$) 49.0 s; these tables 29.3 s; no power at all 18.4 s. Cost in the engine follows the instructions and the latency a power adds to each term, and the tables remove most of both because $e$ is fixed for the call.
+
+**`approx_pow` stays without effect.** There is one code path: the power is as accurate as the float `std::pow` and faster, so the keyword has nothing to choose.
+
+**The float `std::pow` (revision 4).** With $b_f$ rounded once (§5.1), $b_f - 1$ in float, $Q$ was `std::pow(s, b_f - 1)` with float arguments. Its relative error for $P = Q s$ was at most $1.2 \cdot 10^{-7}$ (measured in float32 over $10^{-8} \le s \le 10^{8}$).
 
 **The approximate power is removed (revision 4).**
 - Revisions 1-3 also had `approx_pow = true`: $Q$ = `exp2f((b_f - 1) * log2f(s))`, the product in float, which applies the Design's `exp2f(b * log2f(d2))` form to the exponent $b - 1$.
@@ -699,7 +745,7 @@ With $b_f$ rounded once (§5.1), $b_f - 1$ in float, $Q$ = `std::pow(s, b_f - 1)
   - the exact power was 2% faster at 1 thread, on both datasets and in both dimensions;
   - at 14 threads it was 4% faster at 25k 2D and 7% slower at 200k 2D, with 3D ratios of 0.98 and 1.01;
   - quality was within 0.0005 of the default in every row (`PL_gate/variants/approx_pow_false`).
-- So the engine has neither an `approx_pow` field nor the approximate path. Python's `approx_pow` is accepted and ignored without a warning (§15.2).
+- So the engine has neither an `approx_pow` field nor the approximate path. Python's `approx_pow` is accepted and ignored without a warning (§15.2). That holds in revision 5 too.
 
 ### 5.6 Potentials (for the finite-difference tests)
 
@@ -1266,7 +1312,7 @@ Tests compare the engine's fit with "ref" at `rtol = 1e-3`.
   - Batch mode: `out` bitwise identical for every `n_threads` and schedule, on one build and machine (§7.4).
   - In-place mode: bitwise identical only on one thread.
   - The random stream (§10) is identical on every platform.
-  - Coordinates across platforms or builds are T2 (libm `powf` and fused multiply-add differ). The cross-platform goldens are T2 (parent plan PL.6).
+  - Coordinates across platforms or builds are T2 (fused multiply-add differs; until revision 4, libm's `powf` did too, and since revision 5 the power is the same to within about $10^{-16}$ relative before its rounding, §5.5). The cross-platform goldens are T2 (parent plan PL.6).
   - The prepared edges (§4) are identical for CSR and CSC input of the same canonical matrix; for float32 values and float64 values that are widened float32 values; and for int32, int64 and uint64 indices. So is `out`.
 
 ---
@@ -1284,6 +1330,7 @@ Let $m$ be the kept edges, nnz the stored entries, $n$ the vertices, $d$ the dim
 | $Y$ | $4nd$ | epochs |
 | `grad` (batch) | $4nd$ | epochs |
 | Adam $m_1$, $m_2$ (batch) | $8nd$ | epochs |
+| Power tables (`umap` only, §5.5; revision 5) | about 10 KB (256 + 1024 doubles), one per call, shared by the threads | whole call |
 
 - **Per-vertex bytes** in the epoch phase: $16d + 8$ (batch), $4d + 8$ (in place).
 - **Peak:**
@@ -1295,6 +1342,7 @@ Let $m$ be the kept edges, nnz the stored entries, $n$ the vertices, $d$ the dim
   - Over the run: $O\big(N(m + nd) + (1 + r)\, d \sum_q \lfloor N/T_q \rfloor\big)$, with $\sum_q \lfloor N/T_q\rfloor \le N \sum_q w_q / w_{\max}$.
   - Preparation: $O(\text{nnz} + n)$, parallel.
   - Curve fit: $O(300 \times \text{iterations})$.
+  - Power tables (`umap`): 254 calls of `exp2` and 256 of `pow` in double, a few microseconds.
 - **No 32-bit edge limit:** offsets and positions are uint64, and counters hold $q < 2^{36}$.
 
 **Follow-ups** (code review, finding 12). These are listed only. They are not required by this spec, and do not change any result.
@@ -1422,7 +1470,7 @@ The `approx_pow` and `opt_method` entries of the `layout_network` docstring shou
 | ID | Obligation | Sections |
 |---|---|---|
 | U1 | Curve fit: (1) matches every "ref" row of §11.5 at `rtol = 1e-3`, and umap-learn's value for (1, 0.1) at `rtol = 1e-3`; (2) through the fit seam, exits by `converged` or `no_decrease` within 50 iterations for every $\mu$ on a 0.05 grid over $[0, 2]$; (3) scale invariance of §11.2 to $10^{-12}$ for spreads 0.25, 0.5, 2, 4 with `min_dist = μ·spread` exact, and to $10^{-7}$ for arbitrary spreads (S10); (4) `min_dist > 2*spread` with $a = b = 0$ raises `invalid_argument`. | §11 |
-| U2 | For each method, through the term seam (revision 4: the exact power only, §5.5): (1) the unclipped term $\kappa(s)\Delta$ matches the central difference (in double, $h = 10^{-4}$) of $-\ell(\lVert y_i - y_t\rVert^2)$ w.r.t. $y_i$, for $s \in \{0.01, 0.3, 1, 2.5, 10, 100\}$ and random directions, at `rtol = 1e-4`. umap is checked with $\varepsilon = 0$ against the closed form; tumap and largevis also with their real $\varepsilon$. (2) $\kappa_{\text{rep}}(s;\varepsilon)\cdot(\varepsilon + s)/s = \kappa_{\text{rep}}(s; 0)$ to float precision. (3) $s = 0$ gives 0. (4) The clip maps NaN to 0 and $\pm\infty$ to $\pm 4$. | §5 |
+| U2 | For each method, through the term seam (revision 4: the exact power only; revision 5: the power of §5.5): (1) the unclipped term $\kappa(s)\Delta$ matches the central difference (in double, $h = 10^{-4}$) of $-\ell(\lVert y_i - y_t\rVert^2)$ w.r.t. $y_i$, for $s \in \{0.01, 0.3, 1, 2.5, 10, 100\}$ and random directions, at `rtol = 1e-4`. umap is checked with $\varepsilon = 0$ against the closed form; tumap and largevis also with their real $\varepsilon$. (2) $\kappa_{\text{rep}}(s;\varepsilon)\cdot(\varepsilon + s)/s = \kappa_{\text{rep}}(s; 0)$ to float precision. (3) $s = 0$ gives 0. (4) The clip maps NaN to 0 and $\pm\infty$ to $\pm 4$. (5) (revision 5) The power $Q$ through the term constants, for $b \in \{0.79, 0.8, 0.895, 1, 1.334, 1.929, 2.5, 3.891\}$ (fitted) and $\{10^{-3}, 0.5, 6, 16\}$ (given), on 40,000 values of $s$ each (half log-uniform in $[10^{-6}, 10^{4}]$, half uniform over the bits of normal floats): within 1 ulp of `(float) std::pow((double) s, (double) e)` when that is a normal float, $+\infty$ when it overflows, within $2^{-149}$ below `FLT_MIN`; $Q(1) = 1$; $Q = 1$ for $b = 1$; `std::pow`'s value for zero, subnormal, infinite, NaN and negative $s$. Dropping the cubic term fails it (at $b = 16$). | §5 |
 | U3 | FD-E and FD-S of §7.3 through the `batch_gradient` seam, for $\eta = 1$ and $\eta = 2$ (Propositions B1 and B2; S9). | §7.1-7.3 |
 | U4 | For random $T \in [1, N]$, $N \in [1, 800]$ and $r \in \{0.25, 0.5, 1, 3, 5, 7.3, 100\}$, running the schedule step over $N$ epochs: (1) the sample count is within 1 of $\lfloor N/T\rfloor$; (2) each due epoch is within 1 of $\lceil kT\rceil$; (3) the negative total is within 1 of $\max(0, \lfloor t_{\text{last}}/\text{neg\_period}\rfloor - 1)$; (4) every $n_{\text{draw}} \le 2r + 2$. Example: $T = 1$, $r = 3$, $N = 10$ gives 10 samples and 28 negatives (1 at the first sample, then 3 each). | §6.3-6.4 |
 | U5 | RNG: every row of §10.3; the `splitmix64.c` equivalences; the $\chi^2$ values of §10.4 (to $10^{-3}$) and their thresholds; bounded values in $[0, n)$. | §10 |
