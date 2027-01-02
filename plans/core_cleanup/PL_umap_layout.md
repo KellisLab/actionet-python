@@ -849,3 +849,149 @@ Spec revision 4 (`PL_umap_layout_spec.md`, revision history) records the decisio
   change turns into a pass. `approx_pow` is a uwot-only key in the tests, as `layout.py` now records it.
   `ctest`: 25 of 25. `pytest tests -q -m "not benchmark"`: 3246 passed, 35 skipped, 3 xfailed, none
   failed.
+
+### Faster power, clean room (2027-01-01)
+
+Spec revision 5 (`PL_umap_layout_spec.md`, §5.5 and the revision history) records the decision, the method and its
+error bound. The implementer worked in the clean room (`feature/umap-layout-impl`) on the Linux server of the check (Xeon
+8581C, portable GCC 13 build, OpenBLAS, without uwot). Evidence: `/data/actionet_pl_check/scratch/cleanroom/` (`timing/`,
+`t_mt/`, `q/`, `exp/`, `methods/`, `power_check_default.txt`; not committed).
+- **Change.** libactionet `05ce89c`: `PowerTable` (`src/visualization/_umap_gradients.hpp`) computes $Q = s^{b-1}$ from
+  two tables set up once per call, $2^{(E-127)e}$ per exponent field and, per cell of the top 8 mantissa bits, a cubic
+  in the other 15 bits; in double, rounded to float once; zero, subnormal, infinite, NaN and negative $s$ keep
+  `std::pow`. `TermConstants::b_minus_1` becomes `power`, one table per call shared read-only by the threads (10 KB).
+  New: U2(5), `tests/umap_power_check.py` (the bound), `tests/bench_umap_power.cpp` (a benchmark target, not a test).
+  Parent: the spec, this section, and one line of `_layout_actionet.py`'s module documentation. One code path:
+  `approx_pow` still has no effect, and no Python behavior changes.
+- **Why the power.** On one pinned core, the 25k probe takes 40.2 s with `umap` and 17.7 s with `tumap`, which computes
+  the same terms without a power: 2.0 billion powers cost about 11 ns each in the engine, while glibc's `powf` takes
+  5.5 ns alone (20 ns when each call waits for the previous one).
+- **Candidates**, in the engine (a C++ harness calling `layoutUmap` on the 25k graph, 2D, 100 epochs; one run each, side
+  by side on separate cores; the variants came from a temporary switch in `_umap_gradients.hpp`, restored before the
+  change):
+
+  | Power | Seconds |
+  |---|---|
+  | `std::pow` in float (before) | 40.1 |
+  | `exp2f((b - 1) * log2f(s))` | 41.2 |
+  | Polynomials of $\log_2$ (in $z = (m-1)/(m+1)$, degree 3 in $z^2$) and $2^f$ (degree 6), Remez fits, error $\le 3 \cdot 10^{-10}$, in double | 49.0 |
+  | Tables, $2^{(E-127)e} \cdot c_i^e \cdot$ series in $r$ (Horner or Estrin) | 30.4 |
+  | Tables with the cubic folded per cell (chosen) | 29.3-29.5 |
+  | The same without the fallback branch | 28.9 |
+  | The same with a quadratic (misses the bound at given $b = 16$) | 28.1 |
+  | No power ($Q = s$, wrong; the floor) | 18.4 |
+
+  In the engine, a power costs by the instructions and the latency it adds to each term; the polynomials have both.
+  The tables remove most of both because $e$ is fixed for a call. Microbenchmark (`bench_umap_power`, one core):
+  1.95 ns per power against 5.6 ns for `std::pow`, 14.1 against 20.2 ns chained.
+- **Error** (`umap_power_check.py`, default run: every mantissa of $[1, 2)$ and $2^{21}$ random floats of the normal
+  range and of $[2^{-40}, 2^{40}]$, 17 exponents per range, against long double, with and without fused multiply-add):
+  at most $5.96 \cdot 10^{-8}$ ($2^{-24} \times 1.0000$) relative for fitted $b$ ($e \in [-0.21, 2.89]$), at most
+  $7.8 \cdot 10^{-8}$ ($2^{-24} \times 1.31$) for given $b \in [10^{-3}, 16]$, never more than 1 ulp from the correctly
+  rounded float. The truncation of the series contributes $1.1 \cdot 10^{-12}$ and $2.0 \cdot 10^{-8}$. On the
+  benchmark's 65,536 values the tables are correctly rounded everywhere and glibc's `powf` is off by 1 ulp on 52.
+- **Speed, one thread** (the Linux check's probe: 25k, 2D, 100 epochs, seed 0, the `layout_network` call, `taskset -c 2`,
+  before and after alternating, load below 1):
+
+  | Build | Runs (s) | Median |
+  |---|---|---|
+  | Before (parent `7b16909`, libactionet `d05e2d4`) | 39.62, 40.24, 40.13 | 40.13 |
+  | After | 29.34, 28.76, 29.37 | **29.34** (0.73x; uwot with its approximate power: 32.8) |
+
+- **Speed, 16 and 48 threads** (`benchmark_layout_quality.py --timing`, arms before and after, 3 repeats, seed 0, the
+  run_actionet recipe; median seconds, after / before):
+
+  | Dataset | Threads | 2D | 3D |
+  |---|---|---|---|
+  | 25k | 16 | 2.76 / 2.10 = 0.76 | 1.61 / 1.19 = 0.74 |
+  | 25k | 48 | 1.77 / 1.35 = 0.76 | 0.99 / 0.79 = 0.80 |
+  | 200k | 16 | 53.46 / 39.62 = 0.74 | 34.77 / 26.63 = 0.77 |
+  | 200k | 48 | 30.23 / 22.88 = 0.76 | 19.82 / 15.36 = 0.77 |
+
+  The quality runs below (not interleaved) took 30.2 and 17.1 s at one thread on 25k (2D, 3D; the check: 39.0 and 22.8,
+  uwot 32.0 and 19.0), 604.5 and 423.2 s on 200k (859.5 and 545.4; uwot 688.6 and 514.7), and 7.6 and 156.0 s for the
+  2D layouts at 4 threads (uwot 9.2 and 186.4).
+- **Quality** (the brief's command: `small_full`, `scale_subset_25k`, `scale_subset_200k`, threads 1, 4, 16, 48, seeds
+  0-2, 36 runs; pooled over threads and seeds; uwot and "before" from `PL_linux/quality/summary.json`):
+
+  | Dataset | Dims | Metric | uwot | Before | After | Change | Slack |
+  |---|---|---|---|---|---|---|---|
+  | small_full | 2D | neighborhood pres. | 0.2528 ± 0.0002 | 0.2529 | 0.2531 | +0.0001 | +0.0103 |
+  | small_full | 2D | label purity | 0.9958 ± 0.0001 | 0.9958 | 0.9958 | -0.0000 | +0.0099 |
+  | small_full | 2D | trustworthiness | 0.9639 ± 0.0002 | 0.9638 | 0.9638 | -0.0000 | +0.0099 |
+  | small_full | 3D | neighborhood pres. | 0.3639 ± 0.0003 | 0.3663 | 0.3653 | -0.0010 | +0.0114 |
+  | small_full | 3D | label purity | 0.9961 ± 0.0002 | 0.9961 | 0.9960 | -0.0001 | +0.0099 |
+  | small_full | 3D | trustworthiness | 0.9789 ± 0.0001 | 0.9790 | 0.9789 | -0.0000 | +0.0101 |
+  | 25k | 2D | neighborhood pres. | 0.1484 ± 0.0008 | 0.1484 | 0.1484 | -0.0000 | +0.0100 |
+  | 25k | 2D | label purity | 0.9939 ± 0.0002 | 0.9943 | 0.9943 | +0.0000 | +0.0104 |
+  | 25k | 2D | trustworthiness | 0.9741 ± 0.0001 | 0.9743 | 0.9743 | -0.0000 | +0.0101 |
+  | 25k | 3D | neighborhood pres. | 0.2373 ± 0.0006 | 0.2385 | 0.2388 | +0.0003 | +0.0115 |
+  | 25k | 3D | label purity | 0.9972 ± 0.0001 | 0.9972 | 0.9972 | -0.0000 | +0.0100 |
+  | 25k | 3D | trustworthiness | 0.9845 ± 0.0000 | 0.9846 | 0.9846 | +0.0000 | +0.0100 |
+  | 200k | 2D | neighborhood pres. | 0.0418 ± 0.0002 | 0.0422 | 0.0423 | +0.0000 | +0.0105 |
+  | 200k | 2D | label purity | 0.9600 ± 0.0002 | 0.9605 | 0.9605 | +0.0000 | +0.0106 |
+  | 200k | 2D | trustworthiness | 0.9483 ± 0.0001 | 0.9486 | 0.9486 | -0.0000 | +0.0103 |
+  | 200k | 3D | neighborhood pres. | 0.1084 ± 0.0004 | 0.1092 | 0.1091 | -0.0001 | +0.0107 |
+  | 200k | 3D | label purity | 0.9982 ± 0.0001 | 0.9981 | 0.9981 | -0.0000 | +0.0099 |
+  | 200k | 3D | trustworthiness | 0.9843 ± 0.0000 | 0.9843 | 0.9843 | -0.0000 | +0.0100 |
+
+  18 of 18 rows pass the PL.5 margin (0.01 in every row); the smallest slack is +0.0099, as before the change. Every
+  change is within ±0.0003 except small_full 3D neighborhood preservation, -0.0010: one seed (0.3639; seeds 0 and 1
+  give 0.3658 and 0.3663), about the row's seed standard deviation (0.0011), and still above uwot. Batch output is
+  bitwise equal across 1, 4, 16 and 48 threads in all 18 (dataset, seed, dimension) groups.
+- **Other checks.** `tumap` and `largevis` layouts are bitwise unchanged, in batch mode and in place (small_full, one
+  thread); `umap` in place keeps its label purity (0.9957 before, 0.9959 after). The probe's repeats give the same
+  bytes, and the Python path gives the C++ harness's bytes.
+- **Tests.** `ctest` in the build without uwot: 25 of 25 (`test_umap_layout`: 53 checks, U2(5) new; a mutant without
+  the cubic term fails it at $b = 16$). `pytest tests -q -m "not benchmark"`: 3257 passed, 25 skipped, 1 deselected,
+  1 xfailed, none failed. With `-Wall -Wextra -Wpedantic`, GCC 13 and Clang 18 give no diagnostic for `umap_layout.cpp`,
+  `umap_curve_fit.cpp`, `test_umap_layout.cpp` and `bench_umap_power.cpp`; the binding's two GCC warnings are in
+  `wp_utils.h` (unchanged) and come from compiling it without the build's `-fvisibility=hidden`.
+- **arm64 and Apple clang** (not testable here). The power uses standard C++17 only: `std::memcpy` of the float's bits,
+  integer shifts and masks, double arithmetic, `std::exp2` and `std::pow` in double for the tables, and no
+  over-aligned type (`std::make_shared` of an over-aligned type needs aligned `operator new`, which old macOS
+  deployment targets lack). Apple clang contracts the cubic into three fused multiply-adds (checked in the arm64
+  assembly that this machine's Clang 18 emits for `--target=arm64-apple-macos11`); the bound holds with and without
+  contraction (the check replays both). The double value moves by about $10^{-16}$ relative, and the tables may differ
+  in the last bit of a double between libms; either changes $Q$ only for values that close to a float rounding
+  boundary. So $Q$ is in practice the same on both platforms, where the float `powf` of Apple and glibc differed.
+  Determinism across threads does not depend on it. Whether the tables are faster than Apple's `powf`, which was as fast
+  as `exp2f`/`log2f` there, needs the macOS re-check.
+- **Deviation from the brief.** The polynomial candidate was fitted (Remez, scratch `rejected/umap_power_fit.py`,
+  `explore_degrees.py`, `debug_remez.py`, `coeffs.py`) and rejected at 49.0 s; the chosen method has no fitted
+  coefficients, so the core clone keeps the check of its bound (`tests/umap_power_check.py`) instead of a fit script.
+- **Left to the orchestrator.** The goldens of `layout_actionet` (and `colors_actionet`, computed from it) change for
+  `umap`. Text that calls the power exact or `std::pow`: `context/DECISIONS.md` (D24, "`approx_pow` is ignored: the
+  exact power is as fast"), this plan's "PL.6 defaults" (the `approx_pow` bullet), `PL_FIELD_TESTS.md` ("the power is
+  computed exactly, as fast"), `layout.py`'s `approx_pow` docstring ("always computes it exactly, as fast"), and
+  `RESULTS.md`. A macOS re-check: `bench_umap_power` and the one-thread probe against the float `std::pow`.
+- **Sources consulted.** Web: none. Nothing outside the two clean-room clones was read except the data below; every
+  search named allowed files only.
+  - **Brief:** the user's decision and the Linux check's black-box timings.
+  - **Project rules:** `AGENTS.md`; `context/{AGENT_PLAYBOOK, PROJECT_CONTEXT, MAINTAINER_NOTES}.md`;
+    `context/DECISIONS.md` (the headings; lines 1509-1558, "A second layout engine beside uwot"; lines 1910-2150,
+    "Third-party code is changed only through patch files" to the start of "Const input contracts of core entry
+    points", which covers "Portable build defaults", "Thread count follows the OpenMP runtime" and the first three
+    subsections of "Parallel execution and the Python/C++ boundary"; lines 2427-2433, "Agent behavior").
+    `DOCSTRING_STYLE.md` was not needed (no public docstring changed).
+  - **Plans:** this plan and `PL_umap_layout_spec.md` (all of both); `linux_mkl/PL_LINUX_RESULTS.md`;
+    `git log --oneline` of the spec (revision 4's commits); greps for the power and `approx_pow` over the clean room,
+    with the matching lines of `src/libactionet/TODO.md`, `RESULTS.md`, `X_decisions_docs_r_coordination.md`,
+    `PL_FIELD_TESTS.md`, `context/DECISIONS.md` and `context/MAINTAINER_NOTES.md`.
+  - **Check results** (`tests/benchmark_results/core_cleanup/PL_linux/`, uwot as black-box numbers only):
+    `quality/summary.md` and `quality/summary.json` (its `pooled`, `gate` and `determinism` entries), `speed_probe.txt`,
+    `scripts/speed_probe.py`, a grep of `README.md`.
+  - **libactionet:** `include/visualization/umap_layout.hpp`; `src/visualization/{umap_layout.cpp, _umap_engine.hpp,
+    _umap_gradients.hpp, _umap_optimizers.hpp, _umap_rng.hpp, umap_curve_fit.hpp, umap_curve_fit.cpp}`;
+    `tests/test_umap_layout.cpp` (lines 1-420, and a grep); `tests/CMakeLists.txt`; `tests/test_common.hpp` (`report`,
+    by grep); `include/core/views.hpp` (lines 95-124, and a grep); `context/DECISIONS.md` (lines 695-710, and a grep);
+    `git sparse-checkout list`; `compile_commands.json` of `build-nouwot` and of the Python build (compile flags).
+  - **actionet-python:** `src/actionet/bindings/wp_layout_umap.cpp`; `src/actionet/visualization/_layout_actionet.py`;
+    `layout.py` (lines 100-139, and a grep); `tests/test_layout_network.py` (lines 595-638, and a grep);
+    `tests/benchmark_layout_quality.py` (`--help`; lines 370-435 and 1425-1505; greps); `cleanroom_env.sh`; the
+    editable install's `_editable_skbc_actionet.pth` and `_editable_skbc_actionet.py` (lines 700-775), to load the
+    "before" build with `PYTHONPATH` and a `sitecustomize.py` in scratch.
+  - **Data:** `/data/actionet_pl_check/work/pl_cache/{small_full, scale_subset_25k, scale_subset_200k}/` (copied to
+    scratch, read from the copies); the benchmark reads the size of `/data/actionet_benchmark/*.h5ad` to validate its
+    cache; `pytest` reads `data/test_adata.h5ad`, a link to `/data/adatas/test_adata.h5ad`.
+  - **git:** `status`, `log --oneline`, `diff` of the own changes, `show --stat` of the own commit, and the commits.
