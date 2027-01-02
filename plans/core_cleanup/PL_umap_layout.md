@@ -5,7 +5,9 @@
 closes Stage 2 ([PL_FIELD_TESTS.md](PL_FIELD_TESTS.md)). Stage 3 ran on `core-cleanup/pl7-uwot-removal` in both
 repos: every uwot and pcg file and their glue are deleted, `layout_network` and `run_actionet` have one
 engine with no selector, the uwot-only arguments are removed without a deprecation period, and both
-repos ship `THIRD_PARTY_NOTICES.md` ("Stage 3" and "Results"). `actionet-r`'s adoption is a separate
+repos ship `THIRD_PARTY_NOTICES.md` ("Stage 3" and "Results"). **Merged into `dev-core-cleanup`** in both
+repos, with the submodule bumped, and pushed (user, 2027-01-02; libactionet `7853407`, parent `c860920`); CI passed
+(11 of 11 jobs). PL is complete in these two repos. `actionet-r`'s adoption is a separate
 follow-up (item `r-adoption` of the program plan). The sections below Stage 3 keep the history of
 Stages 1 and 2; where they say uwot "stays", that held until Stage 3.
 
@@ -47,7 +49,7 @@ Line numbers below were taken at parent `2c7c20d` and libactionet `ccd4325`. Re-
 | 0 | D17 (oriented color SVD) and D15 (pip-h5py CI leg) | own topic branches into `dev-core-cleanup` | merged there; the feature branch picks them up |
 | 1 | The new engine, opt-in: PL.1-PL.6 | `feature/umap-layout` | the PL.5 gate and your sign-off for internal use |
 | 2 | Field testing | `dev-core-cleanup`, installs for internal users | your sign-off to remove uwot (**given 2027-01-01; closed**) |
-| 3 | Removal of uwot and licensing: PL.7 | `core-cleanup/pl7-uwot-removal` in both repos, from `dev-core-cleanup` | merge into `dev-core-cleanup` (**done on the branch**; R adoption is a separate follow-up) |
+| 3 | Removal of uwot and licensing: PL.7 | `core-cleanup/pl7-uwot-removal` in both repos, from `dev-core-cleanup` | merge into `dev-core-cleanup` (**done, 2027-01-02**; R adoption is a separate follow-up) |
 
 ## Goal
 
@@ -230,6 +232,10 @@ The implementer records every source it consulted in "Results". If it used umap-
 credits it (BSD-3) in `THIRD_PARTY_NOTICES.md`.
 
 ## Working setup
+
+Stages 1 and 2 (historical): the worktrees and the clone below were removed on 2027-01-02, with their local
+branches, after every commit on them had reached `dev-core-cleanup` (`PL_reference` there is byte-identical to
+`feature/umap-layout-ref`). Stage 3 ran in the main checkout.
 
 The main checkout stays on whatever branch the user works on. All PL work happens in siblings of it,
 each with its own `.venv` (Python 3.14, the main venv's packages, `pip install --no-deps -e .`).
@@ -676,7 +682,8 @@ selector that defaults to `"actionet"`, a `layoutNetwork` forwarder and the R ad
   and `license-files`, with `scikit-build-core>=0.11.0` (its first release with PEP 639) and without the
   `License ::` classifier, which scikit-build-core rejects beside an SPDX expression.
 - The final `DECISIONS.md` entry, "UMAP layout implemented in libactionet", in both repos. Then merge
-  into `dev-core-cleanup` in both repos and bump the submodule, each with the user's approval.
+  into `dev-core-cleanup` in both repos and bump the submodule, each with the user's approval (**done,
+  2027-01-02**).
 
 ---
 
@@ -773,6 +780,11 @@ layout engine"; the evidence is under
   license files and no uwot or pcg file.
 - **Suites:** Python 3,257 passed, 6 skipped, 1 xfailed; `tests/core_cleanup` 23 passed, 1 xfailed; ctest 25 of 25;
   `vendor.py check` and `mkdocs build --strict` pass.
+- **Merged** (user, 2027-01-02): fast-forward of `dev-core-cleanup` in libactionet (`59998ec..7853407`) and the parent
+  (`2e77f24..c860920`, with the submodule at `7853407`), both pushed with `core-cleanup/pl7-uwot-removal`. CI on
+  `dev-core-cleanup` passed, 11 of 11 jobs (Python 3.12 and 3.14, the three backed-I/O engines, the oldest anndata,
+  pip h5py, the C++ tests with and without HDF5, the vendored-code check). The PL worktrees and the clean-room
+  clone are removed.
 
 ### PL.3/PL.4 implementer: sources consulted
 
