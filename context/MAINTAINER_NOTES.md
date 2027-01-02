@@ -397,3 +397,46 @@ started.
   50. When its initial coordinates have only two columns, the third column of the 3D layout's
   start is seeded N(0, 1e-4) noise instead of zeros.
 - `layout_network(verbose=False)` prints nothing; it printed "Optimization finished".
+- `compute_node_colors` refuses a backed view or a read-only backed file (with auto-persist on)
+  before it computes, with the message of the other functions; a read-only file got the colors in
+  memory and then raised, and a view raised anndata's error after an `ImplicitModificationWarning`.
+- `plot_feature_expression` and `plot_feature_expression_raster` always draw a gradient; integer
+  values (such as counts with `method="none"`) were drawn as categories.
+- `plot_umap_interactive` raises ValueError, not KeyError, when a `hover_text` column is not in
+  `adata.obs`.
+- `plot_qc_violin_raster` and `plot_mito_violin_raster` draw a line for a group whose values are all
+  equal (they raised `numpy.linalg.LinAlgError`), and nothing for a group without finite values
+  (they drew a line at a wrong height).
+- `plot_qc_violin` and `plot_qc_violin_raster` raise ValueError, not TypeError, for `keys` given as
+  a list of numbers; pass values as an array or Series.
+- `find_markers`, `compute_feature_specificity` and `annotate_clusters`: in a nullable integer
+  column or a categorical of integers, missing values and negative integers count for no group, and
+  group names stay integers; `-1` was a group, and the names were floats (`-1.0, 0.0, ...`).
+  `annotate_archetypes(labels=...)` keeps integer names for such columns too.
+- `compute_network_centrality` (local algorithms) and `compute_archetype_centrality`: cells with a
+  negative integer label get `0`, with the warning of missing labels, instead of forming a group.
+- `find_markers` accepts `labels_use` with `specificity_key` and returns those columns of the stored
+  scores; it raises ValueError for a `return_type` other than `"dataframe"` or `"dict"`, and checks
+  `result` before it computes.
+- The backed-view error of `find_markers`, `annotate_clusters` and `annotate_archetypes` names
+  `compute_feature_specificity` or `compute_archetype_feature_specificity`, not a private function.
+- `reduce_kernel_from_svd` names itself and `svd_result` in its warning and errors; they named
+  `reduce_kernel` and `precomputed_svd`.
+- An SVD that does not fit the matrix (`svd_result` of `reduce_kernel_from_svd`, `precomputed_svd`
+  of `reduce_kernel`) raises a ValueError that names the argument and the expected shapes; it raised
+  the core's message, naming `applyKernelPostSVD`, or a RuntimeError for 2-D singular values.
+- `checkpoint_backed(validate=True)`: a failed check raises a `ValueError` subclass
+  (`actionet.io.anndata_io.ValidationError`), so `except ValueError` catches it; it was a plain
+  `Exception`.
+- `normalize_anndata`: a `dtype_out` that is not a dtype (such as `"foo"`) raises ValueError, not
+  TypeError.
+- `estimate_batch_groups` and `build_batch_design` with `key_added` refuse a backed view or a
+  read-only backed file with ValueError before they compute; they failed after kNN and Leiden, or
+  after building the design.
+- `correct_basal_expression` deletes `obs[f"{corrected_key}_groups"]` that a grouped
+  `correct_batch_effect` left under the same key.
+- `guide_call_gmm` checks `method`, and with `method="quantile"` `bg_quantile` and `fg_quantile`,
+  before it fits, also when both thresholds are given (`method="bad"` with both thresholds passed);
+  `threshold_scale` is checked before the input is opened.
+- `anndata_to_matrix(transpose=True)` raises ValueError, not AttributeError, for the `X` of a backed
+  object that is not a view.

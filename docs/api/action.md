@@ -1,6 +1,7 @@
 # ACTION
 
-Archetypal analysis of a reduction: archetypes, cell assignments and the steps behind them.
+Archetypal analysis of a reduction (archetypes, cell assignments and the steps behind them),
+and label propagation and archetype centrality on the cell network.
 
 <!-- api-summary -->
 

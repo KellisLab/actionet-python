@@ -83,10 +83,8 @@ def run_action(
         - `adata.uns["action_params"]`: the parameters of the run, among them `k_max_effective`
           (the `k_max` used) and the numbers of archetypes, `n_stacked` and `n_merged`.
 
-        The keys do not depend on `reduction_key`. A reduction record that other versions, or the
-        R package, left in `uns["action_params"]` is first moved to
-        `uns["action_reduction_params"]`. For a backed `adata` the results are also saved to its
-        file, unless [`set_auto_persist`][actionet.set_auto_persist] is off.
+        The keys do not depend on `reduction_key`. For a backed `adata` the results are also saved
+        to its file, unless [`set_auto_persist`][actionet.set_auto_persist] is off.
 
     Raises
     ------

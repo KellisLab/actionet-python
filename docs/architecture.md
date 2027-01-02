@@ -13,7 +13,7 @@ flowchart TD
     PyAPI["Python public API<br/>(actionet.*, this docs site)"]
     Pybind["pybind11 wrappers<br/>(actionet._core, wp_*.cpp)"]
     LibAN["libactionet<br/>(C++ core, algorithms)"]
-    Deps["BLAS / LAPACK / HDF5 / OpenMP<br/>(optional CUDA)"]
+    Deps["BLAS / LAPACK / HDF5 / OpenMP"]
 
     User --> AnnData
     User --> PyAPI
@@ -74,5 +74,6 @@ are deferred. See
 for the Python-side roadmap,
 [`plans/GPU_BACKED_SVD_AGENT_LAUNCHPAD.md`](https://github.com/KellisLab/actionet-python/blob/dev/plans/GPU_BACKED_SVD_AGENT_LAUNCHPAD.md)
 for the GPU-backed SVD launchpad, and
-[`src/libactionet/plans/GPU_BACKEND_PLAN.md`](https://github.com/KellisLab/actionet-python/blob/dev/src/libactionet/plans/GPU_BACKEND_PLAN.md)
+[`plans/GPU_BACKEND_PLAN.md`](https://github.com/KellisLab/libactionet/blob/main/plans/GPU_BACKEND_PLAN.md)
+in `libactionet`
 for the C++/build-side plan.

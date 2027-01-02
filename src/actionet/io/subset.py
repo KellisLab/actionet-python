@@ -178,8 +178,9 @@ def subset_backed_inplace(
     """Subset a backed `adata` in place, rewriting its file.
 
     The file is rewritten with the selected cells and genes, in the order given, and `adata`
-    becomes the subset. [`subset_anndata`][actionet.subset_anndata] does the same for backed and
-    in-memory objects, and can write the subset to another file.
+    becomes the subset. Nothing is written if the selection keeps every cell and gene in order,
+    unless `adata` is a view. [`subset_anndata`][actionet.subset_anndata] does the same for
+    backed and in-memory objects, and can write the subset to another file.
 
     Parameters
     ----------

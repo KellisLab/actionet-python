@@ -90,9 +90,8 @@ def aggregate_matrix(
         `1` aggregates columns (the result is rows x groups), `0` aggregates rows (groups x
         columns).
     method : str
-        One of `"sum"`, `"mean"` or `"var"`.
-        Statistic of each group. `"var"` is the sample variance (`ddof=1`), `0` for a group of
-        one.
+        Statistic of each group: `"sum"`, `"mean"` or `"var"` (the sample variance, `ddof=1`,
+        `0` for a group of one).
     return_sparse : bool
         Return a [`csr_matrix`][scipy.sparse.csr_matrix] if `X` is sparse. Ignored for a dense
         `X`.
@@ -267,9 +266,8 @@ def aggregate_anndata(
     Raises
     ------
     ValueError
-        If `func` holds an unknown statistic, `axis` is not `0` or `1`, or a `by` column has
-        missing values; if a column of `by` is
-        missing, or `layer` is not in `adata.layers`.
+        If `func` holds an unknown statistic or `axis` is not `0` or `1`; if a column of `by` is
+        missing or has missing values, or `layer` is not in `adata.layers`.
 
     Warns
     -----

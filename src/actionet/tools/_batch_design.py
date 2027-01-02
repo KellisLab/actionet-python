@@ -14,6 +14,7 @@ from anndata import AnnData
 from .. import _core
 from .._warnings import warn
 from ..io.persist import persist_updates
+from .anndata import require_copyable
 
 # Matches kRankRelTol in libactionet utils_decomp.hpp.
 _RANK_REL_TOL = 1e-10
@@ -277,7 +278,8 @@ def estimate_batch_groups(
     ------
     ValueError
         If `adata.obsm` has no `reduction_key`, or `distance_metric="jsd"` and the reduction has
-        negative values.
+        negative values; if `key_added` is given and `adata` is a view of a backed object, or a
+        backed `adata` was opened read-only.
 
     See Also
     --------
@@ -292,6 +294,8 @@ def estimate_batch_groups(
     from ..network.build import _build_network_matrix
     from ..network.cluster import _leiden_membership
 
+    if key_added is not None:
+        require_copyable(adata, True, "estimate_batch_groups")
     if reduction_key not in adata.obsm:
         raise ValueError(f"Reduction '{reduction_key}' not found. Run reduce_kernel first.")
     embedding = np.asarray(adata.obsm[reduction_key])
@@ -555,7 +559,9 @@ def build_batch_design(
     ------
     ValueError
         If `adata.obsm` has no `reduction_key`; if a column of labels is missing, a cell has no
-        label or there are fewer than two batches; if every group is dominated by one batch.
+        label or there are fewer than two batches; if every group is dominated by one batch; if
+        `key_added` is given and `adata` is a view of a backed object, or a backed `adata` was
+        opened read-only.
 
     Warns
     -----
@@ -572,6 +578,8 @@ def build_batch_design(
     - [`estimate_batch_groups`][actionet.estimate_batch_groups]: Estimate groups of cells for
       `groups="auto"`.
     """
+    if key_added is not None:
+        require_copyable(adata, True, "build_batch_design")
     design, info = _batch_design(
         adata,
         batch_key,

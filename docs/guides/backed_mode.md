@@ -204,8 +204,8 @@ except an.io.BackedFileLockError:
     ...  # another process is writing the file; try again later
 ```
 
-Operators are created only by the library (`open_backed_operator_for`,
-`_core.create_backed_operator`); the operator classes have no constructor.
+Operators are created only by the library, for example by `open_backed_operator_for`;
+the operator classes have no constructor.
 A closed operator raises `ValueError` ("operator is closed") when used.
 
 ### Opening an operator yourself
@@ -241,8 +241,8 @@ inside HDF5 together. The computation between the reads still runs in parallel.
 - With two libhdf5 copies, each copy is serialized on its own, and
   `HDF5RuntimeWarning` is emitted once.
 - One native operator is used by one thread at a time. The public functions
-  open their own operator per call, so this only matters for code that calls
-  `_core` directly.
+  open their own operator per call, so this only matters for an operator that
+  you open yourself with `open_backed_operator_for`.
 
 ## Keeping the matrix in memory during a solve
 

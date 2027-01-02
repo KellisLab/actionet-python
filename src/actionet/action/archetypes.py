@@ -154,6 +154,9 @@ def decompose_action(
         - `"H_stacked"`: the `H` of all k one above the other, archetypes x cells: the transpose
           of `adata.obsm["H_stacked"]` of `run_action`.
 
+        `"selected_cols"`, `"C"` and `"H"` are lists with one entry per k from `"k_min"` to
+        `"k_max"`.
+
     Raises
     ------
     ValueError
@@ -470,18 +473,20 @@ def run_label_propagation(
 
     Returns
     -------
-    AnnData, numpy.ndarray or None
+    AnnData or numpy.ndarray or None
         With `return_raw=True`, or for a network `X`, the propagated labels, one per cell, with
         the values of `initial_labels`; a cell that receives no label keeps its value. Otherwise
         they are written to `X.obs[key_added]`, and a copy is returned if `inplace=False`,
-        otherwise `None`. For a backed `X` the results are also saved to its file, unless [`set_auto_persist`][actionet.set_auto_persist] is off.
+        otherwise `None`. For a backed `X` the results are also saved to its file, unless
+        [`set_auto_persist`][actionet.set_auto_persist] is off.
 
     Raises
     ------
     ValueError
         If `X.obsp` has no `network_key`, or `X.obs` no column `initial_labels`; if the number of
-        labels is not the number of cells, or no cell has a label; if `X` is a view of a backed object, or a backed `X`
-        was opened read-only; if `inplace=False` for a backed `X`.
+        labels is not the number of cells, or no cell has a label; unless `return_raw=True`, if
+        `X` is a view of a backed object, or a backed `X` was opened read-only, or
+        `inplace=False` for a backed `X`.
 
     See Also
     --------
@@ -551,7 +556,8 @@ def compute_archetype_centrality(
         Cells x genes, in memory or backed.
     assignments : str or array_like
         Archetype of each cell: a column of `adata.obs`, such as `"assigned_archetype"` from
-        [`run_action`][actionet.run_action], or one label per cell.
+        [`run_action`][actionet.run_action], or one label per cell. Cells without an assignment
+        (a missing value or a negative integer) get `0`.
     network_key : str
         Key of the cell network in `adata.obsp`, from [`build_network`][actionet.build_network].
     key_added : str
@@ -576,7 +582,7 @@ def compute_archetype_centrality(
     Warns
     -----
     UserWarning
-        If some cells have no assignment (NaN or `None`); their centrality is 0.
+        If some cells have no assignment.
 
     See Also
     --------

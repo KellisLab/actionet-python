@@ -78,10 +78,12 @@ p = an.plot_umap(adata)  # 2D layout, cells colored by their position in the 3D 
 | `uns["action_params"]` | `run_action` | Parameters of the ACTION run |
 | `obsp["actionet"]` | `build_network` | Network of cells, cells x cells (sparse, symmetric) |
 | `obsm["umap_2d_actionet"]` | `layout_network` | 2D layout, cells x 2 |
+| `uns["umap_2d_actionet_params"]` | `layout_network` | Parameters of the layout |
 | `varm["specificity_profile"]`, `varm["specificity_upper"]`, `varm["specificity_lower"]` | `compute_feature_specificity` | Mean expression per archetype, and the upper- and lower-tail specificity of every gene, genes x archetypes |
 | `obs["node_centrality"]` | `run_actionet` | Centrality of every cell within its archetype |
 | `obsm["archetype_footprint"]` | `run_actionet` | `H_merged` smoothed over the network |
 | `obsm["umap_2d_actionet"]`, `obsm["umap_3d_actionet"]` | `run_actionet` | 2D and 3D layouts (3D with `layout_3d=True`, the default) |
+| `uns["umap_2d_actionet_params"]`, `uns["umap_3d_actionet_params"]` | `run_actionet` | Parameters of the layouts |
 | `obsm["colors_actionet"]` | `run_actionet` | RGB color of every cell, from the 3D layout |
 
 Some names follow parameters: `key_added` of `reduce_kernel` (`"action"`), `network_key`

@@ -1,6 +1,6 @@
 # Preprocessing
 
-Import, filter, subset and normalize `AnnData` objects, in memory or backed.
+Import, filter, subset, normalize and decompress `AnnData` objects, in memory or backed.
 
 <!-- api-summary -->
 

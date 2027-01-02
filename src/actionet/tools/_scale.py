@@ -17,8 +17,7 @@ def l1_norm_scale(
     X : np.ndarray or sp.spmatrix
         Input matrix (dense or sparse).
     axis : int
-        One of `0` or `1`.
-        Axis to normalize (0=columns, 1=rows).
+        Axis to normalize: `0` (columns) or `1` (rows).
 
     Returns
     -------

@@ -39,6 +39,18 @@ Fixed, except for what is listed here. Minor open items are in
 * 64 ruff findings in `src/actionet` that have no safe automatic fix (mostly broad `except`,
   closures in loops and style).
 * PerturbseqPipeline: `plans/PERTURBSEQ_PIPELINE_UPDATES.md`
+* Docs tooling: Material for MkDocs reaches end of life on 2027-05-05 (critical fixes and security
+  updates until then; `mkdocs build` prints the notice). Move the site before then, to Zensical,
+  its successor from the same team, which reads an existing `mkdocs.yml`
+  (<https://zensical.org/docs/compatibility/mkdocs/migration/>), or to another tool. Check first
+  that it runs mkdocstrings (with griffe, the NumPy style and the inventories), autorefs and the
+  hooks in `docs/hooks/` (MkDocs hook events; they run the docstring checker and link
+  `BackedFileLockError`), and that `--strict` still fails on warnings; then update the `docs`
+  dependency group, `mkdocs.yml`, `.github/workflows/docs.yml` and the "Docs site and docstrings"
+  decision in `context/DECISIONS.md`. MkDocs itself stays below 2, which drops plugins.
+* Docs review (`plans/DOCS_REVIEW_FINDINGS.md`): fixed, except the label propagation progress
+  print, which needs a newline in libactionet (`src/network/label_propagation.cpp`), and the minor
+  items listed under "Status" there.
 * Docs, deferred by the user
   * `CHANGELOG.md`: the entries wait in `context/MAINTAINER_NOTES.md`, "For the future changelog".
   * Guides and tutorials: `docs/guides/backed_mode.md` is long and keeps timings of one machine;

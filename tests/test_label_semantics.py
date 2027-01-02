@@ -147,8 +147,13 @@ def test_find_markers_refuses_specificity_of_other_labels():
         an.find_markers(adata, "two", specificity_key="specificity")
     with pytest.raises(ValueError, match="Pre-computed specificity not found"):
         an.find_markers(adata, "group", specificity_key="nope")
-    with pytest.raises(ValueError, match="labels_use"):
-        an.find_markers(adata, "group", labels_use=["g0"], specificity_key="specificity")
+    # labels_use selects columns of the stored specificity: each group's scores are its own.
+    full = an.find_markers(adata, "group", specificity_key="specificity", result="scores")
+    some = an.find_markers(
+        adata, "group", labels_use=["g0"], specificity_key="specificity", result="scores"
+    )
+    assert list(some.columns) == ["g0"]
+    np.testing.assert_array_equal(some["g0"].to_numpy(), full["g0"].to_numpy())
 
 
 def test_signed_markers():

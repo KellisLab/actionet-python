@@ -145,11 +145,9 @@ def build_network(
     Raises
     ------
     ValueError
-        If `adata.obsm` has no `obsm_key`, or it holds NaN or infinite values; if `adata` is a
-        view of a backed object, or a backed `adata` was opened read-only; if `inplace=False`
-        for a backed `adata`.
-    RuntimeError
-        For an unknown `algorithm` or `distance_metric`.
+        If `adata.obsm` has no `obsm_key`, or it holds NaN or infinite values; for an unknown
+        `algorithm` or `distance_metric`; if `adata` is a view of a backed object, or a backed
+        `adata` was opened read-only; if `inplace=False` for a backed `adata`.
 
     See Also
     --------
@@ -163,8 +161,8 @@ def build_network(
     With several threads, the search index depends on the order in which the threads add cells,
     so a few edges can differ between runs on the same input; `deterministic=True` avoids that.
     Networks can still differ slightly between machines: the `"jsd"` distance uses the widest
-    SIMD instructions of the CPU (`build_info()["simd"]["jsd"]`), and the index draws random
-    numbers from the C++ standard library.
+    SIMD instructions of the CPU ([`build_info()`][actionet.build_info]`["simd"]["jsd"]`), and
+    the index draws random numbers from the C++ standard library.
 
     Examples
     --------

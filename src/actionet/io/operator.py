@@ -316,8 +316,8 @@ def open_backed_operator_for(
         File to read instead of that of `adata`, such as a decompressed copy of it. `None` uses
         `adata.filename`.
     io_target_chunk_bytes : int or None
-        Target size in bytes of a block in memory. `None` or `0` chooses it from `chunk_size`
-        and the matrix.
+        Target size in bytes of a block in memory. `None` or `0` chooses it from
+        `backed_chunk_size` and the matrix.
     n_threads : int or None
         Number of threads of the operator. `None` or `0` uses all OpenMP threads.
     retry_attempts : int
@@ -361,7 +361,9 @@ def open_backed_operator_for(
     Examples
     --------
     >>> from actionet.io import open_backed_operator_for
-    >>> with open_backed_operator_for(adata, layer=None, context="example", backed_chunk_size=8192) as op:
+    >>> with open_backed_operator_for(
+    ...     adata, layer=None, context="example", backed_chunk_size=8192
+    ... ) as op:
     ...     print(op.shape, op.normal_matmat_is_fused)
     """
     # The preamble of every backed-operator call site: reject views, resolve the HDF5 group of

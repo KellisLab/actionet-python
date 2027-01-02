@@ -15,15 +15,17 @@ from ..io.persist import persist_updates
 def _encode_labels(raw_labels, n_cells: int) -> tuple[np.ndarray, np.ndarray, int]:
     """Encode labels as dense group codes ``0..n_groups-1``.
 
-    Cells with a missing label get the sentinel code ``n_groups``. Returns
-    ``(assignments, missing_mask, n_groups)``.
+    Cells without a label (a missing value or a negative integer) get the sentinel code
+    ``n_groups``. Returns ``(assignments, missing_mask, n_groups)``.
     """
+    from ..tools.anndata import unlabeled_mask
+
     if len(raw_labels) != n_cells:
         raise ValueError(
             f"`labels` has {len(raw_labels)} entries but the network has {n_cells} nodes."
         )
     codes = np.asarray(pd.Categorical(raw_labels).codes)
-    missing = codes < 0
+    missing = unlabeled_mask(raw_labels)
     used_codes, dense_codes = np.unique(codes[~missing], return_inverse=True)
     n_groups = int(used_codes.size)
     assignments = np.full(n_cells, n_groups, dtype=np.int32)
@@ -31,8 +33,8 @@ def _encode_labels(raw_labels, n_cells: int) -> tuple[np.ndarray, np.ndarray, in
     n_missing = int(missing.sum())
     if n_missing:
         warn(
-            f"{n_missing} of {n_cells} cells have a missing label; they get centrality 0 "
-            "and are excluded from every label group.",
+            f"{n_missing} of {n_cells} cells have a missing label or a negative integer as label; "
+            "they get centrality 0 and are excluded from every label group.",
             UserWarning,
         )
     return assignments, missing, n_groups
@@ -59,13 +61,13 @@ def compute_network_centrality(
         Cells x genes with the network in `X.obsp[network_key]`, in memory or backed; or the
         network itself, cells x cells, in which case the scores are returned.
     algorithm : str
-        One of `"coreness"`, `"pagerank"`, `"local_coreness"` or `"local_pagerank"`.
-        Centrality. `"coreness"`: the k-core number of the cell, from the edges without their
-        weights. `"pagerank"`: PageRank with the network normalized by column sums; the scores
-        sum to 1. The local versions score the cells within each group of `labels` (see Notes).
+        Centrality: `"coreness"`, `"pagerank"`, `"local_coreness"` or `"local_pagerank"`.
+        `"coreness"`: the k-core number of the cell, from the edges without their weights.
+        `"pagerank"`: PageRank with the network normalized by column sums; the scores sum to 1.
+        The local versions score the cells within each group of `labels` (see Notes).
     labels : str or numpy.ndarray or None
         Local algorithms only: groups of the cells, a column of `X.obs` or an array with one
-        label per cell. Cells with a missing label get `0`.
+        label per cell. Cells without a label (a missing value or a negative integer) get `0`.
     alpha : float
         PageRank only: damping factor, clipped to [0, 0.99]; the restart probability is
         `1 - alpha`.
@@ -88,7 +90,7 @@ def compute_network_centrality(
 
     Returns
     -------
-    AnnData, numpy.ndarray or None
+    AnnData or numpy.ndarray or None
         The scores, one per cell (int32 for `"coreness"`, float64 otherwise), if `X` is a matrix
         or `return_raw=True`; a copy with the results if `inplace=False`; otherwise `None`.
         Results are written to:
@@ -102,13 +104,13 @@ def compute_network_centrality(
     ------
     ValueError
         For an unknown `algorithm`, or a local algorithm without `labels`; if `X.obsp` has no
-        `network_key` or `X.obs` no `labels`; if `X` is a view of a backed object, or a backed
-        `X` was opened read-only; if `inplace=False` for a backed `X`.
+        `network_key` or `X.obs` no `labels`; unless `return_raw=True`, if `X` is a view of a
+        backed object, or a backed `X` was opened read-only, or `inplace=False` for a backed `X`.
 
     Warns
     -----
     UserWarning
-        If some cells have a missing label (local algorithms).
+        If some cells have no label (local algorithms).
 
     See Also
     --------
@@ -162,6 +164,10 @@ def compute_network_centrality(
             if labels not in X.obs:
                 raise ValueError(f"Labels column '{labels}' not found in adata.obs.")
             raw_labels = X.obs[labels].values
+        elif isinstance(labels, pd.api.extensions.ExtensionArray):
+            raw_labels = labels
+        elif isinstance(labels, (pd.Series, pd.Index)):
+            raw_labels = labels.array  # numpy would make nullable integers floats
         else:
             raw_labels = label_array(labels)
         if algorithm in ("local_coreness", "local_pagerank"):

@@ -77,8 +77,10 @@ mkdocs serve                 # http://127.0.0.1:8000; CI runs `mkdocs build --st
 
 ## License and related repositories
 
-MIT ([LICENSE](LICENSE)). The C++ core is [`libactionet`](https://github.com/KellisLab/libactionet);
-the R front-end is [`actionet-r`](https://github.com/KellisLab/actionet-r).
+MIT ([LICENSE](LICENSE)). The compiled extension includes third-party code under its own
+licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The C++ core is
+[`libactionet`](https://github.com/KellisLab/libactionet); the R front-end is
+[`actionet-r`](https://github.com/KellisLab/actionet-r).
 
 If you use ACTIONet, please cite:
 

@@ -1,6 +1,7 @@
 # Decomposition
 
-Kernel reduction and truncated SVD, the input of ACTION.
+Kernel reduction, the input of ACTION; truncated SVD; and smoothing of a reduction over the
+cell network.
 
 <!-- api-summary -->
 

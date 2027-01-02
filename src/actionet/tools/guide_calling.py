@@ -492,7 +492,8 @@ def derive_guide_thresholds(
     Raises
     ------
     ValueError
-        For an unknown `method` or `output_scale`, or a quantile outside `(0, 1)`.
+        For an unknown `method` or `output_scale`, or with `method="quantile"` a quantile
+        outside `(0, 1)`.
 
     See Also
     --------
@@ -714,8 +715,8 @@ def guide_call_gmm(
         `log10(1 + count)` with `apply_log10p1=True`.
     result_mode : str
         Whether the result includes the fit (`"fits"`): `"full"` always, fitting also with given
-        thresholds; `"simple"` only with `return_fits=True`; `"auto"` when the thresholds were
-        derived from it, or with `return_fits=True`.
+        thresholds; `"simple"` only with `return_fits=True`; `"auto"` unless both thresholds are
+        given, and always with `return_fits=True`.
     return_fits : bool
         Include the fit in the result, fitting also with given thresholds.
     min_points : int
@@ -753,21 +754,22 @@ def guide_call_gmm(
           no calls.
         - `"thresholds"`: a `pandas.DataFrame` of the thresholds in counts, indexed by guide,
           with the columns of [`derive_guide_thresholds`][actionet.derive_guide_thresholds], or
-          `"background"` and `"foreground"` if thresholds are given.
+          `"background"` and `"foreground"` if any threshold is given.
         - `"threshold_arrays"`: the thresholds in counts, as arrays `"background"` and
           `"foreground"`.
         - `"metadata"`: the settings of the run, among them `threshold_method` (`"explicit"` if
-          both thresholds are given), `fit_performed`, and `result_mode`, where `"auto"` is reported as
-          `"full"` if the result includes the fit and `"simple"` otherwise.
+          both thresholds are given), `fit_performed`, and `result_mode`, where `"auto"` is
+          reported as `"full"` if the result includes the fit and `"simple"` otherwise.
         - `"fits"`: the fit, as [`fit_guides_gmm`][actionet.fit_guides_gmm] returns it, if
           `result_mode` and `return_fits` include it.
 
     Raises
     ------
     ValueError
-        For an unknown `method`, `threshold_scale` or `result_mode`, or a quantile outside `(0, 1)`;
-        if `guide_names` or a threshold array does not have one value per guide; if `X` is a view of
-        a backed object; if `layer` is not in `X.layers`.
+        For an unknown `method`, `threshold_scale` or `result_mode`, or with `method="quantile"` a
+        quantile outside `(0, 1)`, even if both thresholds are given; if `guide_names` or a
+        threshold array does not have one value per guide; if `X` is a view of a backed object;
+        if `layer` is not in `X.layers`.
 
     See Also
     --------
@@ -784,6 +786,15 @@ def guide_call_gmm(
     mode = str(result_mode).lower()
     if mode not in {"auto", "full", "simple"}:
         raise ValueError("result_mode must be one of {'auto', 'full', 'simple'}")
+    if threshold_scale not in ("raw", "transformed"):
+        raise ValueError("threshold_scale must be 'raw' or 'transformed'")
+    # Checked before the fit, and also when both thresholds are given and no threshold is derived.
+    if method not in ("quantile", "equal_density", "valley"):
+        raise ValueError("method must be one of {'quantile', 'equal_density', 'valley'}")
+    if method == "quantile":
+        for name, q in (("bg_quantile", bg_quantile), ("fg_quantile", fg_quantile)):
+            if not 0.0 < float(q) < 1.0:
+                raise ValueError(f"{name} must be in (0, 1)")
 
     resolved = _resolve_input(
         X,
@@ -801,8 +812,6 @@ def guide_call_gmm(
         fg_raw: np.ndarray | None = None
         threshold_table: pd.DataFrame | None = None
 
-        if threshold_scale not in ("raw", "transformed"):
-            raise ValueError("threshold_scale must be 'raw' or 'transformed'")
         given_raw: dict[str, np.ndarray] = {}
         for kind, values in given.items():
             if values is None:

@@ -13,9 +13,9 @@ from .._warnings import warn
 from ..io.lazy_transform import LazyTransform, _validate_lazy_transform
 from ..io.matrix_source import MatrixSource, read_columns
 from ..io.operator import open_backed_operator_for
-from ..tools.anndata import as_plain_labels, label_array, unlabeled_mask
 from .specificity import (
     _cluster_names_for_specificity_labels,
+    _specificity_groups,
     compute_archetype_feature_specificity,
     compute_feature_specificity,
 )
@@ -68,8 +68,6 @@ def _stored_group_names(labels, upper_sig, source: str) -> np.ndarray:
 
     Raises if the result has another number of columns, and so belongs to other labels.
     """
-    from pandas.api.types import is_integer_dtype
-
     n_columns = np.asarray(upper_sig).shape[1]
     names = _cluster_names_for_specificity_labels(labels)
     if names.shape[0] == n_columns:
@@ -77,7 +75,7 @@ def _stored_group_names(labels, upper_sig, source: str) -> np.ndarray:
     # Specificity computed before integer labels were compacted has a column for each integer from
     # 0 to the largest label. Only that layout is read with those integers as names: any other
     # count of columns belongs to another clustering, whose columns would be given wrong names.
-    if is_integer_dtype(labels) and names.size > 0 and int(names.max()) + 1 == n_columns:
+    if names.dtype.kind in "iu" and names.size > 0 and int(names.max()) + 1 == n_columns:
         return np.arange(n_columns)
     raise ValueError(
         f"{source} has {names.shape[0]} clusters, but the specificity results have {n_columns} "
@@ -103,6 +101,12 @@ def _warn_lazy_transform_unused(lazy_transform) -> None:
             "(feature specificity is read from adata.varm, not computed).",
             UserWarning,
         )
+
+
+def _groups_in_use(names, labels_use) -> np.ndarray:
+    """Which of the groups *names* `labels_use` selects, a boolean mask."""
+    wanted = [labels_use] if isinstance(labels_use, str) else labels_use
+    return np.asarray(pd.Index(names).isin(wanted), dtype=bool)
 
 
 def _best_names(names, scores: np.ndarray) -> np.ndarray:
@@ -142,10 +146,10 @@ def find_markers(
         Cells x genes, in memory or backed.
     labels : str or array_like
         Group of each cell: a column of `adata.obs`, or an array of length `n_obs`. Missing
-        values and negative integers mark cells that belong to no group.
+        values and negative integers mark cells that belong to no group; these still count
+        among all cells.
     labels_use : list or None
-        Groups to find markers for, against all cells: the cells of the other groups belong to
-        no group, but are not removed. `None` uses every group.
+        Groups to return. `None` uses every group.
     top_genes : int or None
         Number of markers per group with `result="table"`. `None` lists every gene.
     features_use : str or None
@@ -163,8 +167,8 @@ def find_markers(
         group, `1` for the best, tied genes sharing the largest of their ranks; `"scores"`:
         the marker scores.
     return_type : str
-        One of `"dataframe"` or `"dict"`.
-        Return a DataFrame, or a dict with an entry per group.
+        Type of the result: `"dataframe"` for a DataFrame, `"dict"` for a dict with an entry per
+        group.
     backed_chunk_size : int
         Largest number of rows (columns of a CSC file) in a block read from a backed file.
         `8192` by default.
@@ -176,8 +180,8 @@ def find_markers(
     specificity_key : str or None
         `key_added` of the results of
         [`compute_feature_specificity`][actionet.compute_feature_specificity] for `labels`, to use
-        instead of computing them; `layer` and `lazy_transform` are then not used. `None` computes
-        them. Not available with `labels_use`.
+        instead of computing them; `layer`, `backed_chunk_size` and `lazy_transform` are then not
+        used, `lazy_transform` with a warning. `None` computes them.
 
     Returns
     -------
@@ -190,11 +194,17 @@ def find_markers(
     Raises
     ------
     ValueError
-        If `labels` is not a column of `adata.obs` or `features_use` not a column of `adata.var`; if
-        the results of `specificity_key` are missing or belong to other labels; if
-        `adata` is a view of a backed object; if `layer` is not in `adata.layers`.
+        If `labels` is not a column of `adata.obs` or `features_use` not a column of `adata.var`;
+        for an unknown `result` or `return_type`; if the results of `specificity_key` are missing
+        or belong to other labels; without `specificity_key`, if `adata` is a view of a backed
+        object, or `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
+
+    Warns
+    -----
+    UserWarning
+        If `lazy_transform` is given with `specificity_key`.
 
     See Also
     --------
@@ -214,54 +224,47 @@ def find_markers(
     >>> markers = an.find_markers(adata, labels="leiden", top_genes=10)
     >>> markers.columns  # the clusters; each column lists its 10 best markers
     """
+    if result not in ("table", "ranks", "scores"):
+        raise ValueError(f"Invalid result type: {result}. Must be 'table', 'ranks', or 'scores'.")
+    if return_type not in ("dataframe", "dict"):
+        raise ValueError(f"Invalid return_type: {return_type}. Must be 'dataframe' or 'dict'.")
+
     if isinstance(labels, str):
         if labels not in adata.obs:
             raise ValueError(f"Labels '{labels}' not found in adata.obs.")
-        labels_arr = adata.obs[labels].values
+        labels_arr = adata.obs[labels]
     else:
-        labels_arr = label_array(labels)
-
-    # Normalize to a plain object array so that every downstream Categorical()
-    # call produces the same (lexicographic) category order, regardless of
-    # whether the original column was a pandas Categorical with a custom order.
-    labels_arr = as_plain_labels(labels_arr)
-
-    if specificity_key is not None and labels_use is not None:
-        raise ValueError(
-            "`labels_use` needs its own specificity, because the scores depend on which cells are "
-            "labeled. Omit `specificity_key`, or select columns of the result instead."
-        )
-
-    # Mask excluded observations in the label vector instead of subsetting
-    # the AnnData.  The C++ specificity backend treats label=0 as
-    # "unassigned" so masked-out cells contribute zero weight.
-    if labels_use is not None:
-        mask = np.isin(labels_arr, labels_use)
-        labels_for_spec = labels_arr.copy()
-        from pandas.api.types import is_integer_dtype
-        if is_integer_dtype(labels_for_spec):
-            labels_for_spec[~mask] = -1
-        else:
-            labels_for_spec = labels_for_spec.astype(object)
-            labels_for_spec[~mask] = np.nan
-        cluster_names = _cluster_names_for_specificity_labels(labels_arr[mask])
-    else:
-        labels_for_spec = labels_arr
-        cluster_names = _cluster_names_for_specificity_labels(labels_arr)
+        labels_arr = labels  # a pandas object keeps its dtype: numpy makes nullable integers floats
 
     from .._feature_lookup import resolve_feature_space
 
     feature_labels = resolve_feature_space(adata, features_use).labels
 
+    # Each group is scored against all cells, so the scores of a group do not depend on which
+    # other groups are labeled: `labels_use` only selects columns.
     if specificity_key is not None:
         _warn_lazy_transform_unused(lazy_transform)
         upper_sig, lower_sig = _read_specificity(adata, specificity_key)
         source = f"Labels '{labels}'" if isinstance(labels, str) else "`labels`"
         cluster_names = _stored_group_names(labels_arr, upper_sig, source)
+        if labels_use is not None:
+            used = _groups_in_use(cluster_names, labels_use)
+            upper_sig, lower_sig = upper_sig[:, used], lower_sig[:, used]
+            cluster_names = cluster_names[used]
     else:
+        codes, cluster_names = _specificity_groups(labels_arr)
+        groups = codes.astype(np.int64) - 1  # 0-based; -1 for no label
+        if labels_use is not None:
+            # The cells of the other groups get no label, and those groups are not computed.
+            used = _groups_in_use(cluster_names, labels_use)
+            labeled = groups >= 0
+            keep = np.zeros(groups.shape[0], dtype=bool)
+            keep[labeled] = used[groups[labeled]]
+            groups[~keep] = -1
+            cluster_names = cluster_names[used]
         raw = compute_feature_specificity(
             adata,
-            labels_for_spec,
+            groups,
             layer=layer,
             n_threads=n_threads,
             backed_chunk_size=backed_chunk_size,
@@ -338,19 +341,13 @@ def find_markers(
                 out_dict[cluster] = pd.Series(ranks[:, i], index=feature_labels)
             return out_dict
 
-    elif result == "scores":
-        # Return raw specificity scores
-        if return_type == "dataframe":
-            df = pd.DataFrame(feat_spec, index=feature_labels, columns=cluster_names)
-            return df
-        else:
-            out_dict = {}
-            for i, cluster in enumerate(cluster_names):
-                out_dict[cluster] = pd.Series(feat_spec[:, i], index=feature_labels)
-            return out_dict
-
-    else:
-        raise ValueError(f"Invalid result type: {result}. Must be 'table', 'ranks', or 'scores'.")
+    # result == "scores": the marker scores themselves
+    if return_type == "dataframe":
+        return pd.DataFrame(feat_spec, index=feature_labels, columns=cluster_names)
+    out_dict = {}
+    for i, cluster in enumerate(cluster_names):
+        out_dict[cluster] = pd.Series(feat_spec[:, i], index=feature_labels)
+    return out_dict
 
 
 def annotate_cells(
@@ -796,7 +793,8 @@ def annotate_clusters(
         warning.
     cluster_key : str
         Column of `adata.obs` with the cluster of each cell. Required, also with
-        `specificity_key`: it names the clusters.
+        `specificity_key`: it names the clusters. Missing values and negative integers mark
+        cells that belong to no cluster.
     specificity_key : str or None
         `key_added` of the results of
         [`compute_feature_specificity`][actionet.compute_feature_specificity] for
@@ -819,7 +817,7 @@ def annotate_clusters(
         [`create_lazy_transform`][actionet.create_lazy_transform]; not for layers or in-memory data.
         Used only without `specificity_key`, and ignored with a warning otherwise.
     verbose : bool
-        Print progress messages.
+        Print progress messages. Used only without `specificity_key`.
 
     Returns
     -------
@@ -827,7 +825,8 @@ def annotate_clusters(
         - `"labels"`: the cell type of each cluster, an array of names, `None` where every score
           is `0`.
         - `"confidence"`: the score of that cell type.
-        - `"enrichment"`: the scores, `-log` p-values, an array of clusters x cell types.
+        - `"enrichment"`: the scores, `-log` p-values, an array of clusters x cell types (in the
+          order of `markers`).
         - `"cluster_names"`: the clusters in the order of the rows, their sorted labels;
           `dict(zip(cluster_names, labels))` maps each cluster to its cell type.
 
@@ -837,7 +836,7 @@ def annotate_clusters(
         If `cluster_key` is not a column of `adata.obs`, the results of `specificity_key` are not in
         `adata.varm` or have a column count other than the number of clusters, `features_use` is not
         a column of `adata.var`, or no marker is among the genes; without `specificity_key`, if
-        `adata` is a view of a backed object; if `layer` is not in `adata.layers`.
+        `adata` is a view of a backed object, or `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -869,13 +868,13 @@ def annotate_clusters(
                 f"Cluster key '{cluster_key}' not found in adata.obs. "
                 f"Needed to determine cluster names for pre-computed specificity."
             )
-        cluster_labels = adata.obs[cluster_key].values
+        cluster_labels = adata.obs[cluster_key]
     else:
         # Compute feature specificity de novo
         if cluster_key not in adata.obs.columns:
             raise ValueError(f"Cluster key '{cluster_key}' not found in adata.obs")
 
-        cluster_labels = adata.obs[cluster_key].values
+        cluster_labels = adata.obs[cluster_key]  # a Series keeps nullable integers
 
         source = MatrixSource(adata, layer=layer)
         _validate_lazy_transform(lazy_transform, layer=layer, source=source)
@@ -893,9 +892,6 @@ def annotate_clusters(
         )
         upper_sig = result["upper_significance"]
         lower_sig = result["lower_significance"]
-
-    # Normalize cluster labels to plain array to ensure consistent ordering.
-    cluster_labels = as_plain_labels(cluster_labels)
 
     cluster_names = _stored_group_names(cluster_labels, upper_sig, f"Cluster key '{cluster_key}'")
 
@@ -988,7 +984,7 @@ def annotate_archetypes(
         Used only with `markers` and without `specificity_key`: ignored with a warning when
         `specificity_key` is given, and silently with `labels` or `scores`.
     verbose : bool
-        Print progress messages.
+        Print progress messages. Used only with `markers` and without `specificity_key`.
 
     Returns
     -------
@@ -1004,9 +1000,10 @@ def annotate_archetypes(
     ------
     ValueError
         If not exactly one of `markers`, `labels` and `scores` is given; if a key is missing:
-        `labels` in `adata.obs`, `scores` or `archetype_slot` in `adata.obsm`, or the results of `specificity_key` in `adata.varm`; with `markers`, if no
-        marker is among the genes, or, without `specificity_key`, `adata` is a view of a backed
-        object; if `layer` is not in `adata.layers`.
+        `labels` in `adata.obs`, `scores` or `archetype_slot` in `adata.obsm`, or the results of
+        `specificity_key` in `adata.varm`; with `markers`, if no marker is among the genes, or,
+        without `specificity_key`, `adata` is a view of a backed object or `layer` is not in
+        `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -1103,17 +1100,17 @@ def annotate_archetypes(
         if isinstance(labels, str):
             if labels not in adata.obs.columns:
                 raise ValueError(f"Labels key '{labels}' not found in adata.obs.")
-            label_vec = adata.obs[labels].values
+            label_vec = adata.obs[labels]
         else:
-            label_vec = label_array(labels)
-        labeled = np.flatnonzero(~unlabeled_mask(label_vec))
+            label_vec = labels
+        # The labels in sorted order; integers stay integers, also of a nullable column.
+        codes, categories = _specificity_groups(label_vec)
+        labeled = np.flatnonzero(codes)
         if labeled.size == 0:
             raise ValueError("No cell has a label: every value is missing or a negative integer.")
-        label_vec = np.asarray(label_vec)
-        categories, inverse = np.unique(label_vec[labeled], return_inverse=True)
         # Cells without a label stay in the comparison and belong to no label.
-        X2 = np.zeros((label_vec.shape[0], len(categories)), dtype=np.float64)
-        X2[labeled, inverse] = 1.0
+        X2 = np.zeros((codes.shape[0], len(categories)), dtype=np.float64)
+        X2[labeled, codes[labeled] - 1] = 1.0
         col_names = np.asarray(categories, dtype=object)
     else:
         if isinstance(scores, str):
