@@ -2772,7 +2772,7 @@ Changelog:
 
 - Branch `feature/umap-layout` in both repos; the engine was written in a clean-room clone on `feature/umap-layout-impl`.
   Plan: [PL_umap_layout.md](PL_umap_layout.md); spec: [PL_umap_layout_spec.md](PL_umap_layout_spec.md) (revision 4); decision:
-  `context/DECISIONS.md`, "A second layout engine beside uwot" (draft, D24). Merged into `dev-core-cleanup` after Stage 1 (user,
+  `context/DECISIONS.md`, "UMAP layout implemented in libactionet" (D24; until Stage 3 a draft, "A second layout engine beside uwot"). Merged into `dev-core-cleanup` after Stage 1 (user,
   2027-01-01), because other branches build on it; uwot stays the default, and Stage 3 removes it.
 - Machine: macOS arm64 (M4 Pro, 14 CPUs, 48 GB), Apple Clang, Accelerate, LLVM OpenMP. Linux: "Linux check" below (2027-01-01).
 - Evidence: `tests/benchmark_results/core_cleanup/PL_reference/` (uwot, PL.1), `PL_gate/` (PL.5, with its addendum) and
@@ -2844,3 +2844,35 @@ Changelog (for when the branch merges):
   lists them. `layout_network` records its parameters in `uns[f"{key_added}_params"]`.
 - `run_actionet(layout_epochs=None)`, the new default, runs 100 epochs with uwot (as before) and 200 with the new engine; its 3D
   layout gets at least one epoch, and its layout arguments are checked before the first step.
+
+## PL Stage 3 - uwot removed, one layout engine (2027-01-01, macOS)
+
+- Branch `core-cleanup/pl7-uwot-removal` in both repos, from `dev-core-cleanup`. Plan: [PL_umap_layout.md](PL_umap_layout.md), "Stage 3";
+  decision: `context/DECISIONS.md`, "UMAP layout implemented in libactionet" (D24, final). Field tests closed by the maintainer's sign-off
+  ([PL_FIELD_TESTS.md](PL_FIELD_TESTS.md)). `actionet-r` adopts separately (`r-adoption`).
+- Machine: macOS arm64 (M4 Pro, 14 CPUs, 48 GB), Apple Clang, Accelerate, LLVM OpenMP.
+- **Removed:** uwot and pcg (`include/extern/uwot`, `include/extern/pcg`), the uwot glue, `layoutNetwork`, `optimize_layout_uwot`,
+  `find_ab`, `LIBACTIONET_WITH_UWOT`, `_core.layout_network`, `_layout_actionet.py`, `ACTIONET_LAYOUT_ENGINE`,
+  `build_info()["layout_engines"]`, the record's `engine` key, and the `layout_network` keywords `engine`, `approx_pow`, `pcg_rand`,
+  `rng_type`, `grain_size`, `ai`, `aj` (now `TypeError`) and the methods `leopold`, `leopold2` (`ValueError`); `run_actionet(layout_engine=)`
+  (`TypeError`). No deprecation period and no `layoutNetwork` forwarder (user, 2027-01-01). In-place mode (`batch=False`) is unchanged.
+
+| Item | Result | Tier |
+|---|---|---|
+| New engine across the removal | 80 arrays (`layout_network`: methods, dimensions, batch and in-place, seeds, thread counts; `run_actionet` with `layout_engine="actionet"` before) compared with the baseline on the branch point (1 and 4 threads): 0 differ | T0 |
+| Default path (`layout_network`, `run_actionet`, `compute_node_colors`) | Was uwot, now the new engine; `run_actionet` runs 200 epochs (3D 100), and a 2-column init gets the D9 third column | T3 (changed layouts and colors, same quality) |
+| Goldens `layout`, `colors` (`synthetic_small`) | Now the former `layout_actionet` / `colors_actionet` (Linux); `colors_fixed` kept from the old `colors`. macOS against them: layout Procrustes 0.081 (2D) and 0.011 (3D), reported (portable `report`); colors within their tier | report / T2 |
+| Quality against the uwot reference (`PL_reference`, data only) | 12 of 12 rows (`small_full`, `scale_subset_25k`; 2D and 3D; seeds 0-2; 1, 4, 14 threads), -0.0008 to +0.0022, smallest slack +0.0092; metrics bitwise equal across thread counts | T3 (same quality) |
+| Wall time, quality runs (not interleaved, new / uwot reference) | `small_full` 0.27-0.54; 25k 0.19-0.54; memory of the 25k 2D call 108 MB against 697 MB | - |
+| macOS re-check of the faster power (open since the Linux check) | 25k 2D, 100 epochs, 1 thread, 3 alternating rounds: new engine 8.24-8.27 s, uwot with `approx_pow` 14.37-14.41 s (0.57x), uwot exact 19.22-19.25 s. `bench_umap_power`: PowerTable 0.68-0.70 ns against `std::pow` 2.30-2.32 ns (chained 8.0-8.6 against 16.4-16.6 ns), set up in 2.5 us; against `pow` in double PowerTable 0 ulp, `std::pow(float)` at most 1 ulp | - |
+| Packaging | PEP 639 `license = "MIT"` and `license-files` (scikit-build-core >= 0.11.0); the wheel's `.dist-info/licenses/` holds the 9 files (Metadata-Version 2.4, License-Expression MIT); the sdist holds them and no uwot or pcg file. `THIRD_PARTY_NOTICES.md` in both repos, checked against `vendored.toml` by `tests/test_third_party_notices.py` | - |
+
+- **Suites:** Python 3,257 passed, 6 skipped, 1 xfailed (the macOS `layout` golden, report only); `tests/core_cleanup` 23 passed, 1 xfailed;
+  ctest 25 of 25; `vendor.py check` clean; `mkdocs build --strict` passes.
+- **Sweep:** no tracked file under `include/extern/uwot` or `include/extern/pcg`. Remaining mentions of uwot are records: the golden manifest's
+  environment record, the benchmark's reading of `PL_reference`, the notices test, and `_EXCLUDE/extra/stats_misc_ext.h` (not built).
+- **Golden harness:** the `*_actionet` steps are folded into `layout` and `colors`; `LAYOUT_EPOCHS = 200`; `layout_engine` left the fingerprint,
+  so exact mode on the golden machine needs a recapture there (the fingerprint includes the core's git sha anyway).
+
+Changelog (for when the branch merges): see `context/MAINTAINER_NOTES.md` (uwot removed with changed layouts and colors; the removed keywords
+raise `TypeError`; no `engine`, `layout_engine` or `layout_engines`; 200 and 100 epochs and D9 for 2-column inits; no "Optimization finished").

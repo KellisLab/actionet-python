@@ -1,6 +1,15 @@
-# PL - An independent UMAP layout beside uwot (feature branch; uwot removed later)
+# PL - An independent UMAP layout, first beside uwot, then replacing it (Stage 3)
 
-**Status (2027-01-01):** Stage 1 done on macOS and **merged into `dev-core-cleanup`** (user,
+**Status (2027-01-01, Stage 3):** uwot is removed. The maintainer signed off on the field tests
+("Real-world tests of the actionet UMAP engine have been successful. PL phase may proceed."), which
+closes Stage 2 ([PL_FIELD_TESTS.md](PL_FIELD_TESTS.md)). Stage 3 ran on `core-cleanup/pl7-uwot-removal` in both
+repos: every uwot and pcg file and their glue are deleted, `layout_network` and `run_actionet` have one
+engine with no selector, the uwot-only arguments are removed without a deprecation period, and both
+repos ship `THIRD_PARTY_NOTICES.md` ("Stage 3" and "Results"). `actionet-r`'s adoption is a separate
+follow-up (item `r-adoption` of the program plan). The sections below Stage 3 keep the history of
+Stages 1 and 2; where they say uwot "stays", that held until Stage 3.
+
+**Status (2027-01-01, Stage 1):** Stage 1 done on macOS and **merged into `dev-core-cleanup`** (user,
 2027-01-01: other branches build on it). The PL.5 gate passed and the maintainer signed off on
 internal use; PL.6 is done, with the defaults decided after the gate ("PL.6 defaults"). uwot stays
 the default, and no release ships before it is removed. The Linux check ran on 2027-01-01
@@ -37,8 +46,8 @@ Line numbers below were taken at parent `2c7c20d` and libactionet `ccd4325`. Re-
 |---|---|---|---|
 | 0 | D17 (oriented color SVD) and D15 (pip-h5py CI leg) | own topic branches into `dev-core-cleanup` | merged there; the feature branch picks them up |
 | 1 | The new engine, opt-in: PL.1-PL.6 | `feature/umap-layout` | the PL.5 gate and your sign-off for internal use |
-| 2 | Field testing | `feature/umap-layout`, installs for internal users | your sign-off to remove uwot |
-| 3 | Removal of uwot, licensing, R adoption: PL.7 | a topic branch from `dev-core-cleanup` | merge into `dev-core-cleanup` |
+| 2 | Field testing | `dev-core-cleanup`, installs for internal users | your sign-off to remove uwot (**given 2027-01-01; closed**) |
+| 3 | Removal of uwot and licensing: PL.7 | `core-cleanup/pl7-uwot-removal` in both repos, from `dev-core-cleanup` | merge into `dev-core-cleanup` (**done on the branch**; R adoption is a separate follow-up) |
 
 ## Goal
 
@@ -47,7 +56,9 @@ Line numbers below were taken at parent `2c7c20d` and libactionet `ccd4325`. Re-
 2. Keep uwot intact and the default (`engine="uwot"`) until Stage 3.
 3. Keep `layout_network` working for current callers. The Perturb-seq pipeline passes `batch`,
    `grain_size`, `rng_type` and `opt_method`
-   (`PerturbseqPipeline/src/pertpipeline/stages/secondary_analysis.py:389-408`).
+   (`PerturbseqPipeline/src/pertpipeline/stages/secondary_analysis.py:389-408`). **Superseded in Stage 3**
+   (user, 2027-01-01): the uwot-only arguments are removed without a deprecation period, and the
+   Perturb-seq pipeline is disregarded.
 4. Make the new engine's batch-mode layout bitwise identical across thread counts, with a random stream
    that is the same on every platform. Make it cancellable, and read the graph without copying it.
 5. In Stage 3, remove every uwot-derived file, so the package is MIT/BSD-only.
@@ -99,7 +110,7 @@ Decided after the PL.5 gate and its addendum (`tests/benchmark_results/core_clea
 - **`approx_pow` has no effect** with the new engine: it always computes the power exactly (no
   consistent speed difference, quality within 0.0005; spec §5.5). The keyword stays for uwot and for
   callers that pass it (the Perturb-seq pipeline); it is recorded for uwot only. At removal it
-  becomes a deprecated no-op, and the release after removes it ("After Stage 3"). **Since the Linux check** (user, 2027-01-01; spec revision 5) the one
+  becomes a deprecated no-op, and the release after removes it (**superseded:** Stage 3 removed it outright). **Since the Linux check** (user, 2027-01-01; spec revision 5) the one
   power comes from tables set up once per call, within one ulp, because glibc's `powf` left one
   thread slower than uwot ("Faster power, clean room" in Results).
 - **In-place mode stays an opt-in** (`batch=False`, SGD). Against uwot's in-place mode it is at least as
@@ -627,43 +638,45 @@ first run.
 
 ## Stage 2: field testing
 
-Runs are logged in `PL_FIELD_TESTS.md`. Fixes come from a clean agent, on `feature/umap-layout-impl`.
-The branch merges `dev-core-cleanup` in from time to time. The maintainer's sign-off starts Stage 3.
+Runs were to be logged in `PL_FIELD_TESTS.md`, with fixes from a clean agent on `feature/umap-layout-impl`.
+**Closed on 2027-01-01:** the maintainer signed off ("Real-world tests of the actionet UMAP engine have been
+successful. PL phase may proceed."). No dataset rows were logged, and the engine needed no fix.
 
-## Stage 3: PL.7, removal, licensing and R
+## Stage 3: PL.7, removal and licensing
 
-- Delete the licensing scope and its glue, the `uwot` and `pcg` entries of `vendor/vendored.toml`, the
-  build option, `wp_layout_uwot.cpp` and the `requires_uwot` tests.
-- `engine` defaults to `"actionet"`, and `"uwot"` raises a message that names the removal.
-- `approx_pow`, `pcg_rand`, `rng_type` and `grain_size` become no-ops that raise a `DeprecationWarning`
-  when they are passed. Their defaults become `None`, because `approx_pow=True` and `pcg_rand=True`
-  would otherwise warn on every call. The warning names the release that removes them (below).
-  `approx_pow` has had no effect with the new engine since PL.6: after the faster power (spec
-  revision 5) it has one power, within one ulp. It survives to Stage 3 only because uwot uses it.
-  `leopold`, `leopold2`, `ai` and `aj` are removed.
-- `layoutNetwork(G, init, UmapLayoutParams, ExecutionPolicy)` forwards to `layoutUmap`, for R.
-- Regenerate the `layout` and `colors` goldens from the new engine (T3), and fold in the `*_actionet`
-  steps.
-- **Licensing:** `THIRD_PARTY_NOTICES.md` in both repos, for Armadillo (with its `NOTICE.txt`),
-  hnswlib, aarand, colorspace, fastapprox's formula, pybind11, and umap-learn if it was used. List it
-  in `project.license-files`, after checking the scikit-build-core version that supports it.
-- **`actionet-r`:** the pin move (item `r-adoption` of the program plan), the glue switch in
-  `wr_visualization.cpp` and `r_visualization.R`, and regenerated `RcppExports`.
-- The final `DECISIONS.md` entry, "UMAP layout implemented in libactionet". Then merge into
-  `dev-core-cleanup` (Stage 1 is there since 2027-01-01).
+Decided with the user on 2027-01-01, replacing the earlier Stage 3 plan (a deprecation period, an engine
+selector that defaults to `"actionet"`, a `layoutNetwork` forwarder and the R adoption in the same stage):
 
-## After Stage 3: removal of the deprecated arguments
-
-In the release after the one that ships Stage 3, remove `approx_pow`, `pcg_rand`, `rng_type` and
-`grain_size` from `layout_network`, `run_actionet` (if it passes them) and their records in
-`uns[f"{key_added}_params"]`. Passing one then raises `TypeError`, as for any unknown keyword.
-- Before that: check whether the Perturb-seq pipeline passes any of them. Goal item 3 lists
-  `grain_size` and `rng_type`; "PL.6 defaults" says it passes `approx_pow`. Read
-  `secondary_analysis.py` again and, if needed, drop them there first.
-- `actionet-r`: the same arguments of `layoutNetwork`, in the same release, with its own deprecation
-  in the Stage 3 release.
-- Tests: the deprecation tests of Stage 3 become tests that the keywords are gone. The future
-  changelog (`context/MAINTAINER_NOTES.md`) lists the removal.
+- **Scope:** `actionet-python` and libactionet, on `core-cleanup/pl7-uwot-removal` in both. `actionet-r`
+  adopts the change separately (item `r-adoption` of the program plan); `src/libactionet/TODO.md` lists
+  what it needs.
+- **Removal:** the licensing scope and its glue are deleted by path only (the provenance protocol still
+  holds): `include/extern/uwot/`, `include/extern/pcg/`, `_UmapFactory.hpp`, `_uwot_rng.hpp`,
+  `_uwot_parallel.hpp`, `uwot_actionet.cpp`, `find_ab.cpp`, `layout_network.cpp` and their headers
+  (`uwot_actionet.hpp`, `UwotArgs.hpp`, `OptimizerArgs.hpp`, `find_ab.hpp`, `layout_network.hpp`), the
+  unbuilt `_EXCLUDE/extra/visualization_ext.*`, the `uwot` and `pcg` entries of `vendor/vendored.toml`,
+  the build option `LIBACTIONET_WITH_UWOT`, `wp_layout_uwot.cpp`, the uwot CI legs, and the uwot tests
+  with their `requires_uwot` marker.
+- **No selector:** `engine`, `layout_engine`, `ACTIONET_LAYOUT_ENGINE`, `build_info()["layout_engines"]` and
+  the `engine` key of the parameter record are removed. `_layout_actionet.py` is folded into
+  `layout.py`.
+- **No deprecation period:** `approx_pow`, `pcg_rand`, `rng_type`, `grain_size`, `ai` and `aj` are removed;
+  passing one raises `TypeError`. `"leopold"` and `"leopold2"` are invalid methods (`ValueError`).
+- **No forwarder:** libactionet has no `layoutNetwork`. R calls the arma overload of `layoutUmap`.
+- **In-place mode** (`batch=False`, SGD) stays as it is.
+- **Defaults:** `run_actionet(layout_epochs=200)` (100 in 3D); D9 applies to every 3D layout from a 2D
+  start.
+- **Goldens:** the `layout` and `colors` goldens are the former `layout_actionet` and `colors_actionet`
+  goldens (T3 for the default path, T0 for the new engine); `colors_fixed`, which does not depend on the
+  layout, is kept from the old `colors` golden. The harness runs 200 epochs, and the
+  `perf_baseline.py` prerequisite cache is versioned so that no uwot layout is reused.
+- **Licensing:** `THIRD_PARTY_NOTICES.md` in both repos (Armadillo with its `NOTICE.txt`, hnswlib, aarand,
+  colorspace, fastapprox's formula; the parent adds pybind11). umap-learn is not credited: the
+  implementer's record says its source was not used. `pyproject.toml` has a PEP 639 `license = "MIT"`
+  and `license-files`, with `scikit-build-core>=0.11.0` (its first release with PEP 639) and without the
+  `License ::` classifier, which scikit-build-core rejects beside an SPDX expression.
+- The final `DECISIONS.md` entry, "UMAP layout implemented in libactionet", in both repos. Then merge
+  into `dev-core-cleanup` in both repos and bump the submodule, each with the user's approval.
 
 ---
 
@@ -672,12 +685,10 @@ In the release after the one that ships Stage 3, remove `approx_pow`, `pcg_rand`
 ```bash
 pip install --no-deps -e . -v
 pytest tests -q -m "not benchmark"
-ACTIONET_LAYOUT_ENGINE=actionet pytest tests -q -m "not benchmark"
 pytest tests/core_cleanup -q
-CMAKE_ARGS="-DLIBACTIONET_WITH_UWOT=OFF" pip install --no-deps -e . -v && pytest tests -q -m "not benchmark"
 (cd src/libactionet && cmake -B build -DLIBACTIONET_BUILD_TESTS=ON && cmake --build build -j && ctest --test-dir build --output-on-failure)
-(cd src/libactionet && cmake -B build-nouwot -DLIBACTIONET_BUILD_TESTS=ON -DLIBACTIONET_WITH_UWOT=OFF && cmake --build build-nouwot -j && ctest --test-dir build-nouwot --output-on-failure)
-python tests/benchmark_layout_quality.py --engines uwot,actionet --datasets small_full,scale_subset_25k,scale_subset_200k --threads 1,4,14 --seeds 0,1,2
+python tests/benchmark_layout_quality.py --datasets small_full,scale_subset_25k --threads 1,4,14 --seeds 0,1,2 \
+    --reference tests/benchmark_results/core_cleanup/PL_reference
 python tests/core_cleanup/perf_baseline.py --steps layout --datasets scale_25k,scale_200k --threads 1,4,14
 ```
 
@@ -693,10 +704,12 @@ python tests/core_cleanup/perf_baseline.py --steps layout --datasets scale_25k,s
 **Stage 3:**
 - No file from the licensing scope remains in either repo's working tree, and no source file includes
   one.
-- `THIRD_PARTY_NOTICES.md` ships.
-- `actionet-r` has moved.
-- `approx_pow`, `pcg_rand`, `rng_type` and `grain_size` warn when passed, and are removed in the next
-  release ("After Stage 3").
+- Both `THIRD_PARTY_NOTICES.md` files ship, and so does `license-files`.
+- `layout_network` and `run_actionet` have one engine. The removed keywords raise `TypeError`, and
+  in-place mode works.
+- The new engine's outputs are bitwise unchanged by the removal. The `layout`/`colors` goldens are the
+  former `*_actionet` goldens, and every suite passes.
+- `actionet-r`'s move is a separate follow-up.
 
 ## Risks
 
@@ -706,12 +719,13 @@ python tests/core_cleanup/perf_baseline.py --steps layout --datasets scale_25k,s
 - **Long-lived branch.** It merges `dev-core-cleanup` in regularly. Expect conflicts with the
   `docs-cleanup` work in the docstrings of `pipeline.py` and `layout.py`.
 - **Two engines drift apart in parameters.** One parameter surface, with the engine-specific rules in
-  one place (`_layout_actionet.py`).
+  one place (`_layout_actionet.py`, folded into `layout.py` in Stage 3, when the risk ended).
 - **Changed layouts** reach users only in Stage 3, after field testing and the maintainer's sign-off.
 
 ## Results
 
-The numbers are in [RESULTS.md](RESULTS.md), "PL - A second layout engine beside uwot"; the evidence is under
+The numbers are in [RESULTS.md](RESULTS.md), "PL - A second layout engine beside uwot" and "PL Stage 3 - uwot removed, one
+layout engine"; the evidence is under
 `tests/benchmark_results/core_cleanup/` (`PL_reference/`, `PL_gate/` with its addendum, `PL6_final/`).
 
 ### Stage 1 in short (macOS, 2027-01-01)
@@ -732,8 +746,8 @@ The numbers are in [RESULTS.md](RESULTS.md), "PL - A second layout engine beside
     on). uwot's approximate power saves 28% with glibc; against uwot with the exact power the new engine takes 0.88x. A
     clean-room agent gives the engine a faster power, with a spec revision. **Done** (libactionet `05ce89c`, spec
     revision 5, "Faster power, clean room" below): 0.81-0.90x uwot at one thread and 0.49-0.72x at 16 and 48, checked
-    by the orchestrator in a full build; `layout_actionet` and `colors_actionet` recaptured on Linux. Open: a macOS
-    re-check (Apple's `powf`, `bench_umap_power`, the one-thread probe).
+    by the orchestrator in a full build; `layout_actionet` and `colors_actionet` recaptured on Linux. The macOS
+    re-check is done (Stage 3 below).
   - **Atlas memory accepted.** The atlas layout takes 17.7 GB (uwot 79.7 GB), above the target of about 13 GB, at the 16
     bytes per edge of 200k; the `k*nn` graph of 1.48M cells has 1.1 billion edges.
   - Open, not decided: the benchmark's atlas input recipe needs more than 188 GB, and `deterministic=True` networks take
@@ -741,6 +755,24 @@ The numbers are in [RESULTS.md](RESULTS.md), "PL - A second layout engine beside
 - **Follow-ups (not blocking):** balance of the pass-B schedule; scratch memory for layouts of other than 2 or 3 dimensions;
   in-place speed (only if field tests use it); a `.gitignore` exception for `tests/benchmark_results/` (results are added
   with `-f`).
+
+### Stage 3 (macOS, 2027-01-01)
+
+- **Removal:** uwot, pcg and the glue deleted by path (not opened), with `layoutNetwork`, `optimize_layout_uwot`, `find_ab`,
+  `LIBACTIONET_WITH_UWOT`, the engine selector and the uwot-only arguments (see "Stage 3" above). The new engine's output
+  is unchanged: 80 arrays against the baseline on the branch point, 0 differ (T0).
+- **macOS re-check of the faster power:** 25k 2D, 100 epochs, one thread, three alternating rounds: the new engine 8.24-8.27 s,
+  uwot with `approx_pow` 14.37-14.41 s (0.57x), uwot exact 19.22-19.25 s. `bench_umap_power`: PowerTable 0.68-0.70 ns
+  against `std::pow` 2.30-2.32 ns (chained 8.0-8.6 against 16.4-16.6 ns), set up in 2.5 us; against `pow` in double,
+  PowerTable 0 ulp and `std::pow(float)` at most 1 ulp.
+- **Quality against `PL_reference`:** 12 of 12 rows (`small_full`, `scale_subset_25k`; 1, 4, 14 threads; seeds 0-2), smallest
+  slack +0.0092, bitwise across thread counts.
+- **Goldens:** `layout_actionet` and `colors_actionet` became `layout` and `colors` (`colors_fixed` kept); macOS against them:
+  layout Procrustes 0.081 (2D) and 0.011 (3D), reported; colors pass.
+- **Packaging:** `THIRD_PARTY_NOTICES.md` in both repos, PEP 639 `license`/`license-files`; the wheel and sdist carry the 9
+  license files and no uwot or pcg file.
+- **Suites:** Python 3,257 passed, 6 skipped, 1 xfailed; `tests/core_cleanup` 23 passed, 1 xfailed; ctest 25 of 25;
+  `vendor.py check` and `mkdocs build --strict` pass.
 
 ### PL.3/PL.4 implementer: sources consulted
 

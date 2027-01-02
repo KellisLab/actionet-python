@@ -57,8 +57,6 @@ def runner_for(tmp_path_factory):
 @pytest.mark.parametrize("dataset,step", CASES, ids=[f"{d}-{s}" for d, s in CASES])
 def test_step_matches_golden(dataset, step, runner_for):
     gdir = harness.GOLDEN_ROOT / dataset
-    if step == "layout" and not hasattr(harness_core(), "layout_network"):
-        pytest.skip("the `layout` goldens are uwot's, which is not in this build (LIBACTIONET_WITH_UWOT=OFF)")
     if not (gdir / f"{step}.npz").exists():
         pytest.skip(f"no golden {gdir.name}/{step}.npz; capture with tests/core_cleanup/capture_goldens.py")
     manifest = harness.load_manifest(gdir)
@@ -81,13 +79,13 @@ def test_step_matches_golden(dataset, step, runner_for):
                      f"cross-platform tier (report only)\n{report}")
 
 
-def test_layout_actionet_is_equal_at_1_and_4_threads(runner_for):
-    """The new engine's batch layouts are bitwise equal for every thread count (golden-fed inputs)."""
+def test_layout_is_equal_at_1_and_4_threads(runner_for):
+    """The batch layouts are bitwise equal for every thread count (golden-fed inputs)."""
     gdir = harness.GOLDEN_ROOT / "synthetic_small"
     if not (gdir / "diffusion.npz").exists():
         pytest.skip("no diffusion golden to feed the layouts from")
-    one = runner_for("synthetic_small", 1, gdir).run("layout_actionet")
-    four = runner_for("synthetic_small", 4, gdir).run("layout_actionet")
+    one = runner_for("synthetic_small", 1, gdir).run("layout")
+    four = runner_for("synthetic_small", 4, gdir).run("layout")
     for name in ("umap_2d", "umap_3d"):
         a, b = np.asarray(one.items[name].value), np.asarray(four.items[name].value)
         assert a.dtype == b.dtype and a.shape == b.shape and a.tobytes() == b.tobytes(), name

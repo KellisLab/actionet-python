@@ -27,13 +27,6 @@ Environment variables that users are not told about.
     Python engine.
 - `ACTIONET_H5AD_DEEP_VALIDATE=1` also loads a new file with AnnData before it replaces the old
   one, for debugging.
-- `ACTIONET_LAYOUT_ENGINE=uwot|actionet` chooses the engine of `layout_network` and `run_actionet`
-  when their `engine` / `layout_engine` argument is `None`; an explicit argument wins. It is read
-  on every call; an unknown value raises `ValueError`, and so does `uwot` in a build with
-  `LIBACTIONET_WITH_UWOT=OFF`. Without it the default is `uwot`, or `actionet` when the build has no
-  uwot. It is how internal users opt in to the new engine during field testing
-  (`plans/core_cleanup/PL_FIELD_TESTS.md`); it goes away when uwot is removed. The golden harness
-  pins the engine of each layout step and records the variable in its environment fingerprint.
 - Rewrite profiling (`tests/core_cleanup/profile_backed_subset.py`) reports the final `fsync` as
   `transaction_commit` with `temp_fsync_s`. The size of the HDF5 file is not a progress indicator
   for contiguous datasets.
@@ -118,13 +111,12 @@ cluster). `correct_basal_expression` adds `basal_genes`, `n_basal_genes_requeste
 de-duplication) and `n_basal_genes_matched`.
 
 The record of `layout_network`, `uns[f"{key_added}_params"]` (with the resolved `key_added`):
-`engine`, `network_key`, `initial_coords` (`"svd"`, the `obsm` key, or `"array"`), and the
-arguments as given: `method`, `n_components`, `spread`, `min_dist`, `n_epochs`, `learning_rate`,
+`network_key`, `initial_coords` (`"svd"`, the `obsm` key, or `"array"`), and the arguments as
+given: `method`, `n_components`, `spread`, `min_dist`, `n_epochs`, `learning_rate`,
 `repulsion_strength`, `negative_sample_rate`, `batch`, `a`, `b`, `opt_method`, `alpha`, `beta1`,
-`beta2`, `eps`, `seed`. uwot adds `approx_pow`, `pcg_rand`, `rng_type` and `grain_size`. The new
-engine adds the values it used: `resolved_n_epochs`, `resolved_alpha`, `resolved_a` and
-`resolved_b` (not for `largevis`), and `resolved_opt_method`, the optimizer that ran (`"adam"` in
-batch mode, `"sgd"` with `batch=False`); `opt_method` stays as given.
+`beta2`, `eps`, `seed`. Then the values the layout used: `resolved_n_epochs`, `resolved_alpha`,
+`resolved_a` and `resolved_b` (not for `largevis`), and `resolved_opt_method`, the optimizer that
+ran (`"adam"` in batch mode, `"sgd"` with `batch=False`); `opt_method` stays as given.
 
 The record of `run_action`, `uns["action_params"]`: `k_min`, `k_max` (as given, `-1` included),
 `k_max_effective` (the value used), `max_iter`, `tolerance`, `specificity_threshold`,
@@ -382,8 +374,8 @@ started.
   `obsm["X_umap"]`. Pass `key_added="X_umap"` for scanpy's plots. `compute_node_colors` writes
   `obsm["colors_actionet"]` by default, the key that `plot_umap` reads; it wrote
   `obsm[f"colors_{embedding_key}"]`, which `key_added=None` still gives.
-- `layout_network` also writes its parameters, `uns[f"{key_added}_params"]`, with the engine.
-- `run_actionet` checks `layout_method`, `layout_epochs`, `layout_engine` and the shape of
+- `layout_network` also writes its parameters, `uns[f"{key_added}_params"]`.
+- `run_actionet` checks `layout_method`, `layout_epochs` and the shape of
   `layout_init_key` before its first step, so bad layout arguments no longer leave the results of
   the earlier steps behind. `layout_method` is lowercased, and so are the keys it names.
 - `run_actionet(layout_epochs=1)` gives the 3D layout 1 epoch; it gave it `0`, the automatic
@@ -391,3 +383,15 @@ started.
 - `compute_node_colors` takes sparse arrays (`csr_array`) and sparse coordinates in `obsm`.
 - `annotate_archetypes(labels=...)`: cells with a missing label or a negative integer count for no
   label. `None` raised `TypeError`, and NaN and negative integers were labels of their own.
+- The UMAP layout is libactionet's own (`layoutUmap`); the uwot-based layout is removed. Layouts,
+  and the node colors computed from them, differ from earlier versions. Batch mode (the default)
+  gives the same layout for every number of threads.
+- `layout_network` no longer takes `approx_pow`, `pcg_rand`, `rng_type`, `grain_size`, `ai` or `aj`,
+  and passing one raises `TypeError`. `method="leopold"` and `"leopold2"` raise `ValueError`.
+  `opt_method="sgd"` with `batch=True` raises `ValueError`; `batch=False` runs SGD in place.
+- `layout_network` has no `engine` parameter and `run_actionet` no `layout_engine`; passing them
+  raises `TypeError`. `build_info()` has no `"layout_engines"` entry.
+- `run_actionet` runs 200 layout epochs in 2D and 100 in 3D (`layout_epochs=200`); it ran 100 and
+  50. When its initial coordinates have only two columns, the third column of the 3D layout's
+  start is seeded N(0, 1e-4) noise instead of zeros.
+- `layout_network(verbose=False)` prints nothing; it printed "Optimization finished".

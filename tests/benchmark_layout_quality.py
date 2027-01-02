@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Layout-quality benchmark of the UMAP engines of ``layout_network`` (plans/core_cleanup, PL.1 and PL.5).
+"""Layout-quality benchmark of ``layout_network`` (plans/core_cleanup, PL.1 and PL.5).
 
 Each run is one (dataset, engine, threads, seed): the ``run_actionet`` layout recipe, 2D from
 ``scale(archetype_footprint)`` and then 3D from ``scale([2D, footprint[:, 2]])`` with half the
@@ -10,7 +10,7 @@ of cells, with numpy and scipy only.
 Inputs of the layout (reduction, ACTION, network, diffused footprint, labels) are computed once
 per dataset, following ``run_actionet`` steps 1, 2 and 4, and cached under ``--cache-dir``
 (default ``data/pl_reference_cache/<dataset>/``). Later runs reuse the cache; point ``--cache-dir``
-at the same directory to compare engines on identical inputs (``prep.json`` records their SHA-256).
+at the same directory to compare runs on identical inputs (``prep.json`` records their SHA-256).
 
 Metrics, at k = ``--k`` (15), on ``--sample`` cells drawn once with ``default_rng(0)``:
 
@@ -27,23 +27,16 @@ Metrics, at k = ``--k`` (15), on ``--sample`` cells drawn once with ``default_rn
   ``_procrustes_error``) against the seed-0 run of the same dataset, engine, threads and
   dimension. Reported only.
 
-Engines: ``uwot`` is the current engine; ``actionet`` is the independent engine of PL. On builds
-whose ``layout_network`` has no ``engine`` parameter, ``uwot`` runs without it and ``actionet``
-is skipped. On later builds the engine is passed explicitly; an engine that raises
-``NotImplementedError`` (the PL.2 stub) or is missing from ``build_info()["layout_engines"]`` is
-skipped.
+Runs are labeled with their engine, ``actionet``. The committed runs of the earlier uwot engine
+(``PL_reference``) are read as data only, by ``--reference`` and ``--reference-coords``.
 
 Examples
 --------
-Reference capture (uwot)::
+Against the uwot reference on the same inputs (PL.5)::
 
-    python tests/benchmark_layout_quality.py --datasets small_full,scale_subset_25k,scale_subset_200k \\
-        --threads 1,4,14 --seeds 0,1,2
-
-Both engines on the same inputs (PL.5)::
-
-    python tests/benchmark_layout_quality.py --engines uwot,actionet --out <results dir> \\
-        --coords-dir data/pl_gate --cache-dir data/pl_reference_cache
+    python tests/benchmark_layout_quality.py --datasets small_full,scale_subset_25k --threads 1,4,14 \\
+        --seeds 0,1,2 --out <results dir> --coords-dir data/pl_gate --cache-dir data/pl_reference_cache \\
+        --reference tests/benchmark_results/core_cleanup/PL_reference
 
 The PL.5 gate (commands in ``tests/benchmark_results/core_cleanup/PL_gate/README.md``) also uses:
 
@@ -68,7 +61,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import inspect
 import json
 import math
 import os
@@ -100,7 +92,7 @@ DEFAULT_OUT = REPO_ROOT / "tests" / "benchmark_results" / "core_cleanup" / "PL_r
 DEFAULT_CACHE = REPO_ROOT / "data" / "pl_reference_cache"
 DEFAULT_COORDS = REPO_ROOT / "data" / "pl_reference"
 
-ENGINES = ("uwot", "actionet")
+ENGINES = ("actionet",)
 BENCH_DATASETS = ("small_full", "scale_subset_25k", "scale_subset_200k")
 ATLAS_ENV = "ACTIONET_ATLAS_H5AD"
 ATLAS_LABEL_ENV = "ACTIONET_ATLAS_LABEL_KEY"
@@ -111,7 +103,7 @@ REDUCTION_KEY = "action"
 FOOTPRINT_KEY = "archetype_footprint"
 N_COMPONENTS = 30
 SAMPLE_SEED = 0
-LAYOUT_EPOCHS = 100  # run_actionet's layout_epochs; the 3D pass uses half
+LAYOUT_EPOCHS = 100  # the epochs of the PL_reference runs (run_actionet uses 200); the 3D pass uses half
 LAYOUT_KWARGS = {"method": "umap", "min_dist": 1.0, "spread": 1.0}  # run_actionet defaults
 QUALITY_METRICS = ("neighborhood_preservation", "label_purity", "trustworthiness")
 
@@ -217,8 +209,6 @@ def build_info_summary() -> Dict[str, Any]:
     out["simd"] = (bi.get("simd") or {}).get("jsd")
     py = bi.get("python") or {}
     out["python"] = {k: py.get(k) for k in ("version", "numpy", "scipy", "anndata", "h5py")}
-    if "layout_engines" in bi:
-        out["layout_engines"] = bi["layout_engines"]
     return out
 
 
@@ -368,7 +358,7 @@ def _prepare_main(dataset: str, cache_dir: str, threads: int) -> None:
     write_json(out / "prep.json", info)
 
 
-PRIVATE_ENV_VARS = ("ACTIONET_LAYOUT_ENGINE", "ACTIONET_LAYOUT_ATTRACTION_SCALE")
+PRIVATE_ENV_VARS = ("ACTIONET_LAYOUT_ATTRACTION_SCALE",)
 
 
 def child_env(threads: int, extra: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
@@ -376,7 +366,7 @@ def child_env(threads: int, extra: Optional[Mapping[str, str]] = None) -> Dict[s
     env = dict(os.environ)
     for k in THREAD_ENV_VARS:
         env[k] = str(int(threads))
-    for k in PRIVATE_ENV_VARS:  # the engine is chosen by the argument; switches are set per run (--set-env)
+    for k in PRIVATE_ENV_VARS:  # switches are set per run (--set-env)
         env.pop(k, None)
     env.update(extra or {})
     env["PYTHONUNBUFFERED"] = "1"
@@ -427,33 +417,6 @@ def ensure_cache(dataset: str, cache_root: Path, threads: int, refresh: bool, lo
 # ---------------------------------------------------------------------------
 
 
-def engine_probe() -> Dict[str, Any]:
-    """What the installed build offers: the ``engine`` parameter and ``build_info()["layout_engines"]``."""
-    import actionet as an
-
-    params = inspect.signature(an.layout_network).parameters
-    info: Dict[str, Any] = {"has_engine_param": "engine" in params}
-    try:
-        engines = an.build_info().get("layout_engines")
-    except Exception:
-        engines = None
-    info["layout_engines"] = engines
-    return info
-
-
-def engine_skip_reason(engine: str, probe: Mapping[str, Any]) -> Optional[str]:
-    if not probe["has_engine_param"]:
-        if engine == "uwot":
-            return None
-        return "layout_network has no engine parameter in this build (uwot only)"
-    engines = probe.get("layout_engines")
-    if isinstance(engines, (list, tuple)) and engine not in engines:
-        return f"build_info()['layout_engines'] = {list(engines)} does not include {engine!r}"
-    if isinstance(engines, dict) and not engines.get(engine, False):
-        return f"build_info()['layout_engines'] = {engines} does not enable {engine!r}"
-    return None
-
-
 def _run_main(cfg_json: str) -> None:
     import anndata as ad
     import pandas as pd
@@ -472,7 +435,6 @@ def _run_main(cfg_json: str) -> None:
         n = G.shape[0]
         adata = ad.AnnData(obs=pd.DataFrame(index=pd.RangeIndex(n).astype(str)), obsm={FOOTPRINT_KEY: F},
                            obsp={NETWORK_KEY: G})
-        extra = {"engine": cfg["engine"]} if cfg["pass_engine"] else {}
         threads, seed, epochs = int(cfg["threads"]), int(cfg["seed"]), int(cfg["epochs"])
         for dims in cfg["dims"]:
             if dims == 2:
@@ -489,7 +451,7 @@ def _run_main(cfg_json: str) -> None:
             with StageProfiler(key) as prof:
                 an.layout_network(adata, network_key=NETWORK_KEY, initial_coords=init, n_components=dims,
                                   n_epochs=n_epochs, seed=seed, n_threads=threads, verbose=False,
-                                  key_added=key, **cfg.get("layout_kwargs", LAYOUT_KWARGS), **extra)
+                                  key_added=key, **cfg.get("layout_kwargs", LAYOUT_KWARGS))
             coords = np.asarray(adata.obsm[key])
             path = Path(cfg["coords"][str(dims)])
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -538,8 +500,7 @@ def coords_path(coords_root: Path, dataset: str, engine: str, threads: int, seed
 
 
 def run_one(dataset: str, engine: str, threads: int, seed: int, dims: Sequence[int], epochs: int,
-            cache_dir: Path, coords_root: Path, out_dir: Path, probe: Mapping[str, Any],
-            prep: Mapping[str, Any], timeout_s: float, force: bool,
+            cache_dir: Path, coords_root: Path, out_dir: Path, prep: Mapping[str, Any], timeout_s: float, force: bool,
             layout_extra: Optional[Mapping[str, Any]] = None,
             env_extra: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
     tag = run_tag(dataset, engine, threads, seed)
@@ -564,16 +525,10 @@ def run_one(dataset: str, engine: str, threads: int, seed: int, dims: Sequence[i
         "sample": None, "inputs_sha256": prep.get("sha256"), "label_key": prep.get("label_key"),
         "n_obs": prep.get("n_obs"), "started_utc": utc_now(), "loadavg_start": _loadavg(),
     }
-    reason = engine_skip_reason(engine, probe)
-    if reason is not None:
-        base.update(status="skipped", note=reason, dims={})
-        print(f"[layout-quality] {tag}: skipped ({reason})", flush=True)
-        write_json(run_file, base)
-        return base
     result_file = coords_root / "_tmp" / f"{tag}.json"
     result_file.unlink(missing_ok=True)
     cfg = {
-        "tag": tag, "engine": engine, "pass_engine": bool(probe["has_engine_param"]), "threads": threads,
+        "tag": tag, "engine": engine, "threads": threads,
         "seed": seed, "epochs": epochs, "dims": sorted(dims), "cache_dir": str(cache_dir),
         "result_file": str(result_file), "layout_kwargs": layout_kwargs,
         "coords": {str(d): str(coords_path(coords_root, dataset, engine, threads, seed, d)) for d in dims},
@@ -1424,7 +1379,7 @@ def wait_for_quiet(max_load: float, wait_max_s: float, poll_s: float = 15.0) -> 
 
 def run_timing(datasets: Sequence[str], threads: Sequence[int], arms: Sequence[Mapping[str, Any]], reps: int,
                dims: Sequence[int], epochs: int, cache_root: Path, coords_root: Path, out_dir: Path,
-               probe: Mapping[str, Any], prep_threads: int, timeout_s: float, max_load: float, wait_max_s: float,
+               prep_threads: int, timeout_s: float, max_load: float, wait_max_s: float,
                retries: int, env_extra: Mapping[str, str]) -> None:
     """Seed 0; per (dataset, threads) and repeat, the arms run back to back (A B, then A B again).
 
@@ -1447,7 +1402,7 @@ def run_timing(datasets: Sequence[str], threads: Sequence[int], arms: Sequence[M
                         name = arm["name"]
                         results[name] = run_one(
                             ds, arm["engine"], thr, 0, dims, epochs, cache_root / ds,
-                            coords_root / f"rep{rep}" / name, out_dir / f"rep{rep}" / name, probe, prep, timeout_s,
+                            coords_root / f"rep{rep}" / name, out_dir / f"rep{rep}" / name, prep, timeout_s,
                             True, arm.get("layout_kwargs"), {**env_extra, **arm.get("env", {})})
                     ext = {n: r.get("external_busy_cores") for n, r in results.items()}
                     failed = [n for n, r in results.items() if r.get("status") != "ok"]
@@ -1610,7 +1565,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--engines", default="uwot", help="comma-separated: uwot, actionet (default: uwot)")
+    p.add_argument("--engines", default="actionet", help="engine label of the runs: actionet (the only one)")
     p.add_argument("--datasets", default="small_full",
                    help=f"comma-separated: {', '.join(BENCH_DATASETS)}, and atlas when {ATLAS_ENV} is set")
     p.add_argument("--threads", default="1,4,14")
@@ -1700,8 +1655,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                       _parse_modes(args.step_modes), args.epochs, seeds[0], threads[0], args.timeout)
         return 0
 
-    probe = engine_probe()
-    print(f"[layout-quality] engine probe: {probe}", flush=True)
     if args.timing:
         arms = json.loads(args.timing_arms) if args.timing_arms else [{"name": e, "engine": e} for e in engines]
         for arm in arms:
@@ -1709,7 +1662,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 p.error(f"bad timing arm {arm!r}")
             arm.setdefault("layout_kwargs", layout_extra)
         run_timing(datasets, threads, arms, args.timing_reps, dims, args.epochs, args.cache_dir,
-                   args.coords_dir / args.timing_name, out_dir / args.timing_name, probe, args.prep_threads,
+                   args.coords_dir / args.timing_name, out_dir / args.timing_name, args.prep_threads,
                    args.timeout, args.max_load, args.load_wait_max, args.pair_retries, env_extra)
         summarize(out_dir, args.coords_dir, args.max_coords_kb, args.reference)
         return 0
@@ -1725,7 +1678,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             for thr in threads:
                 for seed in seeds:
                     run_one(ds, eng, thr, seed, dims, args.epochs, args.cache_dir / ds, args.coords_dir, out_dir,
-                            probe, prep, args.timeout, args.force, layout_extra, env_extra)
+                            prep, args.timeout, args.force, layout_extra, env_extra)
         update_metrics(ds, args.cache_dir / ds, args.coords_dir, out_dir, args.sample, args.k)
         done.append(ds)
     summarize(out_dir, args.coords_dir, args.max_coords_kb, args.reference)

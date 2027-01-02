@@ -1,5 +1,5 @@
 // Pybind11 interface for `visualization` module
-// Organized by module header in the order imported. The uwot layout binding is in wp_layout_uwot.cpp.
+// Organized by module header in the order imported. The layout binding is in wp_layout_umap.cpp.
 
 #include "wp_utils.h"
 #include "libactionet.hpp"

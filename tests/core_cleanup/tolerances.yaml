@@ -55,22 +55,19 @@ steps:
   diffusion:
     portable: {"*": "T2"}
   layout:
-    portable: {"*": "T2"}
-  colors:
-    # compute_node_colors orients its SVD since D17 (2026-12-31), so LAPACK's signs no longer
-    # change the colors; the colors golden was recaptured then (macOS). Not checked on Linux yet.
-    portable: {"*": "T2"}
-  layout_actionet:
-    # The new engine's batch layout is bitwise equal for every thread count, so its values are
-    # gated: exact (T0) on the machine of the golden. Across platforms they are not portable: the
-    # Linux x86-64 builds (GCC 13, Clang 18, MKL, conda-forge GCC 16) agree bitwise with each other,
-    # but differ from the macOS arm64 golden by a Procrustes error of 0.097 in 2D and 0.0048 in 3D;
-    # a build with FMA moves them (PL Linux check, 2027-01-01). So values are reported (xfail), and
+    # The batch layout is bitwise equal for every thread count, so its values are gated: exact (T0)
+    # on the machine of the golden (Linux x86-64, GCC 13, OpenBLAS). Across platforms they are not
+    # portable: the Linux x86-64 builds (GCC 13, Clang 18, MKL, conda-forge GCC 16) agree bitwise
+    # with each other, but macOS arm64 differs from them by a Procrustes error of 0.097 in 2D and
+    # 0.0048 in 3D with the same inputs, and a build with FMA moves them (PL Linux check,
+    # 2027-01-01); macOS against this golden: 0.081 and 0.011. So values are reported (xfail), and
     # a wrong shape or a non-finite value fails.
     gate_layout_values: true
     portable: {"*": "report"}
-  colors_actionet:
-    # Golden-fed from layout_actionet: T1 on Linux (GCC, Clang, MKL, conda-forge), 2027-01-01.
+  colors:
+    # Golden-fed from layout. compute_node_colors orients its SVD since D17 (2026-12-31), so
+    # LAPACK's signs no longer change the colors: colors_layout is T1 on Linux (GCC, Clang, MKL,
+    # conda-forge), 2027-01-01. colors_fixed was captured on macOS.
     portable: {"*": "T2"}
   batch_correction:
     # Since P7.2 the new columns of A and B no longer depend on rounding. Everything else is T1 on Linux.

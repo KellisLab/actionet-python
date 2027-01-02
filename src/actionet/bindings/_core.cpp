@@ -19,9 +19,6 @@ void init_io(py::module_ &m);
 void init_tools(py::module_ &m);
 void init_visualization(py::module_ &m);
 void init_layout_umap(py::module_ &m);
-#ifndef LIBACTIONET_NO_UWOT
-void init_layout_uwot(py::module_ &m);
-#endif
 void init_build_info(py::module_ &m);
 void init_debug(py::module_ &m);
 
@@ -50,9 +47,6 @@ PYBIND11_MODULE(_core, m) {
     init_tools(m);
     init_visualization(m);
     init_layout_umap(m);
-#ifndef LIBACTIONET_NO_UWOT
-    init_layout_uwot(m);
-#endif
     init_build_info(m);
     init_debug(m);
 }

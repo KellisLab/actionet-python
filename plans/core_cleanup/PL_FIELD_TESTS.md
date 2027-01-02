@@ -1,10 +1,22 @@
 # PL field tests: the new layout engine in real work
 
-Stage 2 of [PL_umap_layout.md](PL_umap_layout.md). The new engine (`engine="actionet"`) runs beside
-uwot, which stays the default, until the maintainer signs off on removing uwot (Stage 3). This log
-is what that sign-off rests on; there is no fixed checklist.
+**Status: closed (2027-01-01).** Stage 2 of [PL_umap_layout.md](PL_umap_layout.md) is complete, and
+uwot was removed in Stage 3. The sections below describe the Stage 2 builds, where both engines
+existed; since Stage 3 there is no engine choice, and the removed arguments raise `TypeError`.
 
-## Opting in
+## Sign-off
+
+- **2027-01-01, the maintainer (user):** "Real-world tests of the actionet UMAP engine have been
+  successful. PL phase may proceed." This starts Stage 3. No dataset rows were logged in the table
+  below.
+
+## Stage 2 (historical)
+
+The new engine (`engine="actionet"`) ran beside uwot, which stayed the default, until the
+maintainer signed off on removing uwot (Stage 3). This log is what that sign-off rests on; there
+was no fixed checklist.
+
+### Opting in
 
 On a build of `dev-core-cleanup` since 2027-01-01, or of `feature/umap-layout` (`an.build_info()["layout_engines"]` lists
 `"actionet"`):
@@ -17,7 +29,7 @@ or per call: `an.layout_network(adata, engine="actionet")`, `an.run_actionet(ada
 The Perturb-seq pipeline needs no code change; the variable is enough. Its defaults (`rng_type=None`,
 `grain_size=1`) do not warn.
 
-## Defaults of the new engine
+### Defaults of the new engine
 
 - `run_actionet` runs **200 epochs** in 2D and 100 in 3D with the new engine (uwot keeps 100 and 50).
   At 200k cells, 100 batch epochs leave the 2D layout unconverged in both engines (label purity 0.96
@@ -27,7 +39,7 @@ The Perturb-seq pipeline needs no code change; the variable is enough. Its defau
   one machine.
 - `approx_pow` is ignored (the power is always within one unit in the last place of the exact value).
 
-## Known differences from uwot
+### Known differences from uwot
 
 - `opt_method="sgd"` with `batch=True` raises `ValueError`: batch SGD fails at the default step in
   both engines. `batch=False` is SGD.
@@ -39,7 +51,7 @@ The Perturb-seq pipeline needs no code change; the variable is enough. Its defau
 - Memory: about 1.8 GB against 11.8 GB for a 200k-cell 2D layout.
 - `verbose=False` prints nothing (uwot prints "Optimization finished").
 
-## What to record
+### What to record
 
 One row per run. Compare with uwot on the same data where you can (same `layout_epochs`, same
 init). Look for: clusters split or merged compared with uwot, strands crossing clusters, isolated

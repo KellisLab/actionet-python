@@ -55,18 +55,12 @@ def test_backed_inplace_false_raises_before_computing(name, tmp_path, monkeypatc
             "compute_network_diffusion",
             "compute_coreness",
             "run_lpa",
-            "layout_network",
             "layout_umap",
             "run_action",
             "compute_feature_specificity_backed_dense_operator",
             "archetype_feature_specificity_backed_dense_operator",
         ):
-            # A build has the bindings of its layout engines only.
-            if hasattr(_core, fn):
-                monkeypatch.setattr(_core, fn, fail)
-        from actionet.visualization import _layout_actionet
-
-        monkeypatch.setattr(_layout_actionet, "compute_layout", fail)
+            monkeypatch.setattr(_core, fn, fail)
         with pytest.raises(ValueError, match=rf"{name}\(inplace=False\) does not support backed AnnData"):
             ENTRY_POINTS[name](backed)
     finally:
@@ -396,11 +390,7 @@ def test_run_actionet_is_silent_without_verbose(pipeline_input, capfd):
     an.run_actionet(pipeline_input, k_max=4, layout_epochs=5, n_threads=2, verbose=False)
     captured = capfd.readouterr()
     assert captured.out == ""
-    # The uwot layout prints this line whatever `verbose` is. The new engine prints nothing.
-    from actionet.visualization.layout import resolve_layout_engine
-
-    allowed = {"Optimization finished"} if resolve_layout_engine() == "uwot" else set()
-    assert set(captured.err.splitlines()) <= allowed
+    assert captured.err == ""
 
 
 def test_run_actionet_messages(pipeline_input, capfd, monkeypatch):

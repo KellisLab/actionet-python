@@ -1,8 +1,7 @@
-// Pybind11 interface of the independent layout engine (libactionet's layoutUmap), used by
-// layout_network(engine="actionet") through actionet/visualization/_layout_actionet.py. Always compiled.
+// Pybind11 interface of the network layout (libactionet's layoutUmap), used by layout_network in
+// actionet/visualization/layout.py.
 
 #include "wp_utils.h"
-// The engine's own header, not libactionet.hpp: a build with uwot then pulls none of its headers in here.
 #include "core/execution_policy.hpp"
 #include "core/views.hpp"
 #include "visualization/umap_layout.hpp"

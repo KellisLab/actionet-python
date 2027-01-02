@@ -1,16 +1,10 @@
-"""layout_network with both layout engines (spec plans/core_cleanup/PL_umap_layout_spec.md, §16.2).
+"""layout_network (spec plans/core_cleanup/PL_umap_layout_spec.md, §16.2).
 
-Tests P1-P16. The uwot engine's cases need the uwot build (`requires_uwot`); the new engine
-(`engine="actionet"`) is in every build.
+Tests P1-P16.
 """
 
 import math
 import operator
-import os
-import subprocess
-import sys
-import warnings
-from pathlib import Path
 
 import anndata as ad
 import numpy as np
@@ -21,24 +15,20 @@ from scipy.spatial import cKDTree
 import actionet as an
 import actionet.pipeline as pipeline
 from actionet import _core
-from actionet.visualization.layout import resolve_layout_engine
+from actionet.visualization import layout as layout_module
 
 from test_const_inputs import _call_and_check
 from test_parallel_safety import MAX_LATENCY, _interrupt_latency
 
-UWOT = pytest.param("uwot", marks=pytest.mark.requires_uwot)
-ENGINES = [UWOT, "actionet"]
 METHODS = ["umap", "tumap", "largevis"]
 N_OBS = 300
 
-# The raw keys of uns[f"{key_added}_params"] that both engines write (§15.4).
-SHARED_KEYS = {
-    "engine", "network_key", "initial_coords", "method", "n_components", "spread", "min_dist", "n_epochs",
+# The raw keys of uns[f"{key_added}_params"] (§15.4).
+RAW_KEYS = {
+    "network_key", "initial_coords", "method", "n_components", "spread", "min_dist", "n_epochs",
     "learning_rate", "repulsion_strength", "negative_sample_rate", "batch", "a", "b", "opt_method",
     "alpha", "beta1", "beta2", "eps", "seed",
 }
-# approx_pow has no effect with the new engine (spec §5.5), so only uwot's record has it.
-UWOT_KEYS = {"approx_pow", "pcg_rand", "rng_type", "grain_size"}
 
 
 def _graph(n=N_OBS, seed=0, density=0.03):
@@ -62,12 +52,12 @@ def _default_key(method="umap", n_components=2):
     return f"{method}_{n_components}d_actionet"
 
 
-def _layout(adata, engine="actionet", **kwargs):
+def _layout(adata, **kwargs):
     kwargs.setdefault("initial_coords", "init")
     kwargs.setdefault("n_epochs", 30)
     kwargs.setdefault("verbose", False)
     kwargs.setdefault("n_threads", 1)
-    an.layout_network(adata, engine=engine, **kwargs)
+    an.layout_network(adata, **kwargs)
     key = kwargs.get("key_added") or _default_key(kwargs.get("method", "umap"), kwargs.get("n_components", 2))
     return adata.obsm[key]
 
@@ -80,84 +70,45 @@ def adata():
 # ---- P1, P2: methods ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("method", METHODS)
 @pytest.mark.parametrize("n_components", [2, 3])
-def test_methods_give_finite_layouts(adata, engine, method, n_components):
-    coords = _layout(adata, engine, method=method, n_components=n_components, key_added="X_test")
+def test_methods_give_finite_layouts(adata, method, n_components):
+    coords = _layout(adata, method=method, n_components=n_components, key_added="X_test")
     assert coords.dtype == np.float64
     assert coords.shape == (N_OBS, n_components)
     assert np.isfinite(coords).all()
-    assert adata.uns["X_test_params"]["engine"] == engine
 
 
-@pytest.mark.parametrize("engine", ENGINES)
-def test_invalid_method_raises(adata, engine):
+@pytest.mark.parametrize("method", ["tsne", "leopold", "leopold2"])
+def test_invalid_method_raises(adata, method):
     with pytest.raises(ValueError, match="method"):
-        _layout(adata, engine, method="tsne")
+        _layout(adata, method=method)
 
 
-@pytest.mark.parametrize("method", ["leopold", "leopold2"])
-def test_leopold_raises_with_the_new_engine(adata, method):
-    with pytest.raises(ValueError, match="engine='uwot'"):
-        _layout(adata, "actionet", method=method, ai=np.ones(N_OBS), aj=np.ones(N_OBS))
+# ---- P3: removed arguments -----------------------------------------------------------------------------
 
 
-# ---- P3: uwot-only arguments -------------------------------------------------------------------------
-
-
-IGNORED = "The layout engine 'actionet' ignores"
-
-
-def _ignored_warnings(record):
-    return [w for w in record if str(w.message).startswith(IGNORED)]
-
-
-UWOT_ONLY = {
-    "pcg_rand": False,
+REMOVED = {
+    "approx_pow": True,
+    "pcg_rand": True,
     "rng_type": "pcg",
-    "grain_size": 5,
+    "grain_size": 1,
     "ai": np.ones(N_OBS),
     "aj": np.ones(N_OBS),
+    "engine": "actionet",
 }
 
 
-@pytest.mark.parametrize("name", sorted(UWOT_ONLY))
-def test_uwot_only_argument_warns_once_and_is_ignored(adata, name):
-    reference = _layout(adata, key_added="X_ref").copy()
-    with pytest.warns(UserWarning, match=IGNORED) as record:
-        coords = _layout(adata, key_added="X_arg", **{name: UWOT_ONLY[name]})
-    ours = _ignored_warnings(record)
-    assert len(ours) == 1
-    assert f"`{name}`" in str(ours[0].message)
-    # The warning points at the caller of layout_network (here, _layout).
-    assert Path(ours[0].filename).name == "test_layout_network.py"
-    np.testing.assert_array_equal(coords, reference)
+@pytest.mark.parametrize("name", sorted(REMOVED))
+def test_removed_argument_raises(adata, name):
+    with pytest.raises(TypeError, match=name):
+        _layout(adata, **{name: REMOVED[name]})
+    assert _default_key() not in adata.obsm
 
 
-def test_uwot_only_arguments_give_one_warning(adata):
-    with pytest.warns(UserWarning, match=IGNORED) as record:
-        _layout(adata, **UWOT_ONLY)
-    ours = _ignored_warnings(record)
-    assert len(ours) == 1
-    for name in UWOT_ONLY:
-        assert f"`{name}`" in str(ours[0].message)
-
-
-def test_defaults_and_perturbseq_arguments_do_not_warn(adata):
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        _layout(adata)
-        # secondary_analysis.py passes these (rng_type="" is mapped to None before the call).
-        _layout(adata, grain_size=1, rng_type=None, batch=True, opt_method="adam", pcg_rand=True)
-
-
-def test_rng_type_is_validated(adata):
-    for bad in ["", "mersenne"]:
-        with pytest.raises(ValueError, match="Invalid `rng_type`"):
-            _layout(adata, rng_type=bad)
-    with pytest.raises(TypeError, match="`rng_type` must be a string"):
-        _layout(adata, rng_type=3)
+def test_build_has_one_layout():
+    assert not hasattr(_core, "layout_network")
+    assert "layout_engines" not in _core.build_info()
 
 
 # ---- P4, P5: determinism and input forms -------------------------------------------------------------
@@ -214,7 +165,6 @@ def test_ctrl_c_interrupts_a_long_layout():
     adata.obsm["init"] = np.random.default_rng(1).standard_normal((n, 2))
     latency = _interrupt_latency(
         an.layout_network, adata, initial_coords="init", n_epochs=65536, n_threads=2, verbose=False,
-        engine="actionet",
     )
     assert latency < MAX_LATENCY
 
@@ -235,7 +185,7 @@ def test_inputs_are_unchanged(fmt, order):
 
 def test_verbose_false_prints_nothing(adata, capfd):
     capfd.readouterr()
-    an.layout_network(adata, engine="actionet", verbose=False)
+    an.layout_network(adata, verbose=False)
     captured = capfd.readouterr()
     assert captured.out == ""
     assert captured.err == ""
@@ -255,12 +205,12 @@ def test_verbose_true_prints_the_engine_to_stderr(adata, capfd):
 
 @pytest.mark.parametrize("method", METHODS)
 @pytest.mark.parametrize("batch", [True, False])
-def test_parameter_record_of_the_new_engine(adata, method, batch):
+def test_parameter_record(adata, method, batch):
     _layout(adata, method=method, batch=batch, n_epochs=0, learning_rate=0.5)
     params = adata.uns[f"{_default_key(method)}_params"]
     resolved = {key for key in params if key.startswith("resolved_")}
-    assert set(params) - resolved == SHARED_KEYS
-    assert params["engine"] == "actionet" and params["initial_coords"] == "init"
+    assert set(params) - resolved == RAW_KEYS
+    assert params["initial_coords"] == "init"
     assert params["n_epochs"] == 0 and params["a"] == 0.0 and params["b"] == 0.0 and params["alpha"] == -1.0
     assert params["resolved_n_epochs"] == 500  # n <= 10,000
     assert params["resolved_alpha"] == 0.5
@@ -287,18 +237,6 @@ def test_resolved_values_are_the_engines(adata):
     )
 
 
-@pytest.mark.requires_uwot
-def test_parameter_records_share_the_raw_keys(adata):
-    _layout(adata, "uwot", key_added="X_u")
-    _layout(adata, "actionet", key_added="X_a")
-    uwot = adata.uns["X_u_params"]
-    new = adata.uns["X_a_params"]
-    assert set(uwot) == SHARED_KEYS | UWOT_KEYS
-    assert {key for key in new if not key.startswith("resolved_")} == SHARED_KEYS
-    for key in SHARED_KEYS - {"engine"}:
-        assert uwot[key] == new[key], key
-
-
 # ---- P10, P11: the pipeline ------------------------------------------------------------------------------
 
 
@@ -311,7 +249,7 @@ def pipeline_input():
     return adata
 
 
-def _recorded_3d_init(monkeypatch, adata, engine, seed):
+def _recorded_3d_init(monkeypatch, adata, seed):
     """The initial coordinates run_actionet passes to its 3D layout."""
     recorded = {}
     original = pipeline.layout_network
@@ -319,11 +257,9 @@ def _recorded_3d_init(monkeypatch, adata, engine, seed):
     def recording(adata_, **kwargs):
         if kwargs["n_components"] == 3:
             recorded["init"] = np.array(kwargs["initial_coords"])
-            recorded["engine"] = kwargs["engine"]
         return original(adata_, **kwargs)
 
     monkeypatch.setattr(pipeline, "layout_network", recording)
-    monkeypatch.setenv("ACTIONET_LAYOUT_ENGINE", engine)
     an.run_actionet(
         adata, k_max=4, layout_epochs=6, layout_init_key="init2", n_threads=1, seed=seed, verbose=False
     )
@@ -331,30 +267,11 @@ def _recorded_3d_init(monkeypatch, adata, engine, seed):
 
 
 @pytest.mark.parametrize("seed", [7, np.int64(5), np.int64(-1)])
-def test_z_jitter_of_the_new_engine(monkeypatch, pipeline_input, seed):
-    recorded = _recorded_3d_init(monkeypatch, pipeline_input, "actionet", seed)
-    assert recorded["engine"] == "actionet"
+def test_z_jitter_of_a_2d_init(monkeypatch, pipeline_input, seed):
+    recorded = _recorded_3d_init(monkeypatch, pipeline_input, seed)
     z = np.random.default_rng(operator.index(seed) % 2**64).normal(0.0, 1e-4, pipeline_input.n_obs)
     np.testing.assert_array_equal(recorded["init"][:, 2], z)
     assert np.isfinite(pipeline_input.obsm["umap_3d_actionet"]).all()
-
-
-@pytest.mark.requires_uwot
-def test_no_z_jitter_with_uwot(monkeypatch, pipeline_input):
-    recorded = _recorded_3d_init(monkeypatch, pipeline_input, "uwot", 7)
-    assert recorded["engine"] == "uwot"
-    np.testing.assert_array_equal(recorded["init"][:, 2], np.zeros(pipeline_input.n_obs))
-
-
-def test_backed_run_actionet_with_the_new_engine():
-    """tests/backed/test_run_actionet_persist.py with ACTIONET_LAYOUT_ENGINE=actionet."""
-    root = Path(__file__).resolve().parent
-    env = dict(os.environ, ACTIONET_LAYOUT_ENGINE="actionet")
-    proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(root / "backed" / "test_run_actionet_persist.py")],
-        cwd=root.parent, env=env, capture_output=True, text=True, timeout=600,
-    )
-    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-3000:]
 
 
 # ---- P12: quality ------------------------------------------------------------------------------------------
@@ -433,19 +350,6 @@ def test_quality_floors(ring, config):
     assert np_ >= 0.2 and np_ >= 10 * init_np
 
 
-@pytest.mark.requires_uwot
-def test_quality_against_uwot(ring):
-    adata, init = ring
-    scores = {"uwot": [], "actionet": []}
-    for engine in scores:
-        for seed in range(3):
-            Y = _layout(adata, engine, initial_coords=init, n_epochs=0, seed=seed, key_added=f"X_{engine}")
-            scores[engine].append(_quality(adata, Y))
-    uwot, new = np.array(scores["uwot"]), np.array(scores["actionet"])
-    margin = np.maximum(0.01, 2 * uwot.std(axis=0, ddof=1))
-    assert (new.mean(axis=0) >= uwot.mean(axis=0) - margin).all(), (new.mean(axis=0), uwot.mean(axis=0))
-
-
 # ---- P13, P14: the removed attraction switch, and numpy seeds ------------------------------------------------
 
 
@@ -475,14 +379,16 @@ def test_non_integer_seeds_raise(adata, seed):
         _layout(adata, seed=seed)
 
 
-@pytest.mark.parametrize("seed", [2**64 + 5, -(2**63) - 1])
-def test_seeds_outside_the_storable_range_raise_before_the_layout(adata, seed, monkeypatch):
-    from actionet.visualization import _layout_actionet
-
+def _forbid_the_layout(monkeypatch):
     def not_called(*args, **kwargs):
         raise AssertionError("the layout ran")
 
-    monkeypatch.setattr(_layout_actionet._core, "layout_umap", not_called)
+    monkeypatch.setattr(layout_module._core, "layout_umap", not_called)
+
+
+@pytest.mark.parametrize("seed", [2**64 + 5, -(2**63) - 1])
+def test_seeds_outside_the_storable_range_raise_before_the_layout(adata, seed, monkeypatch):
+    _forbid_the_layout(monkeypatch)
     with pytest.raises(ValueError, match="`seed`"):
         _layout(adata, seed=seed, key_added="X_out_of_range")
     assert "X_out_of_range" not in adata.obsm
@@ -506,15 +412,6 @@ def test_seeds_change_the_layout(adata):
 # ---- P15: the optimizer ------------------------------------------------------------------------------------
 
 
-def _forbid_the_layout(monkeypatch):
-    from actionet.visualization import _layout_actionet
-
-    def not_called(*args, **kwargs):
-        raise AssertionError("the layout ran")
-
-    monkeypatch.setattr(_layout_actionet._core, "layout_umap", not_called)
-
-
 def _stored(adata):
     return {name: set(getattr(adata, name)) for name in ("obsm", "uns", "obsp", "layers")}
 
@@ -527,37 +424,30 @@ def test_batch_sgd_raises_before_the_layout_and_writes_nothing(adata, monkeypatc
     _forbid_the_layout(monkeypatch)
     before = _stored(adata)
     with pytest.raises(ValueError, match=r"opt_method='adam'`, or `batch=False` for SGD in place") as err:
-        an.layout_network(adata, engine="actionet", initial_coords=initial_coords, opt_method=opt_method,
-                          batch=True, inplace=inplace, verbose=False)
+        an.layout_network(adata, initial_coords=initial_coords, opt_method=opt_method, batch=True,
+                          inplace=inplace, verbose=False)
     assert "batch=True" in str(err.value)
     assert _stored(adata) == before
 
 
-def test_check_arguments_checks_the_optimizer():
-    from actionet.visualization import _layout_actionet
-
-    base = dict(method="umap", pcg_rand=True, rng_type=None, grain_size=1, ai=None, aj=None)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        _layout_actionet.check_arguments(**base)  # opt_method="adam", batch=True by default
-        _layout_actionet.check_arguments(**base, opt_method=" Adam ", batch=True)
-        for opt_method in ("adam", "sgd", " SGD "):
-            _layout_actionet.check_arguments(**base, opt_method=opt_method, batch=False)
+def test_optimizer_resolution():
+    assert layout_module._optimizer("adam", True) == "adam"
+    assert layout_module._optimizer(" Adam ", True) == "adam"
+    for opt_method in ("adam", "sgd", " SGD "):
+        assert layout_module._optimizer(opt_method, False) == "sgd"
     with pytest.raises(ValueError, match=r"opt_method='adam'`, or `batch=False` for SGD in place"):
-        _layout_actionet.check_arguments(**base, opt_method="sgd", batch=True)
+        layout_module._optimizer("sgd", True)
     for batch in (True, False):
         with pytest.raises(ValueError, match="`opt_method` must be 'adam' or 'sgd'"):
-            _layout_actionet.check_arguments(**base, opt_method="adamw", batch=batch)
+            layout_module._optimizer("adamw", batch)
         with pytest.raises(TypeError, match="`opt_method` must be a string"):
-            _layout_actionet.check_arguments(**base, opt_method=None, batch=batch)
+            layout_module._optimizer(None, batch)
 
 
 @pytest.mark.parametrize(
     "opt_method, batch, error", [("sgd", True, ValueError), ("adamw", False, ValueError), (None, True, TypeError)]
 )
 def test_optimizer_errors_come_before_the_svd_init(adata, monkeypatch, opt_method, batch, error):
-    import actionet.visualization.layout as layout_module
-
     def no_svd(*args, **kwargs):
         raise AssertionError("the SVD init ran")
 
@@ -565,8 +455,7 @@ def test_optimizer_errors_come_before_the_svd_init(adata, monkeypatch, opt_metho
     _forbid_the_layout(monkeypatch)
     before = _stored(adata)
     with pytest.raises(error, match="opt_method"):
-        an.layout_network(adata, engine="actionet", initial_coords=None, opt_method=opt_method, batch=batch,
-                          verbose=False)
+        an.layout_network(adata, initial_coords=None, opt_method=opt_method, batch=batch, verbose=False)
     assert _stored(adata) == before
 
 
@@ -585,9 +474,7 @@ def test_other_opt_methods_raise_before_the_layout(adata, monkeypatch, batch):
 @pytest.mark.parametrize("opt_method", ["adam", "sgd", " Adam "])
 def test_in_place_runs_sgd_with_either_opt_method(adata, opt_method):
     reference = _layout(adata, batch=False, key_added="X_ref").copy()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        coords = _layout(adata, batch=False, opt_method=opt_method, key_added="X_ip")
+    coords = _layout(adata, batch=False, opt_method=opt_method, key_added="X_ip")
     assert coords.tobytes() == reference.tobytes()
     params = adata.uns["X_ip_params"]
     assert params["opt_method"] == opt_method  # the raw value, as given
@@ -600,39 +487,10 @@ def test_batch_mode_records_adam(adata):
     assert params["batch"] is True and params["resolved_opt_method"] == "adam"
 
 
-# ---- P16: approx_pow ---------------------------------------------------------------------------------------
+# ---- P16: no power setting ---------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("batch", [True, False])
 @pytest.mark.parametrize("method", METHODS)
-def test_approx_pow_has_no_effect(adata, method, batch):
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        exact = _layout(adata, method=method, batch=batch, approx_pow=False, key_added="X_exact").copy()
-        default = _layout(adata, method=method, batch=batch, approx_pow=True, key_added="X_default")
-    assert exact.tobytes() == default.tobytes()
-    for key in ("X_exact_params", "X_default_params"):
-        assert not any(name.startswith("resolved_") and "pow" in name for name in adata.uns[key])
-
-
-@pytest.mark.parametrize("approx_pow", [True, False])
-def test_compute_layout_reports_no_approx_pow(approx_pow):
-    from actionet.visualization import _layout_actionet
-
-    G = _graph(60)
-    init = np.random.default_rng(4).standard_normal((60, 2))
-    _, resolved = _layout_actionet.compute_layout(
-        G, init, method="umap", n_components=2, spread=1.0, min_dist=1.0, n_epochs=10, learning_rate=1.0,
-        repulsion_strength=1.0, negative_sample_rate=3.0, approx_pow=approx_pow, batch=True, a=0.0, b=0.0,
-        opt_method="adam", alpha=-1.0, beta1=0.5, beta2=0.9, eps=1e-7, seed=0, n_threads=1, verbose=False,
-    )
-    assert set(resolved) == {
-        "resolved_n_epochs", "resolved_alpha", "resolved_opt_method", "resolved_a", "resolved_b",
-    }
-
-
-def test_default_engine_of_this_build(monkeypatch):
-    monkeypatch.delenv("ACTIONET_LAYOUT_ENGINE", raising=False)
-    engines = _core.build_info()["layout_engines"]
-    assert "actionet" in engines
-    assert resolve_layout_engine() == ("uwot" if "uwot" in engines else "actionet")
+def test_record_has_no_power_setting(adata, method):
+    _layout(adata, method=method)
+    assert not any("pow" in name for name in adata.uns[f"{_default_key(method)}_params"])

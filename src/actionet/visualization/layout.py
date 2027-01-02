@@ -1,7 +1,7 @@
 """Network layout and node color visualization functions."""
 
-import os
-from typing import Literal
+import operator
+from typing import Any, Literal
 
 import numpy as np
 from anndata import AnnData
@@ -11,40 +11,45 @@ from .. import _core
 from ..decomposition import run_svd
 from ..io.persist import persist_updates
 
-# Layout engines: "uwot" (the default while it exists; compiled in unless libactionet is built with
-# LIBACTIONET_WITH_UWOT=OFF) and "actionet" (the independent engine of phase PL). The private switch
-# ACTIONET_LAYOUT_ENGINE selects the engine when the argument is None; plans/core_cleanup/PL_umap_layout.md.
-LAYOUT_ENGINES = ("uwot", "actionet")
-_LAYOUT_ENGINE_ENV = "ACTIONET_LAYOUT_ENGINE"
+# The layout is libactionet's `layoutUmap`, bound as `_core.layout_umap`, written clean-room from the
+# spec plans/core_cleanup/PL_umap_layout_spec.md.
+_METHODS = ("umap", "tumap", "largevis")
 
 
-def _uwot_available() -> bool:
-    return hasattr(_core, "layout_network")
-
-
-def resolve_layout_engine(engine: str | None = None) -> str:
-    """Return the layout engine to use: `engine`, else `ACTIONET_LAYOUT_ENGINE`, else the default.
-
-    The default is `"uwot"` when the build has it, otherwise `"actionet"`. The environment value is
-    read on every call.
-    """
-    source = "`engine`"
-    if engine is None:
-        raw = os.environ.get(_LAYOUT_ENGINE_ENV)
-        if raw is None:
-            return "uwot" if _uwot_available() else "actionet"
-        engine, source = raw, _LAYOUT_ENGINE_ENV
-    if not isinstance(engine, str):
-        raise TypeError("`engine` must be a string or None.")
-    value = engine.strip().lower()
-    if value not in LAYOUT_ENGINES:
-        raise ValueError(f"{source} must be one of {', '.join(LAYOUT_ENGINES)}; got {engine!r}.")
-    if value == "uwot" and not _uwot_available():
+def _optimizer(opt_method: Any, batch: bool) -> str:
+    """The optimizer that runs: "adam" in batch mode, "sgd" in place (spec §9, §15.2)."""
+    if not isinstance(opt_method, str):
+        raise TypeError(f"`opt_method` must be a string, got {type(opt_method).__name__} {opt_method!r}.")
+    value = opt_method.strip().lower()
+    if value not in ("adam", "sgd"):
+        raise ValueError(f"`opt_method` must be 'adam' or 'sgd', got {opt_method!r}.")
+    if not batch:
+        return "sgd"
+    if value == "sgd":
+        # Batch SGD was removed after the PL.5 gate: at the default step it broke the layouts, and
+        # it matched Adam at no step size tried.
         raise ValueError(
-            "The layout engine 'uwot' is not in this build (libactionet was built with "
-            "LIBACTIONET_WITH_UWOT=OFF). Use engine='actionet'."
+            "The layout has no SGD in batch mode (`opt_method='sgd'` with `batch=True`). Use the "
+            "default `opt_method='adam'`, or `batch=False` for SGD in place."
         )
-    return value
+    return "adam"
+
+
+def _engine_seed(seed: Any) -> int:
+    """`seed` as the engine's unsigned 64-bit seed: an integer in [-2**63, 2**64), modulo 2**64.
+
+    Python and numpy integers (`bool` too) are accepted. The range is what the parameter record can
+    store.
+    """
+    try:
+        value = operator.index(seed)
+    except TypeError:
+        raise TypeError(f"`seed` must be an integer, got {type(seed).__name__} {seed!r}.") from None
+    if not -(2**63) <= value < 2**64:
+        raise ValueError(
+            f"`seed` must lie in [-2**63, 2**64), the integers the parameter record can store; got {value}."
+        )
+    return value % 2**64
 
 
 def layout_network(
@@ -52,7 +57,7 @@ def layout_network(
     network_key: str = "actionet",
     initial_coords: str | np.ndarray | None = None,
     layer: str | None = None,
-    method: Literal["umap", "tumap", "largevis", "leopold", "leopold2"] = "umap",
+    method: Literal["umap", "tumap", "largevis"] = "umap",
     n_components: int = 2,
     spread: float = 1.0,
     min_dist: float = 1.0,
@@ -60,11 +65,7 @@ def layout_network(
     learning_rate: float = 1.0,
     repulsion_strength: float = 1.0,
     negative_sample_rate: float = 3.0,
-    approx_pow: bool = True,
-    pcg_rand: bool = True,
-    rng_type: str | None = None,
     batch: bool = True,
-    grain_size: int = 1,
     a: float = 0.0,
     b: float = 0.0,
     opt_method: Literal["adam", "sgd"] = "adam",
@@ -72,14 +73,11 @@ def layout_network(
     beta1: float = 0.5,
     beta2: float = 0.9,
     eps: float = 1e-7,
-    ai: np.ndarray | None = None,
-    aj: np.ndarray | None = None,
     seed: int = 0,
     n_threads: int = 0,
     verbose: bool = True,
     key_added: str | None = None,
     inplace: bool = True,
-    engine: Literal["uwot", "actionet"] | None = None,
 ) -> AnnData | None:
     """Compute a 2D or 3D layout of the cell network with UMAP.
 
@@ -100,9 +98,7 @@ def layout_network(
     layer : str or None
         Layer of the singular vectors when `initial_coords` is `None`. `None` uses `X`.
     method : str
-        Objective: `"umap"`, `"tumap"` (UMAP with `a = b = 1`) or `"largevis"`; with
-        `engine="uwot"` also `"leopold"` and `"leopold2"`, which take per-cell coefficients `ai`
-        and `aj`.
+        Objective: `"umap"`, `"tumap"` (UMAP with `a = b = 1`) or `"largevis"`.
     n_components : int
         Number of dimensions of the layout, usually 2 or 3.
     spread : float
@@ -118,32 +114,19 @@ def layout_network(
         Weight of the repulsion between cells that are not neighbors.
     negative_sample_rate : float
         Number of cells drawn as non-neighbors for each neighbor that moves a cell.
-    approx_pow : bool
-        With `engine="uwot"`, approximate the power in the gradient of `"umap"`, which is
-        faster. `engine="actionet"` ignores this: its power is always within one unit in the
-        last place of the exact value, and fast.
-    pcg_rand : bool
-        `engine="uwot"` only: the PCG random number generator if `True`, else Tausworthe.
-        `rng_type` takes precedence.
-    rng_type : str or None
-        `engine="uwot"` only: random number generator, `"pcg"`, `"tausworthe"` or
-        `"deterministic"`. `None` uses `pcg_rand`.
     batch : bool
-        Move all cells at once in each epoch, from their positions at its start; the layout is
-        then the same for every number of threads. If `False`, cells move one neighbor at a
-        time (stochastic gradient descent, as in the original UMAP), in parallel without
+        Move all cells at once in each epoch, from their positions at its start, with Adam; the
+        layout is then the same for every number of threads. If `False`, cells move one neighbor
+        at a time (stochastic gradient descent, as in the original UMAP), in parallel without
         locks: slower, and different between runs with more than one thread.
-    grain_size : int
-        `engine="uwot"` only: smallest amount of work given to a thread.
     a : float
         `"umap"` only: shape of the similarity curve of the layout, with `b`. `a = b = 0` fits
         both to `spread` and `min_dist`.
     b : float
         `"umap"` only: see `a`.
     opt_method : str
-        Optimizer of the batch mode: `"adam"`, or with `engine="uwot"` also `"sgd"`, which
-        needs a much smaller step size (about `0.01`). With `batch=False`, the layout uses
-        stochastic gradient descent whatever this is.
+        Optimizer: `"adam"`. `"sgd"` needs `batch=False`, which uses stochastic gradient descent
+        whatever this is.
     alpha : float
         Step size of the optimizer, in place of `learning_rate`. A negative value uses
         `learning_rate`.
@@ -153,10 +136,6 @@ def layout_network(
         Adam: decay rate of the running mean of the squared gradients.
     eps : float
         Adam: added to the denominator of each step, for stability.
-    ai : array_like or None
-        `"leopold"` and `"leopold2"` only (`engine="uwot"`): a coefficient per cell.
-    aj : array_like or None
-        `"leopold2"` only (`engine="uwot"`): a second coefficient per cell.
     seed : int
         Seed of the random numbers of the layout, and of the singular vectors when
         `initial_coords` is `None`.
@@ -172,11 +151,6 @@ def layout_network(
     inplace : bool
         Write the results into `adata`. If `False`, write them into a copy and return it; not
         available for a backed `adata`.
-    engine : str or None
-        Implementation of the layout: `"uwot"`, or `"actionet"`, an independent one that is
-        being tested. `None` uses `"uwot"`, or `"actionet"` in a build without uwot. `"actionet"`
-        is faster and needs several times less memory; it ignores `pcg_rand`, `rng_type`,
-        `grain_size`, `ai` and `aj`, with a warning.
 
     Returns
     -------
@@ -184,7 +158,8 @@ def layout_network(
         A copy with the results if `inplace=False`, otherwise `None`. Results are written to:
 
         - `adata.obsm[key_added]`: the layout, cells x `n_components`.
-        - `adata.uns[f"{key_added}_params"]`: the engine and the parameters of the run.
+        - `adata.uns[f"{key_added}_params"]`: the parameters of the run, and the values used
+          where a parameter left them open (`resolved_n_epochs`, for example).
 
         For a backed `adata` the results are also saved to its file, unless
         [`set_auto_persist`][actionet.set_auto_persist] is off.
@@ -193,18 +168,11 @@ def layout_network(
     ------
     ValueError
         If `adata.obsp` has no `network_key`, or `initial_coords` is missing from `adata.obsm`
-        or has too few columns; if `method`, `engine` or `rng_type` is not one of its values,
-        or `engine="actionet"` is given `"leopold"`, `"leopold2"`, or `opt_method="sgd"` with
-        `batch=True`; if `adata` is a view of a backed object, or a backed `adata` was opened
-        read-only.
+        or has too few columns; if `method` is not one of its values, or `opt_method="sgd"` is
+        given with `batch=True`; if `adata` is a view of a backed object, or a backed `adata` was
+        opened read-only.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
-
-    Warns
-    -----
-    UserWarning
-        With `engine="actionet"`, if `pcg_rand`, `rng_type`, `grain_size`, `ai` or `aj` is not
-        at its default.
 
     See Also
     --------
@@ -216,65 +184,24 @@ def layout_network(
     -----
     With `batch=True`, the same `seed` gives the same layout on one machine for every number of
     threads. Other compilers and CPUs round differently, and a layout amplifies the
-    differences. The two engines give different layouts of the same quality.
+    differences.
 
     Examples
     --------
     >>> import actionet as an
     >>> an.layout_network(adata, n_components=3)  # adata.obsm["umap_3d_actionet"]
     """
-    engine = resolve_layout_engine(engine)
-
-    valid_methods = {"umap", "tumap", "largevis", "leopold", "leopold2"}
     method = method.lower()
-    if method not in valid_methods:
-        raise ValueError(
-            f"Invalid `method` '{method}'. Must be one of {sorted(valid_methods)}."
-        )
-
-    if engine == "uwot":
-        rng_value = ""
-        if rng_type is not None:
-            if not isinstance(rng_type, str):
-                raise TypeError("`rng_type` must be a string when provided.")
-            rng_value = rng_type.strip().lower()
-            valid_rng = {"pcg", "tausworthe", "deterministic"}
-            if rng_value not in valid_rng:
-                raise ValueError(
-                    f"Invalid `rng_type` '{rng_type}'. Must be one of {sorted(valid_rng)}."
-                )
-
-        def _coerce_optional_vector(values: np.ndarray | None, name: str) -> np.ndarray | None:
-            if values is None:
-                return None
-            arr = np.asarray(values, dtype=np.float64).reshape(-1)
-            if arr.shape[0] != adata.n_obs:
-                raise ValueError(
-                    f"`{name}` must have length {adata.n_obs} (number of observations), "
-                    f"got {arr.shape[0]}."
-                )
-            return np.ascontiguousarray(arr, dtype=np.float64)
-
-        ai_arr = _coerce_optional_vector(ai, "ai")
-        aj_arr = _coerce_optional_vector(aj, "aj")
-
-        if method == "leopold" and ai_arr is None:
-            raise ValueError("`ai` must be provided when `method='leopold'`.")
-        if method == "leopold2" and (ai_arr is None or aj_arr is None):
-            raise ValueError("`ai` and `aj` must be provided when `method='leopold2'`.")
-    else:
-        from . import _layout_actionet
-
-        # Before the SVD initialization below, so that bad arguments cost nothing.
-        _layout_actionet.check_arguments(
-            method=method, pcg_rand=pcg_rand, rng_type=rng_type, grain_size=grain_size, ai=ai, aj=aj,
-            opt_method=opt_method, batch=batch,
-        )
+    if method not in _METHODS:
+        raise ValueError(f"Invalid `method` '{method}'. Must be one of {sorted(_METHODS)}.")
+    # Before the SVD initialization below, so that bad arguments cost nothing.
+    optimizer = _optimizer(opt_method, batch)
+    engine_seed = _engine_seed(seed)
 
     from ..tools.anndata import require_copyable, resolve_network
     require_copyable(adata, inplace, "layout_network")
     G = resolve_network(adata, network_key)
-    
+
     # Handle initial_coords
     initial_coords_source = (
         "svd" if initial_coords is None else initial_coords if isinstance(initial_coords, str) else "array"
@@ -325,68 +252,32 @@ def layout_network(
             f"must be >= n_components ({n_components})"
         )
 
-    resolved = {}
-    if engine == "uwot":
-        # Ensure initial_coords is float64 and C-contiguous (binding accepts double)
-        initial_coords = np.ascontiguousarray(initial_coords, dtype=np.float64)
-        coords = _core.layout_network(
-            G=G,
-            initial_coords=initial_coords,
-            method=method,
-            n_components=n_components,
-            spread=spread,
-            min_dist=min_dist,
-            n_epochs=n_epochs,
-            seed=seed,
-            thread_no=n_threads,
-            verbose=verbose,
-            learning_rate=learning_rate,
-            repulsion_strength=repulsion_strength,
-            negative_sample_rate=negative_sample_rate,
-            approx_pow=approx_pow,
-            pcg_rand=pcg_rand,
-            rng_type=rng_value,
-            batch=batch,
-            grain_size=grain_size,
-            a=a,
-            b=b,
-            opt_method=opt_method,
-            alpha=alpha,
-            beta1=beta1,
-            beta2=beta2,
-            eps=eps,
-            ai=ai_arr,
-            aj=aj_arr,
-        )
-    else:
-        # The new engine reads float32 or float64 and any strides, so the init is passed as it is.
-        coords, resolved = _layout_actionet.compute_layout(
-            G,
-            np.asarray(initial_coords),
-            method=method,
-            n_components=n_components,
-            spread=spread,
-            min_dist=min_dist,
-            n_epochs=n_epochs,
-            learning_rate=learning_rate,
-            repulsion_strength=repulsion_strength,
-            negative_sample_rate=negative_sample_rate,
-            approx_pow=approx_pow,
-            batch=batch,
-            a=a,
-            b=b,
-            opt_method=opt_method,
-            alpha=alpha,
-            beta1=beta1,
-            beta2=beta2,
-            eps=eps,
-            seed=seed,
-            n_threads=n_threads,
-            verbose=verbose,
-        )
+    # The engine reads float32 or float64 with any strides, so the init is passed as a view of the
+    # columns the layout uses, without a copy. It prints its progress to stderr, only if `verbose`.
+    coords, used = _core.layout_umap(
+        G=G,
+        initial_coords=np.asarray(initial_coords)[:, :n_components],
+        method=method,
+        n_components=n_components,
+        spread=spread,
+        min_dist=min_dist,
+        a=a,
+        b=b,
+        n_epochs=n_epochs,
+        learning_rate=learning_rate,
+        repulsion_strength=repulsion_strength,
+        negative_sample_rate=negative_sample_rate,
+        batch=batch,
+        alpha=alpha,
+        beta1=beta1,
+        beta2=beta2,
+        eps=eps,
+        seed=engine_seed,
+        thread_no=n_threads,
+        verbose=verbose,
+    )
 
     params = {
-        "engine": engine,
         "network_key": network_key,
         "initial_coords": initial_coords_source,
         "method": method,
@@ -406,13 +297,14 @@ def layout_network(
         "beta2": float(beta2),
         "eps": float(eps),
         "seed": int(seed),
+        # The values the engine used; largevis has no a and b.
+        "resolved_n_epochs": int(used["n_epochs"]),
+        "resolved_alpha": float(used["alpha"]),
+        "resolved_opt_method": optimizer,
     }
-    if engine == "uwot":
-        params.update({"approx_pow": bool(approx_pow), "pcg_rand": bool(pcg_rand), "rng_type": rng_value,
-                       "grain_size": int(grain_size)})
-    # The new engine also reports the values it used: resolved_n_epochs, resolved_alpha and, except for
-    # largevis, resolved_a and resolved_b.
-    params.update(resolved)
+    if method != "largevis":
+        params["resolved_a"] = float(used["a"])
+        params["resolved_b"] = float(used["b"])
 
     if key_added is None:
         key_added = f"{method}_{n_components}d_{network_key}"

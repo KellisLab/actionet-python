@@ -1,6 +1,6 @@
 [build-system]
 requires = [
-    "scikit-build-core>=0.10.0",
+    "scikit-build-core>=0.11.0",
     "pybind11>=2.13.0,<4",
 ]
 build-backend = "scikit_build_core.build"
@@ -10,7 +10,18 @@ name = "actionet"
 version = "0.5.0"
 description = "ACTIONet: Single-cell multi-resolution data analysis toolkit"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = [
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "src/libactionet/LICENSE",
+    "src/libactionet/THIRD_PARTY_NOTICES.md",
+    "src/libactionet/include/extern/armadillo/LICENSE.txt",
+    "src/libactionet/include/extern/armadillo/NOTICE.txt",
+    "src/libactionet/include/extern/hnswlib/LICENSE",
+    "src/libactionet/include/extern/aarand/LICENSE",
+    "src/libactionet/vendor/notices/fastapprox.txt",
+]
 authors = [
     {name = "Sebastian Pineda", email = "spineda@mit.edu"},
 ]
@@ -28,7 +39,6 @@ dependencies = [
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -86,7 +96,6 @@ markers = [
     "benchmark: opt-in performance benchmark",
     "openblas_smoke: loose runtime smoke test for catastrophic OpenBLAS regressions",
     "stress: opt-in stress test; skipped unless its environment variable is set (ACTIONET_RUN_HDF5_STRESS=1)",
-    "requires_uwot: needs the uwot layout engine; skipped in builds with LIBACTIONET_WITH_UWOT=OFF",
 ]
 # Local builds often load two libhdf5 copies (the extension's and h5py's wheel copy);
 # tests/test_hdf5_runtime.py covers the warning itself.

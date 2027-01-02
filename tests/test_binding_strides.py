@@ -99,36 +99,6 @@ def test_backed_take_columns_index_views(backed_file, kind, prefer_sparse):
 
 
 # ---------------------------------------------------------------------------
-# Layout: per-vertex ai/aj weights and initial coordinates
-# ---------------------------------------------------------------------------
-
-
-def _ring_graph(n):
-    rows = np.arange(n)
-    cols = (rows + 1) % n
-    upper = sp.csr_matrix((np.ones(n), (rows, cols)), shape=(n, n))
-    return (upper + upper.T).tocsr()
-
-
-@pytest.mark.requires_uwot
-@pytest.mark.parametrize("kind", VIEWS)
-def test_layout_vertex_weight_and_init_views(kind):
-    n = 12
-    G = _ring_graph(n)
-    init = np.random.default_rng(11).normal(size=(n, 3))
-    ai = np.linspace(0.1, 1.0, n)
-    aj = np.linspace(0.2, 1.1, n)
-    kwargs = dict(method="leopold2", n_components=2, n_epochs=20, seed=1, thread_no=1,
-                  verbose=False, rng_type="deterministic")
-
-    expected = np.asarray(_core.layout_network(G, init, ai=ai, aj=aj, **kwargs))
-    got = _core.layout_network(G, init, ai=_view(ai, kind, 5.0), aj=_view(aj, kind, 5.0), **kwargs)
-    np.testing.assert_array_equal(got, expected)
-    got = _core.layout_network(G, _view(init, kind, 5.0), ai=ai, aj=aj, **kwargs)
-    np.testing.assert_array_equal(got, expected)
-
-
-# ---------------------------------------------------------------------------
 # Singular values: perturbed_svd and reduce_kernel_from_svd (1-D, Nx1, 1xN)
 # ---------------------------------------------------------------------------
 

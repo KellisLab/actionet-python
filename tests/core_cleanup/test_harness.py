@@ -100,15 +100,16 @@ def test_exact_kinds_and_digest():
     assert by["d"].ok and by["d"].strict_tier == "T1"
 
 
-def test_layout_gates_on_shape_and_finiteness_only():
+def test_layout_items_gate_on_shape_and_finiteness_only_without_gate_layout_values():
     rng = np.random.default_rng(2)
     g = rng.normal(size=(100, 2))
     gold = {"lay": Item("layout", g)}
-    assert harness.compare("layout", {"lay": Item("layout", rng.normal(size=(100, 2)))}, gold, "T0").ok
+    step = "ungated"
+    assert harness.compare(step, {"lay": Item("layout", rng.normal(size=(100, 2)))}, gold, "T0").ok
     bad = g.copy()
     bad[0, 0] = np.nan
-    assert not harness.compare("layout", {"lay": Item("layout", bad)}, gold, "T0").ok
-    assert not harness.compare("layout", {"lay": Item("layout", g[:, :1])}, gold, "T2").ok
+    assert not harness.compare(step, {"lay": Item("layout", bad)}, gold, "T0").ok
+    assert not harness.compare(step, {"lay": Item("layout", g[:, :1])}, gold, "T2").ok
 
 
 def test_policy_resolution(monkeypatch):
@@ -179,17 +180,18 @@ def test_structural_failures_are_never_soft():
 
 
 
-def test_layout_epochs_are_run_actionets_defaults():
+def test_layout_epochs_are_run_actionets_default():
+    import inspect
+
     from actionet import pipeline
 
-    assert harness.LAYOUT_EPOCHS == pipeline._DEFAULT_LAYOUT_EPOCHS["uwot"]
-    assert harness.LAYOUT_EPOCHS_ACTIONET == pipeline._DEFAULT_LAYOUT_EPOCHS["actionet"]
+    assert harness.LAYOUT_EPOCHS == inspect.signature(pipeline.run_actionet).parameters["layout_epochs"].default
 
 
 def test_gate_layout_values_gates_layout_items():
     gold = {"l": Item("layout", np.arange(6, dtype=np.float32).reshape(3, 2))}
     moved = {"l": Item("layout", gold["l"].value + 1.0)}
     tol = harness.load_tolerances(None)
-    assert not harness.compare("layout", moved, gold, "T0", tol).hard_failures
-    assert harness.compare("layout_actionet", moved, gold, "T0", tol).hard_failures
-    assert not harness.compare("layout_actionet", gold, gold, "T0", tol).hard_failures
+    assert not harness.compare("ungated", moved, gold, "T0", tol).hard_failures
+    assert harness.compare("layout", moved, gold, "T0", tol).hard_failures
+    assert not harness.compare("layout", gold, gold, "T0", tol).hard_failures

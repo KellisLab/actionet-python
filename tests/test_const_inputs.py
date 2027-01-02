@@ -106,16 +106,6 @@ def _reduction_prior(S, order):
     return (*mats, np.array(red["sigma"], dtype=np.float64))
 
 
-@pytest.mark.requires_uwot
-def test_layout_network(fmt, order):
-    G = _graph(fmt)
-    init = _dense(np.random.default_rng(3).standard_normal((N_CELLS, 3)), order)
-    coords = _call_and_check(
-        _core.layout_network, G, init, n_components=2, n_epochs=10, seed=0, thread_no=1, verbose=False
-    )
-    assert coords.shape == (N_CELLS, 2)
-
-
 def test_coreness_and_archetype_centrality(fmt):
     G = _graph(fmt)
     _call_and_check(_core.compute_coreness, G)

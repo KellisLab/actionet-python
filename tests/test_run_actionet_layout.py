@@ -1,4 +1,4 @@
-"""The layout arguments of run_actionet: the default epochs of each engine, and checks before step 1."""
+"""The layout arguments of run_actionet: the default epochs, and checks before step 1."""
 
 import anndata as ad
 import numpy as np
@@ -31,32 +31,27 @@ def _recorded_epochs(monkeypatch, adata, **kwargs):
     return recorded
 
 
-@pytest.mark.parametrize(
-    "engine, expected",
-    [("actionet", {2: 200, 3: 100}), pytest.param("uwot", {2: 100, 3: 50}, marks=pytest.mark.requires_uwot)],
-)
-def test_default_layout_epochs_follow_the_engine(monkeypatch, pipeline_input, engine, expected):
-    assert _recorded_epochs(monkeypatch, pipeline_input, layout_engine=engine) == expected
-    assert pipeline_input.uns["umap_2d_actionet_params"]["n_epochs"] == expected[2]
-    assert pipeline_input.uns["umap_3d_actionet_params"]["n_epochs"] == expected[3]
-
-
-def test_default_layout_epochs_follow_the_environment(monkeypatch, pipeline_input):
-    monkeypatch.setenv("ACTIONET_LAYOUT_ENGINE", "actionet")
+def test_default_layout_epochs(monkeypatch, pipeline_input):
     assert _recorded_epochs(monkeypatch, pipeline_input) == {2: 200, 3: 100}
+    assert pipeline_input.uns["umap_2d_actionet_params"]["n_epochs"] == 200
+    assert pipeline_input.uns["umap_3d_actionet_params"]["n_epochs"] == 100
 
 
 @pytest.mark.parametrize("epochs, expected", [(1, {2: 1, 3: 1}), (7, {2: 7, 3: 3}), (0, {2: 0, 3: 0})])
 def test_the_3d_layout_gets_half_the_epochs_and_at_least_one(monkeypatch, pipeline_input, epochs, expected):
-    recorded = _recorded_epochs(monkeypatch, pipeline_input, layout_epochs=epochs, layout_engine="actionet")
+    recorded = _recorded_epochs(monkeypatch, pipeline_input, layout_epochs=epochs)
     assert recorded == expected
 
 
 def test_uppercase_layout_method_names_the_layouts_in_lowercase(pipeline_input):
-    an.run_actionet(pipeline_input, k_max=4, layout_method="TUMAP", layout_epochs=4, layout_engine="actionet",
-                    n_threads=1, verbose=False)
+    an.run_actionet(pipeline_input, k_max=4, layout_method="TUMAP", layout_epochs=4, n_threads=1, verbose=False)
     assert "tumap_2d_actionet" in pipeline_input.obsm
     assert "tumap_3d_actionet" in pipeline_input.obsm
+
+
+def test_layout_engine_is_not_an_argument(pipeline_input):
+    with pytest.raises(TypeError, match="layout_engine"):
+        an.run_actionet(pipeline_input, k_max=4, verbose=False, layout_engine="actionet")
 
 
 @pytest.mark.parametrize(
@@ -64,7 +59,6 @@ def test_uppercase_layout_method_names_the_layouts_in_lowercase(pipeline_input):
     [
         ({"layout_method": "nope"}, "layout_method"),
         ({"layout_method": "leopold"}, "layout_method"),
-        ({"layout_engine": "nope"}, "engine"),
         ({"layout_epochs": -1}, "layout_epochs"),
         ({"layout_init_key": "missing"}, "not found"),
         ({"layout_init_key": "init1"}, "at least 2 columns"),
