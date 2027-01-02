@@ -1,15 +1,12 @@
 name: Docs
 
 # Builds the MkDocs site with --strict: a broken link, an undocumented public name or a docstring
-# that griffe cannot parse fails the build. Pull requests only build; pushes to dev deploy the site
-# to the gh-pages branch.
+# that griffe cannot parse fails the build. The built site is saved as a downloadable Actions
+# artifact; generated documentation is not committed to the repository.
 #
 # mkdocstrings reads the Python sources statically, so the C++ extension is not built and the
 # submodule is not checked out.
 #
-# One-time manual step, after the first deploy:
-#   GitHub repo Settings > Pages > Source: Deploy from a branch, Branch: gh-pages / (root)
-
 on:
   push:
     branches: [dev]
@@ -35,14 +32,14 @@ concurrency:
 
 jobs:
   docs:
-    name: Build (and deploy from dev)
+    name: Build docs
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -56,12 +53,11 @@ jobs:
           python -m pip install --group docs
 
       - name: Build
-        if: github.event_name == 'pull_request'
         run: mkdocs build --strict
 
-      - name: Build and deploy to gh-pages
-        if: github.event_name != 'pull_request'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          mkdocs gh-deploy --strict --force
+      - name: Save built docs
+        uses: actions/upload-artifact@v7
+        with:
+          name: docs-site
+          path: site/
+          if-no-files-found: error

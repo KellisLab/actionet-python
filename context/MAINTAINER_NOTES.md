@@ -5,6 +5,14 @@ Knowledge for authors and maintainers that does not belong in user docstrings
 one function is a comment in its body. This file holds the rest: details shared by several
 functions, private switches, the R front-end, and behavior changes for a future changelog.
 
+## Documentation builds
+
+The Docs workflow runs `mkdocs build --strict` and saves the built site as the `docs-site`
+Actions artifact, downloadable from the workflow run's summary. GitHub Pages is not enabled.
+Generated HTML is not committed to a branch: the former `mkdocs gh-deploy` step created a
+`github-actions[bot]` commit on `gh-pages` on 2027-01-02, which added bot attribution to the
+repository. That generated branch was backed up and removed.
+
 ## Private switches
 
 Environment variables that users are not told about.
