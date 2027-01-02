@@ -183,6 +183,7 @@ def _render_feature_expression(
             adata,
             color=values,
             color_source=None,
+            color_type="continuous",
             cmap=cmap,
             size=size,
             trans_attr=trans_attr,
@@ -236,11 +237,10 @@ def plot_feature_expression(
         Column of `adata.var` with the names that `features` are matched against. `None` uses
         `adata.var_names`.
     method : str
-        One of `"diffusion"`, `"pca"`, `"archetypes"` or `"none"`.
-        Imputation, by [`impute_features`][actionet.impute_features]: diffusion over the network,
-        smoothing of the kernel reduction `"action"` over the network (`"pca"`), or a mix of the
-        profiles of the archetypes, with the weights of every cell (`"archetypes"`). `"none"` plots
-        the expression itself.
+        Imputation, by [`impute_features`][actionet.impute_features]: `"diffusion"`, `"pca"`,
+        `"archetypes"` or `"none"`. `"diffusion"` diffuses over the network, `"pca"` smooths the
+        kernel reduction `"action"` over the network, `"archetypes"` mixes the profiles of the
+        archetypes with the weights of every cell, and `"none"` plots the expression itself.
     alpha : float
         Depth of the imputation, in [0, 1], for `"diffusion"` and `"pca"`; `0` plots the
         expression itself.
@@ -406,11 +406,10 @@ def plot_feature_expression_raster(
         Column of `adata.var` with the names that `features` are matched against. `None` uses
         `adata.var_names`.
     method : str
-        One of `"diffusion"`, `"pca"`, `"archetypes"` or `"none"`.
-        Imputation, by [`impute_features`][actionet.impute_features]: diffusion over the network,
-        smoothing of the kernel reduction `"action"` over the network (`"pca"`), or a mix of the
-        profiles of the archetypes, with the weights of every cell (`"archetypes"`). `"none"` plots
-        the expression itself.
+        Imputation, by [`impute_features`][actionet.impute_features]: `"diffusion"`, `"pca"`,
+        `"archetypes"` or `"none"`. `"diffusion"` diffuses over the network, `"pca"` smooths the
+        kernel reduction `"action"` over the network, `"archetypes"` mixes the profiles of the
+        archetypes with the weights of every cell, and `"none"` plots the expression itself.
     alpha : float
         Depth of the imputation, in [0, 1], for `"diffusion"` and `"pca"`; `0` plots the
         expression itself.

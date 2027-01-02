@@ -245,8 +245,9 @@ def compute_filter_masks(
     """Find the cells and genes that pass quality thresholds, without changing `adata`.
 
     All thresholds are applied together, then again to the cells and genes that passed, until an
-    iteration removes nothing. A gene is detected in a cell if the matrix stores a value for it;
-    for a sparse matrix, stored zeros count. A threshold that is `None` is not applied.
+    iteration removes nothing. A gene is detected in a cell if its value is nonzero; in a sparse
+    matrix every stored value counts, stored zeros too. A threshold that is `None` is not
+    applied.
 
     Parameters
     ----------
@@ -289,9 +290,10 @@ def compute_filter_masks(
 
     Notes
     -----
-    A backed `X` is read from its file once per iteration. A compressed one is kept in memory
-    between iterations if it fits the budget of
-    [resident mode][keeping-the-matrix-in-memory-during-a-solve].
+    A backed `X` is read from its file once per iteration. A compressed sparse `X` is kept in
+    memory between iterations if it fits the budget of
+    [resident mode][keeping-the-matrix-in-memory-during-a-solve], except through a view that
+    reorders or repeats cells or genes; a dense `X` is read in row blocks every iteration.
     """
     # A threshold of 0 removes nothing, like None.
     if min_feats_per_cell is not None and min_feats_per_cell == 0:
@@ -413,7 +415,9 @@ def subset_anndata(
 
     For a backed `adata` this subsets the file, where `adata[mask]` only gives a view. The new
     file also holds the edits made to the object since it was last written
-    ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]).
+    ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]). With `inplace=True`
+    and no `output_file`, nothing is written if the selection keeps every cell and gene in
+    order, unless `adata` is a view.
 
     Parameters
     ----------
@@ -534,7 +538,9 @@ def apply_filter(
     Masks as [`compute_filter_masks`][actionet.compute_filter_masks] returns them. For a backed
     `adata` the subset is written as a new file, which also holds the edits made to the object
     since it was last written
-    ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]).
+    ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]). With `inplace=True`
+    and no `output_file`, nothing is written if the masks keep every cell and gene in order,
+    unless `adata` is a view.
 
     Parameters
     ----------
@@ -624,10 +630,11 @@ def filter_anndata(
 
     All thresholds are applied together, then again to the cells and genes that passed, until an
     iteration removes nothing ([`compute_filter_masks`][actionet.compute_filter_masks]). A gene
-    is detected in a cell if the matrix stores a value for it; for a sparse matrix, stored zeros
-    count. A threshold that is `None` is not applied. For a backed `adata` the subset is written
-    as a new file, which also holds the edits made to the object since it was last written
-    ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]).
+    is detected in a cell if its value is nonzero; in a sparse matrix every stored value counts,
+    stored zeros too. A threshold that is `None` is not applied. For a backed `adata` the subset
+    is written as a new file, which also holds the edits made to the object since it was last
+    written ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]). With
+    `inplace=True`, nothing is written if every cell and gene passes, unless `adata` is a view.
 
     Parameters
     ----------
@@ -659,7 +666,7 @@ def filter_anndata(
 
     Returns
     -------
-    AnnData, dict or None
+    AnnData or dict or None
         With `filter_adata=True`, `None` if `inplace=True`, otherwise the filtered copy. With
         `filter_adata=False`, a dict of two data frames, `"fil_obs"` for the cells and
         `"fil_vars"` for the genes, with the columns `name`, `idx` (the 0-based position) and
@@ -668,7 +675,8 @@ def filter_anndata(
     Raises
     ------
     ValueError
-        If no cell or no gene passes; if `inplace=True` and a backed `adata` was opened read-only; if `layer` is not in `adata.layers`.
+        If no cell or no gene passes; if `inplace=True` and a backed `adata` was opened
+        read-only; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 

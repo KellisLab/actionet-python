@@ -13,7 +13,10 @@ renders. Private functions (`_name`) need a docstring only where it helps a main
 apply to them loosely.
 
 Check a docstring with `python docs/hooks/check_docstrings.py <name>` (see the file for details).
-`mkdocs build --strict` must pass.
+It checks the summary line, Sphinx roles, commas, braces and `array-like` in types (Returns and
+Raises included), option lists that open with "One of", lines over 100 characters, the
+parameters against the signature, and the Returns section. `mkdocs build --strict` runs it on
+every rendered object and must pass. It cannot check that a docstring is true: read the code.
 
 ## What a docstring contains
 
@@ -61,8 +64,8 @@ with 2 restarts" goes to a comment or the notes.
 n_components : int
     Number of components to compute.
 svd_algorithm : str
-    Solver: `"auto"`, `"lanczos"` or `"halko"`. `"auto"` uses Lanczos for sparse in-memory
-    matrices and Halko otherwise.
+    Solver: `"auto"`, `"lanczos"` or `"halko"`. `"auto"` uses Halko for dense data and for
+    backed objects, Lanczos otherwise.
 layer : str or None
     Layer to use. `None` uses `X`.
 ```
@@ -128,7 +131,10 @@ RuntimeWarning
 - One entry per exception or warning class, with the class on its own line. Several conditions of
   one class are joined with semicolons.
 - A class that `actionet` does not export at the top level is written with its full path
-  (`actionet.io.BackedFileLockError`); it links by itself.
+  (`actionet.io.BackedFileLockError`); it links by itself. `BackedFileLockError` is defined in the
+  C++ extension, which the docs tool cannot read: it is documented by hand in `docs/api/io.md`,
+  under a heading with the anchor `{ #actionet.io.BackedFileLockError }`, and the docs hook links
+  it in Raises sections.
 - Document an error users commonly cause, whatever raises it, the C++ extension included. Leave
   out type errors for wrong argument types, rarely met validation (out-of-range chunk sizes and
   the like), and errors that only a bug can cause.
@@ -158,7 +164,7 @@ RuntimeWarning
   - [`smooth_kernel`][actionet.smooth_kernel]: Smooth the cell factors over the network.
   ```
 - No LaTeX. Formulas in backticks: `log1p(x * s) / ln(base)`.
-- Lines of at most 100 characters (the ruff setting).
+- Lines of at most 100 characters (the ruff setting), the docstring's own lines included.
 - Section headers exactly as NumPy has them, underlined with dashes of the same length.
 
 ## Shared parameters
@@ -235,9 +241,10 @@ Known differences, to describe in the function's own docstring rather than in th
   sums.
 - `lazy_transform`: ignored in some modes (archetype modes of `impute_features` and
   `plot_feature_expression`, `annotate_archetypes` with labels or scores), with a warning in
-  `annotate_clusters` and `annotate_archetypes` when `specificity_key` is given.
+  `find_markers`, `annotate_clusters` and `annotate_archetypes` when `specificity_key` is given.
 - `inplace`: `apply_filter`, `filter_anndata`, `subset_anndata` and `normalize_anndata` return a
-  new in-memory object with `inplace=False`, also for a backed `adata`; `return_raw=True`
+  new in-memory object with `inplace=False`, also for a backed `adata` (`subset_anndata` and
+  `apply_filter` with `output_file`: the backed object of that file); `return_raw=True`
   overrides `inplace`.
 - `layer`: in `open_backed_operator_for` it is the layer in the file.
 

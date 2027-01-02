@@ -48,8 +48,9 @@ def set_auto_persist(adata: AnnData, enabled: bool = True) -> None:
     When it is on (the default), every function that stores results in a backed `adata` also
     writes them to its file. When it is off, results are kept in the object only. The file gets
     them with [`checkpoint_backed`][actionet.checkpoint_backed], or with the next operation that
-    rewrites it (such as [`normalize_anndata`][actionet.normalize_anndata] or a subset), which
-    saves the whole object. With several results to store, one save at the end takes less time
+    rewrites it (such as [`normalize_anndata`][actionet.normalize_anndata], or a subset that does
+    not keep every cell and gene in order), which saves the whole object. With several results
+    to store, one save at the end takes less time
     ([what a rewrite stores][what-a-backed-file-contains-after-a-rewrite]).
 
     The setting belongs to the object, in this session: it is not stored in the file, and a copy
@@ -74,6 +75,7 @@ def set_auto_persist(adata: AnnData, enabled: bool = True) -> None:
 
     Examples
     --------
+    >>> import actionet as an
     >>> an.set_auto_persist(adata, False)
     >>> an.reduce_kernel(adata, n_components=30)
     >>> an.run_action(adata)

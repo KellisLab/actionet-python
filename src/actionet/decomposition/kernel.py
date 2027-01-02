@@ -4,6 +4,7 @@ Wraps the C++ reduce_kernel primitive for both in-memory and backed
 inputs, with optional lazy transforms and precomputed SVDs.
 """
 
+import contextvars
 from typing import Literal
 
 import numpy as np
@@ -36,12 +37,33 @@ from .svd import (
     _warn_if_not_converged,
 )
 
+# The public function that the user called, for the messages of reduce_kernel:
+# reduce_kernel_from_svd runs it.
+_CALLER: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "actionet_reduce_kernel_caller", default="reduce_kernel"
+)
 
-def _check_svd_result(svd_result) -> None:
-    """Raise if a result of `run_svd` lacks one of the arrays that the kernel needs."""
+
+def _check_svd_keys(svd_result, *, name: str) -> None:
+    """Raise if the argument `name` lacks one of the arrays of `run_svd` that the kernel needs."""
     missing = [repr(key) for key in ("u", "d", "v") if key not in svd_result]
     if missing:
-        raise ValueError(f"The SVD result lacks {', '.join(missing)}; pass the dict that run_svd returns.")
+        raise ValueError(f"`{name}` lacks {', '.join(missing)}; pass the dict that run_svd returns.")
+
+
+def _check_svd_result(svd_result, shape: tuple[int, int], *, name: str) -> None:
+    """Raise unless the argument `name` is a truncated SVD of a cells x genes matrix of `shape`."""
+    _check_svd_keys(svd_result, name=name)
+    u, d, v = (np.shape(svd_result[key]) for key in ("u", "d", "v"))
+    # The binding takes the singular values as a vector, a row or a column.
+    n_components = int(np.prod(d)) if len(d) == 1 or (len(d) == 2 and 1 in d) else -1
+    n_cells, n_genes = shape
+    if u != (n_cells, n_components) or v != (n_genes, n_components):
+        raise ValueError(
+            f"`{name}` does not fit the matrix of {n_cells} cells x {n_genes} genes: 'u' must be "
+            "cells x components, 'd' the singular values and 'v' genes x components; got "
+            f"{u}, {d} and {v}. Pass the SVD of this matrix, from run_svd."
+        )
 
 
 def reduce_kernel(
@@ -83,9 +105,9 @@ def reduce_kernel(
     key_added : str
         Key of the results (see Returns).
     svd_algorithm : str
-        One of `"auto"`, `"lanczos"` or `"halko"`.
-        Solver. `"auto"` uses Halko for dense data and for backed objects, Lanczos otherwise.
-        Halko's weakest components can be a few percent off; pass `"lanczos"` when they matter.
+        Solver: `"auto"`, `"lanczos"` or `"halko"`. `"auto"` uses Halko for dense data and for
+        backed objects, Lanczos otherwise. Halko's weakest components can be a few percent off;
+        pass `"lanczos"` when they matter.
     max_iter : int
         Lanczos: the most restarts (`1000` if `0`); Halko: the power iterations (`5` if `0`).
     seed : int
@@ -130,8 +152,8 @@ def reduce_kernel(
 
         - `adata.obsm[key_added]`: the cell factors, cells x components.
         - `adata.varm[f"{key_added}_U"]`: the gene loadings, genes x components.
-        - `adata.varm[f"{key_added}_A"]`, `adata.obsm[f"{key_added}_B"]`: the centering; the
-          reduction is that of `X + B @ A.T`.
+        - `adata.varm[f"{key_added}_A"]` (genes x 2) and `adata.obsm[f"{key_added}_B"]`
+          (cells x 2): the centering; the reduction is that of `X + B @ A.T`.
         - `adata.uns[f"{key_added}_reduction_params"]`: the parameters of the run, among them
           `sigma` (the singular values); without `precomputed_svd`, also the diagnostics of the
           solver, such as `svd_converged`.
@@ -142,8 +164,9 @@ def reduce_kernel(
     Raises
     ------
     ValueError
-        If `adata` is a view of a backed object or was opened read-only, if `inplace=False` for a
-        backed `adata`, or for an unknown `svd_algorithm`; if `layer` is not in `adata.layers`.
+        If `layer` is not in `adata.layers`, or `precomputed_svd` does not fit the matrix; for an
+        unknown `svd_algorithm`; if `adata` is a view of a backed object, or a backed `adata` was
+        opened read-only; if `inplace=False` for a backed `adata`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -182,7 +205,8 @@ def reduce_kernel(
         raise ValueError("`backed_n_threads` must be >= 0")
     _check_backed_resident(backed_resident, backed_resident_budget_mb)
 
-    require_copyable(adata, inplace, "reduce_kernel")
+    context = _CALLER.get()
+    require_copyable(adata, inplace, context)
 
     source = MatrixSource(adata, layer=layer)
 
@@ -190,10 +214,15 @@ def reduce_kernel(
 
     used_precomputed_svd = precomputed_svd is not None
     if used_precomputed_svd:
-        _check_svd_result(precomputed_svd)
+        svd_name = "precomputed_svd" if context == "reduce_kernel" else "svd_result"
+        _check_svd_result(precomputed_svd, adata.shape, name=svd_name)
+        advice = (
+            "Omit `precomputed_svd`" if context == "reduce_kernel"
+            else "Call reduce_kernel without `precomputed_svd`"
+        )
         warn(
-            "reduce_kernel: with `precomputed_svd` the kernel is a low-rank update of a truncated "
-            "SVD, and its last component is unreliable. Omit `precomputed_svd` to solve for the kernel directly.",
+            f"{context}: with `{svd_name}` the kernel is a low-rank update of a truncated SVD, and "
+            f"its last component is unreliable. {advice} to solve for the kernel directly.",
             UserWarning,
         )
     use_operator = source.reads_file
@@ -209,7 +238,7 @@ def reduce_kernel(
         with _open_solver_operator(
             adata,
             source,
-            context="reduce_kernel",
+            context=context,
             lazy_transform=lazy_transform,
             chunk_size=backed_chunk_size,
             write_chunk_size=backed_write_chunk_size,
@@ -363,9 +392,11 @@ def reduce_kernel_from_svd(
     Raises
     ------
     ValueError
-        If `adata` is a view of a backed object or was opened read-only, or if `inplace=False` for a
-        backed `adata`; if `svd_result` lacks `"u"`, `"d"` or `"v"`, or `layer` is not in
-        `adata.layers`.
+        If `svd_result` lacks `"u"`, `"d"` or `"v"`, or does not fit the matrix; if `layer` is not
+        in `adata.layers`; if `adata` is a view of a backed object, or a backed `adata` was opened
+        read-only; if `inplace=False` for a backed `adata`.
+    actionet.io.BackedFileLockError
+        If another process holds the backed file.
 
     Warns
     -----
@@ -377,27 +408,32 @@ def reduce_kernel_from_svd(
     --------
     - [`reduce_kernel`][actionet.reduce_kernel]: Solve for the kernel reduction directly.
     """
-    _check_svd_result(svd_result)
-    # No solver runs: svd_algorithm, max_iter and seed are placeholders.
-    return reduce_kernel(
-        adata=adata,
-        n_components=int(np.asarray(svd_result["d"]).size),
-        layer=layer,
-        key_added=key_added,
-        svd_algorithm=None,
-        max_iter=0,
-        seed=0,
-        verbose=verbose,
-        precomputed_svd=svd_result,
-        backed_chunk_size=backed_chunk_size,
-        inplace=inplace,
-        backed_target_chunk_mb=backed_target_chunk_mb,
-        backed_n_threads=backed_n_threads,
-        lazy_transform=lazy_transform,
-        backed_write_chunk_size=backed_write_chunk_size,
-        backed_resident=backed_resident,
-        backed_resident_budget_mb=backed_resident_budget_mb,
-    )
+    _check_svd_keys(svd_result, name="svd_result")
+    # No solver runs: svd_algorithm, max_iter and seed are placeholders. The messages of
+    # reduce_kernel, the check of the shapes included, name this function and `svd_result`.
+    caller = _CALLER.set("reduce_kernel_from_svd")
+    try:
+        return reduce_kernel(
+            adata=adata,
+            n_components=int(np.asarray(svd_result["d"]).size),
+            layer=layer,
+            key_added=key_added,
+            svd_algorithm=None,
+            max_iter=0,
+            seed=0,
+            verbose=verbose,
+            precomputed_svd=svd_result,
+            backed_chunk_size=backed_chunk_size,
+            inplace=inplace,
+            backed_target_chunk_mb=backed_target_chunk_mb,
+            backed_n_threads=backed_n_threads,
+            lazy_transform=lazy_transform,
+            backed_write_chunk_size=backed_write_chunk_size,
+            backed_resident=backed_resident,
+            backed_resident_budget_mb=backed_resident_budget_mb,
+        )
+    finally:
+        _CALLER.reset(caller)
 
 
 def smooth_kernel(
@@ -427,8 +463,8 @@ def smooth_kernel(
         Key of the reduction in `adata.obsm`, from [`reduce_kernel`][actionet.reduce_kernel] or a
         correction.
     alpha : float
-        Damping factor of the diffusion, in [0, 1]. `0` returns the factors unsmoothed; larger
-        values smooth more.
+        Damping factor of the diffusion, in [0, 1]. `0` returns the cell factors of the matrix
+        without its centering, unsmoothed; larger values smooth more.
     max_iter : int
         Largest number of diffusion steps after the first; diffusion stops earlier once a step
         changes the factors by less than `1e-8`.
@@ -455,7 +491,9 @@ def smooth_kernel(
     ------
     ValueError
         If `adata.obsp` has no `network_key`, `adata.obsm` no `reduction_key` or `adata.uns` no
-        parameter record of it, or for an unknown `norm_method`.
+        parameter record of it; for an unknown `norm_method` or an `alpha` outside [0, 1]; unless
+        `return_raw=True`, if `adata` is a view of a backed object, or a backed `adata` was opened
+        read-only.
 
     Warns
     -----

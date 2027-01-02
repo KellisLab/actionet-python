@@ -9,8 +9,8 @@ from .._warnings import warn
 from .backed_adapter import is_file_handle
 
 
-class ValidationError(Exception):
-    """Raised when data validation fails."""
+class ValidationError(ValueError):
+    """Raised when data validation fails. A ``ValueError``, as the public docstrings say."""
 
 
 def copy_h5_attrs(src, dst) -> None:

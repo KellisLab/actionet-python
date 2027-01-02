@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import scipy.sparse as sp
 from anndata import AnnData
 
@@ -15,12 +16,13 @@ from ..io.lazy_transform import (
 from ..io.matrix_source import MatrixSource
 from ..io.operator import open_backed_operator_for
 from ..io.persist import persist_updates
-from ..tools.anndata import anndata_to_matrix, as_plain_labels, label_array, require_copyable
+from ..tools.anndata import anndata_to_matrix, label_array, require_copyable, unlabeled_mask
 
 
 def _run_specificity_backed(
     source: MatrixSource,
     *,
+    context: str,
     chunk_size: int,
     n_threads: int,
     lazy_transform: LazyTransform | None,
@@ -28,12 +30,14 @@ def _run_specificity_backed(
     H: np.ndarray | None = None,
     labels_int: np.ndarray | None = None,
 ) -> dict:
-    """Specificity over the file of ``source``: for a membership matrix ``H``, or for labels."""
-    kind = "sparse" if source.is_sparse else "dense"
+    """Specificity over the file of ``source``: for a membership matrix ``H``, or for labels.
+
+    ``context`` is the public function that errors name, such as the refusal of a backed view.
+    """
     with open_backed_operator_for(
         source.adata,
         layer=source.layer,
-        context=f"compute_feature_specificity_{kind}",
+        context=context,
         backed_chunk_size=chunk_size,
         lazy_transform=lazy_transform,
         n_threads=n_threads,
@@ -48,42 +52,48 @@ def _run_specificity_backed(
         return _core.compute_feature_specificity_backed_dense_operator(op, labels_int, n_threads, verbose)
 
 
-def _encode_labels_for_specificity(labels_arr: np.ndarray, n_obs: int) -> np.ndarray:
-    """Convert user labels to contiguous 1-based int32 cluster ids.
+def _plain_values(values) -> np.ndarray:
+    """``values`` (no missing ones) as numpy; a nullable integer dtype gives integers, not floats."""
+    dtype = values.dtype
+    if pd.api.types.is_extension_array_dtype(dtype) and pd.api.types.is_numeric_dtype(dtype):
+        return values.to_numpy(dtype=dtype.numpy_dtype)
+    return values.to_numpy()
 
-    Semantics:
-    - Non-integer labels use pandas Categorical codes (missing -> 0).
-    - Integer labels treat values >= 0 as valid cluster ids and values < 0
-      as missing/unassigned. Valid ids are remapped to contiguous 1..k while
-      preserving ascending numeric order.
+
+def _specificity_groups(labels) -> tuple[np.ndarray, np.ndarray]:
+    """The group of each cell, 1-based with ``0`` for no label, and the names of the groups.
+
+    Missing values and negative integers are no label (``unlabeled_mask``). The groups are the
+    other labels in sorted order, whatever the order of the categories of a categorical, and
+    their names keep the labels' type: integers stay integers. A pandas object is read as it is,
+    because numpy turns nullable integers with missing values into floats.
     """
-    labels_arr = np.asarray(labels_arr).reshape(-1)
-    if labels_arr.shape[0] != n_obs:
+    if isinstance(labels, (pd.Series, pd.Index)):
+        series = pd.Series(labels.array)
+    elif isinstance(labels, pd.api.extensions.ExtensionArray):
+        series = pd.Series(labels)
+    else:
+        series = pd.Series(label_array(labels).reshape(-1))
+
+    labeled = ~unlabeled_mask(series)
+    if isinstance(series.dtype, pd.CategoricalDtype):
+        values = _plain_values(series.cat.categories)[series.cat.codes.to_numpy()[labeled]]
+    else:
+        values = _plain_values(series[labeled])
+    groups = pd.Categorical(values)
+    codes = np.zeros(len(series), dtype=np.int32)
+    codes[labeled] = groups.codes.astype(np.int32) + 1
+    return codes, _plain_values(groups.categories)
+
+
+def _encode_labels_for_specificity(labels_arr, n_obs: int) -> np.ndarray:
+    """The 1-based int32 group of each cell for the core, ``0`` for no label (see above)."""
+    codes, _ = _specificity_groups(labels_arr)
+    if codes.shape[0] != n_obs:
         raise ValueError(
-            f"labels length ({labels_arr.shape[0]}) does not match number of observations ({n_obs})"
+            f"labels length ({codes.shape[0]}) does not match number of observations ({n_obs})"
         )
-
-    from pandas import Categorical
-    from pandas.api.types import is_integer_dtype
-
-    if is_integer_dtype(labels_arr):
-        labels_raw = labels_arr.astype(np.int64, copy=False)
-        labels_int = np.zeros(labels_raw.shape[0], dtype=np.int32)
-
-        valid = labels_raw >= 0
-        if np.any(valid):
-            unique_ids = np.unique(labels_raw[valid])
-            mapped = np.searchsorted(unique_ids, labels_raw[valid]) + 1
-            if mapped.size > 0 and mapped.max() > np.iinfo(np.int32).max:
-                raise ValueError("Too many unique labels to encode into int32 cluster ids")
-            labels_int[valid] = mapped.astype(np.int32, copy=False)
-        return labels_int
-
-    cat = Categorical(labels_arr)
-    labels_int64 = cat.codes.astype(np.int64, copy=False) + 1
-    if labels_int64.size > 0 and labels_int64.max() > np.iinfo(np.int32).max:
-        raise ValueError("Too many unique labels to encode into int32 cluster ids")
-    return labels_int64.astype(np.int32, copy=False)
+    return codes
 
 
 def _validate_archetype_membership(H: np.ndarray, n_obs: int) -> np.ndarray:
@@ -100,22 +110,9 @@ def _validate_archetype_membership(H: np.ndarray, n_obs: int) -> np.ndarray:
     return H
 
 
-def _cluster_names_for_specificity_labels(labels_arr: np.ndarray) -> np.ndarray:
+def _cluster_names_for_specificity_labels(labels_arr) -> np.ndarray:
     """Return cluster names in the same column order as specificity outputs."""
-    labels_arr = np.asarray(labels_arr).reshape(-1)
-
-    from pandas import Categorical
-    from pandas.api.types import is_integer_dtype
-
-    if is_integer_dtype(labels_arr):
-        labels_raw = labels_arr.astype(np.int64, copy=False)
-        valid = labels_raw >= 0
-        if not np.any(valid):
-            return np.array([], dtype=labels_raw.dtype)
-        return np.unique(labels_raw[valid])
-
-    cat = Categorical(labels_arr)
-    return np.asarray(cat.categories)
+    return _specificity_groups(labels_arr)[1]
 
 
 def compute_feature_specificity(
@@ -167,7 +164,7 @@ def compute_feature_specificity(
 
     Returns
     -------
-    AnnData, dict or None
+    AnnData or dict or None
         A copy with the results if `inplace=False`, otherwise `None`. Results are written to:
 
         - `adata.varm[f"{key_added}_profile"]`: the mean expression of each gene in each
@@ -185,8 +182,9 @@ def compute_feature_specificity(
     ------
     ValueError
         If `labels` is not a column of `adata.obs` or does not have a label per cell; if
-        `inplace=False` for a backed `adata`; if `adata` is a view of a backed object, or a backed
-        `adata` was opened read-only; if `layer` is not in `adata.layers`.
+        `adata` is a view of a backed object, or a backed `adata` was opened read-only (the
+        latter not with `return_raw=True`); if `inplace=False` for a backed `adata` (not with
+        `return_raw=True`); if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -221,17 +219,14 @@ def compute_feature_specificity(
     if isinstance(labels, str):
         if labels not in adata.obs:
             raise ValueError(f"Labels '{labels}' not found in adata.obs.")
-        labels_arr = adata.obs[labels].values
-    else:
-        labels_arr = label_array(labels)
+        labels = adata.obs[labels]
 
-    labels_arr = as_plain_labels(labels_arr)
-
-    labels_int = _encode_labels_for_specificity(labels_arr, n_obs=source.n_obs)
+    labels_int = _encode_labels_for_specificity(labels, n_obs=source.n_obs)
 
     if source.reads_file:
         result = _run_specificity_backed(
             source,
+            context="compute_feature_specificity",
             chunk_size=backed_chunk_size,
             n_threads=n_threads,
             lazy_transform=lazy_transform,
@@ -313,7 +308,7 @@ def compute_archetype_feature_specificity(
 
     Returns
     -------
-    AnnData, dict or None
+    AnnData or dict or None
         A copy with the results if `inplace=False`, otherwise `None`. Results are written to:
 
         - `adata.varm[f"{key_added}_feat_profile"]`: the mean expression of each gene,
@@ -331,8 +326,9 @@ def compute_archetype_feature_specificity(
     ------
     ValueError
         If `archetype_key` is not in `adata.obsm`, or the matrix does not have a row per cell; if
-        `inplace=False` for a backed `adata`; if `adata` is a view of a backed object, or a backed
-        `adata` was opened read-only; if `layer` is not in `adata.layers`.
+        `adata` is a view of a backed object, or a backed `adata` was opened read-only (the
+        latter not with `return_raw=True`); if `inplace=False` for a backed `adata` (not with
+        `return_raw=True`); if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -366,6 +362,7 @@ def compute_archetype_feature_specificity(
     if source.reads_file:
         result = _run_specificity_backed(
             source,
+            context="compute_archetype_feature_specificity",
             chunk_size=backed_chunk_size,
             n_threads=n_threads,
             lazy_transform=lazy_transform,

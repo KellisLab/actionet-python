@@ -72,7 +72,8 @@ def import_anndata_generic(
     ------
     ValueError
         If a table does not have one line per row or column of the matrix, or `gene_headers` or
-        `sample_headers` does not have one name per column.
+        `sample_headers` does not have one name per column; if `prefilter` leaves no cell or no
+        gene.
 
     Warns
     -----
@@ -151,8 +152,8 @@ def decompress_backed_storage(
     layer : str or None
         Layer to decompress with `scope="matrix"`. `None` decompresses `X`.
     scope : str
-        `"matrix"` decompresses `X` or `layer`; `"file"` writes every array of the file
-        uncompressed.
+        What to decompress: `"matrix"` or `"file"`. `"matrix"` decompresses `X` or `layer`;
+        `"file"` writes every array of the file uncompressed.
     output_file : str or None
         File to write the result to; `adata` and its file are unchanged. `None`, or the file of
         `adata`, decompresses in place.

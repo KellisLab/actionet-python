@@ -49,11 +49,10 @@ def get_mito_feats(
     Parameters
     ----------
     id_type : str
-        One of `"gene_name"` or `"ensembl_id"`.
-        Identifiers: gene symbols (`MT-ND1` in human, `mt-Nd1` in mouse) or Ensembl gene IDs.
+        Identifiers: `"gene_name"` (gene symbols, `MT-ND1` in human, `mt-Nd1` in mouse) or
+        `"ensembl_id"` (Ensembl gene IDs).
     species : str
-        One of `"hsapiens"`, `"mmusculus"`, `"human"` or `"mouse"`.
-        Organism.
+        Organism: `"hsapiens"`, `"mmusculus"`, `"human"` or `"mouse"`.
     protein_coding : bool
         Return only the 13 protein-coding genes.
 
@@ -212,7 +211,7 @@ def get_feature_abundance(
     ----------
     adata : AnnData
         Cells x genes, in memory or backed.
-    features : str or list of str
+    features : str or array_like
         Names of the features, or `"all"` (with `metric="counts"` only). Names that are not found
         are left out.
     features_use : str or None
@@ -237,8 +236,7 @@ def get_feature_abundance(
     groups_use : list of str or None
         Groups of `groupby` to return. `None` returns all.
     backed_chunk_size : int
-        Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
-        `backed_chunk_size` x genes values of 8 bytes.
+        Largest number of rows read at a time.
 
     Returns
     -------
@@ -446,11 +444,15 @@ def _resolve_values(
 def _normalize_keys(
     keys: str | Sequence[str | Sequence | np.ndarray | pd.Series] | np.ndarray | pd.Series
 ) -> list[str | Sequence | np.ndarray | pd.Series]:
-    if isinstance(keys, str):
+    if isinstance(keys, (str, np.ndarray, pd.Series)):
         return [keys]
-    if isinstance(keys, (np.ndarray, pd.Series)):
-        return [keys]
-    return list(keys)
+    key_list = list(keys)
+    if any(not isinstance(key, str) and np.ndim(key) == 0 for key in key_list):
+        raise ValueError(
+            "keys must be a column of adata.obs, an array or Series with one value per cell, or a "
+            "list of these; pass values as a numpy array, not as a list of numbers."
+        )
+    return key_list
 
 
 def _dispatch_multi_keys(
@@ -626,7 +628,7 @@ def plot_qc_violin(
     ----------
     adata : AnnData
         Cells x genes, in memory or backed.
-    features : str or list of str or None
+    features : str or array_like or None
         Names of the features, or `"all"` (with `metric="counts"` only). Names that are not found
         are left out. `None` uses `"all"`.
     groupby : str or None
@@ -642,8 +644,8 @@ def plot_qc_violin(
     nonzero : bool
         Count the nonzero values instead of summing them.
     log_trans : str
-        One of `"none"`, `"log"`, `"log2"` or `"log10"`.
-        Logarithm of the plotted values. Zeros are replaced by 1 first, and so are plotted as 0.
+        Logarithm of the plotted values: `"none"`, `"log"`, `"log2"` or `"log10"`. Zeros are
+        replaced by 1 first, and so are plotted as 0.
     layer : str or None
         Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
         ([layers of a backed object][layers-of-a-backed-object]).
@@ -654,12 +656,11 @@ def plot_qc_violin(
     groups_use : list of str or None
         Groups of `groupby` to plot. `None` plots all.
     backed_chunk_size : int
-        Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
-        `backed_chunk_size` x genes values of 8 bytes.
-    keys : str or array_like of float or list of str or None
-        Values to plot instead: a column of `adata.obs`, or one value per cell. A list of columns
-        gives one figure each. `features`, `features_use`, `metric`, `nonzero`, `layer`,
-        `lazy_transform` and `backed_chunk_size` are then not used.
+        Largest number of rows read at a time.
+    keys : str or numpy.ndarray or pandas.Series or list or None
+        Values to plot instead: a column of `adata.obs`, or an array or Series with one value per
+        cell. A list of columns or arrays gives one figure each. `features`, `features_use`,
+        `metric`, `nonzero`, `layer`, `lazy_transform` and `backed_chunk_size` are then not used.
     palette : str or list of str or dict or None
         Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
         dict from category to color. A short list is repeated; categories missing from a dict, and
@@ -683,8 +684,9 @@ def plot_qc_violin(
     Returns
     -------
     lets_plot.plot.core.PlotSpec or dict
-        The lets-plot figure; with several `keys`, a dict from key to figure. A notebook shows it;
-        `to_png(path)` and `to_pdf(path)` save it.
+        The lets-plot figure. With several `keys`, a dict of figures by column, or by the name of
+        the Series (`"values_0"`, `"values_1"`, ... by position for an unnamed array). A notebook
+        shows a figure; `to_png(path)` and `to_pdf(path)` save it.
 
     Raises
     ------
@@ -940,12 +942,10 @@ def plot_mito_violin(
         Column of `adata.obs` with groups of cells, one violin each, in numeric order if the groups
         are numbers and in alphabetical order otherwise. `None` draws one violin of all cells.
     id_type : str
-        One of `"gene_name"` or `"ensembl_id"`.
-        Identifiers of the genes, matched against `features_use`: gene symbols (`MT-ND1` in human,
-        `mt-Nd1` in mouse) or Ensembl gene IDs.
+        Identifiers of the genes, matched against `features_use`: `"gene_name"` (gene symbols,
+        `MT-ND1` in human, `mt-Nd1` in mouse) or `"ensembl_id"` (Ensembl gene IDs).
     species : str
-        One of `"hsapiens"`, `"mmusculus"`, `"human"` or `"mouse"`.
-        Organism.
+        Organism: `"hsapiens"`, `"mmusculus"`, `"human"` or `"mouse"`.
     protein_coding : bool
         Use only the 13 protein-coding genes, not the tRNA and rRNA genes.
     features_use : str or None
@@ -956,8 +956,8 @@ def plot_mito_violin(
         all features (`"fraction"`, or `"percent"`), or its ratio to the sum over the other
         features (`"ratio"`). Cells with a zero denominator get 0.
     log_trans : str
-        One of `"none"`, `"log"`, `"log2"` or `"log10"`.
-        Logarithm of the plotted values. Zeros are replaced by 1 first, and so are plotted as 0.
+        Logarithm of the plotted values: `"none"`, `"log"`, `"log2"` or `"log10"`. Zeros are
+        replaced by 1 first, and so are plotted as 0.
     layer : str or None
         Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
         ([layers of a backed object][layers-of-a-backed-object]).
@@ -968,8 +968,7 @@ def plot_mito_violin(
     groups_use : list of str or None
         Groups of `groupby` to plot. `None` plots all.
     backed_chunk_size : int
-        Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
-        `backed_chunk_size` x genes values of 8 bytes.
+        Largest number of rows read at a time.
     palette : str or list of str or dict or None
         Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
         dict from category to color. A short list is repeated; categories missing from a dict, and
@@ -998,7 +997,8 @@ def plot_mito_violin(
     ------
     ValueError
         If `groupby` is not in `adata.obs`, or none of the genes is found (see `id_type` and
-        `features_use`); if `lazy_transform` is given with `layer` or for an in-memory `adata`.
+        `features_use`); if `lazy_transform` is given with `layer` or for an in-memory `adata`;
+        for an unknown `id_type` or `species`.
     ImportError
         If lets-plot is not installed.
 
@@ -1110,10 +1110,11 @@ def _build_violin_raster(
         x_pos = float(i)
         color = color_map.get(str(cat), "#888888")
 
-        if grp_vals.size < 2:
-            # Degenerate group — draw a thin line at the single value
-            v = float(grp_vals[0]) if grp_vals.size == 1 else x_pos
-            ax.plot([x_pos - 0.2, x_pos + 0.2], [v, v], color=color, linewidth=1)
+        if grp_vals.size < 2 or np.ptp(grp_vals) == 0:
+            # No density (fewer than 2 values, or all equal): a thin line at the value, if any.
+            if grp_vals.size:
+                v = float(grp_vals[0])
+                ax.plot([x_pos - 0.2, x_pos + 0.2], [v, v], color=color, linewidth=1)
             bp_data.append(grp_vals)
             continue
 
@@ -1246,7 +1247,7 @@ def plot_qc_violin_raster(
     ----------
     adata : AnnData
         Cells x genes, in memory or backed.
-    features : str or list of str or None
+    features : str or array_like or None
         Names of the features, or `"all"` (with `metric="counts"` only). Names that are not found
         are left out. `None` uses `"all"`.
     groupby : str or None
@@ -1262,8 +1263,8 @@ def plot_qc_violin_raster(
     nonzero : bool
         Count the nonzero values instead of summing them.
     log_trans : str
-        One of `"none"`, `"log"`, `"log2"` or `"log10"`.
-        Logarithm of the plotted values. Zeros are replaced by 1 first, and so are plotted as 0.
+        Logarithm of the plotted values: `"none"`, `"log"`, `"log2"` or `"log10"`. Zeros are
+        replaced by 1 first, and so are plotted as 0.
     layer : str or None
         Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
         ([layers of a backed object][layers-of-a-backed-object]).
@@ -1274,12 +1275,11 @@ def plot_qc_violin_raster(
     groups_use : list of str or None
         Groups of `groupby` to plot. `None` plots all.
     backed_chunk_size : int
-        Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
-        `backed_chunk_size` x genes values of 8 bytes.
-    keys : str or array_like of float or list of str or None
-        Values to plot instead: a column of `adata.obs`, or one value per cell. A list of columns
-        gives one figure each. `features`, `features_use`, `metric`, `nonzero`, `layer`,
-        `lazy_transform` and `backed_chunk_size` are then not used.
+        Largest number of rows read at a time.
+    keys : str or numpy.ndarray or pandas.Series or list or None
+        Values to plot instead: a column of `adata.obs`, or an array or Series with one value per
+        cell. A list of columns or arrays gives one figure each. `features`, `features_use`,
+        `metric`, `nonzero`, `layer`, `lazy_transform` and `backed_chunk_size` are then not used.
     palette : str or list of str or dict or None
         Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
         dict from category to color. A short list is repeated; categories missing from a dict, and
@@ -1308,7 +1308,8 @@ def plot_qc_violin_raster(
     Returns
     -------
     matplotlib.figure.Figure or dict
-        The figure; with several `keys`, a dict from key to figure.
+        The figure. With several `keys`, a dict of figures by column, or by the name of the Series
+        (`"values_0"`, `"values_1"`, ... by position for an unnamed array).
 
     Raises
     ------
@@ -1428,12 +1429,10 @@ def plot_mito_violin_raster(
         Column of `adata.obs` with groups of cells, one violin each, in numeric order if the groups
         are numbers and in alphabetical order otherwise. `None` draws one violin of all cells.
     id_type : str
-        One of `"gene_name"` or `"ensembl_id"`.
-        Identifiers of the genes, matched against `features_use`: gene symbols (`MT-ND1` in human,
-        `mt-Nd1` in mouse) or Ensembl gene IDs.
+        Identifiers of the genes, matched against `features_use`: `"gene_name"` (gene symbols,
+        `MT-ND1` in human, `mt-Nd1` in mouse) or `"ensembl_id"` (Ensembl gene IDs).
     species : str
-        One of `"hsapiens"`, `"mmusculus"`, `"human"` or `"mouse"`.
-        Organism.
+        Organism: `"hsapiens"`, `"mmusculus"`, `"human"` or `"mouse"`.
     protein_coding : bool
         Use only the 13 protein-coding genes, not the tRNA and rRNA genes.
     features_use : str or None
@@ -1444,8 +1443,8 @@ def plot_mito_violin_raster(
         all features (`"fraction"`, or `"percent"`), or its ratio to the sum over the other
         features (`"ratio"`). Cells with a zero denominator get 0.
     log_trans : str
-        One of `"none"`, `"log"`, `"log2"` or `"log10"`.
-        Logarithm of the plotted values. Zeros are replaced by 1 first, and so are plotted as 0.
+        Logarithm of the plotted values: `"none"`, `"log"`, `"log2"` or `"log10"`. Zeros are
+        replaced by 1 first, and so are plotted as 0.
     layer : str or None
         Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
         ([layers of a backed object][layers-of-a-backed-object]).
@@ -1456,8 +1455,7 @@ def plot_mito_violin_raster(
     groups_use : list of str or None
         Groups of `groupby` to plot. `None` plots all.
     backed_chunk_size : int
-        Largest number of rows read at a time. With `lazy_transform` a block is dense, up to
-        `backed_chunk_size` x genes values of 8 bytes.
+        Largest number of rows read at a time.
     palette : str or list of str or dict or None
         Colors of the categories: `"tab20"`, `"Set1"`, `"Set2"` or `"Set3"`, a list of colors, or a
         dict from category to color. A short list is repeated; categories missing from a dict, and
@@ -1491,7 +1489,8 @@ def plot_mito_violin_raster(
     ------
     ValueError
         If `groupby` is not in `adata.obs`, or none of the genes is found (see `id_type` and
-        `features_use`); if `lazy_transform` is given with `layer` or for an in-memory `adata`.
+        `features_use`); if `lazy_transform` is given with `layer` or for an in-memory `adata`;
+        for an unknown `id_type` or `species`.
     ImportError
         If matplotlib is not installed.
 

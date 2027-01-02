@@ -85,11 +85,12 @@ def normalize_anndata(
         Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
         ([layers of a backed object][layers-of-a-backed-object]).
     backed_chunk_size : int
-        Largest number of rows summed at a time for the totals of the cells of a backed `adata`;
-        a sparse `X` is summed without it. `8192` by default.
+        Largest number of rows read at a time to sum the cells of a backed `adata`. A sparse
+        `X` is summed in one pass over its stored values. Not used with `inplace=False`. `8192`
+        by default.
     dtype_out : str
-        Data type of the result for a backed `adata`: `"float32"` or `"float64"`. For an
-        in-memory `adata` the result is `float64`.
+        Data type of the result for a backed `adata` with `inplace=True`: `"float32"` or
+        `"float64"`. Otherwise the result is `float64`.
     inplace : bool
         Change `adata` itself. If `False`, return the result as a new object, in memory also for
         a backed `adata`, and leave `adata` unchanged.
@@ -110,10 +111,10 @@ def normalize_anndata(
     Raises
     ------
     ValueError
-        If `target_sum` or `log_base` is not positive, `log_base` is 1, `dtype_out` is another type, `pseudocount` is not positive with
-        `log_transform`, or `layer_added` equals `layer`; if `inplace=True` and `adata` is a view of
-        a backed object, or a backed `adata` was opened read-only; if `layer` is not in
-        `adata.layers`.
+        If `target_sum` or `log_base` is not positive, `log_base` is `1`, `dtype_out` is not
+        `"float32"` or `"float64"`, `pseudocount` is not positive with `log_transform`, or
+        `layer_added` equals `layer`; if `inplace=True` and `adata` is a view of a backed
+        object, or a backed `adata` was opened read-only; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -156,9 +157,13 @@ def normalize_anndata(
     if layer_added is not None and layer is not None and layer_added == layer:
         raise ValueError("`layer_added` must differ from `layer`.")
 
-    out_dtype = np.dtype(dtype_out)
+    message = f"dtype_out must be 'float32' or 'float64', got {dtype_out!r}."
+    try:
+        out_dtype = np.dtype(dtype_out)
+    except TypeError:  # not a dtype at all, such as "foo"
+        raise ValueError(message) from None
     if out_dtype not in (np.dtype(np.float32), np.dtype(np.float64)):
-        raise ValueError(f"dtype_out must be 'float32' or 'float64', got {dtype_out!r}.")
+        raise ValueError(message)
 
     if not inplace:
         if getattr(adata, "isbacked", False):

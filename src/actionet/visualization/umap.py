@@ -594,13 +594,12 @@ def plot_umap(
         or one value per cell. Cells x 3 RGB values, or strings that all start with `#`, are used as
         the colors. `None` uses `color_slot`.
     color_source : str
-        One of `"obs"` or `"obsm"`.
-        Where a key `color` is looked up. A key of `adata.obsm` must hold cells x 3 RGB values.
+        Where a key `color` is looked up: `"obs"` or `"obsm"`. A key of `adata.obsm` must hold
+        cells x 3 RGB values.
     color_type : str
-        One of `"auto"`, `"categorical"` or `"continuous"`.
-        One color per category, or a gradient. `"auto"` gives a gradient to numbers, except
-        integers with at most 100 distinct values, such as `obs["assigned_archetype"]`, and
-        categories to the rest.
+        Kind of colors: `"auto"`, `"categorical"` (one color per category) or `"continuous"` (a
+        gradient). `"auto"` gives a gradient to numbers, except booleans and integers with at most
+        100 distinct values, such as `obs["assigned_archetype"]`, and categories to the rest.
     basis : str
         Key of the layout in `adata.obsm`; its first two columns are plotted. The default is the
         2D layout of [`run_actionet`][actionet.run_actionet] and
@@ -674,8 +673,8 @@ def plot_umap(
     ------
     ValueError
         If `basis` is not in `adata.obsm` or has fewer than two columns, or for an unknown `cmap`
-        name; if `sampling="random"` without `sample_n`; if `color` is not in `adata.obs` (or
-        `adata.obsm`).
+        name with continuous colors; if `sampling="random"` without `sample_n`; if `color` is not
+        in `adata.obs` (or `adata.obsm`).
     ImportError
         If lets-plot is not installed.
 
@@ -885,13 +884,12 @@ def plot_umap_raster(
         or one value per cell. Cells x 3 RGB values, or strings that all start with `#`, are used as
         the colors. `None` uses `color_slot`.
     color_source : str
-        One of `"obs"` or `"obsm"`.
-        Where a key `color` is looked up. A key of `adata.obsm` must hold cells x 3 RGB values.
+        Where a key `color` is looked up: `"obs"` or `"obsm"`. A key of `adata.obsm` must hold
+        cells x 3 RGB values.
     color_type : str
-        One of `"auto"`, `"categorical"` or `"continuous"`.
-        One color per category, or a gradient. `"auto"` gives a gradient to numbers, except
-        integers with at most 100 distinct values, such as `obs["assigned_archetype"]`, and
-        categories to the rest.
+        Kind of colors: `"auto"`, `"categorical"` (one color per category) or `"continuous"` (a
+        gradient). `"auto"` gives a gradient to numbers, except booleans and integers with at most
+        100 distinct values, such as `obs["assigned_archetype"]`, and categories to the rest.
     basis : str
         Key of the layout in `adata.obsm`; its first two columns are plotted. The default is the
         2D layout of [`run_actionet`][actionet.run_actionet] and
@@ -960,7 +958,7 @@ def plot_umap_raster(
     ------
     ValueError
         If `basis` is not in `adata.obsm` or has fewer than two columns, or for an unknown `cmap`
-        name; if `color` is not in `adata.obs` (or `adata.obsm`).
+        name with continuous colors; if `color` is not in `adata.obs` (or `adata.obsm`).
     ImportError
         If matplotlib is not installed.
 
@@ -1074,13 +1072,12 @@ def plot_umap_interactive(
         or one value per cell. Cells x 3 RGB values, or strings that all start with `#`, are used as
         the colors. `None` uses `color_slot`.
     color_source : str
-        One of `"obs"` or `"obsm"`.
-        Where a key `color` is looked up. A key of `adata.obsm` must hold cells x 3 RGB values.
+        Where a key `color` is looked up: `"obs"` or `"obsm"`. A key of `adata.obsm` must hold
+        cells x 3 RGB values.
     color_type : str
-        One of `"auto"`, `"categorical"` or `"continuous"`.
-        One color per category, or a gradient. `"auto"` gives a gradient to numbers, except
-        integers with at most 100 distinct values, such as `obs["assigned_archetype"]`, and
-        categories to the rest.
+        Kind of colors: `"auto"`, `"categorical"` (one color per category) or `"continuous"` (a
+        gradient). `"auto"` gives a gradient to numbers, except booleans and integers with at most
+        100 distinct values, such as `obs["assigned_archetype"]`, and categories to the rest.
     basis : str
         Key of the layout in `adata.obsm`; its first two columns (three with `plot_3d`) are
         plotted. The default is the 2D layout of [`run_actionet`][actionet.run_actionet] and
@@ -1105,9 +1102,9 @@ def plot_umap_interactive(
         category, or the position of the cell (from 1).
     title : str or None
         Title of the figure. `None` for no title.
-    fig_size : tuple of int or None
-        Size of the figure in pixels, (width, height). `None` follows the size of the notebook cell
-        or window.
+    fig_size : tuple
+        Size of the figure in pixels, (width, height); an entry `None` follows the size of the
+        notebook cell or window.
     vmin : float or None
         Continuous values below it are drawn as `vmin`. `None` clips none.
     vmax : float or None
@@ -1144,9 +1141,9 @@ def plot_umap_interactive(
     Raises
     ------
     ValueError
-        If `basis` is not in `adata.obsm` or has too few columns, or for an unknown `cmap` name; if
-        `hover_text` does not have one value per cell; if `color` or `hover_text` is not in
-        `adata.obs` (or `adata.obsm`).
+        If `basis` is not in `adata.obsm` or has too few columns, or for an unknown `cmap` name
+        with continuous colors; if `hover_text` does not have one value per cell; if `color` or
+        `hover_text` is not in `adata.obs` (or `adata.obsm`).
     ImportError
         If Plotly is not installed.
 
@@ -1236,6 +1233,8 @@ def plot_umap_interactive(
 
     if hover_text is not None:
         if isinstance(hover_text, str):
+            if hover_text not in adata.obs.columns:
+                raise missing_key("Column", hover_text, "adata.obs", adata.obs.columns)
             ht_values = adata.obs[hover_text].values
             if hide_na and ctx.kind == "categorical":
                 ht_values = ht_values[plot_df.index]

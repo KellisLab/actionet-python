@@ -80,8 +80,7 @@ def impute_features(
     features : str or list of str or numpy.ndarray
         Names of the features to impute.
     method : str
-        One of `"diffusion"`, `"pca"` or `"archetypes"`.
-        Imputation method (see above).
+        Imputation method: `"diffusion"`, `"pca"` or `"archetypes"` (see above).
     features_use : str or None
         Column of `adata.var` with the names that `features` refers to. `None` uses
         `adata.var_names`.
@@ -130,8 +129,8 @@ def impute_features(
     ------
     ValueError
         If none of `features` is found, or `adata.var` has no `features_use`; if a key that the
-        method needs is missing; for an unknown `method` or `norm_method`, or an `alpha` outside [0,
-        1]; if `layer` is not in `adata.layers`.
+        method needs is missing; for an unknown `method` or `norm_method`, or an `alpha` outside
+        [0, 1]; if `layer` is not in `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 

@@ -41,8 +41,8 @@ class LazyTransform:
         Name of the transform, recorded as `lazy_transform_key` in the `uns` parameter records
         of the reductions and corrections computed with it.
     backed_chunk_size : int
-        Largest number of rows read at a time to sum the cells of a dense matrix. A sparse
-        matrix is summed in one pass over its stored values.
+        Largest number of rows read at a time to sum the cells of a backed `adata`. A sparse
+        `X` is summed in one pass over its stored values.
     validation_samples : int
         Number of cells, evenly spaced, whose sums are checked against the file each time the
         transform is used.
@@ -55,8 +55,8 @@ class LazyTransform:
     Raises
     ------
     ValueError
-        If `adata` is not backed; if `target_sum` or `log_base` is not positive, `log_base` is
-        `1`, or `pseudocount` is not `1`.
+        If `adata` is not backed, or is a view of a backed object; if `target_sum` or
+        `log_base` is not positive, `log_base` is `1`, or `pseudocount` is not `1`.
 
     Notes
     -----
@@ -169,8 +169,8 @@ def create_lazy_transform(
         recorded as `lazy_transform_key` in the `uns` parameter records of the reductions and
         corrections computed with it. `None` writes nothing.
     backed_chunk_size : int
-        Largest number of rows read at a time to sum the cells of a dense matrix. A sparse
-        matrix is summed in one pass over its stored values.
+        Largest number of rows read at a time to sum the cells of a backed `adata`. A sparse
+        `X` is summed in one pass over its stored values.
     validation_samples : int
         Number of cells, evenly spaced, whose sums are checked against the file each time the
         transform is used.
@@ -187,8 +187,8 @@ def create_lazy_transform(
     Raises
     ------
     ValueError
-        If `adata` is not backed; if `target_sum` or `log_base` is not positive, `log_base` is
-        `1`, or `pseudocount` is not `1`.
+        If `adata` is not backed, or is a view of a backed object; if `target_sum` or
+        `log_base` is not positive, `log_base` is `1`, or `pseudocount` is not `1`.
 
     See Also
     --------

@@ -1,6 +1,6 @@
 # Annotation
 
-Markers, cell and cluster annotation, and feature specificity.
+Markers, annotation of cells, clusters and archetypes, and feature specificity.
 
 <!-- api-summary -->
 

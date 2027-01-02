@@ -176,8 +176,8 @@ def cluster_network(
     adata : AnnData
         Cells x genes, in memory or backed.
     objective_function : str
-        One of `"modularity"`, `"CPM"` or `"cpm"`.
-        Quality that Leiden maximizes: the modularity, or the Constant Potts Model.
+        Quality that Leiden maximizes: `"modularity"` or `"CPM"` (the Constant Potts Model); case
+        is ignored.
     resolution_parameter : float
         Resolution, above 0; larger values give more and smaller clusters. For `"CPM"`, it is
         about the smallest density of edge weight within a cluster; the `"jsd"` weights of
@@ -209,7 +209,7 @@ def cluster_network(
 
     Returns
     -------
-    AnnData, numpy.ndarray or None
+    AnnData or numpy.ndarray or None
         The labels, an int32 array with one entry per cell, if `return_raw=True`; a copy with
         the results if `inplace=False`; otherwise `None`. Results are written to:
 
@@ -224,9 +224,9 @@ def cluster_network(
     ------
     ValueError
         If `adata.obsp` has no `network_key` or `adata.obs` no `initial_membership`, or the
-        initial labels have missing values; for an unknown `objective_function`; if `adata` is a
-        view of a backed object, or a backed `adata` was opened read-only; if `inplace=False`
-        for a backed `adata`.
+        initial labels have missing values; for an unknown `objective_function`; unless
+        `return_raw=True`, if `adata` is a view of a backed object, or a backed `adata` was
+        opened read-only, or if `inplace=False` for a backed `adata`.
 
     Warns
     -----

@@ -372,9 +372,9 @@ def run_svd(
         Number of components. A matrix with few rows or columns gives fewer, at most
         `min(n_rows, n_cols) - 1`.
     algorithm : str
-        One of `"auto"`, `"lanczos"` or `"halko"`.
-        Solver. `"auto"` uses Halko for dense data and for backed objects, Lanczos otherwise.
-        Halko's weakest components can be a few percent off; pass `"lanczos"` when they matter.
+        Solver: `"auto"`, `"lanczos"` or `"halko"`. `"auto"` uses Halko for dense data and for
+        backed objects, Lanczos otherwise. Halko's weakest components can be a few percent off;
+        pass `"lanczos"` when they matter.
     max_iter : int
         Lanczos: the most restarts (`1000` if `0`); Halko: the power iterations (`5` if `0`).
     seed : int

@@ -53,7 +53,10 @@ def _engine_seed(seed: Any) -> int:
 
 
 def _dense_columns(coordinates: Any, n_columns: int) -> np.ndarray:
-    """The first `n_columns` columns of 2D `coordinates`; only those of a sparse matrix are made dense."""
+    """The first `n_columns` columns of 2D `coordinates`.
+
+    Of a sparse matrix, only those columns are made dense.
+    """
     if sp.issparse(coordinates):
         return coordinates.tocsr()[:, :n_columns].toarray()
     return np.asarray(coordinates)[:, :n_columns]
@@ -86,11 +89,12 @@ def layout_network(
     key_added: str | None = None,
     inplace: bool = True,
 ) -> AnnData | None:
-    """Compute a 2D or 3D layout of the cell network with UMAP.
+    """Compute a 2D or 3D layout of the cell network with UMAP or LargeVis.
 
     Cells that are close in the network `adata.obsp[network_key]` are placed close together. The
-    layout starts from `initial_coords` and improves the UMAP objective for `n_epochs` epochs.
-    [`run_actionet`][actionet.run_actionet] computes its 2D and 3D layouts with this function.
+    layout starts from `initial_coords` and improves the objective of `method` for `n_epochs`
+    epochs. [`run_actionet`][actionet.run_actionet] computes its 2D and 3D layouts with this
+    function.
 
     Parameters
     ----------
@@ -103,16 +107,19 @@ def layout_network(
         or more, dense or sparse; the first `n_components` columns are used. `None` uses the
         z-scored left singular vectors of `layer`.
     layer : str or None
-        Layer of the singular vectors when `initial_coords` is `None`. `None` uses `X`.
+        Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
+        ([layers of a backed object][layers-of-a-backed-object]). Used only for the singular
+        vectors when `initial_coords` is `None`.
     method : str
         Objective: `"umap"`, `"tumap"` (UMAP with `a = b = 1`) or `"largevis"`.
     n_components : int
         Number of dimensions of the layout, usually 2 or 3.
     spread : float
-        `"umap"` only: scale of the layout; with `min_dist`, it sets how tightly cells are
-        packed.
+        Scale of the layout; with `min_dist`, it sets how tightly cells are packed. Used only by
+        `"umap"`, but checked for every `method`.
     min_dist : float
-        `"umap"` only: smallest distance between cells in the layout, relative to `spread`.
+        Smallest distance between cells in the layout, relative to `spread`. Used only by
+        `"umap"`, but checked for every `method`.
     n_epochs : int
         Number of epochs. `0` uses `500` for up to 10,000 cells and `200` for more.
     learning_rate : float
@@ -127,13 +134,13 @@ def layout_network(
         at a time (stochastic gradient descent, as in the original UMAP), in parallel without
         locks: slower, and different between runs with more than one thread.
     a : float
-        `"umap"` only: shape of the similarity curve of the layout, with `b`. `a = b = 0` fits
-        both to `spread` and `min_dist`.
+        Shape of the similarity curve of the layout, with `b`; give both, or `a = b = 0` to fit
+        both to `spread` and `min_dist`. Used only by `"umap"`, but checked for every `method`.
     b : float
-        `"umap"` only: see `a`.
+        See `a`.
     opt_method : str
-        Optimizer: `"adam"`. `"sgd"` needs `batch=False`, which uses stochastic gradient descent
-        whatever this is.
+        Optimizer of batch mode; only `"adam"`. `batch=False` always uses stochastic gradient
+        descent, and `"sgd"` is accepted only there.
     alpha : float
         Step size of the optimizer, in place of `learning_rate`. A negative value uses
         `learning_rate`.
@@ -175,11 +182,12 @@ def layout_network(
     Raises
     ------
     ValueError
-        If `adata.obsp` has no `network_key`, or `initial_coords` is missing from `adata.obsm`
-        or has too few columns; if `method` is not one of its values, `opt_method="sgd"` is
-        given with `batch=True`, or a number is out of range (`min_dist` above `2 * spread`, for
-        example); if `adata` is a view of a backed object, or a backed `adata` was
-        opened read-only.
+        If `adata.obsp` has no `network_key`, `initial_coords` is missing from `adata.obsm` or
+        has too few columns or values that are not finite, or `layer` is not in `adata.layers`
+        when `initial_coords` is `None`; if `method` is not one of its values,
+        `opt_method="sgd"` is given with `batch=True`, or a number is out of range (`min_dist`
+        above `2 * spread`, for example); if `adata` is a view of a backed object, or a backed
+        `adata` was opened read-only; if `inplace=False` for a backed `adata`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -341,7 +349,7 @@ def compute_node_colors(
     n_threads: int = 1,
     return_raw: bool = False,
     verbose: bool = True,
-) -> AnnData | np.ndarray | None:
+) -> AnnData | np.ndarray:
     """Compute a color for every cell from its position in a 3D layout.
 
     Cells close in the layout get similar colors: the layout is mapped to the Lab color space, and
@@ -358,8 +366,9 @@ def compute_node_colors(
         the 3D layout of [`run_actionet`][actionet.run_actionet], and of
         [`layout_network`][actionet.layout_network] with `n_components=3`.
     key_added : str or None
-        Key of the colors in `obj.obsm`. The default is the key that `plot_umap` reads and
-        `run_actionet` writes. `None` uses `f"colors_{embedding_key}"`.
+        Key of the colors in `obj.obsm`. The default is the key that `plot_umap` reads, and
+        that `run_actionet` writes with its default `network_key`. `None` uses
+        `f"colors_{embedding_key}"`.
     n_threads : int
         Number of threads. `0` uses all OpenMP threads.
     return_raw : bool
@@ -400,6 +409,10 @@ def compute_node_colors(
         is_anndata = True
 
     if is_anndata:
+        from ..tools.anndata import require_copyable
+
+        # Before the colors are computed; with `return_raw`, nothing is stored.
+        require_copyable(obj, True, "compute_node_colors", return_raw=return_raw)
         if embedding_key not in obj.obsm:
             raise ValueError(
                 f"Embedding '{embedding_key}' not found in adata.obsm. "

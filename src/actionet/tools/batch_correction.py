@@ -228,8 +228,8 @@ def correct_batch_effect(
     groups : str or array_like or None
         Groups of cells within which batches are compared: a column of `adata.obs`, one label
         per cell, or `"auto"` to estimate them with
-        [`estimate_batch_groups`][actionet.estimate_batch_groups]. `None` compares batches over
-        all cells.
+        [`estimate_batch_groups`][actionet.estimate_batch_groups]. `None` makes all cells one
+        group.
     strata_key : str or list of str or None
         Columns of `adata.obs` whose levels are kept: batches are compared only within each
         observed combination of their levels.
@@ -285,12 +285,17 @@ def correct_batch_effect(
           (the singular values), `correction_rank` (the number of directions removed) and the
           diagnostics of the solver. When batches are compared within groups, also
           `grouped_design`: the settings, `merged_groups` (each merged group and the group it
-          joined) and, with `groups`, `batch_confounding`: the values behind the warning of
+          joined) and, if `groups` gives more than one group, `batch_confounding`:
+          `dominated_cell_frac` and `batch_entropy_ratio`, the values behind the warning of
           [`build_batch_design`][actionet.build_batch_design], and `effective_max_batch_frac`,
           the limit of each batch in the sorted order of their labels.
         - `adata.obs[f"{key}_groups"]`: when batches are compared within groups, the group of
-          each cell after merging, without the strata (categorical). Other corrections delete
-          this column if an earlier run wrote it.
+          each cell after merging, without the strata (categorical). A later correction to the
+          same key that does not compare batches within groups,
+          [`correct_basal_expression`][actionet.correct_basal_expression] included, deletes it.
+        - `adata.obs[group_kwargs["key_added"]]`: with `groups="auto"` and that key, the
+          estimated groups before merging, as
+          [`estimate_batch_groups`][actionet.estimate_batch_groups] returns them.
 
         For a backed `adata` the results are also saved to its file, unless
         [`set_auto_persist`][actionet.set_auto_persist] is off.
@@ -299,10 +304,11 @@ def correct_batch_effect(
     ------
     ValueError
         If `adata.obsm` has no `reduction_key`; if a column of labels is missing, a cell has no
-        label or there are fewer than two batches; if the reduction was not computed from this
-        matrix (another `layer`, `lazy_transform` or data); if `inplace=False` for a backed `adata`;
-        if `adata` is a view of a backed object, or a backed `adata` was opened read-only; if
-        `layer` is not in `adata.layers`.
+        label or there are fewer than two batches; with `groups`, if every group is dominated by
+        one batch; if the reduction was not computed from this matrix (another `layer`,
+        `lazy_transform` or data); if `inplace=False` for a backed `adata`; if `adata` is a view
+        of a backed object, or a backed `adata` was opened read-only; if `layer` is not in
+        `adata.layers`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 
@@ -562,7 +568,9 @@ def correct_basal_expression(
           already excludes the direction), `basal_genes` (the genes found),
           `n_basal_genes_requested`, `n_basal_genes_matched` and the diagnostics of the solver.
 
-        For a backed `adata` the results are also saved to its file, unless
+        If an earlier [`correct_batch_effect`][actionet.correct_batch_effect] wrote groups to
+        `adata.obs[f"{corrected_key}_groups"]`, that column is deleted. For a backed `adata` the
+        results are also saved to its file, unless
         [`set_auto_persist`][actionet.set_auto_persist] is off.
 
     Raises
@@ -646,6 +654,8 @@ def correct_basal_expression(
         "correction_rank": int(result["A"].shape[1] - state[2].shape[1]),
         **solver_params,
     }
+    if f"{corrected_key}_groups" in adata.obs:  # left by a grouped correct_batch_effect
+        del adata.obs[f"{corrected_key}_groups"]
 
     persist_updates(
         adata,

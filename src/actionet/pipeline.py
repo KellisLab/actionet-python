@@ -135,11 +135,11 @@ def run_actionet(
         number of both layouts to [`layout_network`][actionet.layout_network]: `500` for up to
         10,000 cells and `200` for more.
     layout_spread : float
-        `"umap"` only: scale of the layout; with `layout_min_dist`, it sets how tightly cells
-        are packed.
+        Scale of the layout; with `layout_min_dist`, it sets how tightly cells are packed. Used
+        only by `"umap"`, but checked for every `layout_method`.
     layout_min_dist : float
-        `"umap"` only: smallest distance between cells in the layout, relative to
-        `layout_spread`.
+        Smallest distance between cells in the layout, relative to `layout_spread`. Used only by
+        `"umap"`, but checked for every `layout_method`.
     layout_init_key : str or None
         Key of the start of the layouts in `adata.obsm`, cells x 2 or more, dense or sparse; its
         first columns are used, z-scored. `None` uses `"archetype_footprint"`, the footprints of
@@ -186,6 +186,9 @@ def run_actionet(
           ([`layout_network`][actionet.layout_network]).
         - `adata.obsm[f"{layout_method}_3d_{network_key}"]`: the 3D layout, cells x 3. Only with
           `layout_3d=True`.
+        - `adata.uns[f"{layout_method}_2d_{network_key}_params"]` and, with `layout_3d=True`,
+          `adata.uns[f"{layout_method}_3d_{network_key}_params"]`: the parameters of each layout
+          (see [`layout_network`][actionet.layout_network]).
         - `adata.obsm[f"colors_{network_key}"]`: the color of each cell, cells x 3 RGB values in
           [0, 1] ([`compute_node_colors`][actionet.compute_node_colors]). Only with
           `layout_3d=True`.
@@ -200,9 +203,10 @@ def run_actionet(
     ------
     ValueError
         If `adata.obsm` has no `reduction_key` or `layout_init_key`, or `layout_init_key` has
-        fewer than 2 columns or values that are not finite; if `layout_method` is not one of its
-        values, or a layout setting is out of range (`layout_min_dist` above `2 * layout_spread`,
-        for example); if `adata` is a view of a backed object, or a backed `adata` was opened
+        fewer than 2 columns, or values that are not finite in the columns the layouts use (the
+        first 2, or 3 with `layout_3d=True`); if `layout_method` is not one of its values, or a
+        layout setting is out of range (`layout_min_dist` above `2 * layout_spread`, for
+        example); if `adata` is a view of a backed object, or a backed `adata` was opened
         read-only; if `inplace=False` for a backed `adata`.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
@@ -222,9 +226,10 @@ def run_actionet(
 
     Notes
     -----
-    With `network_deterministic=True` or `n_threads=1`, runs with the same `seed` give the same
-    results on one machine, whatever the number of threads. Otherwise a few edges of the network
-    depend on the order of the threads, and so does everything computed from it.
+    With `network_deterministic=True`, runs with the same `seed` give the same results on one
+    machine, whatever the number of threads; without it, only with `n_threads=1`. On more
+    threads, a few edges of the network then depend on the order of the threads, and so does
+    everything computed from it.
 
     For a backed `adata` opened with `backed="r+"`, the file is written once, after the last
     step, instead of after every step. If `set_auto_persist` is off, nothing is written; if a

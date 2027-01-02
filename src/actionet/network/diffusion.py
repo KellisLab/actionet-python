@@ -12,7 +12,7 @@ from ..io.persist import persist_updates
 
 def compute_network_diffusion(
     X: AnnData | sp.spmatrix,
-    scores: str | np.ndarray,
+    scores: str | np.ndarray | sp.spmatrix,
     norm_method: int | Literal["pagerank", "pagerank_sym"] = "pagerank",
     alpha: float = 0.85,
     n_threads: int = 0,
@@ -67,7 +67,7 @@ def compute_network_diffusion(
 
     Returns
     -------
-    AnnData, numpy.ndarray or None
+    AnnData or numpy.ndarray or None
         The diffused scores, cells x features (cells x 1 for one score per cell), if `X` is a
         matrix or `return_raw=True`; a copy with the results if `inplace=False`; otherwise
         `None`. Results are written to:
@@ -81,9 +81,9 @@ def compute_network_diffusion(
     ------
     ValueError
         If `X.obsp` has no `network_key` or `X.obsm` no `scores`, or `scores` does not have one
-        row per cell; for an unknown `norm_method` or an `alpha` outside [0, 1]; if `X` is a
-        view of a backed object, or a backed `X` was opened read-only; if `inplace=False` for a
-        backed `X`.
+        row per cell; for an unknown `norm_method` or an `alpha` outside [0, 1]; unless
+        `return_raw=True`, if `X` is a view of a backed object, or a backed `X` was opened
+        read-only, or if `inplace=False` for a backed `X`.
 
     See Also
     --------

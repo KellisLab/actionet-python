@@ -78,7 +78,8 @@ def checkpoint_backed(
         at a time. `None` uses `16384`.
     validate : bool
         Check the annotations before anything is written: their lengths against the file, and
-        float arrays for NaN and infinite values. A failed check raises an error.
+        float arrays for NaN and infinite values. A failed check raises `ValueError`, and the
+        file is not changed.
     verbose : bool
         Print progress messages.
 
@@ -86,7 +87,7 @@ def checkpoint_backed(
     ------
     ValueError
         If `adata` is not backed; if `adata` is a view of a backed object, or a backed `adata` was
-        opened read-only.
+        opened read-only; if `validate=True` and a check fails.
     actionet.io.BackedFileLockError
         If another process holds the backed file.
 

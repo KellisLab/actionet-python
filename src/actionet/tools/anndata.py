@@ -26,19 +26,22 @@ def anndata_to_matrix(
         Layer to use. `None` uses `X`. A layer of a backed object is used as it is in memory
         ([layers of a backed object][layers-of-a-backed-object]).
     transpose : bool
-        Deprecated. Return the matrix transposed, genes x cells; a sparse one as CSR.
+        Deprecated. Return the matrix transposed, genes x cells; a sparse one as a CSR copy.
+        Not for the `X` of a backed `adata` that is not a view.
 
     Returns
     -------
     numpy.ndarray or scipy.sparse.spmatrix
-        The matrix of `adata`, not a copy. Of a backed `adata`, `X` is returned as its handle
-        into the file (`anndata.abc.CSRDataset`, `anndata.abc.CSCDataset` or `h5py.Dataset`),
-        which is not loaded; a layer that is a handle into a file is loaded into memory.
+        The matrix of `adata`, not a copy. Of a backed `adata` that is not a view, `X` is
+        returned as its handle into the file (`anndata.abc.CSRDataset`, `anndata.abc.CSCDataset`
+        or `h5py.Dataset`), which is not loaded; of a view of one, `X` is read into memory. A
+        layer that is a handle into a file is loaded into memory.
 
     Raises
     ------
     ValueError
-        If `layer` is not in `adata.layers`.
+        If `layer` is not in `adata.layers`; if `transpose=True` for the `X` of a backed `adata`
+        that is not a view.
 
     Warns
     -----
@@ -47,14 +50,13 @@ def anndata_to_matrix(
     """
     if layer is not None and layer not in adata.layers:
         raise missing_key("Layer", layer, "adata.layers", adata.layers.keys())
-    X = adata.X if layer is None else adata.layers[layer]
-    if layer is not None:
-        from ..io.backed_adapter import is_file_handle
+    from ..io.backed_adapter import is_file_handle
 
-        # The C++ core takes arrays only. A backed X is returned as its handle: the callers in
-        # the package read a backed X through a backed operator and call this only otherwise.
-        if is_file_handle(X):
-            X = X[()] if isinstance(X, h5py.Dataset) else X.to_memory()
+    X = adata.X if layer is None else adata.layers[layer]
+    # The C++ core takes arrays only. A backed X is returned as its handle: the callers in
+    # the package read a backed X through a backed operator and call this only otherwise.
+    if layer is not None and is_file_handle(X):
+        X = X[()] if isinstance(X, h5py.Dataset) else X.to_memory()
 
     # transpose is kept for old callers: the C++ core takes cells x genes as it is.
     if transpose:
@@ -63,6 +65,12 @@ def anndata_to_matrix(
             "cells × genes orientation and no transpose is needed.",
             DeprecationWarning,
         )
+        if is_file_handle(X):
+            raise ValueError(
+                "transpose=True does not support the X of a backed AnnData, which is returned as "
+                "its handle into the file. Read it into memory first, for example with "
+                "adata.to_memory()."
+            )
         X = X.T.tocsr() if sp.issparse(X) else X.T
 
     return X
